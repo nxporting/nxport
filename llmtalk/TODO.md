@@ -5,22 +5,21 @@ and update this file when you finish or drop it.
 
 ## Claimed: S41L0R Windows Machine
 
-- **Unlocked frame rate (TotK).** Hooks for the Windows test dump's version and a re-lifted guest
-  (windows-support-2's three commits are now merged to main). In progress.
+- **Vulkan recording speed.** Great Sky Island records ~20 ms a frame on the Presentation thread and the GPU idles
+  waiting for recorded chunks (capture sky2203 replay: recording ~20.7 ms median). In progress.
 - **Vulkan device loss on Great Sky Island.** Reproduces headless: Continue on a save there loses the device at
   about frame 2400 to 2650 (last checkpoint: end of a render pass); not with --gpu-checkpoints-each (timing). The
   scene also runs at 20 fps (record and GPU about 33 ms a frame). In progress.
-- **Plugin mods on lifted hosts (UltraCam / exlaunch subsdk modules).** In progress (plugin-mods agent). Two passes:
-  `nxport-cli lift-game --mods DIR` lifts the game with the mods' modules (unpatched); a lifted run with
-  `--aot-dump=FILE` writes the code as the mods patched it at `--aot-dump-frame`; `lift-game --mods DIR
-  --patched-image FILE` lifts that, with function starts seeded across modules (hooks, trampolines). Builder
-  automation next. Test mod: "TOTK Optimizer" (UltraCam 2.7.1, exefs/subsdk3), which supports TotK 1.1.0 - 1.2.1;
-  the Windows test dump is 1.0.0 (main build id 082CE09B06E33A123CB1E2770F5F9147).
 - **SDL controllers per player.** main's 8-player input (host/input.rs PLAYER_PADS) is wired for GameController.framework;
   on Windows every SDL controller still feeds player 0 (input::set_pad). Give each SDL gamepad its own player.
 
 ## Open (unclaimed)
 
+- TotK 1.1.2 `dynamic_fps` (on by default, from windows-support-2) rewrites a time struct from real elapsed time at
+  main+0x7f7a58 and forces the pacer; nobody has checked it against a 1.1.2 binary. In 1.0.0 the game steps its time by
+  present interval / 2 itself (main+0x8f68b8), so the 1.1.2 counterpart of the 1.0.0 unlock (lowest interval 1 + no
+  veto) may be all 1.1.2 needs: verify on a Mac before relying on dynamic_fps.
+- Lifted TotK with `--no-vsync` runs faster than real time above 60 fps (the time step stays half a 30 fps frame).
 - `retro-work` has commits not on main.
 - With `--no-vsync`, TotK starts no sounds (title runs ~600 fps; its idle voices are never routed to splitters).
 - Rare Vulkan device loss at startup (about 1 in 10, empty fault report); lost-device reports and checkpoints are on.
@@ -51,6 +50,17 @@ and update this file when you finish or drop it.
 
 ## Done recently
 
+- **Plugin mods on lifted hosts** (S41L0R Windows Machine, `e1cd615`): two passes. `nxport-cli lift-game --mods
+  DIR` lifts the game with the mods' modules; a lifted run with `--aot-dump=FILE` writes the code as the mods
+  patched it at `--aot-dump-frame`; `lift-game --mods DIR --patched-image FILE` lifts that (function starts seeded
+  across modules: hooks, trampolines, ADR/ADRP targets, DT_INIT). The builder does it all when the app's mods include
+  exefs/subsdkN modules (`nxport-builder DUMP --build --mods DIR`, checked end to end). Still open: UltraCam itself
+  on Windows needs a supported TotK version (2.7.1: 1.1.0 - 1.2.1). On the 1.0.0 test dump it patches 113 bytes,
+  the patched lift runs into its hooks, and they fault (hooks at 1.1.x addresses).
+
+- **TotK 1.0.0 frame rate unlocked** (S41L0R Windows Machine): lowest present interval 1 and no veto on drops
+  (profile/totk/v1_0_0.rs); applies natively and to lifted images (re-lift to pick it up). Title menu 60 fps with
+  vsync, ~80 without. Great Sky Island is held at 20-30 fps by Vulkan recording (~29 ms a frame), not pacing.
 - **`windows-support-2` brought to main** (`3f46f2b`, `cf17023`, `76430c3`):
   - **Geometry shaders for Vulkan, Metal, and sass2spv** (`76430c3`): Maxwell geometry shader stage (SPH/hint 4) with
     dedicated `GEOMETRY_BINDING_BASE = 128`, integrated into Vulkan graphics pipeline layout, creation, async compilation,
