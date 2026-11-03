@@ -25,16 +25,40 @@ and update this file when you finish or drop it.
   -1.7e38); the probe's cbuf/storage slot mapping was partly wrong (c3 read zeros), so confirm with a better probe
   before trusting it, then look at s_9723f00f727627e0 (24 KB compute). Repro: headless scripted run on the
   shrine-entrance save, `2400-2650:37,2680-2760:40,2800-3000:37` after the A presses, capture at 3000.
+  Second symptom, still camera (2026-11-02, user capture + headless): the AO along slab edges / wall bases switches
+  between two states, a sharp one-signed step of ~3.6 levels over ~7,000 pixels at half res, every few frames
+  (`2400-2650:37,2680-2760:40`, capture at 3300 with --frame-history=300: ~140 switches). Cause: the real-time step's
+  fraction of a 30 fps frame at timer+8 (same as the ability wheel). Turning dynamic FPS off at frame 2900: 0 switches;
+  only timer+8 forced to 1.0: 0; only timer+0xc forced: still flickers; synchronous submits, steady timestamps, render
+  resolution: not it. A constant 0.2 step flickers far less (11) than a varying one (94). Dark and light frames issue
+  the same commands, textures and screen-pass constants. The timer is the object at *(main+0x462ab60) (1.1.2); ~150
+  functions read +8 directly. Moving the fraction into the time scale (+0x108) with +8 = 1.0 also stopped it, but the
+  camera and UI read +8 too (ran fast). Next: find which of those readers drives the AO.
 - **TotK Ultrahand / ability wheel background is black** (S41L0R Windows Machine looked, not fixed): reproduced with an
   input script (hold L from frame 3300). The frame after the wheel opens draws no world: it clears the scene target,
   draws only the UI, then (conditional render) copies and blurs that target into the 768x432 / 960x540 background
-  textures, so they hold black. The frame before samples the 768x432 texture uninitialized (garbage overlay). Cause
-  not found: why the game copies after the world stopped being drawn (ordering, aliasing or predicate timing).
+  textures, so they hold black. The frame before samples the 768x432 texture uninitialized (garbage overlay).
+  Cause narrowed (2026-11-02): the real-time game step (frame_time.rs time_step). With dynamic FPS off, or with the
+  stock step even at 144 fps, the capture runs in the last frame that draws the world and the background is right.
+  With steps under one game frame (0.5 at 60 fps, or 0.993 from jitter at a 30 fps cap) the capture comes a rendered
+  frame later, after the world stopped. The game keeps interval 2 (30 fps) and calls time_step once a frame, so the
+  wheel's capture seems to wait for a whole game frame of time while the world stops the next rendered frame. Next:
+  find the pause/capture code that reads the time manager (timer+8 / +0xc) and give that transition a whole frame.
+  Repro: headless, `3300-3700:14` (hold L) after the A presses, capture at 3600.
 - `--log-drawables` (TotK) crashes about 2 s after its first report (frame 600): SIGBUS with PC = x8 = a guest stack
   address on ModuleSystemWorker2, i.e. the drawable probe's wrapper (it calls the original through blr x8) ran with x8
-  clobbered. Seen 2026-10-28 on main (3 of 3 runs on the Hateno save).
+  clobbered. Seen 2026-10-28 on main (3 of 3 runs on the Hateno save). Cause found 2026-11-03 (by reading the code):
+  HLE trampoline entries are 8 words, but the probe wrote its 15-word wrapper into one entry, overwriting the
+  post-call stub in the next; after the draw call the game branched into that overwritten stub, which reloaded x8/x30
+  from popped stack slots and ran `blr x8` again. The wrapper now takes two entries; the occlusion-read journal hook
+  (words 10..14, also past its entry) now uses words 3..7. Untested on macOS: check that it reports past frame 600.
 - `retro-work` has commits not on main.
 - Shared pipeline list is per title, not per version: TotK 1.0.0 matches 9 of 1,825 stages of the 1.1.2 list.
+  Players' lists carry the build id in their header and submissions send it, but the published list
+  (`<title>.txt`, header `build -`) is merged across builds, so the client cannot filter it. Fix on the publishing
+  side (nxporting/pipelines merge + submit worker, outside this repo): one list per build, fetched as
+  `<title>_<build>.txt` (pipeline_list.rs FETCH_URL), with the title-only file as the fallback. Needs the user (repo
+  and worker are theirs).
 - VP8 movies have no decoder (crates/media); everything else the old ffmpeg shim covered is built in.
 - CPU side on lifted hosts: null-GPU gameplay ~69 fps; threads wait on each other's jobs (see the CPU notes in
   docs/windows-port.md, kept local). Tried without effect: timer resolution, thread priorities, restrict + noescape,
