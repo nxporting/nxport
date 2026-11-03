@@ -15,9 +15,9 @@ and update this file when you finish or drop it.
   yet; needs gameplay to reproduce. (Ladders: fixed as of 2026-11-02, user-checked; the Ultrahand camera too.)
   Likely cause (2026-11-03, from SkyboundTOTK's notes, MIT, their fix taken from MacNativeGames): a slow-motion check
   (1.1.2 main+0xbbb4c0, 1.0.0 main+0xce3fec) keeps 0.1 of the ground body's velocity when the time object's +0x28,
-  30 / (step * time scale), is over 100, which happens at over 100 fps at normal speed. Fix on local branch
-  `ground-carry` (cae8b5d, builds, not run): compares +0x28 * +0x38 instead. Test on a moving platform at 144 fps,
-  then merge.
+  30 / (step * time scale), is over 100, which happens at over 100 fps at normal speed. Fix merged 2026-11-03
+  (1bf994a): compares +0x28 * +0x38 (= 1 / (+0x20 * +0x44), checked in 1.1.2: f_70008f77b8 sets them) instead. Lifted
+  and run headless (hook installs, scripted run normal); the user should still try a moving platform at 144 fps.
 - **TotK hair and cloth too fast above 30 fps** (from SkyboundTOTK's notes): the actor animation update builds a clock
   {seconds = factor / 30, ratio = factor} each rendered frame, ignoring the real-time step. 1.0.0 sites: inline at
   main+0x7b5988/0x7b598c and main+0x7b6b28/0x7b6b2c (`fmul s0, s8, s0; stp s0, s8, [x29, #-0x40]`), main+0x7f5ec4
@@ -81,6 +81,27 @@ and update this file when you finish or drop it.
     per whole game frame of accumulated time (a pattern index or nearest-frame animation), so at ~140 fps it holds
     for ~5 frames then jumps; at 30 fps it changes every frame and the temporal filter averages it. Next: find which
     accumulator feeds a render pass (log the accumulators' owners, or compare the AO pass inputs on switch frames).
+  - GPU side, next: `--history-targets` is Metal-only; on Vulkan a scratch patch (passk.patch) makes the pass dump
+    cover K frames (every other frame), and dumpvar2.ps1 aligns passes by size / format / attachment. One try (10
+    dumps after 4100) caught a quiet stretch: depth drifts smoothly, nothing switches. Needs a burst inside the dump
+    window (bursts come late in the 3300..4200 range); ~840 MB per dumped frame. Three more tries (dumps after 3900, 4050,
+    4150) were quiet too, and dumping stalls frames (large steps), which itself suppresses the flicker: catching it
+    this way needs the dump to cost nothing to the step (e.g. keep time_step at the pre-dump frame time while dumping). Tried that
+    (passk-replay.patch: replays the 128 steps before the dump): two more 20-frame dumps (after 3800, 4100) quiet
+    too, and no switches in the 60 frames before either. Five quiet windows in a row: the bursts are rarer in
+    short-history runs than in the 900-frame runs, or the extra capture work changes timing enough to avoid them. Not the ground-carry fix (merged
+    meanwhile): 900-frame A/B, before 2 / 294, after 223 / 124. Per-run variance is that large; compare several
+    long runs per setting.
+  - Journal of a flickering 900-frame run: the frames follow a 9-frame round-robin of work (events per frame repeat:
+    ~2860, 2970, 2420, 2420, 3110, 3480, 2800, 2900, 13540), but dark / light does not lock to it. A dark and a light
+    frame at the same position in the cycle (3980 vs 3989) issue the same passes, draws, samples and barriers (only a
+    200x112 pass s_5d49414c2a11700b drew 18 vs 19, and that count does not follow dark / light). So the switch is in
+    buffer or texture contents, not in what is drawn: next, hash uniform / storage contents per pass (all passes, not
+    only screen passes) on dark vs light frames. Done (cbh.patch, scratch: hash of every constant buffer of every
+    draw): the best split was the 200x112 pass s_5d49414c2a11700b, vertex slot 12, but its changing words are a
+    position drifting ~1e-4 a frame (Link or the camera), not two states; the dark / light labels from the switch
+    signs are approximate. Constant buffers do not show the switch. Next: storage buffers and the GPU-written data
+    (the 320x180 reprojection pass and its per-cell depths, see the first symptom above).
   - Tools (scratch, not committed): watch_win.rs (DR0..DR3 watchpoints + VEH, symbolize with llvm-symbolizer
     against guest.pdb at ImageBase 0x10000000 + RVA), a private build root at C:\Users\Greenlord\nxport-build\r8
     (short path: the scratch path is too long for the compiler), ao2.ps1 (900-frame capture, count, delete).
