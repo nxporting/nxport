@@ -49,7 +49,42 @@ and update this file when you finish or drop it.
   the same commands, textures and screen-pass constants. The timer is the object at *(main+0x462ab60) (1.1.2); ~150
   functions read +8 directly. Moving the fraction into the time scale (+0x108) with +8 = 1.0 also stopped it, but the
   camera and UI read +8 too (ran fast). Next: find which of those readers drives the AO.
-- **TotK Ultrahand / ability wheel background is black** (S41L0R Windows Machine looked, not fixed): reproduced with an
+  2026-11-03: that experiment rules out readers that use +8 * +0x88 * +0x108 (the product did not change), e.g. the
+  round-to-frames helpers f_7001a6ad90 / ae18 / aef4: the AO's reader takes +8 without the scale. Averaging the step
+  over 5 frames (SkyboundTOTK) only trims it: 101 -> 80 switches. The old repro view drifted: on today's build use
+  `-turn ",2400-2720:37,2740-2820:40"` (archway view, ~100 switches in 300 frames at 3300).
+  2026-11-03 night (headless, archway view `-turn ",2400-2800:37,2820-2900:40"`, capture at 4200):
+  - A hardware watchpoint on timer+8 (DR0 in every thread, VEH, guest.pdb via llvm-symbolizer) lists 27 code
+    sites per frame. Most are the time manager recomputing channels (timer+0x10+0x28k = +8 * slot * +0x108, slots of
+    {value, target} at +0x88 + 8i); a static scan misses them (cached timer pointer).
+  - The physics world's step: the time manager (f_70008f6c8c, main+0x7f6c8c) passes +8 to f_70008f77b8, which sets
+    the object [[main+0x462ac90]+0xc8] (the one ground carry reads): +0x38 = step, +0x24 = dt = min(+0x20 * +0x44 *
+    step, cap), +0x28 = 1/dt.
+  - Redirecting all 181 direct `ldr` reads of +8 to a constant whole frame: still flickers.
+  - Making only those two physics loads (main+0x7f6da8, 0x7f72cc) read +0xc, with time_step writing the step in
+    frames into +0xc: 0 / 0 / 2 switches over three runs, against 101 / 29 / 72 / 52 / 94 without (same view). +0xc as
+    frames without the physics change: still flickers. A log shows physics receiving the same values either way.
+  - CORRECTION, same night: identical runs vary from 0 to 101 switches per 300 frames (the plain build with the same
+    settings gave 72, 0, 25), so the physics result above is not established, and the earlier single-run conclusions
+    (+8 = 1.0 -> 0 switches, etc.) need repeating. time_step is called once per frame on one thread (no race).
+    Measure over longer windows / several runs before concluding anything.
+  - Long windows (900 frames, 3300..4200, two runs each, toggles from frame 2900 so the path is the same):
+    baseline 322 / 67 switches; +8 = 1.0 and +0xc = 1/30: 0 / 0; capped to 30 fps from 2900 (real step ~0.99..1.006,
+    game at real speed, the window covers 30 s of game time): 0 / 0; +8 = 1.0 with the fraction in +0x108 (derived
+    channels unchanged): 10 / 199; only +0xc = 1/30: 28 / 62; only the physics dt whole (preset its time object so
+    the update leaves it): 176 / 39. So: it needs steps under a frame, and the consumer reads a derived channel
+    (+0 = +8 * slot0 * +0x108, or channels at +0x10 / +0x38 / +0x60), not raw +8, +0xc or the physics step. The
+    switching usually starts late in the window.
+  - Watchpoints on +0, +0x10, +0x38, +0x60: 83 code sites. Besides the time manager: a getter-like f_70014df480
+    (30 reads of +0 a frame) and many small per-object accumulators (`obj.t += +0 * rate`, e.g. f_7000b089d0,
+    f_70007b9bc0, f_70008b064c, f_700286dac0): animation / timer components. Theory: something visual picks its state
+    per whole game frame of accumulated time (a pattern index or nearest-frame animation), so at ~140 fps it holds
+    for ~5 frames then jumps; at 30 fps it changes every frame and the temporal filter averages it. Next: find which
+    accumulator feeds a render pass (log the accumulators' owners, or compare the AO pass inputs on switch frames).
+  - Tools (scratch, not committed): watch_win.rs (DR0..DR3 watchpoints + VEH, symbolize with llvm-symbolizer
+    against guest.pdb at ImageBase 0x10000000 + RVA), a private build root at C:\Users\Greenlord\nxport-build\r8
+    (short path: the scratch path is too long for the compiler), ao2.ps1 (900-frame capture, count, delete).
+- **TotK Ultrahand / ability wheel background is black** (fixed 2026-11-03 by the fallback below, bbebcba: headless hold-L run black on main, right on the fix; weapon menu (d-pad right) likewise): reproduced with an
   input script (hold L from frame 3300). The frame after the wheel opens draws no world: it clears the scene target,
   draws only the UI, then (conditional render) copies and blurs that target into the 768x432 / 960x540 background
   textures, so they hold black. The frame before samples the 768x432 texture uninitialized (garbage overlay).
@@ -63,8 +98,8 @@ and update this file when you finish or drop it.
   SkyboundTOTK's fallback (nn_vi.c hos_frame_step_buttons, MIT): while L or d-pad left/up/right is held (at most 3 s)
   the step is 1/30 s and frames are held to 30 fps, and a new press reaches the game two frames late; the d-pad quick
   menus (weapons, shields, throw / fuse arrows) go black the same way, so check those too. Prefer finding the capture
-  code; this is the fallback. Fallback written on local branch `wheel-step` (add144f, builds, not run): test with the
-  hold-L script and a d-pad hold. Static lead for the real fix: the sequence node class named
+  code; this is the fallback. Fallback on main (bbebcba): 30 fps and whole steps while a menu button is held; the
+  real fix would drop that. Static lead for it: the sequence node class named
   `SeqOneShotDRequestCaptureBeforeShortCutBG` (name getter main+0x2814bd8, vtable main+0x439c320..0x439c430). They also average the real-time step over 5 frames, which may calm the AO flicker
   above (a steady step flickered 11 times against 94).
 - `--log-drawables` (TotK) crashes about 2 s after its first report (frame 600): SIGBUS with PC = x8 = a guest stack
