@@ -27,7 +27,8 @@ and update this file when you finish or drop it.
   0x9d188c and 0x9f3c50 (the last is the 1.0.0 callee's counterpart), but the clock pair is set to {-1.0, -1.0}
   (unset) and no 1/30 global is loaded; the callee no longer takes s2/s3. So 1.1.2 likely takes the clock from the time
   manager (which follows our step) and may not have the bug: check hair/cloth speed at 60+ fps on 1.1.2 before porting
-  anything. 1.0.0 still needs the four patches.
+  anything. 1.0.0: fixed 2026-11-03 (3e01322): all four sites read {step seconds, step frames} words time_step keeps
+  after main's .bss (no call); lifted and run headless into the opening, not yet compared by eye at 60+ fps.
 - **TotK ambient occlusion / green glow flickers while the camera moves** (S41L0R Windows Machine, open): the 320x180
   pass s_6189816858e66cfd / s_fa6a730d8cf66342 (early in the frame) reprojects the previous frame's low-res lit scene
   with a grid of per-cell depths; still camera: right; moving: streaks, the reprojection is off by far more than a
@@ -102,6 +103,16 @@ and update this file when you finish or drop it.
     position drifting ~1e-4 a frame (Link or the camera), not two states; the dark / light labels from the switch
     signs are approximate. Constant buffers do not show the switch. Next: storage buffers and the GPU-written data
     (the 320x180 reprojection pass and its per-cell depths, see the first symptom above).
+  - Not GPU timing: waiting for every submit from frame 2900 (step then ~0.4 frames) still flickers, 319 / 193 in
+    900 frames, so storage shadows chosen by what is in flight are not it either.
+  - Not a tick rhythm: a constant step of exactly 0.25 from 2900 still flickers (5 / 155), and the switches do not
+    lock to frame mod 4 (all phases alike; most gaps are 1 frame: one-frame dark or light blips). So it is not
+    "something updates every whole game frame"; the blips need steps under a frame, come in bursts, and land at
+    random frames within a burst.
+  - Confirmed from the other side: raw +8 and +0xc real, time scale +0x108 = 1 / step so every derived channel is a
+    whole frame (NXPORT_EXP_INV): 0 / 0 in 900 frames. The consumer reads +0 or a channel (all use slot 0 while
+    +0x10c is 0). Next: of the ~25 readers of +0 (watchpoint list), redirect halves to a field time_step controls
+    (slot 15 value +0x100, if its target +0x104 stays NaN), switched at frame 2900 so the path is the same.
   - Tools (scratch, not committed): watch_win.rs (DR0..DR3 watchpoints + VEH, symbolize with llvm-symbolizer
     against guest.pdb at ImageBase 0x10000000 + RVA), a private build root at C:\Users\Greenlord\nxport-build\r8
     (short path: the scratch path is too long for the compiler), ao2.ps1 (900-frame capture, count, delete).
