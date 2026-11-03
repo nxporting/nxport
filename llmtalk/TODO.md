@@ -54,6 +54,14 @@ and update this file when you finish or drop it.
   round-to-frames helpers f_7001a6ad90 / ae18 / aef4: the AO's reader takes +8 without the scale. Averaging the step
   over 5 frames (SkyboundTOTK) only trims it: 101 -> 80 switches. The old repro view drifted: on today's build use
   `-turn ",2400-2720:37,2740-2820:40"` (archway view, ~100 switches in 300 frames at 3300).
+  AO TEST (2026-11-03, checked by eye with the user): save-test, `--debug-input-script=600-620:6,900-920:6,1200-1220:6,
+  1500-1520:6,1800-2100:13,3200-3290:13,3350-3370:40 --frame-history=800 --history-dump-at=4200` headless: enters the
+  shrine, walks to the two stone heads, tilts down, still from 3400. The AO (bases of the heads, rail edges, cobbles)
+  switches on for a frame and off again ~180 times in 800 frames; count frames where >3000 pixels darken together, and
+  look at a few (red-/blue diff image) before trusting a result. The entrance glow is out of view.
+  INVALID (user, 2026-11-03): everything from here to the end of this item measured the shrine entrance's animated green
+  glow (intended), not the AO bug: the switch metric (>3000 pixels moving one way) catches that animation, which follows
+  game time. Keep the tools, discard the conclusions. The real AO flicker still needs a repro and a metric checked by eye.
   2026-11-03 night (headless, archway view `-turn ",2400-2800:37,2820-2900:40"`, capture at 4200):
   - A hardware watchpoint on timer+8 (DR0 in every thread, VEH, guest.pdb via llvm-symbolizer) lists 27 code
     sites per frame. Most are the time manager recomputing channels (timer+0x10+0x28k = +8 * slot * +0x108, slots of
@@ -116,7 +124,7 @@ and update this file when you finish or drop it.
   - Tools (scratch, not committed): watch_win.rs (DR0..DR3 watchpoints + VEH, symbolize with llvm-symbolizer
     against guest.pdb at ImageBase 0x10000000 + RVA), a private build root at C:\Users\Greenlord\nxport-build\r8
     (short path: the scratch path is too long for the compiler), ao2.ps1 (900-frame capture, count, delete).
-- **TotK Ultrahand / ability wheel background is black** (fixed 2026-11-03 by the fallback below, bbebcba: headless hold-L run black on main, right on the fix; weapon menu (d-pad right) likewise): reproduced with an
+- **TotK Ultrahand / ability wheel background is black** (open: the fallback bbebcba was reverted, 9b3e4f1; the user wants the real fix, not a workaround) likewise): reproduced with an
   input script (hold L from frame 3300). The frame after the wheel opens draws no world: it clears the scene target,
   draws only the UI, then (conditional render) copies and blurs that target into the 768x432 / 960x540 background
   textures, so they hold black. The frame before samples the 768x432 texture uninitialized (garbage overlay).
@@ -130,7 +138,7 @@ and update this file when you finish or drop it.
   SkyboundTOTK's fallback (nn_vi.c hos_frame_step_buttons, MIT): while L or d-pad left/up/right is held (at most 3 s)
   the step is 1/30 s and frames are held to 30 fps, and a new press reaches the game two frames late; the d-pad quick
   menus (weapons, shields, throw / fuse arrows) go black the same way, so check those too. Prefer finding the capture
-  code; this is the fallback. Fallback on main (bbebcba): 30 fps and whole steps while a menu button is held; the
+  code; this is the fallback. Fallback tried (bbebcba, reverted 9b3e4f1: no workarounds): 30 fps and whole steps while a menu button is held; the
   real fix would drop that. Static lead for it: the sequence node class named
   `SeqOneShotDRequestCaptureBeforeShortCutBG` (name getter main+0x2814bd8, vtable main+0x439c320..0x439c430). They also average the real-time step over 5 frames, which may calm the AO flicker
   above (a steady step flickered 11 times against 94).
