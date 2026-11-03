@@ -13,6 +13,21 @@ and update this file when you finish or drop it.
   For now, delta time only makes game time follow real time (no physics verification).
 - **TotK at high fps, still wrong** (reported by the user): physics on a platform moving down a rail. Not looked at
   yet; needs gameplay to reproduce. (Ladders: fixed as of 2026-11-02, user-checked; the Ultrahand camera too.)
+  Likely cause (2026-11-03, from SkyboundTOTK's notes, MIT, their fix taken from MacNativeGames): a slow-motion check
+  (1.1.2 main+0xbbb4c0, 1.0.0 main+0xce3fec) keeps 0.1 of the ground body's velocity when the time object's +0x28,
+  30 / (step * time scale), is over 100, which happens at over 100 fps at normal speed. Fix on local branch
+  `ground-carry` (cae8b5d, builds, not run): compares +0x28 * +0x38 instead. Test on a moving platform at 144 fps,
+  then merge.
+- **TotK hair and cloth too fast above 30 fps** (from SkyboundTOTK's notes): the actor animation update builds a clock
+  {seconds = factor / 30, ratio = factor} each rendered frame, ignoring the real-time step. 1.0.0 sites: inline at
+  main+0x7b5988/0x7b598c and main+0x7b6b28/0x7b6b2c (`fmul s0, s8, s0; stp s0, s8, [x29, #-0x40]`), main+0x7f5ec4
+  (`fmul s1, s0, s1`) / main+0x7f5ed0 (`str s0, [sp, #0x114]`), and the call at main+0x7b6358 (s2, s3). Each should
+  scale by the step (seconds = step seconds * factor, ratio = step * factor). 1.1.2 differs (2026-11-03, by
+  disassembly): the same request struct ({1.0}, 0x100, then the clock pair, then -1) is built at main+0x69a198,
+  0x9d188c and 0x9f3c50 (the last is the 1.0.0 callee's counterpart), but the clock pair is set to {-1.0, -1.0}
+  (unset) and no 1/30 global is loaded; the callee no longer takes s2/s3. So 1.1.2 likely takes the clock from the time
+  manager (which follows our step) and may not have the bug: check hair/cloth speed at 60+ fps on 1.1.2 before porting
+  anything. 1.0.0 still needs the four patches.
 - **TotK ambient occlusion / green glow flickers while the camera moves** (S41L0R Windows Machine, open): the 320x180
   pass s_6189816858e66cfd / s_fa6a730d8cf66342 (early in the frame) reprojects the previous frame's low-res lit scene
   with a grid of per-cell depths; still camera: right; moving: streaks, the reprojection is off by far more than a
@@ -45,6 +60,13 @@ and update this file when you finish or drop it.
   wheel's capture seems to wait for a whole game frame of time while the world stops the next rendered frame. Next:
   find the pause/capture code that reads the time manager (timer+8 / +0xc) and give that transition a whole frame.
   Repro: headless, `3300-3700:14` (hold L) after the A presses, capture at 3600.
+  SkyboundTOTK's fallback (nn_vi.c hos_frame_step_buttons, MIT): while L or d-pad left/up/right is held (at most 3 s)
+  the step is 1/30 s and frames are held to 30 fps, and a new press reaches the game two frames late; the d-pad quick
+  menus (weapons, shields, throw / fuse arrows) go black the same way, so check those too. Prefer finding the capture
+  code; this is the fallback. Fallback written on local branch `wheel-step` (add144f, builds, not run): test with the
+  hold-L script and a d-pad hold. Static lead for the real fix: the sequence node class named
+  `SeqOneShotDRequestCaptureBeforeShortCutBG` (name getter main+0x2814bd8, vtable main+0x439c320..0x439c430). They also average the real-time step over 5 frames, which may calm the AO flicker
+  above (a steady step flickered 11 times against 94).
 - `--log-drawables` (TotK) crashes about 2 s after its first report (frame 600): SIGBUS with PC = x8 = a guest stack
   address on ModuleSystemWorker2, i.e. the drawable probe's wrapper (it calls the original through blr x8) ran with x8
   clobbered. Seen 2026-10-28 on main (3 of 3 runs on the Hateno save). Cause found 2026-11-03 (by reading the code):
@@ -52,14 +74,18 @@ and update this file when you finish or drop it.
   post-call stub in the next; after the draw call the game branched into that overwritten stub, which reloaded x8/x30
   from popped stack slots and ran `blr x8` again. The wrapper now takes two entries; the occlusion-read journal hook
   (words 10..14, also past its entry) now uses words 3..7. Untested on macOS: check that it reports past frame 600.
-- `retro-work` has commits not on main.
+- `retro-work` has commits not on main: checked 2026-11-03, all are on main (same subjects; `git cherry` shows the
+  lifter, guest::call and WIP commits as applied) except README 5af9a32's credit line "BelmanteGu - Referenced
+  SuperMarioWonderRecomp as well." Up to the user whether to add it; then the branch can go.
 - Shared pipeline list is per title, not per version: TotK 1.0.0 matches 9 of 1,825 stages of the 1.1.2 list.
   Players' lists carry the build id in their header and submissions send it, but the published list
   (`<title>.txt`, header `build -`) is merged across builds, so the client cannot filter it. Fix on the publishing
   side (nxporting/pipelines merge + submit worker, outside this repo): one list per build, fetched as
   `<title>_<build>.txt` (pipeline_list.rs FETCH_URL), with the title-only file as the fallback. Needs the user (repo
   and worker are theirs).
-- VP8 movies have no decoder (crates/media); everything else the old ffmpeg shim covered is built in.
+- VP8 movies have no decoder (crates/media); everything else the old ffmpeg shim covered is built in. Candidate crate
+  (2026-11-03): `zvidlib-vp8` 0.5 (pure Rust, MIT, decoder + encoder, but new: Oct 2026, ~800 downloads); default
+  feature `hardware` should be off. Needs the user's OK for the dependency and a game whose movies are VP8 to test.
 - CPU side on lifted hosts: null-GPU gameplay ~69 fps; threads wait on each other's jobs (see the CPU notes in
   docs/windows-port.md, kept local). Tried without effect: timer resolution, thread priorities, restrict + noescape,
   spinning before parking.
