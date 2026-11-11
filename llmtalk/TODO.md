@@ -8,6 +8,47 @@ and update this file when you finish or drop it.
 
 ## Open (unclaimed)
 
+- **After the release: one live-patch library per mod set (startup, up to ~1.8 s of 8.4-9.4 s to the first frame
+  with UltraCam).** Measured 11-09: each cached per-function library costs ~10 ms on its first load in a process
+  (0.85 ms loading it again; an OS per-file cost, not its code), x ~118 at every start. Design: after a run has applied
+  its patches, link the cached C of every entry it used (each entry's files plus ONE rt.c; the per-entry
+  `{name}_fn_count/_fn_addrs/_fn_ptrs` symbols stay distinct) into `live_patches/sets/<hash of the sorted names>.dll`,
+  in the background at low priority, and record which names it holds. At the next start, the first request for a name
+  that a set library holds loads that library once (one nx_rt_init) and registers every entry in it; later requests
+  for its names take their tables from it without another load. Anything not in the set compiles and loads as now.
+  The by_source index (d6402aa) keeps names stable when a mod's bytes vary per run. Left as is before the release:
+  it changes the patch loader. **Doubt, measured 2026-11-10 night: probably not worth it.** 87 of the user's cached
+  patch libraries, copied (new files), loaded in a fresh process: 2.0 s (23 ms each); the same files in a second,
+  separate process: 70 ms (0.8 ms each). So the cost is the system's first look at a file it has not seen, not a
+  per-process one: warm starts should load these in ~1 ms each, and a combined library would be a new file needing
+  that look after every change. Before building this, time the library loads inside a warm start again (the 11-09
+  ~16 ms each may have included symbol lookup, nx_rt_add_module or write_entries). **Measured later the same night:
+  worth it after all.** A probe around Library::open in a real start with mods (private cache): cold run (libraries
+  just compiled by the process) 170 loads in 137 ms; warm run (new process, same files) 120 loads in 1657 ms, 14 ms
+  each, though the same files load in under 1 ms each from PowerShell (the in-game cost is the game process: likely
+  the loader lock against its many threads). One library linked from 45 entries' C (one rt.c; duplicate f_ symbols
+  when two versions of one function are cached, so a set takes one entry per function, the one the run used): 709 KB,
+  39 ms on its first load ever, 9 ms after. Expected gain: most of ~1.6 s per start. **Built and measured, not
+  committed (scratchpad live_patch_sets.diff, 263 lines):** a run records the libraries it applied, and once patching
+  has been quiet for 20 s a background thread links them into live_patches/sets/set_<hash>.dll (one translation unit
+  per entry with its f_ functions static, since a mod writing its code piece by piece applies many versions of one
+  function: 142 applies, 56 distinct libraries, 0x700518a000 alone 70 times); the next start takes every listed entry
+  from it (one load, one nx_rt_init). Works: "combined library of 72 functions loaded", the game runs. Gain in
+  back-to-back warm starts only 0.1-0.2 s (8.9 vs 8.8 s, 8.7 vs 8.5 s to the first frame): the 14 ms per library shows
+  only when the system has not looked at the files for a while (first start of a session), where the gain should be
+  ~1 s. Not worth a second loading path in the patch loader before the release; revisit by timing a first start of a
+  session with and without it.
+- **After the release: intermediate versions of a mod's code are compiled at every start (2026-11-10 night).** With
+  the user's mods a warm start applies one function, 0x700518a000 (the plugin's code area, written piece by piece
+  while the game starts), 56-92 times. Stage timings of the applies (probe around compiled / applying lock / library
+  open / redirect): when its versions are cached each apply takes 0-27 ms; in another warm run 34 of them took 330-480
+  ms each, i.e. compiles of intermediate states never seen before (which in-between states get snapshotted depends on
+  timing, so a warm cache does not cover them). This is the spread of warm starts (8.5-10.7 s to the first frame). An
+  exact fix needs a signal that the writing is done, not a delay: e.g. compile a changed function only when guest code
+  first branches to it after the change (it runs interpreted until then anyway), or when the writer issues its cache
+  flush (host_code_changed / svc flush). Not started. Low priority: the warm run with 34 of these compiles reached its
+  first frame in 10.7 s, the one with none in 10.5 s (they run on the compiler threads, off the critical path); the
+  spread of first-frame times has another source still to find.
 - **TotK map flashes: the game's own bug, closed (2026-11-10 night).** The user's game is TotK 1.0.0 (startup log:
   "version 1.0.0", build id 082CE09B...), and the repro save (slot_00) has a map covered in stamps. Nintendo's 1.2.1
   notes fix exactly this: "the screen would sometimes flicker intensely when a large number of stamps were placed on
@@ -124,7 +165,7 @@ and update this file when you finish or drop it.
 - **Register traffic, unfinished:** branch worktree-agent-a36095cf17412ac5b, 3c2e0c3, x9-x15 kept out of the Cpu around calls. Stopped by a usage limit, no numbers kept. Not to merge before a scan shows guest code keeps AAPCS64 for those registers: hand-written SDK assembly, TLS descriptor resolvers, outlined atomics and mods may not. Second to the release.
 - **Windows Defender quarantines nxport.exe (found 2026-11-05).** Trojan:Win32/Bearfoos.A!ml and .B!ml, detections since at least 2026-11-03, on builds in target/, app folders and the play folder. One build of main (2026-11-05 12:52) was deleted about 20 minutes after it ran, and a fresh copy of it was refused at launch ("contains a virus or potentially unwanted software") and deleted. A build from 02:18 the same day stayed. `!ml` is a machine-learning guess; a false positive is likely (unsigned, makes its own memory executable), not proven. A vanished exe or a file-not-found in a test: check Get-MpThreatDetection first. Releases will meet this: the builder copies itself in as each app's nxport.exe. Fixes are the user's: code signing, submitting the exe to Microsoft as a false positive, an exclusion on their own machine. Not to be done: altering the binary to avoid detection.
 - **PGO in the play folder, 2026-11-05.** nxport-play-pgo: zig 0.17.1 + profile library with that 02:18 exe, the user's save, frames 3500-5000: 95.0 and 94.2 fps, record 7.0 ms, no fault; the warm-up read 140 fps at record 0.6 ms, in the menus, so check record as well as frame numbers.
-- **Push TotK until it is heavily GPU bound (user goal, 2026-11-05).** RTX 4080 machine, 16 threads. A live sample in the user's play (15 s, scene unknown, 144 limit, vsync off): 87-90 fps, GPU 37-40%, busiest thread 75% of a core, four more near 50%, 4.3 cores busy of 16. So not GPU bound; no thread pinned, which suggests threads waiting on each other (not measured). Test save: the user's own, read-only copy at nxport-build/save-100fps (slot 2, 2026-11-05 01:55), where they expect 100+ fps. First: --gpu=null at that spot for the CPU-side ceiling, then per-thread CPU and wait profiles, no guesses.
+- **Push TotK until it is heavily GPU bound (user goal, 2026-11-05).** Status 2026-11-10 night, the user's app exe, mods (UltraCam), newest save, headless, settled gameplay at the save spot: 88 fps, GPU 10.4 ms a frame, recording 8.6 ms (in parallel); --gpu=null 120 fps. So GPU bound there (the GPU alone caps it at ~96 fps); gains now come from GPU work per frame. Where it goes (a capture of frame 7000 there, gpu-replay --profile --repeat 40: 7.3 ms GPU a frame): pass 7 with the work before it, 2.5 ms, a third of the frame: the 256x144 D32 occlusion pass (ResetCounter, one instanced draw of 576 boxes, SAMPLES_PASSED reports) and the compute dispatches just before it; next 1024x1024 shadow depth 0.64 ms, a 1600x900 pass with no draws (clears/copies) 0.61 ms. Split with per-dispatch profile marks: it is ONE compute dispatch, 1x1x1 workgroups, shader s_75d5da91c33c5b71 (storage buffers of ~58 and ~48 KB, just before the occlusion pass), 2.5 ms: a serial loop in one workgroup. Next: read its translated shader (sass2spv) for what makes it slow here (memory access pattern, emulated ops) against what the work needs. Earlier: RTX 4080 machine, 16 threads. A live sample in the user's play (15 s, scene unknown, 144 limit, vsync off): 87-90 fps, GPU 37-40%, busiest thread 75% of a core, four more near 50%, 4.3 cores busy of 16. So not GPU bound; no thread pinned, which suggests threads waiting on each other (not measured). Test save: the user's own, read-only copy at nxport-build/save-100fps (slot 2, 2026-11-05 01:55), where they expect 100+ fps. First: --gpu=null at that spot for the CPU-side ceiling, then per-thread CPU and wait profiles, no guesses.
 - **Perf overlay on Windows: done 2026-11-05.** The Mac's window, in host/perf_stats.rs, drawn by vulkan/overlay.rs: F10 or `perf-overlay = true` under [display]. Seen working in a capture of the window; F10 itself not pressed in a test. First reading at the user's save: 78 fps, GPU 6.7 ms of a 13 ms frame, 4275 draws, 214 passes, record 9.3 ms in the fps line.
 - **CI: builder releases on GitHub (user request, 2026-11-05).** Written on local branch `ci-builder-releases`, never run, not pushed: awaits the user's review. It adds opus.dll to the Windows archive, built from Opus 1.6.1, because without it Opus streams decode to silence (horizon/audio/opus.rs).
 - **Push TotK: the engine side, 2026-11-05: about 0.55 ms a frame (5%) from two commits.** Save nxport-build/save-100fps, frames 3500-5000, h/base2, 4 interleaved rounds each, ms a frame.
