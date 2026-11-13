@@ -44,6 +44,9 @@ iOS Metal.
    precompile (and the Windows-host .ipa steps) Windows-only, the engine hash in the lift's inputs taken from
    winapp::engine(), and WindowsApp added to the Mac's Target::ALL; (4) release.yml: the macOS archive gets
    windows/nxport.exe (the Windows job's builder; on branch ios-shader-cache-windows, which already reworks that file).
+   **Status the same night:** (1) mac-worker 187179d, Mac lift equal to Windows' but for its 1.1.2 hook files; (3) done
+   here, the Mac offers the target in mac-worker's 79e2adb; (4) done on the branch (aa00b93, job macos-with-windows).
+   Left: an end-to-end run on a Mac from a dry-run archive.
 3. **TotK exact mouse aim is Windows-only, but the Mac menu shows it.** camera_angles' install_decision and
    install_aim (camera-input test, bow aim) are compiled only into the lifted engine; native gets the yaw hook only, so
    the item does little on a Mac. They call into the engine from the middle of a guest function, which a lifted host
@@ -76,6 +79,10 @@ iOS Metal.
   **Done 4057d51:** Frame Rate Limit, Low Latency, Vibration, Vibration Strength, and TotK's two in a game group.
 - Input: controls window / bindings on each host; mouse look on Mac.
 - Tools: frame history (F9), perf overlay (F10), capture flags, log locations.
+  **Checked 2026-11-13 (win-worker, by reading):** F10 overlay and F8 (free the mouse) are the same on both. F9 captures
+  on both (the Mac's request_capture picks the backend's capture; Windows the frame history). Mac only: space captures
+  too when no game input is bound to it, and F6 switches display pacing (a Metal switch). Windows only: F11 / Alt+Enter
+  full screen (the Mac's is its menu shortcut). Left as they are unless the user wants space on Windows too.
 - Mods: which kinds work per target (IPS/pchtxt, romfs, exlaunch plugins: not on iOS by decision).
   Cheats (2026-11-13): data cheats everywhere; code-writing cheats on Windows (live patches) and macOS (a second
   writable mapping), not on iOS (signed code). Run on Windows in TotK only.

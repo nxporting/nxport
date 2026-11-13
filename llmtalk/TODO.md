@@ -14,19 +14,43 @@ and update this file when you finish or drop it.
   the whole zig-cache (in nxport's data folder, beside builds/) did. A player hitting this sees a link error with no hint.
   **Fixed the same day:** a failed link is tried once more with zig's cache cleared (lift::compile), and says so.
 
-- **A debug builder overflows its stack translating shaders (seen 2026-11-13 by a win-worker subagent).** A debug
+- **A debug builder overflows its stack translating shaders (seen 2026-11-13 by a win-worker subagent). Fixed the same
+  day:** parallel_progress threads get 64 MiB stacks (reproduced and checked with a debug macOS source pack; the
+  Vulkan path never overflowed). A debug
   build of nxport-builder doing a macOS app's shader translation (25,218 stages, the Windows source-pack path) died
   with "thread has overflowed its stack"; the release build does not. Not checked whether new, nor which stage or
   thread: debug frames are larger, so a deep recursion in sass2spv (or a thread spawned with a small stack) is the
   likely place. Release builds are unaffected; matters for debugging only.
 
-- **Release blocker: TotK's hosted PGO profiles no longer match (2026-11-13 night).** Profiles are keyed
+- **TotK PGO profiles: trained for 1.0.0 and 1.1.2 (2026-11-13), waiting to be published.** (Was: "hosted profiles no
+  longer match"; there were none hosted.) Profiles are keyed
   <main build id>-<lift::lifted_hash> (hash of the lifted C). The night's changes alter the lifted C for TotK 1.0.0 and
   1.1.2: the equipment-cooldown patch (dcddb9e, game code patched before lifting), the lifter's yield/wfe pause
   (63306e6), and the high-fps gameplay fixes in progress. Without a matching profile a Windows build loses PGO (6-12% a
   frame, and cold code compiled for size). After the night's lifter-output changes are all in: retrain both versions'
   profiles (the play-folder PGO procedure, "PGO in the play folder" below) and publish them where the builder fetches
   them. Publishing is outward-facing: the user's call (left for the morning).
+  **2026-11-13 morning, win-worker:** 1.0.0 could be trained now (mac-worker's 2ccaf73 / 187179d leave its lifted C
+  alone), but the training kit is gone: nxport-build is empty (prof_ctl.c, LLVM 22.1.8's clang_rt.profile lib and the
+  merged profiles of 11-05 are no longer there), and no 1.0.0 dump is mounted since the power cut. Question for the
+  user: where did the kit go (deleted on purpose?), and should the builder learn to make profiles itself (zig's own
+  -fprofile-generate plus a profile runtime it builds), so training needs no separate LLVM?
+  **Done the same day (win-worker): 1.0.0 trained, kit rebuilt.** Correction first: nothing was ever published (the builder
+  found no profile online for 1.0.0 or 1.1.2), and published profiles are named by main's build id alone; functions
+  changed later are built without it, so a profile stays useful across lifter changes. New kit, nxport-build/pgo-kit:
+  prof.a = compiler-rt 22.1.8 lib/profile (13 C files + the .cpp, sources beside it) compiled with zig 0.17.1
+  (`zig cc -O2 -c -Iinclude -DCOMPILER_RT_HAS_ATOMICS=1`, `zig ar rcs`); llvm-profdata from the official LLVM 22.1.8
+  Windows package at nxport-build/llvm22 (LLVM 23's refuses raw version 10). Steps: `nxport-builder lift-game --out c
+  <dump>`; `compile-guest --cc "<zig> cc -fprofile-generate -mllvm -enable-name-compression=false" --out app/guest.dll
+  c` (objects compile; the link fails on the runtime, as compile cannot take a library); then link by hand: `<zig> cc
+  -fprofile-generate -mllvm -enable-name-compression=false -shared -o app/guest.dll @c/obj/link.rsp prof.a`; app folder =
+  that dll + modules.txt + the same commit's nxport.exe + SDL3.dll + settings; runs with LLVM_PROFILE_FILE=...un-%p.profraw
+  (written at exit; 90 MB each); `llvm-profdata merge -o <main id>.profdata raw/*`. TotK 1.0.0 (main
+  082CE09B06E33A12...): 3 runs at the user's save (5200, 9000, 9000 frames), every function matched, A/B 3 valid pairs
+  100.2 / 110.5 / 102.4 against 95.9 / 98.2 / 93.5 fps (~7%). Ready to publish: pgo-kit/profiles/<id>.profdata.gz (16 MB),
+  the user's call. **1.1.2 trained too** (main 9A10ED9435C06733..., same steps and runs): every function matched, A/B 3
+  valid pairs 108.5 / 99.8 / 109.0 against 99.0 / 98.2 / 97.5 fps (~10%); mac-worker's 2ccaf73 leaves its 3 changed
+  files' functions unprofiled, the rest still matches. Both in pgo-kit/profiles, gzipped, named as the builder fetches.
 
 - **Prerendered movies stutter on the iPhone (the user, 2026-11-12): slow, then fast, "like it can't keep up".** TotK's
   28 movies are WebM VP9 (RomFS/Event/Movie), decoded in software by vp9-mt (tile columns on threads). Measured on the
