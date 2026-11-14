@@ -23,11 +23,12 @@ Must do, in order:
 4. iPhone: install a Mac-built .ipa (ready: target/release_ipa/The Legend of Zelda - Tears of the Kingdom.ipa, built
    from main 0affe02's code, 689 MB, pipeline archive 165 MB for A18) and, if you can, a Windows-built one; play a
    few minutes; the screen should not auto-lock; send log.txt if anything is off.
-5. Release text before tagging (win-worker): Windows may warn (unsigned exes; Defender has flagged nxport.exe as
+5. Release text (done in dcaa10d, check the wording): Windows may warn (unsigned exes; Defender has flagged nxport.exe as
    Trojan:Win32/Bearfoos.A!ml before, a machine-learning false positive): say so, and how to report one
    (https://www.microsoft.com/wdsi/filesubmission, "Incorrectly detected"); no exclusions or binary tricks. macOS: the
    archive is unsigned and not notarized; the text already gives xattr -dr com.apple.quarantine.
-6. Tag v<version> to publish (publishing is your call). No secrets or repo settings needed: release.yml uses only
+6. Tag v<version> to publish (publishing is your call). If your iPhone test of a Windows-built .ipa passed, first drop
+   "iOS apps built on Windows have not been run on a device yet" from the notes in release.yml. No secrets or repo settings needed: release.yml uses only
    GITHUB_TOKEN, contents: write in the publish job alone.
 
 Your call, optional for the first release:
@@ -93,6 +94,12 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
     the old cache.
 
 ## Open (unclaimed)
+
+- **iPhone "AOT region x18.island: image 0x16c000 bytes, this run 0x2d8000" (2026-11-14): a game-version mismatch.** The
+  .ipa's image was made from TotK 1.1.2 (x18.island 0x16c000; Windows and Mac images agree), the phone holds the user's
+  1.0.0 files (a 1.0.0 image needs 0x2d8000, measured on Windows). Fix for the user: build the .ipa from the version on
+  the phone. Better message (suggested to mac-worker): compare the image's main build id with the running main's first
+  and name both versions.
 
 - **TXD gradient order (maxwell.md 2.13), branch txd-gradients, held for after the release (2026-11-14).** A 2D TXD's
   gradient registers are per coordinate (du/dx, du/dy, dv/dx, dv/dy); our port of Ryujinx took them as (dPdx, dPdy):
