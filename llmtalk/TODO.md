@@ -134,7 +134,28 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   wrong object, so damage from something earlier. On the console the first job must always finish first; here the
   core-0 ActorCreate thread also returns once and is restarted, which may shift that order. That return is
   sead's own: run_ (main+0xa1e30c) pops its queue (main+0xa33e94) until the quit message, so the game told it to quit
-  (a worker reset), not a broken wait. Next: the frame-1200 object (caller main+0x14bf514).
+  (a worker reset), not a broken wait. Narrowed: main+0xe52794 runs from a heap-creation
+  listener (main+0x1039560 area): any thread creating a heap named "EmergencyHeap" (main+0xceb2f4, sead heap create,
+  5 MB) calls it when the singleton and its +0x28 are set; it then needs +0x38, which main+0xdbeb3c stores together
+  with the same object into several other singletons. So the console sets +0x28 and +0x38 close together; here an
+  EmergencyHeap is created in the gap (about 70 ms). Next: what sets +0x28 (a method store through this, not the slot),
+  and what the setter's thread does between the two that takes so long here.
+  Timestamped probe (2026-11-14): main creates the first EmergencyHeap (main+0xceb2f4) at T, before the singleton (listener
+  skips); main makes the singleton at T+1.57 s, and +0x28 is set by its constructor (it points at singleton+0x40), so
+  that check only means "the singleton exists"; at T+3.21 s an ActorCreate thread creates another heap named
+  EmergencyHeap (not through main+0xceb2f4) and crashes, +0x38 still null. On the console the actor whose creation runs
+  main+0x7b7b54 (and sets +0x38) must come before any ActorCreate job makes an EmergencyHeap: find which job makes that
+  heap and what queues it after that actor.
+  Correction (heap-create probe, frames from x29): only one heap named EmergencyHeap is ever made, by main at startup
+  (call chain main+0xbcb340 <- 0xdb94d4 <- 0x726f64 <- 0x9fef7c ...). The ActorCreate listener is handed that existing
+  heap: in sead an allocation falls back to the emergency heap when its own heap is full or not found. So the likely
+  cause is memory: an actor's heap too small or missing here (RSTB sizes, heap sizes from the system, as Savage Wind's
+  RSTB fixes), and the fallback path needs setup that is not done yet. Next: probe the allocation that falls back
+  (its heap, size, caller) on that ActorCreate job.
+  Correction (allocation probe at main+0xacbc24): no failed allocation; the job allocates 0x10-0x60 bytes straight from a
+  heap (0x...aa68) that the listener is then handed, so that heap is itself named EmergencyHeap, made by a create path
+  other than main+0xa0913c. Not memory, back to order: this job uses its EmergencyHeap before the setup that sets
+  singleton+0x38. Next: the create path of that heap (heap constructors / FrameHeap) and the job that owns it.
 
 - **iPhone "AOT region x18.island: image 0x16c000 bytes, this run 0x2d8000" (2026-11-14): a game-version mismatch.** The
   .ipa's image was made from TotK 1.1.2 (x18.island 0x16c000; Windows and Mac images agree), the phone holds the user's
