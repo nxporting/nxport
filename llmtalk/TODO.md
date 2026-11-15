@@ -95,7 +95,20 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
 
 ## Open (unclaimed)
 
-- **An SDK layer for every SDK release (user, 2026-11-14).** Source list: titledb.nintendo-research.com/switch/main.html
+- **DLC (add-on content) is not supported (2026-11-14, win-worker; Savage Wind parity).** nn::aoc::ListAddOnContent
+  reports none (horizon/sdk/base/aoc.rs). Savage Wind serves each add-on content's RomFS from its own folder
+  (services/fs.c: extracted/aoc<index>, data id = (program id & ~0xfff) + 0x1000 + index, IStorage through the aoc
+  service) and, when a dump has the DLC merged into the game's RomFS (System/AocVersion.txt or Pack/AocMainField.pack
+  present), grows each RSTB entry to its Aoc/0010/<path> entry (else a white screen after "Open your eyes"). Needs: the
+  builder taking a DLC NSP (mounted beside the game) into the app's files, nn::aoc Count / List / Mount, and the merged
+  case. Blocked on a test: BotW's DLC wants an update the base 1.0.0 lacks; no DLC dump on this PC (asked in PROGRESS).
+
+- **An SDK layer for every SDK release (user, 2026-11-14).** Source lists: titledb.nintendo-research.com/switch/main.html
+  and subsdks.html there (the SDK versions of the extra modules, subsdk0..n, which can differ from the sdk module's);
+  the tables load /data/switch/main.json and /data/switch/subsdks.json (rows: name, av, sdk.version, nvn.version, and
+  the other libraries' versions). 123 distinct SDK versions, 0.12.12 to 22.2.0.
+  Ours there: BotW 0.12.14 (v0), 7.3.2 (av 12); SMO 3.5.1 (v0), 7.3.2 (av 4); MK8D 0.12.16 (v0), 4.4.0;
+  SSBU 5.4.180 (v0), 8.2.1; TotK 15.3.1.
   (or a more complete list if one turns up). Today a version between layers takes the closest older one, which broke SMO
   1.0.0 once (c0ea1b4). Each layer should carry only what is known for that release: the NVN version from a game's own
   check or the release's headers, the thread layout from a game that runs on it, and the functions it changed. Layers
@@ -103,12 +116,25 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
 
 - **BotW 1.0.0 crashes on Windows after its first frame (2026-11-14, win-worker).** Built from the user's base NSP
   (main 2094f152..., SDK 0.12.14). Fixed so far: the NVN version (SDK 0.12 layer, 29b47c4); a printf jump table in the
-  sdk whose base register is set before the loop (lifter: jt values from reaching definitions, sdk+0x3f5c0; pending
-  commit after an SMO check). Now: an ActorCreate thread (the one the game restarts right after its first run returns)
+  sdk whose base register is set before the loop (lifter: jt values from reaching definitions, sdk+0x3f5c0, 00dc372:
+  checked on SMO 1.0.0 to its title menu and TotK 1.0.0 and 1.1.2 into the opening cave, frame 5000). Now: an ActorCreate thread (the one the game restarts right after its first run returns)
   crashes in f_7000f52794 (main+0xe52794, after f_7000f51cc8 returns): the singleton at 0x70023ebee0 (made by
   main+0xe52fac, 0x40 bytes) still has +0x38 null, which only main+0xdbeb3c sets (called from main+0x7ae8f0, called
-  from main+0x7b7b54). Same in every run (not a race). Next: find why main+0x7b7b54 has not run by then: a probe in
-  the lifted C (--trace is native only), or the same path in 1.5.0 on the Mac.
+  from main+0x7b7b54). Same in every run, but it is an ordering between threads: a probe (fprintf at those
+  functions in the lifted C) shows the ActorCreate job (main+0xe52794, from lr main+0xf3960c) run once and crash
+  before another thread runs main+0x7b7b54 -> 0x7ae8f0 -> 0xdbeb3c (from lr main+0x103bddc); later runs of the job
+  pass. Not an ordering problem after all: with the job made to wait for +0x38 (probe), nothing sets it while it
+  waits (the setter path runs only after the job), and priority-ordered guest cores (branch guest-cores-priority,
+  parked) do not change the crash. So on the console this job must not reach that read: an earlier condition differs
+  in 1.0.0 (pre-launch SDK 0.12; the first ActorCreate thread also returns right after it starts, then is restarted).
+  Correction (later run of the same probe, 70 ms wait): the setter path (main+0x7b7b54 -> 0x7ae8f0 -> 0xdbeb3c) runs on
+  another ActorCreate thread: the job at lr main+0xf3960c creates "EmergencyHeap" (string at main+0x1bbb094) and needs
+  an actor another ActorCreate job creates first. With the job made to wait, the game runs to frame 1200, then makes a
+  virtual call (vtable slot 0x50, main+0x14bf514) to main+0x14befa8, 0x28 into f_70015bef80 and in no relocation: a
+  wrong object, so damage from something earlier. On the console the first job must always finish first; here the
+  core-0 ActorCreate thread also returns once and is restarted, which may shift that order. That return is
+  sead's own: run_ (main+0xa1e30c) pops its queue (main+0xa33e94) until the quit message, so the game told it to quit
+  (a worker reset), not a broken wait. Next: the frame-1200 object (caller main+0x14bf514).
 
 - **iPhone "AOT region x18.island: image 0x16c000 bytes, this run 0x2d8000" (2026-11-14): a game-version mismatch.** The
   .ipa's image was made from TotK 1.1.2 (x18.island 0x16c000; Windows and Mac images agree), the phone holds the user's
