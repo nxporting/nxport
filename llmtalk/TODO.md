@@ -600,10 +600,17 @@ un-%p.profraw
   that: nxport's TotK profile is per version (profile 1.0.0 in the log), so camera/mouse features need the update's
   profile. The entries below are the investigation, kept for its tools (light entry probes via the lifter's
   PROBE_FNS, draw caller stamps, list-boundary replay logs; scratchpad diffs, not in git).
-- **TotK map flashes: the bad draw is a capture's content drawn in the composite (2026-11-10 evening).** Still there on main at
+- **TotK map flashes: the bad draw is a capture's content drawn in the composite (2026-11-10 evening).** **Superseded: the game's own 1.0.0 stamp flicker, fixed by Nintendo in 1.2.1 (entry "the game's own bug, closed" below); nothing to fix here.** Retested on main at
   fc14c0a (2026-11-16, win-worker: the user's mods, slot_00, the zoom script, 144 fps; 4 of 4 runs, bad frames at the
   zoom steps f7283 / 7383 / 7483, white streaks, a missing frame border, a yellow block), so not the texture-generation
-  bug 8a35540 fixed. Repro script: scratchpad map_run.ps1 (A = an app built from main with the user's Mods). Established:
+  bug 8a35540 fixed. Repro script: scratchpad map_run.ps1 (A = an app built from main with the user's Mods).
+  Not the vertex cache either (temporary switch reading vertex / index data in place: same bad frames). With this
+  script the bad frames are deterministic: the same frames (f7283 / 7383 / 7483 and their neighbours) with nearly the
+  same outlier counts in all 7 runs, so a pass dump at a known frame (--history-dump-at=7482) should catch one.
+  Caught (pass dump of f7483, which shows the bad frame): the scene passes (1920x1080 B10G11R11, 217-252) are clean
+  where the bad block shows; it appears in the last pass, 253 (1920x1080 RGBA8 SRGB, the UI composite), as the 11-10
+  analysis said. Next: a per-draw dump of pass 253 in f7483 (the 11-10 per-draw split probe) to name the draw again
+  and compare its inputs with f7482's. Established:
   (1) Main from before 11-09 and today's main both flash on the repro (123-355k outlier pixels at f7282-7284); any
   probe that adds work on the game's recording or layout threads in those frames hides it (watch probe, list probe,
   heavy entry probes), so it is a timing race. Light probes keep it. (2) Every UI layout has its own draw info; a
