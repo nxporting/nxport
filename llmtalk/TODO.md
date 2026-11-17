@@ -5,6 +5,8 @@ and update this file when you finish or drop it.
 
 ## Claimed: S41L0R Windows Machine
 
+- BotW 1.9.0 ultrawide (Savage Wind parity), win-worker via a worktree subagent, 2026-11-16.
+
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
 
@@ -16,6 +18,8 @@ Status 2026-11-16 (win-worker): CI on main was red from e9940b5 (a reorganizatio
 A local rehearsal of the Windows release job found the iOS / macOS engines no longer linked on Windows (new
 CoreMedia / VideoToolbox frameworks missing from the stub SDK), fixed in 367a974; tests, both engines and the notices
 pass. So the dry run (1) is worth running again before the tag.
+Rehearsed again 2026-11-16 evening at 7a5f035 (after the horizon/ and metal/translated/ reorganization): tests, both
+Apple engines (ios-engine, macos-engine) and the notices (149 crates, none without a licence file) pass on Windows.
 
 Must do, in order:
 1. Run the release dry run: GitHub > Actions > Release > Run workflow, on main, no tag (neither agent has gh or a token).
@@ -1071,7 +1075,8 @@ un-%p.profraw
     Captures / save: `work/captures/totk_20261025_freefall*`, `work/saves/totk-freefall` (slot 01: press A, hold right stick down).
   - Second flicker while falling: a sky island vanishes for one frame while a white tile appears on the ground below.
     Captured (`work/captures/totk_20261025_freefall_fix`, frames before 2153 / 4233) but not located in the frames yet.
-- **Breath of the Wild**:
+- **Breath of the Wild** (superseded 2026-11-16: swimming fixed with the water maps, 8a35540 era, line "Link now swims
+  at Ryujinx's height"; the black flicker is the black-blob entry, FIXED by 8a35540. Recheck the haze on the Mac only):
   - Water: Link stands on the pond floor instead of swimming (`work/saves/botw-pool`).
   - One-frame black foliage (~130 per 600 frames at `work/saves/botw-sunk`); blue-grey haze over the image.
 - **Uncommitted work in ../nxport-nxnative (reviewed 2026-10-25)**: checked 2026-11-05: that folder no longer exists and
