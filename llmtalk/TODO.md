@@ -13,9 +13,23 @@ and update this file when you finish or drop it.
   are scaled to fill, from the two Layout::Calculate sites (main+0xf625dc, +0x25c98). The minimap's scissor
   (clipping pane draw, main+0xf67144) follows the layout. Seen headless at 21:9 and 16:9 (gameplay, inventory).
   BotW reads TotK's dynamic_aspect_ratio setting and --launch-aspect; the menu item is shown for BotW but its change
-  is not kept (keep_own_options drops totk options for other games). Not yet looked at: the map, the start screen,
-  the loading screen at 21:9, event fades other than Fade_00, pre-rendered movies, 4:3 (Vert+) captures, a live
-  window resize; at 21:9 the inventory's description box shows a dark end right of it.
+  is not kept (keep_own_options drops totk options for other games; BotW's variable frame rate has the same limit,
+  so there is no BotW options pattern to follow yet). The pause menu's page-slide strips past the 16:9 right edge
+  (P_CaptureSlideR_00/01 in PauseMenu_00 and PauseMenuInfo_00, x 641-741) are hidden when wider: they showed as a
+  dark band right of the item description. Also seen at 21:9: map (16:9 centred, its frame's pattern at the sides),
+  start screen and save list (16:9 centred), loading screen (black and top band fill, tips and logo stay 16:9).
+  The inventory list's sixth column is cut at the same layout place at 16:9 (the next page peeking in): the game's.
+  Open: the pause background (a blurred capture of the game) shows the world about 1/F narrower than the game did
+  just before (pillar edge measured: expected x 151, seen ~229 of the middle 960 px); not fixed. Followed so far:
+  the visible picture is PauseMenuBG_00's P_Capture_00 showing N_Capture_00's texture (capture pane: vtable
+  main+0x1d0cec8, calculate main+0xf59b2c, draw main+0xf59c40, texture setup main+0xf5a028, which sizes the copy in
+  pixels from the pane's size x canvas width / the layout's width at layout+0x28, and draws with an ortho of the
+  pane's size, main+0xeb4c44). Its content does not depend on P_Capture_00's scale (x F and x F^2 look the same;
+  only how far it covers changes), but does on the layout's width: PauseMenuBG_00's width x F zoomed and moved it
+  (Link at x 430 of 1258 instead of 629), so the mapping is not simply UV = 0.5 + x / width. Next: read how
+  P_Capture_00's texture coordinates are made (its material's texture projection, likely from the capture pane's
+  rectangle in main+0xf5a028's x20 / x29-0x70) before choosing what to widen. Also not looked at:
+  event fades other than Fade_00, pre-rendered movies, 4:3 (Vert+) captures, a live window resize.
 
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
@@ -205,6 +219,8 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   5. Off by default (Graphics > Resolution 1x..4x); at 1x the code paths must not change output: gpu-replay suite
      byte-identical, Hateno shot at the noise floor.
   Split: mac-worker gpu::scale (rule + unit tests) and Metal; win-worker Vulkan. BotW first (no UltraCam there).
+  win-worker also takes BotW's render-size site (1.9.0; the input to rule 1), 2026-11-17. Savage Wind classifies by
+  guessed dimensions (aspect 1.74-1.81, >= 32x16, 900 lines constant): not usable under our rules.
 
 - **BotW: Savage Wind's feature list against nxport (2026-11-16, win-worker survey, docs/STATUS.md there).** Have:
   recompiler, sound, game files setup, 1.9.0, keyboard / mouse and controllers, window sizes and fullscreen, pipeline
