@@ -174,6 +174,25 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   ours that could be a traditional exefs mod (IPS / pchtxt-style code changes with no engine call: e.g. the pacer's
   lowest interval and veto in frame_time.rs, fixed-word rewrites) should ship as one, so players can see, toggle and
   share them like other mods; patches that call into the engine (HLE trampolines) stay in the profiles.
+- **Resolution scaling: design draft (mac-worker, 2026-11-17; for win-worker to check before code).** The translator
+  side exists: sass2spv ports Ryujinx's TexelFetchScale / TextureSizeUnscale transforms, the FragCoord divide and the
+  support buffer's render_scale[73] (0 = the render target, 1..64 textures, 65..72 images); Metal writes 1.0 everywhere
+  (gpu/metal/translated/encode.rs:904). Ryujinx's selection (TextureCache.IsUpscaleCompatible / UpscaleSafeMode) guesses
+  from dimensions (levels > 3, square, < 8 px, ~16:9 under 360 lines): not ours. Proposal, one shared module gpu::scale:
+  1. Eligible: 2D / 2D array / MSAA render targets, uncompressed, created with the main view's size (the window /
+     swapchain size the game presents, learned from the presented texture) or an exact power-of-two division of it
+     (the game's own downsample chains); depth and colour alike. Everything else 1x. No other size guesses.
+  2. Demoted to 1x for good (Ryujinx BlacklistScale): any CPU access to its memory (rt_guard hold / write-back, texel
+     reads / writes, CPU-filled uploads), a copy to or from a 1x texture of a different size class, storage-image use,
+     compressed proxies (bc_proxy), linear layout. A demotion re-creates the texture at 1x from the scaled one.
+  3. A pass's targets share one scale (Ryujinx TextureManager.UpdateRenderTargetScale): any 1x-only target makes the
+     pass 1x; render_scale[0] = the pass's scale; sampled / image slots get their texture's scale.
+  4. Viewports, scissors, clears, copy / blit rectangles scaled by the target's scale; guest-visible sizes (texture size
+     queries, GetStorageSize, write-back) stay guest size.
+  5. Off by default (Graphics > Resolution 1x..4x); at 1x the code paths must not change output: gpu-replay suite
+     byte-identical, Hateno shot at the noise floor.
+  Split: mac-worker gpu::scale (rule + unit tests) and Metal; win-worker Vulkan. BotW first (no UltraCam there).
+
 - **BotW: Savage Wind's feature list against nxport (2026-11-16, win-worker survey, docs/STATUS.md there).** Have:
   recompiler, sound, game files setup, 1.9.0, keyboard / mouse and controllers, window sizes and fullscreen, pipeline
   cache, frame rate above 30, cheats. In progress: ultrawide (claimed above). Missing, roughly by what players notice:
@@ -328,7 +347,10 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   builder taking a DLC NSP (mounted beside the game) into the app's files, nn::aoc Count / List / Mount, and the merged
   case. Blocked on a test: BotW's DLC wants an update the base 1.0.0 lacks; no DLC dump on this PC (asked in PROGRESS).
 
-- **An SDK layer for every SDK release (user, 2026-11-14).** Source lists: titledb.nintendo-research.com/switch/main.html
+- **An SDK layer for every SDK release (user, 2026-11-14).** Status 2026-11-17 (mac-worker): the release list is in
+  horizon/sdk/releases.rs (e62b814: all 123, the log names the game's release and whether it is known) and layers exist
+  where something is verified (v0_12, v3_5, v4_4, v7_3, v15_3, v20_5, each with its evidence). A layer for a release is
+  added when a game on it shows a difference; empty layers would only repeat the fall-through. Source lists: titledb.nintendo-research.com/switch/main.html
   and subsdks.html there (the SDK versions of the extra modules, subsdk0..n, which can differ from the sdk module's);
   the tables load /data/switch/main.json and /data/switch/subsdks.json (rows: name, av, sdk.version, nvn.version, and
   the other libraries' versions). 123 distinct SDK versions, 0.12.12 to 22.2.0.
@@ -508,7 +530,11 @@ un-%p.profraw
   valid pairs 108.5 / 99.8 / 109.0 against 99.0 / 98.2 / 97.5 fps (~10%); mac-worker's 2ccaf73 leaves its 3 changed
   files' functions unprofiled, the rest still matches. Both in pgo-kit/profiles, gzipped, named as the builder fetches.
 
-- **Prerendered movies stutter on the iPhone (the user, 2026-11-12): slow, then fast, "like it can't keep up".** TotK's
+- **Prerendered movies stutter on the iPhone (the user, 2026-11-12): slow, then fast, "like it can't keep up".** Status 2026-11-17 (mac-worker): the
+  fixes below landed: decode outside the lock (b1ea336, d24baa2), a frame an interval late restarts the clock (1fe6fe0),
+  VP9 on four threads (3685c43), and hardware VP9 on the iPhone after all (f37eb96: iOS 26.2+ vends it once the
+  supplemental decoder is registered; confirmed on the user's iPhone 16e, iOS 27.3). The research note below that it is
+  macOS-only is superseded. Open only if the user still sees stutter on a current .ipa. TotK's
   28 movies are WebM VP9 (RomFS/Event/Movie), decoded in software by vp9-mt (tile columns on threads). Measured on the
   Windows PC (scratch decode loop, release): DmT_OP_GanonWakeUp_PreRender.webm, 1920x1080 30 fps, 6421 frames at 57.1
   fps decoded, slowest frame 43.6 ms. A phone has fewer, slower cores, and the first movies play while the engine
@@ -537,7 +563,9 @@ un-%p.profraw
   while a video frame decodes, the game can neither take ready frames nor decode audio: frames bunch up, then come out
   in a burst. Fix in progress (win-worker): decode outside the lock, take it again only to hand the frames over.
 
-- **macOS parity, open (2026-11-09, Mac session):** (1) TotK 1.1.2 logs "the camera's angle code was not found":
+- **macOS parity, open (2026-11-09, Mac session).** Status 2026-11-17 (mac-worker): (1) and (2) are done (TotK 1.1.2 on
+  the Mac logs "mouse movement turns the camera's yaw and pitch directly (main+0xbbc4c8)" and "... the bow's aim directly";
+  native hooks exist for both); only (3) is left, a windowed try by the user. Original entry: (1) TotK 1.1.2 logs "the camera's angle code was not found":
   camera_angles.rs's AROUND pattern does not match 1.1.2, so Exact Mouse Aim does nothing there on any platform (found
   on the Mac's 1.1.2 dump; the Windows work used 1.0.0). (2) Natively the camera pitch and bow-aim hooks
   (install_decision / install_aim) stay lifted-only: they rewrite instructions mid-function and read x19 / x20 / s14,
