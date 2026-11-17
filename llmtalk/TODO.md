@@ -221,6 +221,12 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   Split: mac-worker gpu::scale (rule + unit tests) and Metal; win-worker Vulkan. BotW first (no UltraCam there).
   win-worker also takes BotW's render-size site (1.9.0; the input to rule 1), 2026-11-17. Savage Wind classifies by
   guessed dimensions (aspect 1.74-1.81, >= 32x16, 900 lines constant): not usable under our rules.
+  FOUND 2026-11-17: BotW's render size is gsys::SystemTask's frame-buffer size per layer (setFrameBufferSize(index,
+  Vector2i&): layer 0 at SystemTask+0x4c0 (w, h as i32), layer 1 at +0x4c8; name from the 1.5.0 decomp, mac-worker).
+  Setter: 1.5.0 main+0xc65894, 1.9.0 main+0x106dc70, 1.0.0 main+0xb74f08. In 1.9.0 its two callers (main+0x12660e8:
+  1920x1080; main+0x1266178: a size computed from a float width kept at +0x1210 of the caller's object, so it follows
+  the mode and may change at run time) load the instance from main+0x1e39050 / through main+0x1d6b470. So the scale
+  rule reads layer 0's size from SystemTask+0x4c0 each frame (no hook).
 
 - **BotW: Savage Wind's feature list against nxport (2026-11-16, win-worker survey, docs/STATUS.md there).** Have:
   recompiler, sound, game files setup, 1.9.0, keyboard / mouse and controllers, window sizes and fullscreen, pipeline
@@ -448,7 +454,16 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   2026-11-17: done half. Ryujinx canary (headless, --enable-gdb-stub, a private --root-data-dir so the base runs
   without the update; a throwaway RSP client) ran 1.0.0 for 10 minutes from boot with a breakpoint on tryAlloc's
   fallback (main+0xf39568, sead tryAlloc returned null): never hit. So on the reference these actor heaps fit; nxport
-  puts more into them. (Every-allocation breakpoints are too slow there: ~50 ms per hit.) Built from the user's base NSP
+  puts more into them. (Every-allocation breakpoints are too slow there: ~50 ms per hit.)
+  2026-11-17 (with mac-worker, who reproduced the crash natively on the Mac: shared engine cause): the instance heap
+  is the REMAINDER of the actor's outer heap (same name) at its creation (main+0x105406c..0x10540d8: parent's max
+  allocatable, less 0x20000 if a flag is set; create main+0xf39094). Remainders, Ryujinx vs nxport: Goron 0xd618 vs
+  0x83b8 / 0x8c30; Zora 0xdf28 vs 0x8d38 / 0x9408; Gerudo 0x109a0 vs 0xaab8; Rito 0xdce0 vs 0xe480. So the outer heaps
+  hold different contents first (mostly ~0x5000 more here, Rito less). Next: diff the outer heaps' allocation lists
+  (Ryujinx log running; mac-worker logging the Mac side). Ryujinx also varies by run (2nd run: Gerudo 0x11458, Zora
+  0xe2a8, Rito 0xe118); outer heap sizes equal ours (Gerudo 0x64610, Zora 0x4bab0, Rito 0x36640); at the instance
+  creation the outer heap has no child heaps (sead Heap +0x50 list empty) and 8-10 disposers (+0x88). Ryujinx's
+  Gerudo instance heap: 368 allocations, 0xf081 gross, identical to the Mac's: the instance contents match. Built from the user's base NSP
   (main 2094f152..., SDK 0.12.14). Fixed so far: the NVN version (SDK 0.12 layer, 29b47c4); a printf jump table in the
   sdk whose base register is set before the loop (lifter: jt values from reaching definitions, sdk+0x3f5c0, 00dc372:
   checked on SMO 1.0.0 to its title menu and TotK 1.0.0 and 1.1.2 into the opening cave, frame 5000). Now: an ActorCreate thread (the one the game restarts right after its first run returns)
