@@ -118,7 +118,9 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   all claims released. Remaining plan (work/notes/REORG_PLAN.md on the Mac): the rest of hle.rs, fs, the
   translated.rs / nvn/api.rs splits, metal/ + vulkan/ under gpu/. Open question it left: TotK walk encode read
   7.3-7.5 ms after the hid / services moves vs 6.1 ms after the os move (Mac, GPU times also high, likely load); an
-  interleaved A/B of the binaries before / after was not run. Windows checks of every step: tests pass; TotK runs.
+  interleaved A/B of the binaries before / after was not run. Windows A/B (win-worker, 2026-11-16): 2728b0f vs ec12e63,
+  TotK 1.0.0 scripted new game, frames 5000+, interleaved: record 3.15 / 3.11 ms before, 3.14 / 3.18 after; GPU 9.7-9.8 in
+  all four. No regression on Windows. Windows checks of every step: tests pass; TotK runs.
   At b7ad8a4 on Windows: workspace tests pass; TotK 1.0.0 new game to frame 8350 at 60 fps, no errors, the opening's
   audio at -20..-40 dB RMS (the audio and os-object moves work on Vulkan / Windows).
 
@@ -299,7 +301,25 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   it used; allocations that come after the fit (here the late ones at main+0xacd83c / 0xac37e8 / 0xacba48) go to the
   EmergencyHeap. On the console they must come before it: find what the actor waits on for them (a resource load or
   another thread) and why it finishes later here. sead::Heap +0x50 / +0x58 are list heads, not start / size (wrong
-  guess). Parked: beyond Savage Wind's scope (1.9.0 only). Built from the user's base NSP
+  guess). Parked: beyond Savage Wind's scope (1.9.0 only).
+  2026-11-16 later: the heap class's adjust (vtable slot before tryAlloc, main+0xf39854, from the relocations at
+  main+0x21fb170) is never called on these heaps, so "fitted, then late allocations" is not it (or that slot is not
+  adjust). What varies by run: whether an actor makes a second setup sequence while it is created (0x48 at
+  main+0xac3610, then 0xe00 at 0xacd83c, 0xd0 at 0xacd8bc, 0x4a8 at 0xac37e8: the same array setups as earlier in its
+  creation, with larger counts). Gerudo fitted without it in one run and failed with it in the next. Next: what decides
+  that second sequence (the caller of main+0xacd7f0 the second time).
+  Heap size found (dump of the heap object at the failure): +0x40 = 0x8c30 for Dm_Npc_Goron_HeroSoul_Kago (start
+  pointer at +0x08); 109 allocations of 0x8b20 bytes plus block headers overflow it. The failing chain: main+0xacd684
+  <- 0x10b14f4 <- 0x1054660 <- 0x105de04 (actor creation) <- 0x117d88c. Lead: sead allocates through each thread's
+  current heap; the second setup may belong to a later phase (another current heap) on the console and land inside
+  creation here because of thread timing. Next: who sets the current heap around main+0x10b14f4, and whether
+  main+0x1054660 runs the setup synchronously only when something (a resource) is already loaded.
+  Read (2026-11-16): the call at main+0x105465c (bl 0x10b13d8, the path to the second setup) runs when the actor has
+  the component at +0x568 and creation flags (w21 & 0x70) are set: part of this actor's normal creation, not timing.
+  So more likely one allocation is larger here than on the console (a size from a value nxport answers: buffer or
+  texture size queries, memory requirements). Next, when picked up again: log each allocation's caller chain into this
+  heap and look for sizes computed from HLE answers (nvn*GetSize / GetRequiredAlignment, nn::mem). Paused (beyond
+  Savage Wind's scope). Built from the user's base NSP
   (main 2094f152..., SDK 0.12.14). Fixed so far: the NVN version (SDK 0.12 layer, 29b47c4); a printf jump table in the
   sdk whose base register is set before the loop (lifter: jt values from reaching definitions, sdk+0x3f5c0, 00dc372:
   checked on SMO 1.0.0 to its title menu and TotK 1.0.0 and 1.1.2 into the opening cave, frame 5000). Now: an ActorCreate thread (the one the game restarts right after its first run returns)
