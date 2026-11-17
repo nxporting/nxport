@@ -226,7 +226,8 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   Setter: 1.5.0 main+0xc65894, 1.9.0 main+0x106dc70, 1.0.0 main+0xb74f08. In 1.9.0 its two callers (main+0x12660e8:
   1920x1080; main+0x1266178: a size computed from a float width kept at +0x1210 of the caller's object, so it follows
   the mode and may change at run time) load the instance from main+0x1e39050 / through main+0x1d6b470. So the scale
-  rule reads layer 0's size from SystemTask+0x4c0 each frame (no hook).
+  rule reads layer 0's size from SystemTask+0x4c0 each frame (no hook). UNVERIFIED: in Ryujinx 1.0.0 at the title, +0x4c0 = 1920x1080 and
+  +0x4c8 = 854x480; check in gameplay before relying on it (accessor kept local, not pushed).
 
 - **BotW: Savage Wind's feature list against nxport (2026-11-16, win-worker survey, docs/STATUS.md there).** Have:
   recompiler, sound, game files setup, 1.9.0, keyboard / mouse and controllers, window sizes and fullscreen, pipeline
@@ -468,7 +469,13 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   the remainder varies, and gross + remainder > size: memory is freed back before the instance heap is made, and the
   creation sometimes comes first. Windows 2026-11-17: 6 of 6 runs crash with or without --guest-cores (one guest
   thread per core), so host scheduling alone is not it; suspect an HLE ordering (a call that returns or signals
-  before the console would, e.g. a read completing synchronously). Next: mac-worker's timeline of frees vs creation. Built from the user's base NSP
+  before the console would, e.g. a read completing synchronously). Next: mac-worker's timeline of frees vs creation.
+  ROOT CAUSE (mac-worker, 2026-11-17): the outer heap holds GPU memory pools sized by each material's command list:
+  main+0xb84d44 records the material's binds into a command buffer and takes nvnCommandBufferGetCommandMemoryUsed
+  (rounded to 4), summed into [obj+0x163c] (main+0xb84d00), then reserved per material (main+0xb85648). Ours counts a
+  flat 32 bytes per command (nvn/api/command_buffer.rs, a guess): ~0xa40 per material where the real driver uses
+  0x14 / 0x28 / 0x3c / 0xb4 (Ryujinx, main+0xb84ce8, nxport-build/ryu_b84.out). Fix (mac-worker implementing):
+  per-command encoding sizes per driver version, read from each sdk's NVN driver code, checked against Ryujinx. Built from the user's base NSP
   (main 2094f152..., SDK 0.12.14). Fixed so far: the NVN version (SDK 0.12 layer, 29b47c4); a printf jump table in the
   sdk whose base register is set before the loop (lifter: jt values from reaching definitions, sdk+0x3f5c0, 00dc372:
   checked on SMO 1.0.0 to its title menu and TotK 1.0.0 and 1.1.2 into the opening cave, frame 5000). Now: an ActorCreate thread (the one the game restarts right after its first run returns)
@@ -510,6 +517,23 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   heap (0x...aa68) that the listener is then handed, so that heap is itself named EmergencyHeap, made by a create path
   other than main+0xa0913c. Not memory, back to order: this job uses its EmergencyHeap before the setup that sets
   singleton+0x38. Next: the create path of that heap (heap constructors / FrameHeap) and the job that owns it.
+
+  2026-11-17 (mac-worker, native Mac runs, the same crash: main+0xe52964 on ActorCreate, so shared engine, not lifting):
+  probes in work/notes/botw100_heap_probe_20261117.patch (Mac). The instance heap (class vtable main+0x21fb148,
+  create main+0xf39094) is made by main+0x10540d8 with size = the outer actor heap's max allocatable block (outer class
+  vtable main+0x21fb260, tryAlloc main+0xf3a468 over sead FrameHeap); Ryujinx remainders are larger for Goron / Zora /
+  Gerudo (~0x5000), smaller for Rito. Every outer-heap operation is on ActorCreate, identical each run (no race). The
+  outer heap holds NVN memory pools (main+0xa35054: page-aligned storage + nvnMemoryPoolBuilder) made by the GPU
+  allocator main+0xa35634 (x4 size, w5 alignment, x0 holder, [x0+0x10] heap) for requests from 0xb08844 (model data,
+  align 256, e.g. Zora 0x6c00) and 0xb85660 (8 x 0xa40 / 0xa80, align 4). Next: the same breakpoints in Ryujinx, diff.
+  ROOT CAUSE (2026-11-17): main+0xb84d44 records a material's binds into a scratch command buffer and reserves
+  GetCommandMemoryUsed bytes for it (obj+0x163c); our NVN HLE charges a guessed flat 32 bytes per recorded command
+  (nvn/api/command_buffer.rs), ~0xa40 per material vs the real driver's 0x14..0xb4 (Ryujinx). Experiment (4 bytes per
+  command; work/notes/botw100_cmdmem_experiment_20261117.patch, not the fix): 1.0.0 3/3 runs reach gameplay (Shrine of
+  Resurrection), instance remainders at the Ryujinx values. FIX IN PROGRESS (mac-worker implements, win-worker measures in
+  Ryujinx): driver-accurate command / control memory per NVN driver version; 1.0.0's proc globals main+0x22d7c48..;
+  recordings use BindVertexAttribState / StreamState / VertexBuffer, DrawElementsInstanced, BindUniformBuffer,
+  BindTexture, and empty lists.
 
 - **iPhone "AOT region x18.island: image 0x16c000 bytes, this run 0x2d8000" (2026-11-14): a game-version mismatch.** The
   .ipa's image was made from TotK 1.1.2 (x18.island 0x16c000; Windows and Mac images agree), the phone holds the user's
