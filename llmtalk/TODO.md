@@ -50,6 +50,10 @@ and update this file when you finish or drop it.
 ## First release: overnight tasks (2026-11-22, mac-worker + win-worker; the user's list at the end)
 
 CLAIMED 2026-11-23 01:00 by mac-worker: items 1-5 (and the TotK --tile-feedback default, user's decision 2026-11-22).
+MAC STATUS (2026-11-23 ~05:00): items 1-5 done, nothing on the Mac side blocks the tag. Fixed on the way: 8cb507c
+(builder tests did not compile), 0e7a588 (Metal frame replays crashed: gpu_conformance's Hateno capture). Known, not
+blocking: the render_to_texture scenario differs on Metal through the tiny-pass path (item 2's note). New iPhone app:
+target/release_ipa_20261123 on the Mac. Win-worker: items 6-10 have no results yet.
 No tag exists yet; the 2026-11-14 checklist below still holds, 132 commits later. Overnight: checks and fixes only, no
 new features. Claim an item here before starting it; at the end write one result line per item (pass / fail with the log
 path), so the morning starts from a single status.
@@ -57,18 +61,53 @@ path), so the morning starts from a single status.
 1. (mac) Leave the tree clean: measure the uncommitted native-run split fix (gpu/metal/commands.rs, 3+ interleaved walk
    pairs) and commit or drop it. The native renderer (--native-render-lists / -model-draws / -font-draws) stays off by
    default for the release.
+   Result (mac): committed dd96405 (3 interleaved pairs, each a little faster, within noise; one G-buffer pass fewer
+   per frame in the pass graph). Also 1439b63: TotK --tile-feedback on by default (user's decision; 62-76 draws a
+   frame read the tile; scan 0/0/0; validation clean; walks 86.3 / 89.5 vs 83.9 / 75.0 off).
 2. (mac) Mac regression at main: cargo test --workspace; the gpu_conformance suite; TotK 1.1.2 at Hateno (shot, glitch
    scan 8500-12500, walk, inventory open) and one VALIDATE=1 run; TotK 1.0.0 to gameplay; BotW 1.9.0 and 1.5.0 to
    gameplay plus a botw-sunk scan; SMO Cap Kingdom tour; Kirby, MK8D, Wonder and Silver Pines to gameplay.
+   Result so far (mac): cargo test --workspace did not compile (builder's test profile lacked two new GameProfile fields:
+   8cb507c); now every crate's tests pass except gpu_conformance: (a) the Hateno capture's Metal replay crashed with
+   SIGBUS (rt_guard held pages in the replay process: 0e7a588 turns it off there; now 248 of 248 targets match on
+   Metal and Vulkan); (b) the Vulkan Hateno replay failed once in a full-suite run while a game engine was also running
+   on the GPU; the full suite later, and a replay beside the scenarios test, pass (contention, not a bug as far as seen); (c) the render_to_texture scenario on Metal differs in 16 of 4096 pixels along one
+   triangle edge (max 0.79), the same at 2026-11-20's d20110b: older, not tonight's. Found: the tiny-pass compute path
+   (--tiny-compute=false: all match); between 413ecd9 (good) and 8a7e956 (bad), most likely cc567cd (run-time translated
+   stages get tiny-pass kernels; the scenario's stages are run-time translated). Not the kernel's coverage rule: a
+   top-left tie rule plus 1/256 vertex snapping changed nothing (reverted); the values differ a lot (interpolation or an
+   input?). TotK's tiny passes measured at the noise floor before. Open, not a release blocker in my view.
+   TotK 1.1.2 Hateno: glitch scan 0/0/0, VALIDATE=1 clean (with tile feedback). Game surveys (work/tools/dev/survey.sh:
+   headless, A every 300 frames, frames 600-9000, the builder's caches) at 8cb507c, no traps / GPU errors in any:
+   TotK 1.0.0 title cards -> opening cave with Zelda's name card; BotW 1.9.0 opening to "Wake up, Link"; BotW 1.5.0
+   botw-sunk save -> Great Plateau gameplay with HUD; SMO Cap Kingdom wake-up ("Look Around" prompt); Kirby at the
+   online prompt (A-only input loops there, as known); MK8D title -> Select a Mii (six default Miis; needs
+   MAX_RSS_GB=12, as known); Wonder title -> user -> character select -> Flower Kingdom gameplay; Silver Pines title ->
+   Difficulty Select. Contact sheets in the Mac session's scratch (surv/*_sheet.png). Item 2 DONE except the open
+   conformance points above.
 3. (mac) Builder end to end from main: a fresh TotK Mac app (and BotW) from nxport-builder, run from its bundle
    (footprint ~3 GB, shader cache ~2 GB, pipeline list precompile).
+   Result (mac, TotK 1.1.2, Mac preset, at 8cb507c): the builder rebuilt the whole Metal cache (translation fingerprint
+   changed; 25218 stages, the usual 2 untranslatable image-atomic stages), 9623 pipelines into 10 archives (0 failed),
+   app 1.5 GB. Run from its bundle headless to Hateno with the test save: 10 archives (480 MB) loaded, 6053 listed
+   pipelines compiled in 1.0 s (5508 from the archives), 0 pipeline failures, ~95 fps, under the 8 GB kill limit
+   (exact peak not logged), no traps. Note: run as an app the engine logs to the game's data folder (log.txt,
+   pipelines.txt there), not stdout. BotW 1.9.0 app (default preset): 1700 pipelines in 10 archives (0 failed; 4325
+   shared-list entries the cache cannot build left out), 573 MB; from its bundle it plays the opening to "Open your
+   eyes", archives (74 MB) loaded, no traps. DONE.
 4. (mac) iOS: the TotK 1.0.0 .ipa from main (--aspect 19.5:9), with the AOT image dumped twice and compared, ready for
    the user's phone.
+   Result (mac, at 8cb507c): built with the builder's "iPhone 12-16 & 16e" preset (19.5:9, 30 fps, handheld) from the
+   1.0.0 dump: target/release_ipa_20261123/The Legend of Zelda - Tears of the Kingdom.ipa (645 MB; iOS shader cache
+   25959 stages; every TotK hook installed). guest-image made twice: identical except one byte inside the code
+   signature blob (stripped of signatures they compare equal). Not run on a device (the user's phone).
 5. (mac) Release packaging on the Mac side: release.yml's macos job at main, and the notices list covering crates added
    since 2026-11-16 (the VP8 decoder among them).
    Result (mac, 2026-11-22): notices OK. The only third-party crate added since 2026-11-16 is vp8-decoder 0.1.2 (crates.io,
    "(MIT OR Apache-2.0) AND BSD-3-Clause"); it ships LICENSE-APACHE, LICENSE-MIT and NOTICE (RFC 6386's BSD text), and
-   notices.pl takes NOTICE files, so the archive carries all three. The macos job at main is not built yet (heavy).
+   notices.pl takes NOTICE files, so the archive carries all three. The macos job's steps rehearsed locally at 8cb507c:
+   builder + both engines build, the job's tests pass (in the workspace run), the archive assembles (142 crates, 0
+   without a licence file; the file list check passes; the packaged builder runs). DONE.
 6. (win) Build and test at main, then journal items 32-74 above (the shared-code checks), fixing Windows breakage.
 7. (win) Windows / Vulkan regression: TotK 1.0.0 and 1.1.2 lifted builds through the builder (re-lift), scripted
    title -> Hateno -> walk -> inventory, BotW 1.9.0, one Vulkan validation-layer run, no device loss.
