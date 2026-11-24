@@ -219,6 +219,10 @@ path), so the morning starts from a single status.
    are single-area/boot-tested, so "experimental" fits. Jamboree and Splatoon 2 boot to their character creators only
    (very experimental / not for the list). Suggested framing: supported = TotK 1.0.0/1.1.2 + BotW 1.9.0 (+1.5.0);
    experimental = SMO, Kirby, MK8D, Wonder, Silver Pines (platform caveats as above).
+   USER input 2026-11-23: Kirby and SMO are NOT super experimental (treat them a tier above the rest - more like
+   supported-with-caveats than experimental). BotW: the user has not played it much themselves yet ("on me to test
+   more"), so our headless surveys stand but there is no extended hands-on confidence behind the BotW claim until the
+   user plays it. Adjust the framing accordingly when the user finalizes the list.
 13. (user) Defaults: --tile-feedback (halves the decal pass breaks, ~270 MiB less traffic a Hateno frame; overlapping
    decals as in Ryujinx, some cliffs less green).
 14. (user) The 2026-11-14 list below: the GitHub dry run, archives to the agents, your own app, the iPhone, release text,
@@ -2082,3 +2086,20 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   in Ryujinx's ARMeilleure). Remaining routes: a guest-memory write log (who last wrote the corrupted ExpHeap block's
   header before the halt), ABA in a guest lock-free list under preemption, the scene-init thread's other sync calls
   (events, light events, semaphores, message queues) against Ryujinx's semantics.
+  WRITE LOG (18:30, --log-guest-writes, c83759b): in a crash and an abort, no engine CPU write to guest memory (kernel
+  file reads, storage / render-target write-backs) came within 64 KiB of the damaged object during the whole start
+  (130 writes: file reads into two streaming buffers, four 6.5 MB render-target write-backs elsewhere). A check that
+  render-target write-backs skip finalized pools never fired (reverted). 5/12 failed with the PC nearly idle, so load
+  raises the rate but is not required. Not seen by the log: GPU writes in place (imported memory), HLE functions'
+  own writes into guest memory. NOTE the test differs from the user's play (they found SMO solid): fresh empty save
+  dir (first boot creates the save), --no-vsync, A pressed from frame 600. Next: same runs with a copy of the user's
+  SMO save (%APPDATA%\nxport\games\0100000000010000\save, copy only) and with vsync, to see which condition matters.
+  USER SAVE (19:10): 12 starts from a copy of the user's SMO save (same --no-vsync, A every 300 frames from 900): 0/12
+  failed, all at 60 fps to the close. So the failing path is the first boot with an empty save (save creation / the
+  new-game opening). Control with fresh saves and the identical script running next.
+  SAVE BISECT (20:30): fresh save, identical script: 4/12 failed. Save with only the user's Common.bin: 6/12. Full user
+  save (Common.bin + File1.bin): 0/12. So with no save game file the game loads a different first scene and that
+  path's scene-init thread corrupts the heap (crash on シーン初期化スレッド at ~frame 150, before any A press; in
+  passing runs that thread returns). Our fs answers the missing files with path-not-found, nothing is created before
+  the crash. Fresh save with --no-host-import=true: 1/12 (same ExpHeap halt), so GPU in-place writes are not the whole
+  story; 24 more runs and a File1-only set are running. A player's first boot of SMO hits this.
