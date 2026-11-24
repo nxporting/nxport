@@ -2010,3 +2010,24 @@ FIRST REPORT (2026-11-24 ~05:10, branch `bringup`, 17 commits, local, not merged
 - Tools (outside the repo, on the PC): an
   NSO symbol / disassembly helper. Note: with vsync a run showed ~4 fps while the display was asleep; surveys use
   --no-vsync.
+- Checked by win-worker (2026-11-24 ~05:45): TotK 1.1.2 built from `bringup` (its lifter seeding changes the function
+  splits) and from main, same save and script: identical frames (Depths, inventory), CPU record time 2.8 ms median on
+  both, no stalls / lifted errors. enginelib on `bringup` type-checks for aarch64-apple-darwin (zig cc; only two old
+  warnings in totk vfx.rs). Reviewed: the viewport swizzle and the adr / adrp+add seeding (a start only when the
+  address lies in another function than the code building it; unit test). Ready to merge after the tag.
+- BotW 1.9.0 fuzzing from a fresh start (no save), 20 rounds x 180 s, perturbed (04:11-05:12): no problems; coverage
+  levels off at ~2800 items (random input stays in the opening area), as expected for story progress.
+- SMO v0 fuzzing, first try (2026-11-24 ~12:20, perturbed: --gpu-complete-delay-us=2000 --hle-jitter=5000, with vsync
+  while the display slept: ~4 fps, so runs only reached ~frame 500): two boot failures in 4 rounds, never seen
+  unperturbed (a baseline run with the same build: exit 0). (a) SDK abort with no message ("SDK has been aborted or
+  failed assertion with no message", svcBreak 0) right after opening LayoutData/ModeSelect.szs. (b) access violation
+  in lifted code on the scene-init thread (シーン初期化スレッド): f_7000844094 <- f_700083f7b8, reading 0x400009b0baa0
+  (x11 = 0x400009b0bc08: a pointer with garbage high bits). Both look like timing-dependent races at boot; the logs
+  were lost (state cleared by mistake); re-running with --no-vsync (driver fixed) to reproduce.
+  Rerun with --no-vsync (12:30-): reproduced in round 6 as an engine panic on the same scene-init thread right after
+  ModeSelect.szs and the first memory pools: guest/dirty_track.rs:306 (handle_fault) "index out of bounds: the len is
+  2304 but the index is 1125899735802811": locate() handed back a page index far past its domain for the faulting
+  address. Two bugs: (1) the guest touches a bad pointer at boot only under perturbation (a race in SMO's start, or
+  in our HLE sync it depends on); (2) dirty_track::handle_fault must not index past a domain (check locate's
+  arithmetic against a concurrently re-registered domain; return false so the crash report names the access).
+  Logs: nxport-build/fuzz/smo/findings/round6-*.log on the PC.
