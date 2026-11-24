@@ -87,6 +87,7 @@ pub unsafe fn layout(
             vk::DescriptorSetLayoutBinding::default().binding(b.binding).descriptor_type(b.ty).descriptor_count(b.count).stage_flags(st.stage_flags)
         }));
     }
+    let demoted = demote_uniform_buffers(dev.limits.max_descriptor_set_uniform_buffers_dynamic, &mut lb);
     let total: u32 = lb.iter().map(|b| b.descriptor_count).sum();
     // Vertex streams (up to 16, and the zero stream) share the vertex stage's buffer slots.
     let push = dev.push.as_ref().is_some_and(|p| {
@@ -114,7 +115,65 @@ pub unsafe fn layout(
             dev.device.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&sl), None).ok()?
         }
     };
+    note_demoted(dsl, demoted);
     Some((dsl, layout, push))
+}
+
+/// Every stage's uniform buffers are dynamic (shader.rs), but a layout may hold only `limit` of them across its stages
+/// (maxDescriptorSetUniformBuffersDynamic: 15 on NVIDIA, 8 on AMD). The rest become plain uniform buffers, their offsets
+/// written into the set (demoted_uniform_buffers): their bindings, for note_demoted.
+pub(super) fn demote_uniform_buffers(limit: u32, bindings: &mut [vk::DescriptorSetLayoutBinding]) -> Vec<u32> {
+    let mut dynamic = 0u32;
+    let mut demoted = Vec::new();
+    for b in bindings.iter_mut().filter(|b| b.descriptor_type == vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC) {
+        dynamic += b.descriptor_count;
+        if dynamic > limit {
+            b.descriptor_type = vk::DescriptorType::UNIFORM_BUFFER;
+            demoted.push(b.binding);
+        }
+    }
+    demoted
+}
+
+/// Set layout `set_layout` was made with these bindings demoted.
+pub(super) fn note_demoted(set_layout: vk::DescriptorSetLayout, demoted: Vec<u32>) {
+    if !demoted.is_empty() {
+        DEMOTED.lock().unwrap().insert(vk::Handle::as_raw(set_layout), demoted);
+        ANY_DEMOTED.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod demote_tests {
+    use super::{demote_uniform_buffers, vk};
+
+    #[test]
+    fn only_uniform_buffers_past_the_limit_are_demoted() {
+        let b = |i: u32, ty| vk::DescriptorSetLayoutBinding::default().binding(i).descriptor_type(ty).descriptor_count(1);
+        let (dynamic, plain) = (vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC, vk::DescriptorType::UNIFORM_BUFFER);
+        let mut l = vec![b(0, dynamic), b(1, vk::DescriptorType::STORAGE_BUFFER), b(2, dynamic), b(3, dynamic)];
+        assert_eq!(demote_uniform_buffers(2, &mut l), [3]);
+        assert_eq!(l.iter().map(|b| b.descriptor_type).collect::<Vec<_>>(), [dynamic, vk::DescriptorType::STORAGE_BUFFER, dynamic, plain]);
+        assert!(demote_uniform_buffers(2, &mut l).is_empty(), "within the limit now");
+    }
+}
+
+/// Uniform buffer bindings of a set layout that are plain rather than dynamic (demote_uniform_buffers), by the set
+/// layout's handle.
+static DEMOTED: std::sync::Mutex<rustc_hash::FxHashMap<u64, Vec<u32>>> = std::sync::Mutex::new(rustc_hash::FxHashMap::with_hasher(rustc_hash::FxBuildHasher));
+static ANY_DEMOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Gives the writes of set layout `set_layout`'s demoted bindings the plain uniform buffer type (their offsets then go
+/// into the set instead of being bound with it).
+pub fn demoted_uniform_buffers(set_layout: vk::DescriptorSetLayout, buffers: &mut [(u32, vk::DescriptorType, vk::DescriptorBufferInfo)]) {
+    if !ANY_DEMOTED.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let map = DEMOTED.lock().unwrap();
+    let Some(d) = map.get(&vk::Handle::as_raw(set_layout)) else { return };
+    for b in buffers.iter_mut().filter(|b| b.1 == vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC && d.contains(&b.0)) {
+        b.1 = vk::DescriptorType::UNIFORM_BUFFER;
+    }
 }
 
 /// The pipeline `d` describes.

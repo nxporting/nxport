@@ -45,6 +45,10 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     rendering proxies (drawn_object.rs Proxies; Splatoon 3 gives none), Vulkan's outline as the selection's silhouette
     at its own depth, the cursor back where relative mouse mode began. Take, change or drop it as you see fit; held
     weapons stay runtime actors as you made them.
+  - **sass2spv, yours to time**: vertex stages declare ClipDistance[8] + CullDistance[1], over the 8 devices guarantee
+    together (validation: maxCombinedClipAndCullDistances-00710). Nothing writes gl_CullDistance; dropping member 3 of
+    create_per_vertex_struct_type (codegen/declarations.rs) fixes it, but changes the translator's hash, so every shader
+    cache is made again. Please take it with your next sass2spv change.
   - Still open on Vulkan, mine: TIMESTAMP from the GPU (needs begin / end times per chunk: the GPU idles between a
     submit's chunks). Neither backend has region clears of depth or compressed textures, or buffer copies of
     depth-stencil textures, so those are not parity gaps.

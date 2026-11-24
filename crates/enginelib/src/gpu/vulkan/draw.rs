@@ -1298,6 +1298,7 @@ impl Ctx {
             return;
         }
         (j.point, j.layout, j.set_layout, j.push) = (point, layout, set_layout, push);
+        pipelines::demoted_uniform_buffers(set_layout, &mut j.w.buffers);
         j.first_set = (point == vk::PipelineBindPoint::GRAPHICS && self.dev.bindless.is_some()) as u32;
         self.rec.op(record::Op::Bind(j));
     }

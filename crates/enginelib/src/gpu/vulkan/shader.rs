@@ -460,7 +460,7 @@ unsafe fn build_stage(
     } else {
         vk::ShaderStageFlags::VERTEX
     };
-    let lb: Vec<vk::DescriptorSetLayoutBinding> = out
+    let mut lb: Vec<vk::DescriptorSetLayoutBinding> = out
         .iter()
         .filter(|b| !matches!(b.feed, Feed::Bindless { .. }))
         .map(|b| {
@@ -473,7 +473,10 @@ unsafe fn build_stage(
         .collect();
     // Graphics stages share a set made from their pipeline's stages (pipelines.rs).
     let set_layout = if compute {
-        dev.device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&lb), None).map_err(|e| e.to_string())?
+        let demoted = super::pipelines::demote_uniform_buffers(dev.limits.max_descriptor_set_uniform_buffers_dynamic, &mut lb);
+        let l = dev.device.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&lb), None).map_err(|e| e.to_string())?;
+        super::pipelines::note_demoted(l, demoted);
+        l
     } else {
         vk::DescriptorSetLayout::null()
     };
