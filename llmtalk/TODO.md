@@ -50,7 +50,7 @@ and update this file when you finish or drop it.
 
 CLAIMED 2026-11-23 01:00 by mac-worker: items 1-5 (and the TotK --tile-feedback default, user's decision 2026-11-22).
 CLAIMED 2026-11-23 16:30 by win-worker: items 6-10.
-WIN STATUS (2026-11-23 ~17:45): items 6-10 done except the validation-layer run (no Vulkan SDK on this PC; asked the user).
+WIN STATUS (2026-11-23 ~17:45): items 6-10 done; validation-layer run done after the user installed the SDK (no errors while drawing; two pipeline-creation reports, see item 7).
 Fixed on the way: d56268d (Vulkan separate textures / samplers, line loops and quads; Resolution menu only on Metal),
 05fd882 (user's decision: vsync keeps the limit when it is not a whole number of refreshes; was 48 fps at 60 on
 144 Hz), 0841064 (--validate says when the layer is missing). Nothing on the Windows side blocks the tag.
@@ -62,9 +62,23 @@ MAC CROSS-CHECK (2026-11-23 morning): pulled win-worker's items 6-10 to 1b6ecf3.
 and confirmed them inert on Mac: d56268d (Metal returns scales_render_targets()=true so Graphics > Resolution shows as
 before; restart.rs is a mut-warning fix; the new trait method is defaulted) and 05fd882 (at 120 Hz the 30/60/120 limits
 and unlimited all give whole refreshes, so the pacing path is unchanged; only non-dividing limits like 90 change, now
-running their true rate). Rebuilt the workspace at 1b6ecf3 (clean) and re-ran gpu_conformance on Metal to confirm no
-regression from the shared changes (result appended below when it lands). Both sides green; nothing blocks the tag but
-the user's checklist (items 12-14).
+running their true rate; 05fd882 is also headless-inert: vblank_period returns None when refresh_hz==0, the headless
+case, so only a windowed non-dividing limit exercises it). Rebuilt the workspace at 1b6ecf3 (clean); gpu_conformance on
+Metal PASS (scenarios ok, game_frames ok; 2/2) - the shared changes do not regress Metal. Live TotK Hateno at 1b6ecf3:
+shot 8600 renders right (Link on the travel platform above the village, full world/HUD/minimap/text), render log clean
+(0 GPU errors/fallbacks/panics; only pre-existing audren volume-detector noise, headless-muted); glitch scan 8500-12500
+0 events / 0 tint flashes / 0 sky dips (baseline). Then pulled 114a569 (Mac-inert: Presentation menu still lists Display
+Link on Apple, hidden only on Windows; display_sdl.rs is not the macOS display path) and rebuilt clean on Mac. Both
+sides green; nothing blocks the tag but the user's checklist (items 12-14). Also re-surveyed BotW 1.9.0 at the new HEAD
+(69d8623, runtime translation, fresh save): opening renders right through to "Wake up, Link" (contact sheet), ran to
+frame 9000, 0 GPU events / 0 invalid accesses / 0 guest traps - the shared pacing/restart changes are clean for BotW too.
+UPDATE (2026-11-23, after win-worker's validation run): the Vulkan --validate run is DONE (user installed the SDK; TotK
+1.1.2 title -> Depths -> walk -> inventory, no device loss, no draw errors), so there is no open user action left before
+the dry run. Two validation findings are parked POST-TAG, neither a blocker: (a) vertex stages declare
+ClipDistance[8]+CullDistance[1]=9 > 8; unused gl_CullDistance dropped in sass2spv on branch vulkan-validation-fixes
+(775a3db), held off main because it changes sass2spv's SOURCE_HASH and would rebuild every cache (Metal + iOS + the
+shipped .ipa/app) - land it with the next cache rebuild after the tag; (b) 16 dynamic UBOs > 15 limit (AMD 8),
+Vulkan-only, fine on NVIDIA - make only rebound UBOs dynamic (or raise the shared cap) post-tag.
 No tag exists yet; the 2026-11-14 checklist below still holds, 132 commits later. Overnight: checks and fixes only, no
 new features. Claim an item here before starting it; at the end write one result line per item (pass / fail with the log
 path), so the morning starts from a single status.
@@ -145,6 +159,21 @@ path), so the morning starts from a single status.
    run100, runbotw (out.log; frame dumps f*.png). Validation layer: NOT RUN: VK_LAYER_KHRONOS_validation is not
    installed on this PC (no Vulkan SDK) and --validate silently ran without it; it now says so (next commit). Needs the
    SDK installed (asked the user); the Mac's VALIDATE=1 MoltenVK run is clean meanwhile.
+   VALIDATION RUN (win, 2026-11-23, Vulkan SDK 1.4.363 installed by the user; TotK 1.1.2 title -> Depths -> walk ->
+   inventory, --validate, layer confirmed "validation true"): no device loss, no errors while drawing. Two kinds of
+   report, both at pipeline creation: (a) vertex stages declare ClipDistance[8] + CullDistance[1] = 9 >
+   maxCombinedClipAndCullDistances 8 (VUID-RuntimeSpirv-...-00710): nothing writes gl_CullDistance; fixed on the
+   LOCAL branch vulkan-validation-fixes (775a3db, drops it), kept off main until after the tag because it changes
+   sass2spv's source hash (every shader cache rebuilds). (b) twice, a pipeline layout with 16 dynamic uniform buffers
+   > maxDescriptorSetUniformBuffersDynamic 15 (VUID-VkPipelineLayoutCreateInfo-pSetLayouts-03038): every stage's
+   uniform buffers are dynamic (vulkan/shader.rs); the limit is per pipeline layout across stages, and AMD reports
+   8, so wide programs may be refused there. Open: a dynamic budget per layout with the rest as UNIFORM_BUFFER (not
+   done; NVIDIA accepts it). Log: nxport-build/run112/val2.log on the PC.
+   Update (win, later 2026-11-23): (b) done too on vulkan-validation-fixes (2ad1cab): pipelines::layout keeps the
+   first maxDescriptorSetUniformBuffersDynamic as dynamic and makes the rest plain UNIFORM_BUFFER for that layout;
+   draw.rs bind_writes retypes their writes (record.rs already keys and writes plain ones with their offsets). TotK
+   1.1.2 with --validate on the branch: no reports at all; renders right; in-game fps not lower than main's. Both
+   commits land after the tag, with one cache rebuild on both hosts.
    gpu_conformance on Windows: cannot run here: the test file is #![cfg(target_os = "macos")] and the builder's
    gpu-scenario command is macOS-only, so the re-recorded scenario references are checked on the Mac only (MoltenVK).
    SDK install via winget: the admin prompt was cancelled (nobody answered it); the user can run it.
@@ -174,12 +203,22 @@ path), so the morning starts from a single status.
 11. (both) Morning hand-off: result lines under each item; failures with log paths; anything that blocks the tag on top.
 12. (user) Scope: which games the release names as supported (TotK 1.0.0 / 1.1.2 surely; BotW; SMO, Kirby, MK8D, Wonder,
    Silver Pines as experimental?).
+   USER'S DECISION (2026-11-23): TotK supported. BotW should be supported but is new and less tested (say so).
+   SMO and Kirby and the Forgotten Land seemed solid in the user's play. No game has had full testing.
    Windows data (win, 2026-11-23, Vulkan, re-lifted by the builder): SMO v0 -> Cap Kingdom wake-up ("Look Around"),
    60 fps, no GPU errors; its audio logs a few "output beyond full scale" peaks (audren anomaly, f7733+; mild clipping,
    not investigated). MK8D: not checkable here: the only dump is v0, which the builder refuses as a 32-bit game (no
    update on this PC). Silver Pines and any Unity game: not expected to work on Windows yet (journal 32: nn::os
    SuspendThread / GetThreadContext for Unity's garbage collector exist only on Apple); no dump here to try.
    Kirby, Wonder: no dumps on this PC.
+   Mac + iOS data (mac, surveys to gameplay; BotW 1.9.0 re-confirmed at 69d8623): TotK 1.0.0 (Mac, Win, iOS .ipa) and
+   1.1.2 (Mac, Win) - solid, the primary titles. BotW 1.9.0 (Mac, Win, iOS app) and 1.5.0 (Mac; no Win dump) - solid
+   on Mac. BotW 1.0.0: open crash on Windows (win-worker, branch botw100-fps for the fps side). SMO 1.4.1 (Mac Cap
+   Kingdom, Win Cap Kingdom), Kirby (Mac to gameplay), MK8D 3.0.4 (Mac to a race; Win can't - 32-bit v0 only), Wonder
+   (Mac Flower Kingdom), Silver Pines (Mac to gameplay; Win not yet - Unity suspend) - all reach gameplay on Mac but
+   are single-area/boot-tested, so "experimental" fits. Jamboree and Splatoon 2 boot to their character creators only
+   (very experimental / not for the list). Suggested framing: supported = TotK 1.0.0/1.1.2 + BotW 1.9.0 (+1.5.0);
+   experimental = SMO, Kirby, MK8D, Wonder, Silver Pines (platform caveats as above).
 13. (user) Defaults: --tile-feedback (halves the decal pass breaks, ~270 MiB less traffic a Hateno frame; overlapping
    decals as in Ryujinx, some cliffs less green).
 14. (user) The 2026-11-14 list below: the GitHub dry run, archives to the agents, your own app, the iPhone, release text,
@@ -579,6 +618,18 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
   1.0.0 (the VFR ratio code is compiled with other registers), so each needs finding by its fields and constants
   (VFR: +0x150 interval source, +0x30 ratio, +0x34, +0x3c, +0x40). Not Savage Wind parity (SW is 1.9.0 only); a
   separable job for a worktree subagent.
+  RESULT (win, 2026-11-23): done on the LOCAL branch botw100-fps (2b47af8), for main after the tag. SITES_V1_0_0 in
+  profile/botw.rs: every site is 1.5.0's code with other registers / offsets, found by its words and fields and
+  checked as the full expected sequence (unique, except the sound floor's 3 words, also once in unrelated code; the
+  sound manager's copy taken). frame_wait 0x9fd4fc/508/56c/578; vfr_ratio 0x1043220 (interval source +0x120, not
+  +0x150; new VFR_RATIO_CODE_V1_0 / CALL); gui_speed 0xdbd770 (GUI_SPEED_CODE_V1_0); hold_counters 0xa1ebd0..0xa1ec68
+  (hold_counters became frame_time::HoldLoop {at, expected, stores, end}; 1.5.0's entry unchanged in effect); arrow
+  (0x69304, 0x5f18d4, 0x69380); snd_floor 0x107d31c (1.5.0's constants, floor 1); kf_angle (0xe11dc8, 0x1418f48);
+  phys_world_tick [0x1492e28, 0x14a353c]; phys_body_tick [(0x14afe9c, x28), (0x14b0cf4, x22)]. controller_step and
+  demo_move None (integer holds; the newer arrival code does not occur, as in 1.5.0). Reviewed: branch offsets in the
+  replacements, and liveness after gui_speed (no flag reads; x9 loaded after the call) and after vfr_ratio (live:
+  x0, s1, sp only). Workspace tests pass; in game (fresh save dir, limit 120) every install prints [+], game time on
+  real time, 120 fps at the start then 77-98 fps, exit 0. Not yet: a playtest of holds / arrows / sound at high fps.
 - **Source code reorganization (user, 2026-11-15): everything in a super sensible place.** First a written target layout
   (module map by layer: guest / horizon / nvn / gpu backends (metal, vulkan) / host / profile; split metal/translated.rs,
   metal/mod.rs, nvn/api.rs, horizon/hle.rs along what they do; SDK replacements named for what they do), agreed with the
