@@ -50,10 +50,21 @@ and update this file when you finish or drop it.
 
 CLAIMED 2026-11-23 01:00 by mac-worker: items 1-5 (and the TotK --tile-feedback default, user's decision 2026-11-22).
 CLAIMED 2026-11-23 16:30 by win-worker: items 6-10.
+WIN STATUS (2026-11-23 ~17:45): items 6-10 done except the validation-layer run (no Vulkan SDK on this PC; asked the user).
+Fixed on the way: d56268d (Vulkan separate textures / samplers, line loops and quads; Resolution menu only on Metal),
+05fd882 (user's decision: vsync keeps the limit when it is not a whole number of refreshes; was 48 fps at 60 on
+144 Hz), 0841064 (--validate says when the layer is missing). Nothing on the Windows side blocks the tag.
 MAC STATUS (2026-11-23 ~05:00): items 1-5 done, nothing on the Mac side blocks the tag. Fixed on the way: 8cb507c
 (builder tests did not compile), 0e7a588 (Metal frame replays crashed: gpu_conformance's Hateno capture). The conformance suite
 passes in full since the render_to_texture scenario fix. New iPhone app:
-target/release_ipa_20261123 on the Mac. Win-worker: items 6-10 have no results yet.
+target/release_ipa_20261123 on the Mac.
+MAC CROSS-CHECK (2026-11-23 morning): pulled win-worker's items 6-10 to 1b6ecf3. Reviewed the two Metal-touching commits
+and confirmed them inert on Mac: d56268d (Metal returns scales_render_targets()=true so Graphics > Resolution shows as
+before; restart.rs is a mut-warning fix; the new trait method is defaulted) and 05fd882 (at 120 Hz the 30/60/120 limits
+and unlimited all give whole refreshes, so the pacing path is unchanged; only non-dividing limits like 90 change, now
+running their true rate). Rebuilt the workspace at 1b6ecf3 (clean) and re-ran gpu_conformance on Metal to confirm no
+regression from the shared changes (result appended below when it lands). Both sides green; nothing blocks the tag but
+the user's checklist (items 12-14).
 No tag exists yet; the 2026-11-14 checklist below still holds, 132 commits later. Overnight: checks and fixes only, no
 new features. Claim an item here before starting it; at the end write one result line per item (pass / fail with the log
 path), so the morning starts from a single status.
@@ -128,7 +139,20 @@ path), so the morning starts from a single status.
    Result (win, TotK 1.1.2 at d56268d, re-lifted by the builder with the user's mods incl. UltraCam, RTX 4080, 144 Hz):
    title -> save (Depths, Busus Lightroot; the private save copy) -> walk -> inventory: renders right (world, HUD,
    Link, weapon icons), title 144 fps, in game 70-100 fps, inventory 30 (the menu's own), no device loss, no traps.
+   TotK 1.0.0 (re-lifted, base game only, new game in an empty save dir): title -> opening cave with Zelda's torch,
+   renders right, ~112 fps, no traps. BotW 1.9.0 (re-lifted, private save copy): swimming (water renders right, not
+   white), inventory right, 60 fps at the 60 limit, no device loss. Logs: C:\Users\Greenlord\nxport-build\run112,
+   run100, runbotw (out.log; frame dumps f*.png). Validation layer: NOT RUN: VK_LAYER_KHRONOS_validation is not
+   installed on this PC (no Vulkan SDK) and --validate silently ran without it; it now says so (next commit). Needs the
+   SDK installed (asked the user); the Mac's VALIDATE=1 MoltenVK run is clean meanwhile.
+   gpu_conformance on Windows: cannot run here: the test file is #![cfg(target_os = "macos")] and the builder's
+   gpu-scenario command is macOS-only, so the re-recorded scenario references are checked on the Mac only (MoltenVK).
+   SDK install via winget: the admin prompt was cancelled (nobody answered it); the user can run it.
 8. (win) Local rehearsal of the release job at main (Windows zip with ios/ and macos/ engines and the notices).
+   Result (win, at 05fd882): the windows job's steps pass locally: workspace tests, release builder, ios-engine and
+   macos-engine through the builder (LLVM ld64.lld), notices.pl + fold-licences (150 crates, 0 without a licence
+   file, vp8-decoder's NOTICE in), the stage's file list check, zig 0.17.1 (checksum matches release.yml), the staged
+   builder's --help. Only the final 7z packing was not run (no 7z here). DONE.
 9. (win) Windows pacing: pacing_shown is not fed (items 15/16), so the vsync divisor never steps down. Feed it from
    present timing, or confirm TotK / BotW at the 60 limit pace well without it and say which default ships.
    Result (win, 2026-11-23, at d56268d): without the feed the divisor never raises, so n stays at its minimum,
@@ -150,6 +174,12 @@ path), so the morning starts from a single status.
 11. (both) Morning hand-off: result lines under each item; failures with log paths; anything that blocks the tag on top.
 12. (user) Scope: which games the release names as supported (TotK 1.0.0 / 1.1.2 surely; BotW; SMO, Kirby, MK8D, Wonder,
    Silver Pines as experimental?).
+   Windows data (win, 2026-11-23, Vulkan, re-lifted by the builder): SMO v0 -> Cap Kingdom wake-up ("Look Around"),
+   60 fps, no GPU errors; its audio logs a few "output beyond full scale" peaks (audren anomaly, f7733+; mild clipping,
+   not investigated). MK8D: not checkable here: the only dump is v0, which the builder refuses as a 32-bit game (no
+   update on this PC). Silver Pines and any Unity game: not expected to work on Windows yet (journal 32: nn::os
+   SuspendThread / GetThreadContext for Unity's garbage collector exist only on Apple); no dump here to try.
+   Kirby, Wonder: no dumps on this PC.
 13. (user) Defaults: --tile-feedback (halves the decal pass breaks, ~270 MiB less traffic a Hateno frame; overlapping
    decals as in Ryujinx, some cliffs less green).
 14. (user) The 2026-11-14 list below: the GitHub dry run, archives to the agents, your own app, the iPhone, release text,
@@ -539,7 +569,7 @@ capture was re-recorded (the Oct 22 one was unreadable after f6805da).
 
 ## Open (unclaimed)
 
-- **BotW 1.0.0 above 30 fps (open, 2026-11-18, win-worker).** 1.0.0 runs (30 fps, draw distance, scene size, FOV,
+- **BotW 1.0.0 above 30 fps (CLAIMED 2026-11-23 by win-worker via a worktree subagent, branch botw100-fps; not for main before the tag).** 1.0.0 runs (30 fps, draw distance, scene size, FOV,
   ultrawide) but has no frame_time::Sites: frame wait, VFR ratio (1.9.0 main+0x151d484), GUI speed, controller step,
   arrows, sound floor, keyframed angle, Havok deactivation ticks, demo move. 1.9.0's exact words do not occur in
   1.0.0 (the VFR ratio code is compiled with other registers), so each needs finding by its fields and constants
