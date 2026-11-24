@@ -51,8 +51,8 @@ and update this file when you finish or drop it.
 
 CLAIMED 2026-11-23 01:00 by mac-worker: items 1-5 (and the TotK --tile-feedback default, user's decision 2026-11-22).
 MAC STATUS (2026-11-23 ~05:00): items 1-5 done, nothing on the Mac side blocks the tag. Fixed on the way: 8cb507c
-(builder tests did not compile), 0e7a588 (Metal frame replays crashed: gpu_conformance's Hateno capture). Known, not
-blocking: the render_to_texture scenario differs on Metal through the tiny-pass path (item 2's note). New iPhone app:
+(builder tests did not compile), 0e7a588 (Metal frame replays crashed: gpu_conformance's Hateno capture). The conformance suite
+passes in full since the render_to_texture scenario fix. New iPhone app:
 target/release_ipa_20261123 on the Mac. Win-worker: items 6-10 have no results yet.
 No tag exists yet; the 2026-11-14 checklist below still holds, 132 commits later. Overnight: checks and fixes only, no
 new features. Claim an item here before starting it; at the end write one result line per item (pass / fail with the log
@@ -76,8 +76,11 @@ path), so the morning starts from a single status.
    (--tiny-compute=false: all match); between 413ecd9 (good) and 8a7e956 (bad), most likely cc567cd (run-time translated
    stages get tiny-pass kernels; the scenario's stages are run-time translated). Not the kernel's coverage rule: a
    top-left tie rule plus 1/256 vertex snapping changed nothing (reverted); the values differ a lot (interpolation or an
-   input?). TotK's tiny passes measured at the noise floor before. Open, not a release blocker in my view.
-   TotK 1.1.2 Hateno: glitch scan 0/0/0, VALIDATE=1 clean (with tile feedback). Game surveys (work/tools/dev/survey.sh:
+   input?). FIXED (see the scenario commit): the scenario sampled exactly on texel edges (32 texels over 48 pixels,
+   nearest filtering); now 1:1, references re-recorded; gpu_conformance passes in full (Metal render and tiny paths,
+   Vulkan). Win-worker: the scenario's references changed (images.bin, present.bin); Vulkan matches them here.
+   TotK 1.1.2 Hateno: glitch scan 0/0/0, VALIDATE=1 clean (with tile feedback), inventory open in game mode renders
+   right (the blank fused-weapon icons are the save's own empty PNGs, AGENTS.md issue 18). Game surveys (work/tools/dev/survey.sh:
    headless, A every 300 frames, frames 600-9000, the builder's caches) at 8cb507c, no traps / GPU errors in any:
    TotK 1.0.0 title cards -> opening cave with Zelda's name card; BotW 1.9.0 opening to "Wake up, Link"; BotW 1.5.0
    botw-sunk save -> Great Plateau gameplay with HUD; SMO Cap Kingdom wake-up ("Look Around" prompt); Kirby at the
@@ -111,6 +114,8 @@ path), so the morning starts from a single status.
 6. (win) Build and test at main, then journal items 32-74 above (the shared-code checks), fixing Windows breakage.
 7. (win) Windows / Vulkan regression: TotK 1.0.0 and 1.1.2 lifted builds through the builder (re-lift), scripted
    title -> Hateno -> walk -> inventory, BotW 1.9.0, one Vulkan validation-layer run, no device loss.
+   Mac cross-check (mac, at ef92759, MoltenVK, not the Windows run): TotK 1.1.2 to Hateno on --gpu=vulkan renders right
+   (world, HUD, Link), 60 fps capped (record 8.6 ms, GPU 16.6 ms a frame), no traps or device errors.
 8. (win) Local rehearsal of the release job at main (Windows zip with ios/ and macos/ engines and the notices).
 9. (win) Windows pacing: pacing_shown is not fed (items 15/16), so the vsync divisor never steps down. Feed it from
    present timing, or confirm TotK / BotW at the 60 limit pace well without it and say which default ships.
