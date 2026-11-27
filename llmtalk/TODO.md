@@ -2207,3 +2207,24 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   other extractor call, from any thread (a playing video's sample reads), waits for it. The "[movie] opened" line
   now gives the open's time and its lock wait, so the next run that reaches the world map shows whether that open
   is long enough to be the spike. Not changed otherwise (no evidence yet).
+- BRING-UP PHASE 3 (win-worker, 2026-11-25 ~17:15, the user: "lots of runs going, fix what pops up"): main merged
+  into `bringup` (116dd3a; the helper's unfinished work of 11-24 kept on `bringup-wip`, unreviewed). Three helper
+  agents in their own worktrees, each on its own branch off `bringup`, areas kept apart: (A) lifter entry points
+  nothing references statically (lifterlib, builderlib lift: INSIDE, Octopath, Shovel Knight, Baba); (B) boot
+  blockers in the OS layer (horizon/, startup, module loader: Dead Cells, Into the Breach, Kirby Star Allies, Mario
+  Maker 2, Snipperclips); (C) graphics (gpu/vulkan, nvn: Sonic Mania black, Hollow Knight record crash, then deeper
+  play of Celeste / Meat Boy / Bastion / Stardew). I review and merge into `bringup`; main only after the tag.
+  mac-worker: shared code they touch will be listed here before anything reaches main. Frame dumps: NXPORT_DUMP_DIR
+  (40f5c88) keeps side-by-side runs apart.
+- SMO fuzzing after the first-boot fix (win-worker, 2026-11-25 16:42-17:20, fresh start, perturbed, 180 s rounds):
+  13 rounds (a session restart stopped it), no findings: no crash, freeze, GPU error or stale read. Bring-up phase 3
+  helpers were restarted fresh (the first three had made no commits).
+  PREEMPTION MEASURED (17:50, branch guest-core-preempt, local): TotK 1.1.2 --guest-cores 45.5 / 51.7 fps against
+  68.6 default in the same window (PC loaded by three helpers' builds and downloads; before: 32-35 against 96-99), no
+  crash; ~3300 preemptions a second. Next: SMO 12 fresh starts on the branch (the fix must hold), an idle-PC TotK
+  pair, then the cost of suspend/resume per preemption (likely the rest).
+  Branch check (18:20): SMO built from guest-core-preempt, fresh saves: 0/12 failed (the first-boot fix holds with
+  preemption and the priority order). Left: an idle-PC TotK pair, the suspend/resume cost, Apple version.
+- Release-list games (MK8D + update, Kirby FL, Wonder) for Windows checks: downloads from the user's library stall
+  (start ~2.6 MB/s, fall within seconds; no byte ranges through its cache, so no resume). Asked the user for a direct
+  path or a copy (PROGRESS). The convert / mount / build / survey chain is ready (win-worker scratch release_games.ps1).
