@@ -28,6 +28,10 @@ pub(crate) struct State {
     pub(crate) color_dups: Vec<Option<usize>>,
     pub(crate) depth: Option<RtRef>,
     pub(crate) program: Option<usize>,
+    /// Program providing the vertex / fragment stage. NVN's BindProgram binds only the stages in its mask, so a game
+    /// may bind a fragment-only program while keeping the previously-bound vertex program (Smash does this).
+    pub(crate) vertex_program: Option<usize>,
+    pub(crate) fragment_program: Option<usize>,
     /// Bound compute program (NVN binds graphics and compute programs independently).
     pub(crate) compute_program: Option<usize>,
     pub(crate) compute_pipelines: HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -514,6 +518,8 @@ impl Default for State {
             color_dups: Vec::new(),
             depth: None,
             program: None,
+            vertex_program: None,
+            fragment_program: None,
             compute_program: None,
             compute_pipelines: HashMap::default(),
             viewport: None,

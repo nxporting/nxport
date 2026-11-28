@@ -1143,6 +1143,14 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     if stages & 0x1F != 0 || stages == 0 {
         st.program = Some(program);
     }
+    // NVN binds only the stages named in the mask (vertex = bit 0, fragment = bit 1); stages == 0 binds all graphics
+    // stages. A fragment-only bind must keep the previously-bound vertex program, so track them per stage.
+    if stages & 0x1 != 0 || stages == 0 {
+        st.vertex_program = Some(program);
+    }
+    if stages & 0x2 != 0 || stages == 0 {
+        st.fragment_program = Some(program);
+    }
 }
 
 pub(crate) unsafe fn apply_textures_deferred(st: &mut State, stage: i32, first: i32, count: i32, handles: u64) {
