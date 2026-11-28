@@ -131,7 +131,10 @@ impl Gfx {
                 return Err(false);
             }
         };
-        let Some(program) = st.program else {
+        // NVN binds shader stages independently; the vertex and fragment stages may come from different programs.
+        let vprog = st.vertex_program.or(st.program);
+        let fprog = st.fragment_program.or(st.program);
+        let Some(program) = vprog else {
             {
                 if super::tracing_frame() {
                     println!("[ftrace] SKIP draw at translated.rs:874");
@@ -147,10 +150,22 @@ impl Gfx {
                 return Err(false);
             }
         };
+        let fstages = match fprog {
+            Some(fp) if fp != program => match super::programs::stages(fp) {
+                Some(s) => s,
+                None => {
+                    if super::tracing_frame() {
+                        println!("[ftrace] SKIP draw: no fragment-program stages");
+                    }
+                    return Err(false);
+                }
+            },
+            _ => stages.clone(),
+        };
         let vs_code = stages
             .iter()
             .find(|s| s.cached.map_or(false, |c| c.kind == StageKind::Vertex));
-        let fs_code = stages
+        let fs_code = fstages
             .iter()
             .find(|s| s.cached.map_or(false, |c| c.kind == StageKind::Fragment));
         let Some(vs_code) = vs_code else {
@@ -158,7 +173,9 @@ impl Gfx {
             return Err(false);
         };
         // Any stage we have no translation for (geometry, tessellation, or a failed one): the draw is skipped.
-        if stages.iter().any(|s| s.cached.is_none()) {
+        if stages.iter().any(|s| s.cached.is_none())
+            || (fprog != Some(program) && fstages.iter().any(|s| s.cached.is_none()))
+        {
             let missing: Vec<String> = stages
                 .iter()
                 .enumerate()
