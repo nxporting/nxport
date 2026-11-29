@@ -1112,6 +1112,8 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
     // Debug tracer: --trace=0x2b2120,0xcb228c logs registers each time those guest instructions execute (see
     // guest::exec::crash_handler::install_trace_point; settings::TracePoint for dumping memory at a register).
     {
+        // The SDK's text is finalized R-X by now; a trace point there must go through the mprotect dance.
+        let sdk_text = sdk.as_ref().map(|m| m.text_start).unwrap_or(usize::MAX);
         for tp in &crate::settings::get().trace.trace {
             let (rel, dump_reg, off_part) = (tp.rel, tp.reg.map(usize::from), tp.deref);
             let pc = mem_space.base_ptr as usize + rel;
@@ -1120,7 +1122,7 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
                 guest::exec::crash_handler::defer_trace_point(pc, dump_reg, off_part);
                 continue;
             }
-            if unsafe { guest::exec::crash_handler::install_trace_point(pc, dump_reg, off_part) } {
+            if unsafe { guest::exec::crash_handler::install_trace_point(pc, dump_reg, off_part, pc >= sdk_text) } {
                 println!("[+] TRACE point installed at guest+{:#x}", rel);
             }
         }

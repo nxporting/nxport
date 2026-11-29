@@ -75,11 +75,13 @@ unsafe fn trace_write_insn(pc: usize, insn: u32) {
     crate::platform::os::flush_icache(pc as usize, 4);
 }
 
-/// Install a trace point at guest address `pc` (must be in writable text).
+/// Install a trace point at guest address `pc`. `restore_rx` writes the brk through an R-W -> R-X mprotect dance
+/// (for already-finalized R-X text, e.g. the SDK); leave it false for guest text still writable at startup.
 pub unsafe fn install_trace_point(
     pc: usize,
     dump_reg: Option<usize>,
     deref_off: Option<i64>,
+    restore_rx: bool,
 ) -> bool {
     let w = *(pc as *const u32);
     if (w & 0xfc00_0000) == 0x1400_0000
@@ -97,10 +99,15 @@ pub unsafe fn install_trace_point(
     TRACE_DUMP_REG[slot].store(dump_reg.unwrap_or(usize::MAX), Ordering::SeqCst);
     TRACE_DUMP_DEREF[slot].store(deref_off.unwrap_or(i64::MIN), Ordering::SeqCst);
     TRACE_ORIG[slot].store(*(pc as *const u32) as usize, Ordering::SeqCst);
-    // Startup: guest text is still writable, so no mprotect (it would break later startup hooks
-    // that patch other words in the same page).
-    *(pc as *mut u32) = BRK_TRACE;
-    crate::platform::os::flush_icache(pc as usize, 4);
+    if restore_rx {
+        // Finalized R-X text (e.g. the SDK): flip the page R-W for the write, then back to R-X.
+        trace_write_insn(pc, BRK_TRACE);
+    } else {
+        // Startup: guest text is still writable, so no mprotect (it would break later startup hooks
+        // that patch other words in the same page).
+        *(pc as *mut u32) = BRK_TRACE;
+        crate::platform::os::flush_icache(pc as usize, 4);
+    }
     TRACE_PCS[slot].store(pc, Ordering::SeqCst);
     true
 }
