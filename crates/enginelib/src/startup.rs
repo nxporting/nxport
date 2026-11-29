@@ -876,6 +876,24 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
             }
         }
         println!("[+] SDK interposition: {} SDK functions now route to the engine's", interposed);
+        // C++ replaceable operators: when main defines the global operator new/delete (e.g. an IL2CPP pool
+        // allocator), they interpose the SDK's own definitions, as ELF main-wins global interposition does on
+        // hardware. Without this a std::string buffer allocated by main's operator new is freed by the SDK's
+        // basic_string through the SDK's (nlib) operator delete, and nlib rejects the foreign pointer.
+        let mut op_interposed = 0usize;
+        for name in ["_Znwm", "_ZdlPv", "_Znam", "_ZdaPv", "_ZdlPvm", "_ZdaPvm"] {
+            if let Some(addr) = mem_space.export(name) {
+                if sdk_mod.interpose(name, addr) {
+                    op_interposed += 1;
+                }
+            }
+        }
+        if op_interposed > 0 {
+            println!(
+                "[+] SDK interposition: {} operator new/delete now route to main's definitions",
+                op_interposed
+            );
+        }
         // The audio renderer service object's vtable is called by native SDK code; route it through
         // trampolines too (the pool is sealed before the game opens the renderer).
         horizon::audio::renderer::set_trampolines(
