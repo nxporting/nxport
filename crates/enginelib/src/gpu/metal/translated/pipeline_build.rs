@@ -19,6 +19,7 @@ impl Gfx {
         blends: &[u64; 8],
         color_state: u32,
         channel_mask: u32,
+        samples: u32,
         _blend_color: [f32; 4],
         batched: bool,
         args: bool,
@@ -39,6 +40,7 @@ impl Gfx {
             blends,
             color_state,
             channel_mask,
+            samples,
             batched,
             args,
         )?;

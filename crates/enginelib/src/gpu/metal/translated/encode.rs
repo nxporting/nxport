@@ -152,6 +152,7 @@ impl Gfx {
                     &attr_descs,
                     &streams_used,
                     &streams_eff,
+                    p.nvn_targets.2,
                 );
                 if use_ab {
                     key.push(AB_KEY);
@@ -183,6 +184,7 @@ impl Gfx {
                         blends,
                         color_state: p.color_state,
                         channel_mask: p.channel_mask,
+                        samples: p.nvn_targets.2,
                         blend_color: p.blend_color,
                         batched: false,
                         args: use_ab,
@@ -255,6 +257,7 @@ impl Gfx {
                             &blends,
                             p.color_state,
                             p.channel_mask,
+                            p.nvn_targets.2,
                             p.blend_color,
                             false,
                             use_ab,

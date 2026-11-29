@@ -29,6 +29,8 @@ pub(crate) struct PipeJob {
     pub(crate) blends: [u64; 8],
     pub(crate) color_state: u32,
     pub(crate) channel_mask: u32,
+    /// The pass's MSAA sample count (for the render pipeline's raster sample count).
+    pub(crate) samples: u32,
     pub(crate) blend_color: [f32; 4],
     /// Build the batched variant (metal/batch.rs: tb_<entry> functions).
     pub(crate) batched: bool,
@@ -254,6 +256,7 @@ pub(crate) fn build_job(j: &PipeJob) -> Option<Retained<ProtocolObject<dyn objc2
         &j.blends,
         j.color_state,
         j.channel_mask,
+        j.samples,
         j.blend_color,
         j.batched,
         j.args,
@@ -344,6 +347,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         &l.attr_descs,
         &l.streams_used,
         &l.streams_eff,
+        e.nvn.as_ref().map_or(1, |n| n.samples),
     );
     let slot = {
         let mut m = ASYNC_SLOTS.get_or_init(Default::default).lock().unwrap();
@@ -367,6 +371,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         blends: e.blends,
         color_state: e.color_state,
         channel_mask: e.channel_mask,
+        samples: e.nvn.as_ref().map_or(1, |n| n.samples),
         blend_color: [0.0; 4],
         batched: false,
         args: false,
@@ -587,6 +592,7 @@ pub(crate) fn pipeline_key(
     attr_descs: &[(u32, MTLVertexFormat, usize, usize, i32)],
     streams_used: &[bool; MAX_STREAMS],
     streams_eff: &[u64],
+    samples: u32,
 ) -> smallvec::SmallVec<[u64; 64]> {
     // Only the state build_translated_pipeline reads: targets without a format take none, blend factors and equations
     // (bits 4..35) count where blending is enabled, write masks for the outputs the fragment shader writes. Draws that
@@ -612,6 +618,7 @@ pub(crate) fn pipeline_key(
         cs,
         cm,
         depth_pf.0 as u64,
+        samples as u64,
     ];
     key.extend(color_pfs.iter().map(|p| p.0 as u64));
     key.extend(bl);
@@ -644,6 +651,7 @@ pub(crate) fn pipeline_descriptor(
     blends: &[u64; 8],
     color_state: u32,
     channel_mask: u32,
+    samples: u32,
     batched: bool,
     args: bool,
 ) -> Option<Retained<MTLRenderPipelineDescriptor>> {
@@ -725,6 +733,9 @@ pub(crate) fn pipeline_descriptor(
     }
 
     let desc = MTLRenderPipelineDescriptor::new();
+    // MSAA: the pipeline's raster sample count must match its attachments; clamp the same way textures are so they
+    // agree on an Apple-supported count. 1 (the default) for non-multisampled passes.
+    desc.setRasterSampleCount(super::clamp_sample_count(device, samples).max(1) as usize);
     desc.setVertexFunction(Some(&vfn));
 
     if let Some(fs) = fs {

@@ -224,7 +224,9 @@ impl Gfx {
         }
         desc.setMipmapLevelCount(if multisample { 1 } else { levels });
         if multisample {
-            desc.setSampleCount(t.samples.max(1) as usize);
+            // Clamp to the device's max MSAA (Apple GPUs cap at 4x; a game may ask for 8x). The render pipeline is
+            // clamped the same way (metal/mod.rs clamp_sample_count), so attachments and pipeline agree.
+            desc.setSampleCount(super::clamp_sample_count(&self.device, t.samples.max(1) as u32) as usize);
         }
         let mut usage = MTLTextureUsage::ShaderRead;
         if wants_view_flag(pf) {

@@ -94,6 +94,16 @@ struct Gfx {
 unsafe impl Send for Gfx {}
 unsafe impl Sync for Gfx {}
 
+/// The highest MSAA sample count `device` supports that is <= `requested` (Apple GPUs cap at 4; a game may ask for 8).
+/// Applied at both texture creation and pipeline creation so attachments and the render pipeline agree.
+pub(crate) fn clamp_sample_count(device: &Device, requested: u32) -> u32 {
+    let mut n = requested.max(1).min(8);
+    while n > 1 && !device.supportsTextureSampleCount(n as usize) {
+        n /= 2;
+    }
+    n
+}
+
 
 
 

@@ -138,6 +138,7 @@ pub(crate) fn register_batchable(
         blends: *blends,
         color_state: p.color_state,
         channel_mask: p.channel_mask,
+        samples: p.nvn_targets.2,
         blend_color: p.blend_color,
         batched: true,
         args: false,
