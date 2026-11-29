@@ -1,6 +1,6 @@
 // Native Darwin ARM64 Crash Handler & Diagnostic Tracer
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 
 // Watchpoint: mprotect a page PROT_READ, catch writes, log PC, re-allow and remove.
 // Up to 4 simultaneous watched pages.
@@ -56,8 +56,9 @@ static TRACE_ORIG: [AtomicUsize; TRACE_MAX] = [const { AtomicUsize::new(0) }; TR
 static TRACE_HITS: [AtomicUsize; TRACE_MAX] = [const { AtomicUsize::new(0) }; TRACE_MAX];
 static TRACE_DUMP_REG: [AtomicUsize; TRACE_MAX] =
     [const { AtomicUsize::new(usize::MAX) }; TRACE_MAX];
-static TRACE_DUMP_DEREF: [AtomicUsize; TRACE_MAX] =
-    [const { AtomicUsize::new(usize::MAX) }; TRACE_MAX];
+// Deref offset for the dump register: i64::MIN = none; >=0 double-derefs (dump at *(reg+off)); <0 dumps directly at
+// reg+off (a window before/at the register, e.g. to inspect an allocation header behind a pointer).
+static TRACE_DUMP_DEREF: [AtomicI64; TRACE_MAX] = [const { AtomicI64::new(i64::MIN) }; TRACE_MAX];
 static PENDING_TRACE: AtomicUsize = AtomicUsize::new(0); // slot + 1 while a displaced insn is stepping
 static PENDING_NEXT_ORIG: AtomicUsize = AtomicUsize::new(0); // original word at pc+4 (temporary step brk)
 const TRACE_MAX_HITS: usize = 20000;
@@ -78,7 +79,7 @@ unsafe fn trace_write_insn(pc: usize, insn: u32) {
 pub unsafe fn install_trace_point(
     pc: usize,
     dump_reg: Option<usize>,
-    deref_off: Option<usize>,
+    deref_off: Option<i64>,
 ) -> bool {
     let w = *(pc as *const u32);
     if (w & 0xfc00_0000) == 0x1400_0000
@@ -94,7 +95,7 @@ pub unsafe fn install_trace_point(
         return false;
     };
     TRACE_DUMP_REG[slot].store(dump_reg.unwrap_or(usize::MAX), Ordering::SeqCst);
-    TRACE_DUMP_DEREF[slot].store(deref_off.unwrap_or(usize::MAX), Ordering::SeqCst);
+    TRACE_DUMP_DEREF[slot].store(deref_off.unwrap_or(i64::MIN), Ordering::SeqCst);
     TRACE_ORIG[slot].store(*(pc as *const u32) as usize, Ordering::SeqCst);
     // Startup: guest text is still writable, so no mprotect (it would break later startup hooks
     // that patch other words in the same page).
@@ -105,9 +106,9 @@ pub unsafe fn install_trace_point(
 }
 
 /// Trace points held back until a presented frame (--trace-from-frame): (pc, dump_reg, deref_off).
-static DEFERRED_TRACE: std::sync::Mutex<Vec<(usize, Option<usize>, Option<usize>)>> =
+static DEFERRED_TRACE: std::sync::Mutex<Vec<(usize, Option<usize>, Option<i64>)>> =
     std::sync::Mutex::new(Vec::new());
-pub fn defer_trace_point(pc: usize, dump_reg: Option<usize>, deref_off: Option<usize>) {
+pub fn defer_trace_point(pc: usize, dump_reg: Option<usize>, deref_off: Option<i64>) {
     DEFERRED_TRACE
         .lock()
         .unwrap()
@@ -121,7 +122,7 @@ pub unsafe fn install_deferred_trace_points() {
             return;
         };
         TRACE_DUMP_REG[slot].store(dump_reg.unwrap_or(usize::MAX), Ordering::SeqCst);
-        TRACE_DUMP_DEREF[slot].store(deref_off.unwrap_or(usize::MAX), Ordering::SeqCst);
+        TRACE_DUMP_DEREF[slot].store(deref_off.unwrap_or(i64::MIN), Ordering::SeqCst);
         TRACE_ORIG[slot].store(*(pc as *const u32) as usize, Ordering::SeqCst);
         TRACE_PCS[slot].store(pc, Ordering::SeqCst);
         trace_write_insn(pc, BRK_TRACE);
@@ -516,12 +517,17 @@ unsafe extern "C" fn handle_signal(
                 if dr < 29 && n < TRACE_MAX_HITS {
                     let mut v = (*mc).__ss.__x[dr] as usize;
                     let off = TRACE_DUMP_DEREF[i].load(Ordering::Relaxed);
-                    if off != usize::MAX
+                    // off >= 0: dump at *(reg+off) (one extra deref). off < 0: dump directly at reg+off (a window
+                    // before/at the pointer, e.g. an allocation header). i64::MIN: dump at reg itself.
+                    if off >= 0
+                        && off != i64::MIN
                         && v >= 0x1_0000_0000
                         && v < 0x8000_0000_0000
                         && (v & 7) == 0
                     {
-                        v = *((v + off) as *const usize); // dump [xN + off] instead of xN itself
+                        v = *((v + off as usize) as *const usize);
+                    } else if off < 0 {
+                        v = v.wrapping_add(off as usize);
                     }
                     if v >= 0x1_0000_0000 && v < 0x8000_0000_0000 && (v & 7) == 0 {
                         let words: Vec<String> = (0..24)

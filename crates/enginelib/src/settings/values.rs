@@ -334,7 +334,9 @@ impl fmt::Display for DrawMask {
 pub struct TracePoint {
     pub rel: usize,
     pub reg: Option<u8>,
-    pub deref: Option<usize>,
+    /// Dump offset for `reg`: >=0 dumps at *(reg+off) (an extra deref); a leading `-` dumps directly at reg+off (a
+    /// window before/at the pointer, e.g. to read an allocation header behind it).
+    pub deref: Option<i64>,
 }
 
 impl FromStr for TracePoint {
@@ -348,7 +350,14 @@ impl FromStr for TracePoint {
             None => (None, None),
             Some(r) => {
                 let (reg, off) = match r.split_once('>') {
-                    Some((x, o)) => (x, Some(hex(o)?)),
+                    Some((x, o)) => {
+                        let o = o.trim();
+                        let signed = match o.strip_prefix('-') {
+                            Some(mag) => -(hex(mag)? as i64),
+                            None => hex(o)? as i64,
+                        };
+                        (x, Some(signed))
+                    }
                     None => (r, None),
                 };
                 let n = reg
@@ -373,7 +382,11 @@ impl fmt::Display for TracePoint {
             write!(f, ":x{r}")?;
         }
         if let Some(o) = self.deref {
-            write!(f, ">{o:#x}")?;
+            if o < 0 {
+                write!(f, ">-{:#x}", -o)?;
+            } else {
+                write!(f, ">{o:#x}")?;
+            }
         }
         Ok(())
     }
