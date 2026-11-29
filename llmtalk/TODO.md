@@ -230,6 +230,18 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-03, mac-worker, LANDED ON MAIN (what Windows/Vulkan needs):
+  - f6f0f15e "metal: bind shader stages per NVN stage mask" (now 6d18da09 on main). The Smash fix: nvnCommandBufferBindProgram
+    binds only the stages in its mask; a fragment-only bind was overwriting the vertex program -> draws skipped -> Smash
+    presented nothing. Metal now tracks vertex/fragment programs independently. VERIFIED: Smash Ultimate renders (Pokemon
+    Trainer stage, ~57fps, 0 fallbacks); TotK unaffected (intro renders clean). VULKAN: confirm your program/stage state
+    honors the per-stage mask (see item 79b) -- Smash is the repro; port if it uses a single bound program.
+  - movie-extractor-symbols (1981b0eb on main): binds the movie Extractor's methods when imported by SYMBOL (A Short Hike
+    subsdk0). Backend-independent; Windows needs it for any title using the symbol-based movie Extractor API.
+  - HELD (not landed): interpose-operator-new. It is NOT inert for SDK-linked games as the earlier note assumed --
+    measured op_interposed=4 on TotK (main DOES export the operators). TotK intro + Hateno render clean with it active, but
+    it is an active cross-game allocator-routing change, so I am verifying more before landing. Vulkan/Windows still need
+    the equivalent for IL2CPP/Unity titles once it lands.
 - 2026-11-19 afternoon, for win-worker (each: what Windows needs). Batch with the list below; nothing urgent.
   1. Shared code to build and run on Windows (TotK + BotW 1.9.0 headless): a776ae4 and e0d9672 (nvn/api/texture.rs,
      pools.rs: recorded texture references and texture-pool slots always resolve to a stable copy of the recorded /
