@@ -70,7 +70,26 @@ pub fn lookup(name: &str) -> Option<usize> {
     }
     match name {
         "_ZN5movie9ExtractorC1ENS_13ContainerTypeE"
-        | "_ZN5movie9ExtractorC1ENS_13ContainerTypeENS_9CacheSizeE" => a!(extractor_ctor(_)),
+        | "_ZN5movie9ExtractorC1ENS_13ContainerTypeENS_9CacheSizeE"
+        | "_ZN5movie9ExtractorC2ENS_13ContainerTypeE"
+        | "_ZN5movie9ExtractorC2ENS_13ContainerTypeENS_9CacheSizeE" => a!(extractor_ctor(_)),
+        // Extractor methods called by SYMBOL (not through the vtable extractor_ctor installs): some movie libraries
+        // (A Short Hike's) import these directly. The implementations are the same x_* used by the vtable.
+        "_ZN5movie9ExtractorD1Ev" | "_ZN5movie9ExtractorD0Ev" => a!(x_dtor(_)),
+        "_ZN5movie9Extractor13SetDataSourceEPKc" => a!(x_set_source_uri(_, _)),
+        "_ZN5movie9Extractor13SetDataSourceEPKvi" => a!(x_set_source_buffer(_, _, _)),
+        "_ZN5movie9Extractor13SetDataSourceEPNS_18ClientStreamReaderEPKc" => a!(x_set_source_reader(_, _, _)),
+        "_ZN5movie9Extractor13GetTrackCountEPi" => a!(x_track_count(_, _)),
+        "_ZN5movie9Extractor21GetTrackConfigurationEiPNS_9MediaDataE" => a!(x_track_config(_, _, _)),
+        "_ZN5movie9Extractor11SelectTrackEi" => a!(x_select(_, _)),
+        "_ZN5movie9Extractor13UnselectTrackEi" => a!(x_unselect(_, _)),
+        "_ZN5movie9Extractor6SeekToEl" => a!(x_seek(_, _)),
+        "_ZN5movie9Extractor29GetTrackIndexForAvailableDataEPm" => a!(x_track_for_data(_, _)),
+        "_ZN5movie9Extractor4ReadEPNS_6BufferE" => a!(x_read(_, _)),
+        "_ZN5movie9Extractor7AdvanceEv" => a!(x_advance(_)),
+        "_ZN5movie9Extractor13GetSampleTimeEPl" => a!(x_sample_time(_, _)),
+        "_ZN5movie9Extractor17GetSampleMetaDataEPNS_9MediaDataE" => a!(x_sample_meta(_, _)),
+        "_ZN5movie9Extractor16GetBufferedRangeEPlS1_" => a!(x_buffered_range(_, _, _)),
         "_ZN5movie7DecoderC1ENS_11DecoderTypeENS_19DecoderOutputFormatENS_11DecoderModeEi" => a!(decoder_ctor(_, _, _, _, _)),
         "_ZN5movie7DecoderC1ENS_11DecoderTypeENS_19DecoderOutputFormatE" => a!(decoder_ctor_before_modes(_, _, _)),
         "_ZN5movie9MediaDataC1Ev" => a!(md_ctor(_)),
