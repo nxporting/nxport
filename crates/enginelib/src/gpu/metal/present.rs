@@ -99,14 +99,20 @@ static STARTUP_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// At the guest's first present: if the startup-indicator thread still owns the imgui context, ask it to drop it and
 /// wait (bounded), so the guest present can create its own without a ContextThreadConflict panic. No-op otherwise.
 fn handoff_startup_indicator() {
-    if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
+    // Hand the single allowed Dear ImGui context off from the startup-indicator thread to the guest present thread.
+    // Signal stop ALWAYS -- even at STATE 0: the thread may be between loop iterations and about to create a context, so
+    // a conditional return here would race the guest's overlay::render (both create a context -> ContextThreadConflict).
+    // Then block until the thread has stopped and dropped its context (STATE 2). Only the first present pays this, and
+    // it is bounded so a stuck thread never stalls the present for long (the guest then skips the overlay -- no crash).
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
         return;
     }
     STARTUP_STOP.store(true, Ordering::Relaxed);
     let t = std::time::Instant::now();
     while STARTUP_STATE.load(Ordering::Relaxed) != 2 {
         if t.elapsed() > std::time::Duration::from_millis(500) {
-            return;
+            break;
         }
         std::thread::yield_now();
     }
@@ -160,6 +166,7 @@ pub(crate) fn start_startup_indicator() {
             // The window layer may attach after init (iOS); headless never gets one.
             while GFX.get().and_then(|g| g.layer.get()).is_none() {
                 if start.elapsed() > std::time::Duration::from_secs(20) {
+                    STARTUP_STATE.store(2, Ordering::Relaxed); // so handoff's wait for STATE 2 always resolves
                     return;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
