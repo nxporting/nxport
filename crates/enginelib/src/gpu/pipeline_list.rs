@@ -366,6 +366,13 @@ pub fn stage_done() {
     STAGES_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether listed pipelines or stage translations are still outstanding (non-consuming, unlike take_frame_progress):
+/// the startup indicator uses it to drive the compile overlay before the game's first present.
+pub fn compiling() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    LISTED_DONE.load(Relaxed) + STAGES_DONE.load(Relaxed) < LISTED_TOTAL.load(Relaxed) + STAGES_TOTAL.load(Relaxed)
+}
+
 /// A draw was skipped because its pipeline is still compiling (asynchronous shader compilation).
 pub fn draw_skipped_compiling() {
     SKIPPED_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

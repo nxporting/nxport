@@ -181,10 +181,18 @@ mod render_impl {
             let _ = state.renderer.render(pending, cb, target, None);
         });
     }
+
+    /// Drop this thread's overlay/Dear ImGui state, so another thread may create the single allowed context: the
+    /// startup-indicator thread hands the context off to the guest present thread this way (host/overlay.rs, present.rs).
+    pub(super) fn drop_thread_state() {
+        OVERLAY_STATE.with(|st| {
+            *st.borrow_mut() = None;
+        });
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use render_impl::render;
+pub use render_impl::{drop_thread_state, render};
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn render(
@@ -192,3 +200,6 @@ pub fn render(
     _cb: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
     _target: &objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>,
 ) {}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn drop_thread_state() {}

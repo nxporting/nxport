@@ -90,6 +90,100 @@ pub(super) fn on_shown(drawable: &ProtocolObject<dyn objc2_metal::MTLDrawable>, 
     }
 }
 
+// The startup compile-indicator thread owns a Dear ImGui context while it renders; only one may exist process-wide, so
+// the guest present thread must take it over cleanly. 0 = the indicator never created a context; 1 = it owns one; 2 = it
+// dropped it and the guest may create its own.
+static STARTUP_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static STARTUP_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// At the guest's first present: if the startup-indicator thread still owns the imgui context, ask it to drop it and
+/// wait (bounded), so the guest present can create its own without a ContextThreadConflict panic. No-op otherwise.
+fn handoff_startup_indicator() {
+    if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
+        return;
+    }
+    STARTUP_STOP.store(true, Ordering::Relaxed);
+    let t = std::time::Instant::now();
+    while STARTUP_STATE.load(Ordering::Relaxed) != 2 {
+        if t.elapsed() > std::time::Duration::from_millis(500) {
+            return;
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// Present one indicator-only frame (black + the compile overlay) during a list-less cold boot. The overlay normally
+/// draws only inside the guest present, so before the game's first present the screen is black while stages translate;
+/// start_startup_indicator drives this until the game presents.
+fn present_startup_indicator() {
+    autoreleasepool(|_| {
+        let Some(g) = GFX.get() else { return };
+        let Some(layer) = g.layer.get() else { return };
+        if super::display_link::active() {
+            return; // a display link owns the layer's drawables
+        }
+        let Some(drawable) = layer.nextDrawable() else {
+            return;
+        };
+        let Some(cb) = g.queue.commandBuffer() else {
+            return;
+        };
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        unsafe {
+            let att = pass.colorAttachments().objectAtIndexedSubscript(0);
+            att.setTexture(Some(&drawable.texture()));
+            att.setLoadAction(MTLLoadAction::Clear);
+            att.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+            att.setStoreAction(MTLStoreAction::Store);
+        }
+        if let Some(enc) = cb.renderCommandEncoderWithDescriptor(&pass) {
+            enc.endEncoding();
+        }
+        crate::host::overlay::render(&g.device, &cb, &drawable.texture());
+        cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
+        cb.commit();
+    });
+}
+
+/// Spawn the startup compile-indicator thread (idempotent). Until the game's first present, it shows the shader-compile
+/// indicator on its own presented frames whenever stages are still translating, so a list-less cold boot (a game with no
+/// prebuilt cache or pipeline list) is not a silent black screen. Headless runs never get a layer, so the thread gives up.
+pub(crate) fn start_startup_indicator() {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("shader-indicator".into())
+        .spawn(|| {
+            let start = std::time::Instant::now();
+            // The window layer may attach after init (iOS); headless never gets one.
+            while GFX.get().and_then(|g| g.layer.get()).is_none() {
+                if start.elapsed() > std::time::Duration::from_secs(20) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // Drive the indicator until the guest present hands off (handoff_startup_indicator sets STARTUP_STOP), the
+            // game presents on its own, or it clearly never will.
+            while !STARTUP_STOP.load(Ordering::Relaxed)
+                && presented_frames() == 0
+                && start.elapsed() < std::time::Duration::from_secs(180)
+            {
+                if crate::gpu::pipeline_list::compiling() {
+                    STARTUP_STATE.store(1, Ordering::Relaxed);
+                    present_startup_indicator();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(33));
+            }
+            // Only one Dear ImGui context may exist: drop ours so the guest present thread can create its own.
+            if STARTUP_STATE.load(Ordering::Relaxed) == 1 {
+                crate::host::overlay::drop_thread_state();
+            }
+            STARTUP_STATE.store(2, Ordering::Relaxed);
+        });
+}
+
 pub fn present(nvn_tex: usize, crop: [i32; 4]) {
     autoreleasepool(|_| {
         wait_while_suspended();
@@ -237,7 +331,11 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 };
                 enc.endEncoding();
             }
-            crate::host::overlay::render(&g.device, &cb, &drawable.texture());
+            handoff_startup_indicator();
+            // Skip only if the startup thread still holds the imgui context (handoff timed out): a second context panics.
+            if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
+                crate::host::overlay::render(&g.device, &cb, &drawable.texture());
+            }
             {
                 let (n, start, presented, paced, step) = (
                     presented_frames() + 1,
