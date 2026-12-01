@@ -180,6 +180,10 @@ pub fn init(device: Device, layer: Option<Retained<CAMetalLayer>>) {
         eprintln!("[!] metal::init called twice");
     }
     println!("[+] Gfx: Metal executor ready");
+    // Windowed (a layer is attached now): show the shader-compile indicator before the game's first present.
+    if GFX.get().and_then(|g| g.layer.get()).is_some() {
+        present::start_startup_indicator();
+    }
 }
 
 /// Gives an initialised executor its window layer. iOS initialises gfx before the guest starts (its submits must be
@@ -190,6 +194,8 @@ pub fn attach_layer(layer: Retained<CAMetalLayer>) {
     if let Some(g) = GFX.get() {
         if g.layer.set(layer).is_err() {
             eprintln!("[!] metal::attach_layer: a layer is already attached");
+        } else {
+            present::start_startup_indicator();
         }
     }
 }
