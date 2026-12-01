@@ -184,7 +184,7 @@ mod render_impl {
 
     /// Drop this thread's overlay/Dear ImGui state, so another thread may create the single allowed context: the
     /// startup-indicator thread hands the context off to the guest present thread this way (host/overlay.rs, present.rs).
-    pub(super) fn drop_thread_state() {
+    pub fn drop_thread_state() {
         OVERLAY_STATE.with(|st| {
             *st.borrow_mut() = None;
         });
