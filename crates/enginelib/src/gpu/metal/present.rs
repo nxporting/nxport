@@ -408,7 +408,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 "[+] AOT: image written at frame {} (mods applied); exiting (--aot-dump)",
                 pn
             );
-            std::process::exit(0);
+            { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
         }
         PRESENTED.store(pn, std::sync::atomic::Ordering::Relaxed);
         // At most frames_in_flight() command buffers are in flight, so memory freed that many presents ago (plus margin)
@@ -469,7 +469,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 if has_non_zero_pixel(&src) {
                     dump_ppm(&src, &format!("/tmp/nxport_frame_FIRST_NONZERO_{}.ppm", pn));
                     println!("[*** SUCCESS ***] Found non-zero pixels at frame {}! Dumped to /tmp/nxport_frame_FIRST_NONZERO_{}.ppm", pn, pn);
-                    std::process::exit(0);
+                    { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
                 }
                 let st = g.state.lock().unwrap();
                 for (&addr, t) in &st.tc.textures {
@@ -482,7 +482,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                             &format!("/tmp/nxport_frame_FIRST_NONZERO_{}_backbuffer.ppm", pn),
                         );
                         println!("[*** SUCCESS ***] Found non-zero pixels in swapchain backbuffer 0x{:x} at frame {}!", addr, pn);
-                        std::process::exit(0);
+                        { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
                     }
                 }
             }
@@ -493,7 +493,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 }
                 dump_ppm(&src, "/tmp/nxport_frame_1500.ppm");
                 println!("[+] Reached frame 1500, dumped to /tmp/nxport_frame_1500.ppm");
-                std::process::exit(0);
+                { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
             }
         }
         translated::ASYNC_WAITED_US.store(0, Ordering::Relaxed);
@@ -858,7 +858,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
             }
             if crate::settings::get().dump.exit_on_dump && Some(&pn) == dump_frames.iter().max() {
                 println!("[+] Dump complete, exiting on request (--exit-on-dump)");
-                std::process::exit(0);
+                { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
             }
         }
         let mut st_guard = g.state.lock().unwrap();
