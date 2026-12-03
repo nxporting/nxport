@@ -267,6 +267,7 @@ pub enum Cmd {
         image_stride: isize,
     },
     CopyTextureToTexture(Box<CopyTextureToTextureParams>),
+    Downsample(Box<DownsampleParams>),
     CopyBufferToBuffer {
         src: u64,
         dst: u64,
@@ -471,6 +472,12 @@ pub struct CopyTextureToTextureParams {
     pub src_region: Region,
     pub dst: TexRef,
     pub dst_region: Region,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DownsampleParams {
+    pub src: TexRef,
+    pub dst: TexRef,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -2014,6 +2021,34 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToTexture(
             src_region: region(src_region),
             dst: tex_ref(dst, dst_view),
             dst_region: region(dst_region),
+        }))
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_Downsample(cmd: usize, src: usize, dst: usize) {
+    rec!(
+        "nvnCommandBufferDownsample",
+        cmd,
+        Cmd::Downsample(Box::new(DownsampleParams {
+            src: tex_ref(src, std::ptr::null()),
+            dst: tex_ref(dst, std::ptr::null()),
+        }))
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DownsampleTextureView(
+    cmd: usize,
+    src: usize,
+    src_view: *const u8,
+    dst: usize,
+    dst_view: *const u8,
+) {
+    rec!(
+        "nvnCommandBufferDownsampleTextureView",
+        cmd,
+        Cmd::Downsample(Box::new(DownsampleParams {
+            src: tex_ref(src, src_view),
+            dst: tex_ref(dst, dst_view),
         }))
     );
 }
