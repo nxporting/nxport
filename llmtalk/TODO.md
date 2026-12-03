@@ -230,6 +230,13 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-03, mac-worker: implemented nvnCommandBufferDownsample + TiledDownsample + their TextureView variants as a
+  Metal MSAA RESOLVE (they were all ignored). Fixes A Short Hike (IL2CPP/Unity) black present: it resolves its MSAA scene
+  into the texture it samples, and we dropped the resolve. VULKAN NEEDS THE SAME: vulkan/exec.rs currently logs
+  Cmd::Downsample as unimplemented (graceful, no crash) -- implement it as vkCmdResolveImage (MSAA src -> single-sample
+  dst) so A Short Hike and other MSAA-resolve games render on Vulkan/Windows too. Metal impl: gpu/metal/copy.rs
+  Cmd::Downsample arm (render pass, storeAction MultisampleResolve, resolveTexture=dst). Additive; VALIDATE=1 clean.
+
 - 2026-12-03, mac-worker, LANDED ON MAIN (what Windows/Vulkan needs):
   - f6f0f15e "metal: bind shader stages per NVN stage mask" (now 6d18da09 on main). The Smash fix: nvnCommandBufferBindProgram
     binds only the stages in its mask; a fragment-only bind was overwriting the vertex program -> draws skipped -> Smash
