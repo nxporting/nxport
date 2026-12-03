@@ -537,6 +537,7 @@ impl Gfx {
                 Cmd::CopyBufferToTexture { .. }
                 | Cmd::CopyTextureToBuffer { .. }
                 | Cmd::CopyTextureToTexture(..)
+                | Cmd::Downsample(..)
                 | Cmd::CopyBufferToBuffer { .. }
                 | Cmd::ClearBuffer { .. }
                 | Cmd::ClearTexture(..) => {

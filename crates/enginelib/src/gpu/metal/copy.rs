@@ -468,6 +468,44 @@ impl Gfx {
                 st.issuer.push(super::issuer::Op::End);
                 self.note_encoder(st, "clear texture");
             }
+            Cmd::Downsample(p) => {
+                // nvnCommandBufferDownsample: resolve a multisample texture into a single-sample one (MSAA resolve).
+                let (src, dst) = (&resolved(&p.src), &resolved(&p.dst));
+                let (Some(stex), Some(dtex)) = (
+                    self.texture(&mut st.tc, src.texture),
+                    self.texture(&mut st.tc, dst.texture),
+                ) else {
+                    return;
+                };
+                if stex.sampleCount() <= 1 {
+                    return; // single-sample source: nothing to resolve
+                }
+                if stex.pixelFormat() != dtex.pixelFormat() {
+                    warn_once(
+                        "downsample-format",
+                        format!(
+                            "Downsample between formats {:?} and {:?} (skipped)",
+                            stex.pixelFormat(),
+                            dtex.pixelFormat()
+                        ),
+                    );
+                    return;
+                }
+                st.tc.mark_gpu_written(super::storage_id(&dtex));
+                let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+                let att = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+                att.setTexture(Some(&stex));
+                att.setLoadAction(MTLLoadAction::Load);
+                att.setStoreAction(MTLStoreAction::MultisampleResolve);
+                att.setResolveTexture(Some(&dtex));
+                st.issuer.push(super::issuer::Op::Begin {
+                    cb: cb.retain(),
+                    desc: pass,
+                    label: "downsample resolve".to_string(),
+                });
+                st.issuer.push(super::issuer::Op::End);
+                self.note_encoder(st, "downsample resolve");
+            }
             _ => {}
         }
     }

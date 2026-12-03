@@ -176,6 +176,7 @@ impl RecordedCommandList {
                         Cmd::CopyBufferToTexture { .. }
                         | Cmd::CopyTextureToBuffer { .. }
                         | Cmd::CopyTextureToTexture { .. }
+                        | Cmd::Downsample { .. }
                         | Cmd::CopyBufferToBuffer { .. },
                     ) => PassEvent::Break("copy"),
                     Some(Cmd::ClearBuffer { .. } | Cmd::ClearTexture { .. }) => PassEvent::Break("clear texture / buffer"),
