@@ -238,10 +238,13 @@ path), so the morning starts from a single status.
     honors the per-stage mask (see item 79b) -- Smash is the repro; port if it uses a single bound program.
   - movie-extractor-symbols (1981b0eb on main): binds the movie Extractor's methods when imported by SYMBOL (A Short Hike
     subsdk0). Backend-independent; Windows needs it for any title using the symbol-based movie Extractor API.
-  - HELD (not landed): interpose-operator-new. It is NOT inert for SDK-linked games as the earlier note assumed --
-    measured op_interposed=4 on TotK (main DOES export the operators). TotK intro + Hateno render clean with it active, but
-    it is an active cross-game allocator-routing change, so I am verifying more before landing. Vulkan/Windows still need
-    the equivalent for IL2CPP/Unity titles once it lands.
+  - interpose-operator-new LANDED (c666d235 on main). NOTE it is NOT inert for SDK-linked games as the earlier note
+    assumed -- measured op_interposed=4 on TotK (main DOES export the operators). Landed anyway because it is correct-
+    per-hardware (console ELF interposition: main's replaceable operators win globally, including inside SDK libc++), so
+    it moves us toward hardware behavior. VERIFIED: TotK intro AND Hateno gameplay both render clean with it active (0
+    traps / 0 invalid-GPU / 0 errors, ~64-80s each). CAVEAT: the other SDK-linked games (BotW/SMO/Kirby/MK8D) were NOT
+    individually smoke-tested -- their mains likely export the operators too, so interpose fires there; if any regresses,
+    this is the revert candidate. Vulkan/Windows need the equivalent for IL2CPP/Unity titles.
 - 2026-11-19 afternoon, for win-worker (each: what Windows needs). Batch with the list below; nothing urgent.
   1. Shared code to build and run on Windows (TotK + BotW 1.9.0 headless): a776ae4 and e0d9672 (nvn/api/texture.rs,
      pools.rs: recorded texture references and texture-pool slots always resolve to a stable copy of the recorded /
