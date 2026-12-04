@@ -2439,3 +2439,17 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   frame 1500 changes the frame 1501 render. So no engine stall; the felt delay is after rendering (FIFO with 3
   swapchain images plus the early fence's frame of overlap: up to ~4 frames at 60 Hz) or in input sampling. Next:
   measure press-to-photon with a mailbox / 2-image swapchain A/B.
+- Kirby dark shade, more: over 30 kept frames the half-res A2B10G10R10 texture (@0x11cdea70000 in that run) is sampled
+  by the lighting every frame and written by nothing (no pass target, copy, clear, image store; no conditional
+  rendering in the frame). Either the game fills it outside gameplay frames or a step we do not record writes it.
+  Stopped here (the user said shadows can wait); a Metal capture of the same frame (MAC-WORKER) would say which.
+- MK8D swap, three more A/Bs (all reverted), all frame-for-frame the same swaps: a 3 ms sleep before each submit's
+  recording (a late writer racing the copy), guest-main's early return waiting until no submit is being recorded on
+  another thread, and zero-timeout sync polls answered with the true completion state. So timing does not matter, only
+  the blocking frame wait returning before the GPU is done. Next: which wait it is (log the caller's lr and the serial
+  gap for each early return on Select a Mii), then make just that one wait in full and measure fps.
+- MK8D sync log (frames 1495-1506, reverted): guest-main makes one submit a frame and waits on one sync, the fence of
+  that submit (serial == submitted, infinite timeout); a second sync is waited with serial 0 (never fenced). So the
+  only difference is that frame fence returning before its frame ran. Options: (a) find which in-place GPU read the
+  game's next-frame writes reach (none of the paths tried: storage, vertex/index copies, uniforms, recording timing);
+  (b) per-game early-fence = false for MK8D (60 fps cap, the overlap matters less) - the user's call.
