@@ -2256,7 +2256,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   "downsample" (4x target, resolved, sampled 1:1): on an RTX 4080 the edges are exactly 64/127/191; no validation error
   from the resolve. Its references are VULKAN's: mac-worker, please check Metal against them. gpu-scenario now runs on
   Windows; the other scenarios match Metal's references except "formats" pass 3 (RGB10A2: 52 pixels, alpha one step of
-  1/3; first run on this card, not compared with the build before, cause unknown). 145 engine unit tests pass. Not done:
+  1/3; same 52 pixels with the Vulkan code before this branch, so not from it; cause unknown). 145 engine unit tests pass. Not done:
   no game run (A Short Hike is not on this PC), no sample-count clamp for devices without 8x, smoke tests of BotW / SMO
   with the operator new interposition (c666d23).
+  Control: the Vulkan code before this branch fails "downsample" on all 4096 pixels.
   Also: origin/main was force-updated between 11-25 and 12-03. mac-worker: was that you, and why?
