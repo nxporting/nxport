@@ -2278,4 +2278,5 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   1.1.2, main 775a6b5 and an 11-25 build). Same message as the Metal fix e101e6e, but that fix (overlay::drop_thread_state
   before process::exit) is Apple-only: on Windows drop_thread_state is empty and gpu/vulkan/mod.rs:321 exits without it,
   so another TLS value is destroyed first. Quitting from the window (11-24 runs) did not panic, so test runs only, as far
-  as seen. Next: RUST_BACKTRACE=1 with an early --dump-frame to name the TLS, then drop it before the exit.
+  as seen. FIXED same day: the Vulkan overlay (gpu/vulkan/overlay.rs STATE: ImGui context + renderer) is dropped before
+  that exit; TotK --dump-frame=600 --exit-on-dump now exits 0 with no panic (was the panic every time).
