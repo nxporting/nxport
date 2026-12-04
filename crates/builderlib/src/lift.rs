@@ -132,9 +132,10 @@ pub fn lift_overlay(
             continue;
         }
         println!("[+] {}: {} instructions differ from the base", m.name, changed.len());
+        let base_seeds = seeds.clone();
         seeds.extend(base_starts.iter().copied());
         let name = format!("ov_{}", m.name);
-        let out = lift_image(&name, m.base, &m.image, m.text, dynamic, seeds, Some(Overlay { base_starts, changed }));
+        let out = lift_image(&name, m.base, &m.image, m.text, dynamic, seeds, Some(Overlay { base_starts, changed, seeds: base_seeds }));
         lifted.push((name, out));
     }
     write_files(out_dir, &lifted.iter().map(|(_, o)| o).collect::<Vec<_>>(), true)?;
