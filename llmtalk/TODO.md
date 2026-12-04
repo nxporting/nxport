@@ -2280,3 +2280,10 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   so another TLS value is destroyed first. Quitting from the window (11-24 runs) did not panic, so test runs only, as far
   as seen. FIXED same day: the Vulkan overlay (gpu/vulkan/overlay.rs STATE: ImGui context + renderer) is dropped before
   that exit; TotK --dump-frame=600 --exit-on-dump now exits 0 with no panic (was the panic every time).
+- GAME VARIETY SURVEY (win-worker, 2026-12-03; the user: "a variety of type of game... push this to its support
+  limits"). Games from the user's library, each through unpack / mount / build (main + MSAA resolve) / 200 s scripted
+  run (nxport-build\tools\survey.ps1). Results, one line each; fix the blockers most games share first:
+  - Super Mario Bros. Wonder 1.0.0 + v327680 (Nintendo EPD engine): builds (2206 shader stages); boots, loads Env data,
+    makes NVN pools and the window, then "branch to code that was not lifted" at main+0x108e24 (lr main+0x108bcc, a
+    computed branch; main has 129 unresolved computed branches, 1617 jump tables resolved). Same class as bring-up
+    phase 3 (A): lifter gaps.
