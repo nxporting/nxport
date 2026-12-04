@@ -2472,9 +2472,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   well there per the user, so it likely does.
 - MK8D swap, narrowed (2026-12-04): Vulkan --early-fence-strict (ported from Metal, now real) removes it, but only
   because some GPU write occurs every frame (reports, the 120x68 render-target write-back), forcing a full wait. The
-  visibility trap (--early-fence-trap=on) finds 0 stale reads. Decisive: --early-fence-guard=false (overlap kept, write
-  guard off) shows NO swaps; NXPORT-style test with only the hot-page holding off still swaps. So the guard's page
-  protection (pages running work reads made read-only after the early fence; a write faults, waits for that submit,
-  retries) changes what the game draws. Next: log the faults on Select a Mii (address, guest pc, what the page holds)
-  and compare a swap frame with a clean one; suspect a fault path that lets a write through to memory a later copy
-  reads, or a page the recording reads that the guard released.
+  visibility trap (--early-fence-trap=on) finds 0 stale reads. CORRECTION: --early-fence-guard=false is not "overlap
+  without the guard" on Vulkan: guard::enabled() gates wait_fence, so it turns the early fence off entirely; it says
+  nothing about page protection. Hot-page holding off: still swaps. Also ruled out: record-time vertex copies of memory
+  earlier still-running submits write in place (a GPU-ordered copy for those never triggered on this screen).
+  INTERIM (pushed): profile/mk8d.rs turns the early fence off for MK8D on Windows (60 fps, no swaps in ten moves; also
+  a frame less input delay). Root cause still open: the game behaves differently one frame ahead, deterministically.
