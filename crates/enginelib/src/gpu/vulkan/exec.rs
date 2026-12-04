@@ -447,6 +447,16 @@ impl Ctx {
         gpu_writes(&self.gpu_dirty, &self.inflight_dirty, a, b)
     }
 
+    /// Whether GPU work should read guest memory [a, a + len) from a copy taken now rather than in place. With the early
+    /// fence the game writes the next frame's data as soon as its frame wait returns, while this submit may still run,
+    /// and the write guard cannot hold imported memory (pages under a live import stay writable: dirty_track::imported).
+    /// So data only the CPU writes is copied, as a full frame wait would have it; data still-running GPU work writes is
+    /// read in place, after those writes in queue order. (Mario Kart 8 Deluxe's text read from storage buffers in place
+    /// drew the next label's glyphs for a frame or two after each change.)
+    pub(super) fn ram_snapshot(&self, a: usize, len: usize) -> bool {
+        super::guard::enabled() && !self.gpu_writes(a, a + len)
+    }
+
     /// The shadow of guest memory [a, a + len) (shadow.rs) for GPU work that writes it (`write`) or reads what GPU work
     /// wrote there; None where it cannot have one (guest memory is bound instead).
     pub(super) unsafe fn shadow(&mut self, a: usize, len: usize, write: bool) -> Option<(vk::Buffer, u64)> {

@@ -81,7 +81,8 @@ impl Ctx {
                 return Some(x);
             }
         }
-        if let Some(x) = self.imports.find(&self.dev, a, len) {
+        // A source only the CPU writes is copied now with the early fence (Ctx::ram_snapshot).
+        if let Some(x) = self.imports.find(&self.dev, a, len).filter(|_| write || !self.ram_snapshot(a, len)) {
             if !write {
                 crate::gpu::vulkan::guard::note_read(a, len);
             }
