@@ -329,7 +329,10 @@ impl Module {
     }
 
     pub fn add_capability(&mut self, c: Capability) {
-        self.capabilities.push(c);
+        // Once (several images or instructions may need the same one).
+        if !self.capabilities.contains(&c) {
+            self.capabilities.push(c);
+        }
     }
 
     pub fn add_extension(&mut self, e: &str) {

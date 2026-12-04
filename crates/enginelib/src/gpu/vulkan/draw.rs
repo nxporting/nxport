@@ -293,18 +293,25 @@ impl Ctx {
         let code = shader::guest_code(data);
         let prep = shader::prep(code, shader::guest_ctrl(control), index);
         let known = crate::gpu::vulkan::stage_cache::identify(code, &prep);
-        let state_for = |inputs: Option<&[u32]>| {
-            let mut s = state.clone();
-            if let (true, Some(inputs)) = (vertex, inputs) {
-                for (i, t) in s.attribute_types.iter_mut().enumerate() {
-                    if !inputs.contains(&(i as u32)) {
-                        *t = AttributeType::Float;
-                    }
+        // Graphics stages translate on the async workers when async pipelines are on (compute stays here: a skipped
+        // dispatch would leave later passes without its output).
+        let translated = if (vertex || set != 0) && crate::gpu::vulkan::async_pipe::is_async() {
+            use crate::gpu::vulkan::async_pipe::{query_stage, AsyncStage, StageJob};
+            let wait = !self.targets_recur();
+            let dev = &self.dev;
+            let job = || StageJob { dev: dev.clone(), code: code.to_vec(), prep, known, state, vertex, base, fragment_inputs, discard_depth };
+            match query_stage(k, wait, job) {
+                AsyncStage::Done(r) => r,
+                AsyncStage::Pending => {
+                    crate::gpu::pipeline_list::draw_skipped_compiling();
+                    return false;
                 }
             }
-            Some(s)
+        } else {
+            let state_for = |inputs: Option<&[u32]>| crate::gpu::vulkan::async_pipe::stage_state(&state, vertex, inputs);
+            shader::get(&self.dev, code, prep, known, &state_for, 0, base, fragment_inputs, discard_depth)
         };
-        match shader::get(&self.dev, code, prep, known, &state_for, 0, base, fragment_inputs, discard_depth) {
+        match translated {
             Ok(s) => {
                 if crate::coverage::on() {
                     crate::coverage::note(crate::coverage::Kind::Shader, &format!("s_{:016x}", s.known.full));
@@ -621,7 +628,10 @@ impl Ctx {
                 let cache = self.pipeline_cache();
                 crate::gpu::vulkan::PIPELINES_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 crate::gpu::vulkan::hitch_add(crate::gpu::vulkan::HITCH_PIPELINES, 1);
-                let pipe = match self.dev.device.create_compute_pipelines(cache, &[info], None) {
+                crate::gpu::pipeline_list::runtime_pipeline_started();
+                let made = self.dev.device.create_compute_pipelines(cache, &[info], None);
+                crate::gpu::pipeline_list::runtime_pipeline_done();
+                let pipe = match made {
                     Ok(p) => p[0],
                     Err((_, e)) => {
                         self.warn(format!("compute pipeline for {data:#x}: {e}"));
@@ -774,7 +784,10 @@ impl Ctx {
                     crate::gpu::vulkan::PIPELINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     crate::gpu::vulkan::PIPELINES_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 crate::gpu::vulkan::hitch_add(crate::gpu::vulkan::HITCH_PIPELINES, 1);
-                    match pipelines::create(&self.dev, &desc, vstage, gstage, fstage, layout, cache) {
+                    crate::gpu::pipeline_list::runtime_pipeline_started();
+                    let made = pipelines::create(&self.dev, &desc, vstage, gstage, fstage, layout, cache);
+                    crate::gpu::pipeline_list::runtime_pipeline_done();
+                    match made {
                         Ok(p) => {
                             self.record_pipeline(mode, vstage, gstage, fstage, &desc);
                             p
@@ -1181,7 +1194,10 @@ impl Ctx {
                 }
                 Feed::Image { cbuf_slot, handle_index, view, buffer } => {
                     let handle = if *cbuf_slot < 0 || *cbuf_slot == TEXTURE_TABLE_CBUF {
-                        let k = (handle_index - 8) / 2;
+                        // Image unit i's handle is entry 32 + i of the cbuf 2 table (word 72 + 2i, after the 32 texture
+                        // entries), as Metal reads it: without the offset every storage image bound null and its stores
+                        // were dropped (Kirby FL's fog volumes stayed uninitialised: NaN lighting, a white screen).
+                        let k = (handle_index - 8) / 2 - 32;
                         self.st.images.get(stage, k)
                     } else {
                         None
@@ -1570,6 +1586,14 @@ impl Ctx {
         let (level, layer) = view.map_or((0, 0), |v| (v.min_level as u32, v.min_layer as u32));
         let (level, layer) = (level + at_level, layer + at_layer);
         let fmt = img.format;
+        crate::gpu::history::journal_fmt(format_args!(
+            "    image {:x}:{} {}x{}x{} at {level}/{layer} {declared:?} {fmt:?}",
+            vk::Handle::as_raw(img.image),
+            t.format,
+            t.width,
+            t.height,
+            t.depth
+        ));
         let layers = if declared == vk::ImageViewType::TYPE_2D || declared == vk::ImageViewType::TYPE_3D { 1 } else { img.layers - layer };
         Textures::view(&self.dev, img, declared, fmt, level, 1, layer, layers, [2, 3, 4, 5], false).unwrap_or(vk::ImageView::null())
     }

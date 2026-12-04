@@ -2294,3 +2294,137 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
     only through it. main: 1617 -> 1696 tables, 129 -> 115 unresolved computed branches. An overlay first runs discover
     from its base's seeds, so it reads tables as its base did (else TotK's ov_main grew from 21 to 10047 functions).
     TotK 1.1.2: main 1821 -> 1977 tables, 164 -> 139 unresolved; frames 3500/4100 same scene, 103 -> 106 fps.
+  - Mario Kart 8 Deluxe 3.0.x (v1441792, 64-bit): "branch to code that was not lifted" 6 s in, pc sdk+0x4c30 (logged
+    as main+0x3370c30: stop() labelled every address above main as main-relative; now only main's), from sdk's PLT
+    (GOT sdk+0x9872f0). sdk+0x4c30 is a global symbol of type NOTYPE (an assembly routine): the engine binds imports
+    to it, but lift_image seeded only STT_FUNC symbols. Now defined global NOTYPE symbols in text are seeds (entries,
+    not function bounds); sdk lifts with it. Kirby and the Forgotten Land also stopped on unlifted code (pc main+0x40cefc, lr
+    main+0x40c584, 5 s in); both rebuilt to check.
+    Then a null read on MiiDirectorDelegateThread at 13 s: MountSystemData('MiiResource', 0100000000000802) found no
+    system data (this PC had no %APPDATA%\nxport\system_data), so ShapeMid.dat / NXTextureMidLinear.dat were missing.
+    The Mac has that folder. Extracted from firmware 23.0.1 (the user's local mount tool can now write system data
+    archives from a folder of NCAs; the Mii model archive's NCA is PublicData): MK8D runs 200 s at a median 59.8 fps,
+    0 problems, title -> Select a Mii (Miis drawn); the script's A presses stay on "Create a Mii". Release question:
+    users need system data for Mii games; the builder could extract it from a firmware folder the user points it at.
+  - Kirby: main+0x40cefc is a callback main computes with ADRP + ADD (main+0x40be38 passes it in x1, called through x19
+    at main+0x40c580); it has no .eh_frame entry, and cross_module_seeds skipped the game's own modules. Change: their
+    ADRP + ADD code addresses are seeds too (not ADRs: switch case labels). Built, to test when the PC is free.
+  - MK8D (user, playing on Windows/Vulkan, 2026-12-04): on Select a Mii, moving the cursor from one Mii to another
+    makes the "Select a Mii" title text flicker. To do: script the cursor moves and dump every frame around one
+    (--dump-frame per frame) to see what the title does; check the same on the Mac (Metal) for parity.
+- Vulkan async shaders: gaps (win-worker, 2026-12-04; the user asked why anything blocks with async on). The async job
+  (gpu/vulkan/async_pipe.rs) covers only vkCreateGraphicsPipelines from stages already translated. (1) A stage the
+  build did not translate is translated by sass2spv on the draw thread (shader.rs translate, HITCH_STAGES) before the job
+  is queued: blocks for its whole translation. Could translate inside the job and skip the draw meanwhile. (2) Compute
+  pipelines (draw.rs create_compute_pipelines) are made in place, no async path; a dispatch's output feeds later passes,
+  so skipping is riskier: could wait only when its target is a one-off (as draws do, targets_recur). Kept by design:
+  the 2 ms per-frame wait budget (async-wait-us) and the full wait for draws into targets not drawn every frame.
+  Also: the shader indicator shows only for listed pipelines / build-time stages still outstanding (>500 ms), not for
+  runtime compiles that skip draws (those are in the performance window); the user saw no indicator in MK8D, which has
+  every stage translated at build time. Whether it should also show for runtime skips is the user's call.
+- MK8D course-load hitch with async on (win-worker, 2026-12-04; the user felt shader-compile stutters, no indicator):
+  stats window ending #5400 (end of the loading screen of a course not raced before): 11 fps, record 78 ms/frame,
+  3.5 pipelines created per frame (~175); an earlier load at #1600: 18.6 fps, 0.5/frame. Async was on
+  (games/0100152000022000.toml async-pipelines = true), yet the draw thread paid for them. Suspects, both block with
+  async on: (1) draw.rs:752 waits in full for a pipeline when !targets_recur(): at a scene's first frame every target is
+  new (not drawn the frame before), so async turns sync exactly when most compiles happen; (2) per-state stage variants
+  translated on the draw thread (shader.rs, HITCH_STAGES). Next: rerun with --log-hitch=25 on a new course to split
+  them (stages translated vs async started/skipped per slow frame).
+  Indicator for runtime pipelines (the user asked, 2026-12-04): pipeline_list.rs runtime_pipeline_started/_done count
+  pipelines made while the game runs; take_frame_progress treats a frame that made some, or with some outstanding, as
+  compiling, so the usual rule (shown after 0.5 s, kept 1 s) shows course-load bursts and hides lone compiles. Vulkan
+  calls them (draw.rs in place + compute, async_pipe.rs queue/finish). MAC-WORKER: the Metal backend needs the same two
+  calls where it makes pipelines at run time (in place and async), for parity. --log-hitch now also prints draws that
+  waited in full (targets not drawn the frame before) and how long. Why #1 fits: during a loading screen the scene's
+  targets are not drawn, so at the first scene frame every target counts as one-off and every new pipeline waits.
+- Kirby crash at the opening movie (user, 2026-12-04, Windows): after picking the game mode, Kirby opens
+  mov/EventMovie/Opening.webm through its own movie::ClientStreamReader; horizon/movie/extractor.rs read_client_stream
+  called the reader's vtable methods (Open/ReadAt/Close/GetSize) as native function pointers: fine on Apple (guest code
+  is native), on Windows the CPU ran arm64 bytes (AV at main+0x76e47a, 0x12 into the guest function main+0x76e468; no
+  crash report, the handler only knows lifted code; Windows event log has it). FIX: through crate::guest::call.
+  Checked: no other direct calls of guest vtables outside gpu/metal (nvn/api/window.rs only formats them for a log).
+  The rule (guest/mod.rs): the engine enters guest code only through guest::call or thread_stack::run.
+- MK8D Select a Mii: the title and the Player label swap text on every cursor move (user, 2026-12-04, Windows; "Select
+  a Mii" shows "Player" and the other way round for a moment). Frame dumps of every frame around two moves never
+  showed it (a dump waits for the GPU and moves the timing). Cause found by reading: the Vulkan vertex cache
+  (vcache.rs) copied and hashed raw guest memory. Under the early fence the game writes the next frame's text into the
+  ring while the submit is recorded; guard.rs saves those pages for the recording's copies (guard::patch), and every
+  other copy takes them (copy.rs, draw.rs uniforms, record.rs, shadow.rs), but vcache did not: a label's range got the
+  next frame's glyphs, which after a relayout belong to the other label. FIX (uncommitted, 2026-12-04): both vcache
+  copies call guard::patch, hash_range hashes the patched view (guard::patched), a write-tracked range with saved pages
+  is read in place that submit. To verify: the user's eye (headless dumps cannot see it). MAC-WORKER: does the Metal
+  backend's vertex cache, if it has one, take the write guard's saved pages too?
+- Kirby and the Forgotten Land renders wrong on Vulkan (user, 2026-12-04; fine on macOS): first gameplay ever seen on
+  Windows (it crashed at the opening movie before). Opening beach: the sky is pure white, shadowed areas black (no
+  ambient or sky light), 30 fps. 2812 frames over 25 ms in --log-hitch, many 90-100 ms with "1 pipelines created" (async
+  pipelines off, the default). Next: pass dumps of one frame against Metal's (mac-worker) to find the first pass that
+  differs.
+- The shader indicator never shows for synchronous compiles: async-pipelines is off by default (settings
+  graphics.async_pipelines = false), so each new pipeline stalls its frame (~100 ms) and a lone stall never reaches the
+  0.5 s the indicator waits for (and a frame stalled in a compile cannot draw it anyway). The user expected to see it
+  (2026-12-04). Options: default async on; or show the indicator for a short time after any stall over N ms (next
+  frame). User's call.
+  Pass capture (F9 at the beach, frame 21709, 73 passes): deferred; 000-001 900x900 D16 shadow map (302 draws, looks
+  right), 006 G-buffer (651 draws: c0 RGBA16F normals, c1 SRGB albedo, c2 RGBA8, c3 B10G11R11, c4 RGBA8), 017-026 AO and
+  blob shadow (look right), 028 1920x1080 R8 full-screen mask with depth: 1.0 everywhere (screen-space shadow? if it
+  should vary, the shadow test is broken), 030-036 lighting into B10G11R11, 037-053 bloom chain, 054 tonemap to SRGB
+  (sky white, scene dark). Format table checked against Metal for every format the frame samples or renders: same.
+  MAC-WORKER: please capture Kirby FL at the first beach (new save, right after the opening movie) with the pass dump and
+  share passes.txt plus 028 c0 and 030/032 c0 PNGs, so the first differing pass shows. Can't reach you from Windows
+  (no Remote Control session).
+- Pass dumps (vulkan/pass_dump.rs) of B10G11R11 targets show rainbow banding that the game never sees: blit converts
+  from the image's own format, and such a target's image is evidently made in another format with a B10G11R11 view
+  (Kirby FL pass 053 banded, while 054 sampling it is smooth). The dump should blit through a view-compatible image of
+  the view's format, or copy the raw texels and decode them. Small; misleading until fixed.
+  Kirby FL, the white sky is culling (user, 2026-12-04): far scenery and the sky are not drawn at all (no stage failures,
+  no draw warnings; the final image is white where depth stays at the clear). With --early-fence=false the whole
+  scene is white. The frame begins with 6 compute dispatches (s_d08c703061728baf samples last frame's D24S8 depth,
+  s_bd79eef4f2e08f35 x2, s_2475b07847f50ceb, ...) whose storage writes (shadow slots) nothing later in the frame reads:
+  the CPU reads them, GPU occlusion culling. Finished results say "hidden" (fence off: all culled); under the early
+  fence the game partly reads older memory. Split next: (1) the shadow copy-back reaches guest memory before the game's
+  fence wait returns (fence off) / is it complete; (2) the compute translation (depth sampled from D24S8 in compute,
+  sampled view aspect is DEPTH, checked). Metal uses the same copy-back design and renders Kirby: favours (2).
+  Also: the early-fence capture's B10G11R11 banding was a dump artifact (below); shadows/darkness are not the issue.
+  Ruled out for the Kirby culling (2026-12-04): shadow copy-back timing (inflight.rs finish writes back before
+  COMPLETED, so a fence wait sees the results); depth discarded between frames (every store op is STORE); the sampled
+  depth view's aspect (DEPTH, also through bindless); the NVN sampler reduction filter (ignored by Vulkan, but Metal
+  ignores it too and renders Kirby). Left: the compute translation itself, or its inputs (uniforms, storage reads).
+- MK8D Select a Mii swap: NOT fixed by the vcache patch above (user, 2026-12-04: still swaps on every move; the
+  hypothesis was never checked against the bug before fixing, see validate-metric-by-eye). Keep the patch only if it is
+  right on its own (vcache copies ignoring guard::patch is a real gap); next: A/B with --early-fence=false. Also the
+  user reports heavy input delay moving between Miis (new): run with --log-hitch=25.
+
+### MK8D Select a Mii label swap: early fence confirmed (2026-12-04 night)
+- Probe: fresh save, A x2, ten D-pad right moves 40 frames apart, windowed, --frame-history=420 --history-dump-at=1900,
+  title crops tiled. Early fence on: a 1-3 frame swap after every move (title shows "Player", "ver. 4", "Create a Mii"
+  glyphs). --early-fence=false: none in ten moves. Headless hides it (no swaps in a 2-move headless run).
+- Not the cause: (1) record-time copies of hot pages (all draw.rs guest reads now go through guard::view; no change);
+  (2) Vulkan wait_fence not waiting for the commit as Metal does: the fence serial is submitted_serial() at
+  FenceSync, stored only after recording, so a waited frame is always fully recorded; (3) vcache re-uploads into a
+  block in-flight submits read: full barriers before and after the copy.
+- Testing: read-only storage buffers read in place are not held by the write guard (draw.rs storage_buffer);
+  NXPORT_GUARD_RO_STORAGE=1 holds them for the A/B.
+- Read-only storage guarded: still swaps, frame-for-frame the same tiles as without (reverted). The swap is
+  deterministic across runs (same frames after each move), so not a memory race: the game behaves differently one frame
+  ahead. MAC-WORKER: does MK8D's Select a Mii title swap with "Player" on cursor moves under Metal's early fence?
+- Vertex cache off (vcache get -> None): still swaps, same frames (reverted). Ruled out so far: record-time guest
+  reads, commit wait, read-only storage in place, vcache. Next: journal the title draw's vertex/uniform addresses in a
+  swap frame vs a clean one (which range the title reads when it shows "Player").
+- The guard::view / vcache patch changes (all record-time guest reads patched with saved hot pages) are reverted: no
+  effect on the swap, and they added work to every vertex/index copy.
+
+### Kirby FL white sky / missing distance: FIXED (storage image units, 2026-12-04 night)
+- Cause: Vulkan bound every storage image null. NVN puts image unit i's handle at cbuf 2 entry 32 + i (word 72 + 2i,
+  after the 32 texture entries); draw.rs Feed::Image looked up image table entry (handle_index - 8) / 2 without the
+  -32, as Metal has it (metal/translated/compute.rs). Kirby's froxel fog shaders (s_45d0db2f015f31dd density, 80x45x32;
+  s_1854557331a29721 integration) stored nothing, the deferred lighting draw (s_8254a6b8506426af/s_3cd53b26cc65df83)
+  sampled an uninitialised RGBA16F volume: every lighting pixel NaN (passes_*/stats.txt: 1440*810*3 NaN), tone mapped
+  to white. Windowed, the garbage happened to be partly finite: white sky and fog-swallowed distance.
+- Verified headless at 10600/12000/13500: blue sky, beach, sea, distant jungle. Foliage shadows look very dark; open:
+  compare with Metal (MAC-WORKER: a Kirby beach screenshot at the start of Wild Mode?). The lighting also samples a
+  720x405 A2B10G10R10 texture nothing in the frame writes (not a storage image either) - next suspect if it is dark.
+- Also fixed on the way: sass2spv declares StorageImageWrite/ReadWithoutFormat for unknown-format storage images (the
+  validation layer rejected those modules); capabilities are declared once.
+- Tools: pass dumps decode float targets raw in the pass's format (a blit used the image's own format, RGBA8 behind a
+  B10G11R11 view, and clamped HDR) and write stats.txt (mean, max, NaN/Inf per target); the journal lists copies,
+  clears, downsamples and storage image bindings by image handle.

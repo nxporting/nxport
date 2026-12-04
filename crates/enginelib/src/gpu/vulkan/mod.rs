@@ -524,6 +524,8 @@ fn log_hitch(frame: u64) {
     let prev = LAST.lock().unwrap().replace(now);
     let async_started = async_pipe::ASYNC_STARTED.swap(0, Ordering::Relaxed);
     let async_skips = async_pipe::ASYNC_SKIPS.swap(0, Ordering::Relaxed);
+    let full_waits = async_pipe::ASYNC_FULL_WAITS.swap(0, Ordering::Relaxed);
+    let full_wait_us = async_pipe::ASYNC_FULL_WAIT_US.swap(0, Ordering::Relaxed);
     let work: [u64; 6] = std::array::from_fn(|i| HITCH[i].swap(0, Ordering::Relaxed));
     if let Some(p) = prev {
         let ms = (now - p).as_secs_f64() * 1e3;
@@ -537,8 +539,8 @@ fn log_hitch(frame: u64) {
                 work[HITCH_UPLOAD_BYTES] as f64 / 1e6,
                 work[HITCH_ASTC]
             );
-            if async_started + async_skips > 0 {
-                println!("[hitch]   async pipelines: {async_started} compiles started, {async_skips} draws skipped while compiling");
+            if async_started + async_skips + full_waits > 0 {
+                println!("[hitch]   async pipelines: {async_started} compiles started, {async_skips} draws skipped while compiling, {full_waits} draws into targets not drawn the frame before waited {:.1} ms", full_wait_us as f64 / 1e3);
             }
         }
     }

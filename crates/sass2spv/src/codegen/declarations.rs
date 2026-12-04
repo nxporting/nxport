@@ -282,6 +282,12 @@ fn bindless_array(c: &mut CodeGenContext, arrays: &mut std::collections::HashMap
 
 fn declare_images(c: &mut CodeGenContext, images: &[&TextureDefinition]) -> R<()> {
     for image in images {
+        // Storage images of unknown format need these to be loaded or stored (the device enables both features); without
+        // them the module is invalid (the validation layer rejects it; drivers may accept it).
+        if image_format(image.format) == ImageFormat::UNKNOWN {
+            c.m.add_capability(Capability::STORAGE_IMAGE_WRITE_WITHOUT_FORMAT);
+            c.m.add_capability(Capability::STORAGE_IMAGE_READ_WITHOUT_FORMAT);
+        }
         let set_index = image.set;
         let dim = dim_of(image.ty)?;
         let ct = c.get_type(image.format.component_type(), 1)?;

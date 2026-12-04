@@ -21,6 +21,10 @@ struct Item {
     depth: Option<vk::Format>,
     /// An R32_SFLOAT target copied straight to `buf` (written raw).
     float: bool,
+    /// A floating-point colour target copied raw and decoded in the format the pass renders it in (a blit converts from
+    /// the image's own format, which a view may reinterpret, and an RGBA8 copy would clamp HDR values): written tone
+    /// mapped (x / (1 + x)), its statistics in stats.txt.
+    hdr: Option<vk::Format>,
     buf: HostBuffer,
 }
 
@@ -65,11 +69,27 @@ impl PassDump {
                 break;
             }
             let name = format!("{n:03}_{w}x{h}_{format:?}_c{slot}");
+            if let Some(bpp) = hdr_bytes(format) {
+                let raw = w as u64 * h as u64 * bpp;
+                if self.bytes + raw > MAX_BYTES {
+                    break;
+                }
+                let Ok(buf) = dev.readback_buffer(raw, vk::BufferUsageFlags::TRANSFER_DST) else { break };
+                self.bytes += raw;
+                let dst_buf = buf.buffer;
+                self.items.push(Item { name, size: (w, h), image: None, depth: None, float: false, hdr: Some(format), buf });
+                cmds.push(Box::new(move |d: &Dev, cb: vk::CommandBuffer| {
+                    let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
+                    let copy = vk::BufferImageCopy::default().image_subresource(layers).image_extent(vk::Extent3D { width: w, height: h, depth: 1 });
+                    d.device.cmd_copy_image_to_buffer(cb, src, vk::ImageLayout::GENERAL, dst_buf, &[copy]);
+                }));
+                continue;
+            }
             if format == vk::Format::R32_SFLOAT {
                 let Ok(buf) = dev.readback_buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST) else { break };
                 self.bytes += bytes;
                 let dst_buf = buf.buffer;
-                self.items.push(Item { name, size: (w, h), image: None, depth: None, float: true, buf });
+                self.items.push(Item { name, size: (w, h), image: None, depth: None, float: true, hdr: None, buf });
                 cmds.push(Box::new(move |d: &Dev, cb: vk::CommandBuffer| {
                     let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
                     let copy = vk::BufferImageCopy::default().image_subresource(layers).image_extent(vk::Extent3D { width: w, height: h, depth: 1 });
@@ -79,7 +99,7 @@ impl PassDump {
             }
             let Some((image, memory, buf)) = scratch(dev, (w, h)) else { break };
             self.bytes += bytes;
-            self.items.push(Item { name, size: (w, h), image: Some((image, memory)), depth: None, float: false, buf });
+            self.items.push(Item { name, size: (w, h), image: Some((image, memory)), depth: None, float: false, hdr: None, buf });
             let dst_buf = self.items.last().unwrap().buf.buffer;
             let (sw, sh) = (w as i32, h as i32);
             cmds.push(Box::new(move |d: &Dev, cb: vk::CommandBuffer| {
@@ -115,7 +135,7 @@ impl PassDump {
             let Ok(buf) = dev.readback_buffer(bytes, vk::BufferUsageFlags::TRANSFER_DST) else { return cmds };
             self.bytes += bytes;
             let dst_buf = buf.buffer;
-            self.items.push(Item { name: format!("{n:03}_{w}x{h}_{format:?}_depth"), size: (w, h), image: None, depth: Some(format), float: false, buf });
+            self.items.push(Item { name: format!("{n:03}_{w}x{h}_{format:?}_depth"), size: (w, h), image: None, depth: Some(format), float: false, hdr: None, buf });
             cmds.push(Box::new(move |d: &Dev, cb: vk::CommandBuffer| {
                 let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::DEPTH).layer_count(1);
                 let copy = vk::BufferImageCopy::default().image_subresource(layers).image_extent(vk::Extent3D { width: w, height: h, depth: 1 });
@@ -140,9 +160,13 @@ impl PassDump {
             .join(format!("passes_{}", self.frame));
         let mut out = Vec::new();
         for it in self.items {
-            let texel = if it.depth == Some(vk::Format::D16_UNORM) { 2 } else { 4 };
+            let texel = match it.hdr {
+                Some(f) => hdr_bytes(f).unwrap() as u32,
+                None if it.depth == Some(vk::Format::D16_UNORM) => 2,
+                None => 4,
+            };
             let bytes = std::slice::from_raw_parts(it.buf.ptr, (it.size.0 * it.size.1 * texel) as usize).to_vec();
-            out.push((it.name, it.size, it.depth, it.float, bytes));
+            out.push((it.name, it.size, it.depth, it.float, it.hdr, bytes));
             dev.free_host_buffer(&it.buf);
             if let Some((image, memory)) = it.image {
                 dev.device.destroy_image(image, None);
@@ -154,7 +178,21 @@ impl PassDump {
             if let Err(e) = std::fs::create_dir_all(&dir) {
                 return eprintln!("[!] Pass dump: {}: {e}", dir.display());
             }
-            for (name, (w, h), depth, float, data) in &out {
+            let mut stats = String::new();
+            for (name, (w, h), depth, float, hdr, data) in &out {
+                if let Some(f) = hdr {
+                    let px = hdr_decode(*f, data);
+                    stats.push_str(&format!("{name}: {}
+", hdr_stats(&px)));
+                    let tm = |v: f32| if v.is_nan() { 255 } else if v > 0.0 { (v / (1.0 + v) * 255.0) as u8 } else { 0 };
+                    let mut rgb = format!("P6
+{w} {h}
+255
+").into_bytes();
+                    rgb.extend(px.iter().flat_map(|p| [tm(p[0]), tm(p[1]), tm(p[2])]));
+                    let _ = std::fs::write(dir.join(format!("{name}.ppm")), rgb);
+                    continue;
+                }
                 if *float {
                     let _ = std::fs::write(dir.join(format!("{name}.f32")), data);
                     continue;
@@ -172,6 +210,7 @@ impl PassDump {
                 let _ = std::fs::write(dir.join(format!("{name}.a.pgm")), a);
             }
             let _ = std::fs::write(dir.join("passes.txt"), index);
+            let _ = std::fs::write(dir.join("stats.txt"), stats);
             println!("[+] Pass dump: {passes} passes, {} targets written to {}", out.len(), dir.display());
         });
     }
@@ -213,4 +252,78 @@ unsafe fn scratch(dev: &Dev, size: (u32, u32)) -> Option<(vk::Image, vk::DeviceM
     d.bind_image_memory(image, memory, 0).ok()?;
     let buf = dev.readback_buffer(size.0 as u64 * size.1 as u64 * 4, vk::BufferUsageFlags::TRANSFER_DST).ok()?;
     Some((image, memory, buf))
+}
+
+/// Bytes a texel of a floating-point colour format the dump decodes itself (hdr_decode); None for the others.
+fn hdr_bytes(format: vk::Format) -> Option<u64> {
+    match format {
+        vk::Format::B10G11R11_UFLOAT_PACK32 | vk::Format::R16G16_SFLOAT => Some(4),
+        vk::Format::R16_SFLOAT => Some(2),
+        vk::Format::R16G16B16A16_SFLOAT => Some(8),
+        vk::Format::R32G32B32A32_SFLOAT => Some(16),
+        _ => None,
+    }
+}
+
+fn half(h: u16) -> f32 {
+    let (s, e, m) = ((h >> 15) as u32, ((h >> 10) & 0x1f) as u32, (h & 0x3ff) as u32);
+    let v = match e {
+        0 => m as f32 / 1024.0 * 2f32.powi(-14),
+        31 => if m == 0 { f32::INFINITY } else { f32::NAN },
+        _ => (1.0 + m as f32 / 1024.0) * 2f32.powi(e as i32 - 15),
+    };
+    if s == 1 { -v } else { v }
+}
+
+/// An unsigned small float: `mbits` mantissa bits above a 5-bit exponent (B10G11R11).
+fn ufloat(bits: u32, mbits: u32) -> f32 {
+    let (e, m) = (bits >> mbits, bits & ((1 << mbits) - 1));
+    let scale = (1u32 << mbits) as f32;
+    match e {
+        0 => m as f32 / scale * 2f32.powi(-14),
+        31 => if m == 0 { f32::INFINITY } else { f32::NAN },
+        _ => (1.0 + m as f32 / scale) * 2f32.powi(e as i32 - 15),
+    }
+}
+
+/// Texels of a raw copy in `format` (hdr_bytes) as RGBA floats (missing channels 0, alpha 1).
+fn hdr_decode(format: vk::Format, data: &[u8]) -> Vec<[f32; 4]> {
+    let u16s = |c: &[u8], i: usize| u16::from_le_bytes([c[i * 2], c[i * 2 + 1]]);
+    match format {
+        vk::Format::B10G11R11_UFLOAT_PACK32 => data
+            .chunks_exact(4)
+            .map(|c| {
+                let v = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                [ufloat(v & 0x7ff, 6), ufloat((v >> 11) & 0x7ff, 6), ufloat(v >> 22, 5), 1.0]
+            })
+            .collect(),
+        vk::Format::R16G16_SFLOAT => data.chunks_exact(4).map(|c| [half(u16s(c, 0)), half(u16s(c, 1)), 0.0, 1.0]).collect(),
+        vk::Format::R16_SFLOAT => data.chunks_exact(2).map(|c| [half(u16s(c, 0)), 0.0, 0.0, 1.0]).collect(),
+        vk::Format::R16G16B16A16_SFLOAT => {
+            data.chunks_exact(8).map(|c| [half(u16s(c, 0)), half(u16s(c, 1)), half(u16s(c, 2)), half(u16s(c, 3))]).collect()
+        }
+        _ => data.chunks_exact(16).map(|c| std::array::from_fn(|i| f32::from_le_bytes(c[i * 4..i * 4 + 4].try_into().unwrap()))).collect(),
+    }
+}
+
+/// Mean and largest finite value per channel, and the NaN and infinite channel counts.
+fn hdr_stats(px: &[[f32; 4]]) -> String {
+    let (mut sum, mut max, mut nan, mut inf) = ([0f64; 4], [f32::MIN; 4], 0usize, 0usize);
+    for p in px {
+        for i in 0..4 {
+            match p[i] {
+                v if v.is_nan() => nan += 1,
+                v if v.is_infinite() => inf += 1,
+                v => {
+                    sum[i] += v as f64;
+                    max[i] = max[i].max(v);
+                }
+            }
+        }
+    }
+    let n = px.len().max(1) as f64;
+    format!(
+        "mean {:.4} {:.4} {:.4} {:.4} max {:.3} {:.3} {:.3} {:.3} nan {nan} inf {inf}",
+        sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, max[0], max[1], max[2], max[3]
+    )
 }

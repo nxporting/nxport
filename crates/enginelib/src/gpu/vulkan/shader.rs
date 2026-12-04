@@ -326,6 +326,7 @@ pub unsafe fn get(
     if let Some((_, p)) = first.filter(|(whole, _)| *whole == format!("{state:?}")) {
         let m = p.manifest();
         sc::store(key, &p.binary_code, &m);
+        dump_spirv(&p, known.full, binding_base, key);
         return build_stage(dev, &p.binary_code, &m, id, &prep, known);
     }
     if let Some((spirv, m)) = sc::load(key) {
@@ -335,12 +336,7 @@ pub unsafe fn get(
     super::hitch_add(super::HITCH_STAGES, 1);
     let m = p.manifest();
     sc::store(key, &p.binary_code, &m);
-    if let Some(dir) = &crate::settings::get().debug.dump_spirv {
-        let _ = std::fs::create_dir_all(dir);
-        let name = format!("s_{:016x}_{binding_base}_{key:016x}", known.full);
-        let _ = std::fs::write(dir.join(format!("{name}.spv")), &p.binary_code);
-        let _ = std::fs::write(dir.join(format!("{name}.json")), sass2spv::manifest_json(&p));
-    }
+    dump_spirv(&p, known.full, binding_base, key);
     build_stage(dev, &p.binary_code, &m, id, &prep, known)
 }
 
@@ -501,4 +497,15 @@ unsafe fn build_stage(
         inputs,
         outputs,
     })
+}
+
+/// --dump-spirv=DIR: a translated stage's SPIR-V and manifest as s_<name>_<binding base>_<key>.spv / .json, whichever
+/// path translated it (a stage whose first translation already fits its state, as compute stages do, included).
+fn dump_spirv(p: &sass2spv::ShaderProgram, full: u64, binding_base: u32, key: u64) {
+    if let Some(dir) = &crate::settings::get().debug.dump_spirv {
+        let _ = std::fs::create_dir_all(dir);
+        let name = format!("s_{full:016x}_{binding_base}_{key:016x}");
+        let _ = std::fs::write(dir.join(format!("{name}.spv")), &p.binary_code);
+        let _ = std::fs::write(dir.join(format!("{name}.json")), sass2spv::manifest_json(p));
+    }
 }
