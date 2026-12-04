@@ -341,6 +341,25 @@ static STAGES_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicU
 static STAGES_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static SKIPPED_DRAWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+// Pipelines the backend makes while the game runs, for draws the list did not cover (made in place, or by asynchronous
+// compilation). Counted from the start of a run of frames that compile them, and cleared when one presents with none
+// made and none outstanding.
+static RUNTIME_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RUNTIME_DONE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RUNTIME_THIS_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The backend started making a pipeline a draw or dispatch needs (in place, or queued for asynchronous compilation).
+pub fn runtime_pipeline_started() {
+    RUNTIME_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    RUNTIME_THIS_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A pipeline runtime_pipeline_started counted is made (or failed).
+pub fn runtime_pipeline_done() {
+    RUNTIME_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    RUNTIME_THIS_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The backend took `n` more listed pipelines to make.
 pub fn listed_queued(n: usize) {
     LISTED_TOTAL.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
@@ -378,44 +397,54 @@ pub fn draw_skipped_compiling() {
     SKIPPED_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// At a present: Some while the picture waits on shaders, that is while listed pipelines are still to make or stages to
-/// translate (draws wait for them or are skipped: a first launch shows little but black for minutes) or the frame
+/// At a present: Some while the picture waits on shaders, that is while listed pipelines are still to make, stages to
+/// translate (draws wait for them or are skipped: a first launch shows little but black for minutes) or pipelines are
+/// being made at run time (a new course or area: frames wait for them, or skip their draws), or the frame
 /// skipped draws for other compiling pipelines (the count starts again); with (done, total) of both together then.
 pub fn take_frame_progress() -> Option<Option<(usize, usize)>> {
     use std::sync::atomic::Ordering::Relaxed;
     let skipped = SKIPPED_DRAWS.swap(0, Relaxed) > 0;
     let done = LISTED_DONE.load(Relaxed) + STAGES_DONE.load(Relaxed);
     let total = LISTED_TOTAL.load(Relaxed) + STAGES_TOTAL.load(Relaxed);
-    let listed = shown_progress((done < total).then_some((done, total)));
+    // Pipelines made while the game runs: compiling while this frame made some or some are still being made.
+    let made_now = RUNTIME_THIS_FRAME.swap(false, Relaxed);
+    let (rt_done, rt_total) = (RUNTIME_DONE.load(Relaxed), RUNTIME_TOTAL.load(Relaxed));
+    let runtime = made_now || rt_done < rt_total;
+    if !runtime {
+        // The run is over: its counts go (less what was counted since they were read).
+        RUNTIME_DONE.fetch_sub(rt_done, Relaxed);
+        RUNTIME_TOTAL.fetch_sub(rt_total, Relaxed);
+    }
+    // The listed ones' counts only while some are left: done, they would swamp a few made at run time.
+    let now = match (done < total, runtime) {
+        (true, true) => Some((done + rt_done, total + rt_total)),
+        (true, false) => Some((done, total)),
+        (false, true) => Some((rt_done, rt_total)),
+        (false, false) => None,
+    };
+    let listed = shown_progress(now);
     (skipped || listed.is_some()).then_some(listed)
 }
 
-/// The progress line appears once compiling has gone on for SHOW_AFTER and stays at least SHOW_FOR: a few shaders
-/// done within a frame or two would flash it too briefly to read.
+/// The progress line appears from the first frame anything compiles (the user asked for every stall to show) and stays
+/// at least SHOW_FOR: a lone compile would otherwise flash it for a frame, too briefly to read.
 fn shown_progress(now_compiling: Option<(usize, usize)>) -> Option<(usize, usize)> {
     use std::time::{Duration, Instant};
-    const SHOW_AFTER: Duration = Duration::from_millis(500);
     const SHOW_FOR: Duration = Duration::from_secs(1);
     struct Shown {
-        since: Option<Instant>,
         until: Option<Instant>,
         last: (usize, usize),
     }
-    static S: std::sync::Mutex<Shown> = std::sync::Mutex::new(Shown { since: None, until: None, last: (0, 0) });
+    static S: std::sync::Mutex<Shown> = std::sync::Mutex::new(Shown { until: None, last: (0, 0) });
     let mut s = S.lock().unwrap();
     let now = Instant::now();
     match now_compiling {
         Some(p) => {
-            let since = *s.since.get_or_insert(now);
             s.last = p;
-            if now.duration_since(since) >= SHOW_AFTER {
-                s.until = Some(now + SHOW_FOR);
-                return Some(p);
-            }
-            None
+            s.until = Some(now + SHOW_FOR);
+            Some(p)
         }
         None => {
-            s.since = None;
             // Finished while shown: the final count stays up a moment.
             match s.until {
                 Some(u) if now < u => Some((s.last.1, s.last.1)),

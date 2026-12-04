@@ -267,9 +267,10 @@ pub fn draw_window(ui: &imgui::Ui, w: f32, stats: &FrameStats, times: &[f32], co
 static WIDEST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 
-/// While listed pipelines compile or missing stages translate (gpu::pipeline_list::take_frame_progress): one small line
-/// on a translucent box in the top-right corner with how many are done (Display > Shader Compile Indicator). Draws skipped for other
-/// compiling pipelines show in the performance window instead.
+/// While listed pipelines compile, missing stages translate or pipelines are made at run time (shown for a second at least)
+/// (gpu::pipeline_list::take_frame_progress): one small line
+/// on a translucent box in the top-right corner with how many are done (Display > Shader Compile Indicator). Draws skipped for
+/// compiling pipelines are also counted in the performance window.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub fn draw_shader_progress(ui: &imgui::Ui, w: f32, h: f32, done: usize, total: usize) {
     let _bg = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.45]);

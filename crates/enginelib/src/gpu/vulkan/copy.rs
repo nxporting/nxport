@@ -96,6 +96,28 @@ impl Ctx {
         Some((buf, off))
     }
 
+    /// The frame history's journal: a copy, clear or downsample, with the images it reads and writes named as draws'
+    /// samples name them (a texture filled by a copy is otherwise written by nothing the journal shows).
+    unsafe fn journal_copy(&mut self, what: &str, c: &Cmd) {
+        let image = |s: &mut Self, r: &crate::nvn::cmd::TexRef| -> String {
+            let Some((_, t)) = crate::nvn::api::texture_snapshot(r.texture) else { return "?".into() };
+            let (d, level, layer) = s.tex.locate(&t);
+            match s.tex.images.get(&d) {
+                Some(i) => format!("{:x}:{} {}x{} at {}/{}", vk::Handle::as_raw(i.image), t.format, t.width, t.height, level + r.level as u32, layer + r.layer as u32),
+                None => format!("(no image):{} {}x{}", t.format, t.width, t.height),
+            }
+        };
+        let l = match c {
+            Cmd::CopyTextureToTexture(p) => format!("{what}: {} -> {}", image(&mut *self, &p.src), image(&mut *self, &p.dst)),
+            Cmd::Downsample(p) => format!("{what}: {} -> {}", image(&mut *self, &p.src), image(&mut *self, &p.dst)),
+            Cmd::ClearTexture(p) => format!("{what}: {}", image(&mut *self, &p.dst)),
+            Cmd::CopyBufferToTexture { src, dst, .. } => format!("{what}: {src:#x} -> {}", image(&mut *self, dst)),
+            Cmd::CopyTextureToBuffer { src, dst, .. } => format!("{what}: {} -> {dst:#x}", image(&mut *self, src)),
+            _ => what.to_string(),
+        };
+        crate::gpu::history::journal(|| l);
+    }
+
     pub(super) unsafe fn exec_copy(&mut self, c: &Cmd) {
         self.end_pass();
         // Always marked, not only with --gpu-checkpoints-each: copies and clears run between passes, where the coarse
@@ -111,6 +133,9 @@ impl Ctx {
             _ => ("copy", [0; 4]),
         };
         self.checkpoint(what, args);
+        if crate::gpu::history::journal_on() {
+            self.journal_copy(what, c);
+        }
         match c {
             Cmd::CopyBufferToBuffer { src, dst, size } => {
                 let (Some((sb, so)), Some((db, d_off))) = (self.guest_range(*src, *size, false), self.guest_range(*dst, *size, true)) else {

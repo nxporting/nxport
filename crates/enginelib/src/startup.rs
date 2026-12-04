@@ -1347,8 +1347,11 @@ fn lifted_handlers() -> guest::exec::lifted::Handlers {
         cpu.x[..8].copy_from_slice(&regs);
     }
     fn stop(cpu: &nxport_lifterlib::abi::Cpu, what: &str) -> ! {
-        let main = guest::loader::main_base() as u64;
-        let rel = |a: u64| if a >= main { format!("{a:#x} (main+{:#x})", a - main) } else { format!("{a:#x}") };
+        // main-relative only within main (it ends where the module gap starts): the SDK and other modules lie above it,
+        // and their addresses are named below (nearest_symbol).
+        let (main, gap) = (guest::loader::main_base() as u64, guest::loader::mod_gap().0 as u64);
+        let in_main = |a: u64| a >= main && (gap == 0 || a < gap);
+        let rel = |a: u64| if in_main(a) { format!("{a:#x} (main+{:#x})", a - main) } else { format!("{a:#x}") };
         eprintln!("[-] Lifted: {what}; pc {}, lr {}, sp {:#x}", rel(cpu.pc), rel(cpu.x[30]), cpu.sp);
         for (reg, a) in [("pc", cpu.pc), ("lr", cpu.x[30])] {
             if let Some((name, off)) = guest::module_loader::nearest_symbol(a as usize) {

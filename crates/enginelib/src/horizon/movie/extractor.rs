@@ -100,27 +100,29 @@ pub(crate) unsafe extern "C" fn x_set_source_reader(
 /// Close, GetSize), copied to a file for the demuxer. The uri means something only to the reader: Unity passes paths in
 /// its asset bundles' file system (archive:/CAB-...), which only its reader can open.
 unsafe fn read_client_stream(reader: usize, uri: *const c_char) -> Option<std::path::PathBuf> {
+    // Guest methods: through guest::call, which runs them natively or through the lifted code (on Windows a direct
+    // call would run arm64 bytes as host code: Kirby and the Forgotten Land's opening movie).
     let vt = *(reader as *const *const usize);
-    let open: unsafe extern "C" fn(usize, *const c_char, *mut usize) -> bool = std::mem::transmute(*vt.add(2));
-    let read_at: unsafe extern "C" fn(usize, usize, i64, *mut u8, usize) -> usize = std::mem::transmute(*vt.add(3));
-    let close: unsafe extern "C" fn(usize, usize) -> bool = std::mem::transmute(*vt.add(4));
-    let get_size: unsafe extern "C" fn(usize, usize, *mut i64) = std::mem::transmute(*vt.add(5));
+    let method = |i: usize, args: &[u64]| crate::guest::call(*vt.add(i), args);
+    let r = reader as u64;
     let mut handle = 0usize;
-    if !open(reader, uri, &mut handle) || handle == 0 {
+    if method(2, &[r, uri as u64, &mut handle as *mut usize as u64]) as u8 == 0 || handle == 0 {
         return None;
     }
+    let h = handle as u64;
     let mut size = 0i64;
-    get_size(reader, handle, &mut size);
+    method(5, &[r, h, &mut size as *mut i64 as u64]);
     let mut data = vec![0u8; size.max(0) as usize];
     let mut done = 0usize;
     while done < data.len() {
-        let n = read_at(reader, handle, done as i64, data[done..].as_mut_ptr(), (data.len() - done).min(1 << 20));
+        let len = (data.len() - done).min(1 << 20) as u64;
+        let n = method(3, &[r, h, done as u64, data[done..].as_mut_ptr() as u64, len]) as usize;
         if n == 0 {
             break;
         }
         done += n;
     }
-    close(reader, handle);
+    method(4, &[r, h]);
     data.truncate(done);
     if data.is_empty() {
         return None;
