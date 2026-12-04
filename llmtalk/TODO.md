@@ -2453,3 +2453,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   only difference is that frame fence returning before its frame ran. Options: (a) find which in-place GPU read the
   game's next-frame writes reach (none of the paths tried: storage, vertex/index copies, uniforms, recording timing);
   (b) per-game early-fence = false for MK8D (60 fps cap, the overlap matters less) - the user's call.
+- MK8D input delay follow-up: the engine already has the fix candidate, Display > low latency (settings low_latency,
+  off by default): FIFO with the surface's minimum image count, at most one finished frame waiting. User to try it
+  on Select a Mii; if it cures the felt delay, consider defaulting it on for 60 fps-capped games.
