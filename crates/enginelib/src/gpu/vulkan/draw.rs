@@ -1257,13 +1257,24 @@ impl Ctx {
             crate::gpu::history::journal_fmt(format_args!("    storage {addr:#x}+{size:#x} {rw} shadow"));
             return Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 });
         }
-        if let Some((buf, off)) = self.imports.find(&self.dev, a, size) {
+        // What the stage only reads, read in place, would see the game's next writes with the early fence (ram_snapshot);
+        // a copy taken now holds what a full frame wait guarantees. Memory still-running GPU work writes stays in place,
+        // where queue order puts this read after those writes.
+        let snapshot = !write && self.ram_snapshot(a, size);
+        if let Some((buf, off)) = self.imports.find(&self.dev, a, size).filter(|_| !snapshot) {
             if off % align == 0 {
                 crate::gpu::history::journal_fmt(format_args!("    storage {addr:#x}+{size:#x} {rw} imported"));
                 return Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 });
             }
         }
         crate::gpu::history::journal_fmt(format_args!("    storage {addr:#x}+{size:#x} {rw} copy"));
+        // A read-only copy serves every binding of the range in this submit (guest memory does not change during one).
+        let key = super::hash_of(&(a, size, u32::MAX - 2));
+        if !write {
+            if let Some(&(buf, off)) = self.repacked.get(&key).filter(|(_, o)| o % align == 0) {
+                return Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 });
+            }
+        }
         // Ones the stage writes are read back by the watcher: on discrete GPUs host-cached memory (the other arena is
         // write-combined, slow to read).
         let (buf, off, p) = if write && self.dev.discrete { self.readback.alloc(&self.dev, size)? } else { self.arena.alloc(&self.dev, size)? };
@@ -1271,6 +1282,8 @@ impl Ctx {
         crate::gpu::vulkan::guard::patch(a, p, size);
         if write {
             self.writebacks.push((a, p, size));
+        } else {
+            self.repacked.insert(key, (buf, off));
         }
         Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 })
     }
@@ -1959,7 +1972,7 @@ impl Ctx {
                 if let Some((b, o)) = self.cached(a, n * 2) {
                     return Some((b, o, vk::IndexType::UINT16));
                 }
-                let x = self.imports.find(&self.dev, a, n * 2).filter(|(_, o)| o % 4 == 0);
+                let x = if self.ram_snapshot(a, n * 2) { None } else { self.imports.find(&self.dev, a, n * 2).filter(|(_, o)| o % 4 == 0) };
                 if x.is_some() {
                     crate::gpu::vulkan::guard::note_read(a, n * 2);
                 }
@@ -1979,7 +1992,7 @@ impl Ctx {
                 if let Some((b, o)) = self.cached(a, n * 4) {
                     return Some((b, o, vk::IndexType::UINT32));
                 }
-                let x = self.imports.find(&self.dev, a, n * 4).filter(|(_, o)| o % 4 == 0);
+                let x = if self.ram_snapshot(a, n * 4) { None } else { self.imports.find(&self.dev, a, n * 4).filter(|(_, o)| o % 4 == 0) };
                 if x.is_some() {
                     crate::gpu::vulkan::guard::note_read(a, n * 4);
                 }

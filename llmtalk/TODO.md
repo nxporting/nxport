@@ -2485,3 +2485,25 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   dispatch table LuaJIT fills at start-up (lj_vm_asm_begin + lj_bc_ofs), so discovery never sees them. Exact fix if a
   LOVE game ever matters: seed from that offset table (find lj_bc_ofs by its use in lj_dispatch_init). Low priority:
   LOVE renders through guest EGL.
+- MK8D Select a Mii swap: ROOT CAUSE FOUND AND FIXED (win-worker, 2026-12-04). The title's text data comes from small
+  read-only storage buffers (0x300-0x600 bytes, written by the CPU each frame) that Vulkan bound in place from an
+  imported pool. The write guard cannot hold imported memory (dirty_track::imported: on NVIDIA, read-only pages under a
+  live import lose the device, so set_prot refuses), so with the early fence the game wrote the next frame's glyphs
+  while the GPU still drew the previous frame from them. The earlier NXPORT_GUARD_RO_STORAGE A/B could not work for the
+  same reason. Fix: Ctx::ram_snapshot - with the early fence, GPU reads of CPU-written guest memory (read-only storage
+  buffers, index buffers, copy sources) come from a copy taken at record time, as a full wait guarantees; memory
+  still-running GPU work writes stays in place (queue order). Read-only storage copies are memoised per submit.
+  Verified: --early-fence=true, ten moves, no swaps. The interim profile (mk8d.rs, early fence off) is removed.
+  How it was found: per-draw vertex/uniform hashes ruled out vertex data, then the journal showed the storage
+  buffers read "imported". MAC-WORKER: Metal leaves read-only storage buffers unheld too (the Vulkan comment says
+  "as on Metal"); can fence_guard hold them there (no import restriction on macOS), or does Metal need the same copy?
+- Kirby FL fullscreen movies: the title bar showed 60 fps while gameplay is pinned at 30 (user, 2026-12-04). Likely
+  the game presents every vsync during movies (video frames shown twice); unverified. Low priority unless the movie
+  plays at the wrong speed.
+- Kirby FL crash on a later movie (MovieEventHandler, null write at 0x18): FIXED f6c541cd, nn::os TLS slot destructors
+  now run at thread exit (the movie player's per-thread contexts came from a 48-entry pool that never refilled).
+- ram_snapshot cost (2026-12-04): TotK 1.1.2 headless A/B at the 120 cap, frames 3950-4100: record 3.2-3.7 -> 5.0-5.3
+  ms/frame, fps unchanged within noise (96-108 before, 103-108 after). Almost all from read-only storage bindings
+  (about 280 a frame, many sized up to 1 MiB past their address; per-submit memo already). Cheaper exact design to try
+  if CPU-bound: take those copies on the GPU at the start of each chunk and have the early fence's return also wait for
+  the current submit's copy steps (needs a fence per chunk, since chunks reach the queue while recording continues).

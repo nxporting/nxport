@@ -6,7 +6,6 @@ pub mod unity;
 pub mod silver_pines;
 pub mod frame_step;
 pub mod jamboree;
-pub mod mk8d;
 pub mod kirby;
 pub mod smo;
 pub mod totk;
@@ -25,7 +24,6 @@ pub enum GameKind {
     BotW,
     SilverPines,
     MarioPartyJamboree,
-    MarioKart8Deluxe,
     Unknown(u64),
 }
 
@@ -193,7 +191,6 @@ pub const SMO_TITLE_ID: u64 = 0x0100_0000_0001_0000;
 pub const BOTW_TITLE_ID: u64 = 0x0100_7EF0_0011_E000;
 pub const SILVER_PINES_TITLE_ID: u64 = 0x0100_D5B0_2684_4000;
 pub const JAMBOREE_TITLE_ID: u64 = 0x0100_9650_1733_8000;
-pub const MK8D_TITLE_ID: u64 = 0x0100_1520_0002_2000;
 
 pub static PROFILES: &[GameProfile] = &[
     totk::PROFILE,
@@ -203,7 +200,6 @@ pub static PROFILES: &[GameProfile] = &[
     botw::PROFILE,
     silver_pines::PROFILE,
     jamboree::PROFILE,
-    mk8d::PROFILE,
 ];
 
 /// What a game dump is: its program id, profile and version (by the main module's build id), if known.
