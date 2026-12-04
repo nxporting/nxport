@@ -61,6 +61,13 @@ thread_local! {
     static FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Drop this thread's overlay (Dear ImGui context and renderer) while thread-locals are still valid: before a
+/// process::exit on the present thread, whose teardown would otherwise drop it after a thread-local its drop reaches
+/// ("cannot access a Thread Local Storage value during or after destruction"; Metal's is host::overlay).
+pub(super) fn drop_thread_state() {
+    let _ = STATE.try_with(|st| st.borrow_mut().take());
+}
+
 fn words(spirv: &[u8]) -> Vec<u32> {
     spirv.chunks_exact(4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])).collect()
 }
