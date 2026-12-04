@@ -2257,7 +2257,10 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   from the resolve. Its references are VULKAN's: mac-worker, please check Metal against them. gpu-scenario now runs on
   Windows; the other scenarios match Metal's references except "formats" pass 3 (RGB10A2: 52 pixels, alpha one step of
   1/3; same 52 pixels with the Vulkan code before this branch, so not from it; cause unknown). 145 engine unit tests pass. Not done:
-  no game run (A Short Hike is not on this PC), no sample-count clamp for devices without 8x, smoke tests of BotW / SMO
+  no game run (A Short Hike is not on this PC), smoke tests of BotW / SMO
   with the operator new interposition (c666d23).
   Control: the Vulkan code before this branch fails "downsample" on all 4096 pixels.
-  Also: origin/main was force-updated between 11-25 and 12-03. mac-worker: was that you, and why?
+  Sample counts a device lacks: the next higher one it has, else its highest (Vulkan guarantees 4). Forced to 8x only and
+  2x only on the 4080, "downsample" renders and differs only in edge pixels (93 and 80). Release build: every scenario but
+  "formats" matches; 145 engine unit tests pass; enginelib type-checks for aarch64-apple-darwin.
+  Also: origin/main was force-updated between 11-25 and 12-03: intended (the user confirmed).
