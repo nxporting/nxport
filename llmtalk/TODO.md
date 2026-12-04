@@ -2448,3 +2448,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   another thread, and zero-timeout sync polls answered with the true completion state. So timing does not matter, only
   the blocking frame wait returning before the GPU is done. Next: which wait it is (log the caller's lr and the serial
   gap for each early return on Select a Mii), then make just that one wait in full and measure fps.
+- MK8D sync log (frames 1495-1506, reverted): guest-main makes one submit a frame and waits on one sync, the fence of
+  that submit (serial == submitted, infinite timeout); a second sync is waited with serial 0 (never fenced). So the
+  only difference is that frame fence returning before its frame ran. Options: (a) find which in-place GPU read the
+  game's next-frame writes reach (none of the paths tried: storage, vertex/index copies, uniforms, recording timing);
+  (b) per-game early-fence = false for MK8D (60 fps cap, the overlap matters less) - the user's call.
