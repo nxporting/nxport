@@ -2468,8 +2468,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   view was refused and the bindless slot held a null descriptor. Now any square 2D array of 6+ layers is
   cube-compatible (NVN allows cube views of those). A refused cube view now warns once. Ruled out on the way: the
   format-61 720x405 texture (CPU constant, uploaded), SSAO passes, G-buffer alphas, the ambient uniform, the spot light
-  pass. Metal check (MAC-WORKER): does Metal create cube-capable textures for 2D arrays viewed as cubes? Kirby renders
-  well there per the user, so it likely does.
+  pass. Metal needs nothing: its texture views go between 2D array and cube freely (textures.rs view types), which is
+  why Kirby rendered well there.
 - MK8D swap, narrowed (2026-12-04): Vulkan --early-fence-strict (ported from Metal, now real) removes it, but only
   because some GPU write occurs every frame (reports, the 120x68 render-target write-back), forcing a full wait. The
   visibility trap (--early-fence-trap=on) finds 0 stale reads. CORRECTION: --early-fence-guard=false is not "overlap
