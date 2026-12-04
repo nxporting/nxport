@@ -58,6 +58,8 @@ pub struct Overlay {
     pub base_starts: BTreeSet<u64>,
     /// Addresses of the instructions that differ from the base's.
     pub changed: Vec<u64>,
+    /// The seeds the base was lifted from (the module's seeds without the base's starts).
+    pub seeds: BTreeSet<u64>,
 }
 
 impl Default for Options {
@@ -72,6 +74,11 @@ struct Lifted<'m, 'a> {
     emit: Option<BTreeSet<u64>>,
     insns: Vec<Insn>,
     unsupported: BTreeMap<String, usize>,
+    /// The cases of each `br` whose table was read exactly (branch_table), kept for later scans: discover splits
+    /// functions as it finds starts, and from a piece that begins after the table base is set the table no longer
+    /// resolves (Wonder's main+0x108bf0, base set at +0x108a24, the piece at +0x108bf0): its cases would be lost, and
+    /// the ones only the table reaches never lifted. Splitting does not change what the code does.
+    tables: std::sync::Mutex<BTreeMap<u64, Vec<u64>>>,
 }
 
 impl jt::Memory for Module<'_> {
@@ -104,7 +111,7 @@ impl<'m, 'a> Lifted<'m, 'a> {
             });
             a += 4;
         }
-        Lifted { m, emit: None, insns, unsupported }
+        Lifted { m, emit: None, insns, unsupported, tables: Default::default() }
     }
 
     fn at(&self, a: u64) -> &Insn {
@@ -263,11 +270,18 @@ fn branch_table(
             reaching_defs(l, start, &preds_in(l, start, end), pc, r)
         })
     };
+    if let Some(targets) = l.tables.lock().unwrap().get(&br_pc) {
+        return Some(Table::Cases(targets.clone()));
+    }
+    let exact = |targets: Vec<u64>| {
+        l.tables.lock().unwrap().insert(br_pc, targets.clone());
+        Some(Table::Cases(targets))
+    };
     let (mut known, mut reach, mut blocks) = (BTreeSet::new(), Vec::new(), false);
     let Some(defs) = reaching_defs(l, entry, preds, br_pc, r) else {
         // A definition is out of sight (before the function, or past a call): the instructions just before the `br`.
         return if let Some(targets) = jt::resolve(l.m, &defs_of, entry, br_pc, r) {
-            Some(Table::Cases(targets))
+            exact(targets)
         } else if let Some(range) = jt::reach(l.m, &defs_of, entry, br_pc, r) {
             Some(Table::All { known: Vec::new(), reach: vec![range], blocks: false })
         } else if computed(l, entry, br_pc) {
@@ -292,7 +306,7 @@ fn branch_table(
     }
     let known: Vec<u64> = known.into_iter().filter(|&t| l.in_text(t)).collect();
     if reach.is_empty() && !blocks {
-        return (!known.is_empty()).then_some(Table::Cases(known));
+        return if known.is_empty() { None } else { exact(known) };
     }
     Some(Table::All { known, reach, blocks })
 }
@@ -390,8 +404,8 @@ fn taken_labels(l: &Lifted, entry: u64, end: u64) -> Vec<u64> {
 
 /// Function starts: the seeds and every `bl` target, then every target branched to from another function, until no
 /// new start appears.
-fn discover(l: &Lifted) -> BTreeSet<u64> {
-    let mut starts: BTreeSet<u64> = l.m.seeds.iter().copied().filter(|&a| l.in_text(a)).collect();
+fn discover(l: &Lifted, seeds: &BTreeSet<u64>) -> BTreeSet<u64> {
+    let mut starts: BTreeSet<u64> = seeds.iter().copied().filter(|&a| l.in_text(a)).collect();
     starts.insert(l.m.text.start);
     let mut a = l.m.text.start;
     while a < l.m.text.end {
@@ -1216,7 +1230,13 @@ fn overlay_functions(o: &Overlay, starts: &BTreeSet<u64>) -> BTreeSet<u64> {
 
 pub fn lift_module(m: &Module, opts: &Options) -> Output {
     let mut l = Lifted::new(m);
-    let found = discover(&l);
+    // An overlay first finds the starts from its base's own seeds, so its tables are read as the base's lift read them
+    // (Lifted::tables) before its base's starts split the functions; seeded with those from the outset, a table read from
+    // a whole function in the base would not resolve, and its cases would make starts the base does not have.
+    if let Some(o) = &opts.overlay {
+        discover(&l, &o.seeds);
+    }
+    let found = discover(&l, &m.seeds);
     l.emit = opts.overlay.as_ref().map(|o| overlay_functions(o, &found));
     let l = l;
     let starts: Vec<u64> = found.into_iter().collect();
@@ -1329,7 +1349,7 @@ mod tests {
 
     #[test]
     fn an_overlay_holds_only_what_changed() {
-        let o = Overlay { base_starts: [0x100, 0x200, 0x300].into(), changed: vec![0x204] };
+        let o = Overlay { base_starts: [0x100, 0x200, 0x300].into(), changed: vec![0x204], seeds: BTreeSet::new() };
         let starts: BTreeSet<u64> = [0x100, 0x200, 0x280, 0x300, 0x310, 0x400].into();
         // 0x200 changed, with the new piece 0x280; 0x310 is new, so all of the base function 0x300 is replaced, and 0x400
         // lies in it too as far as the base knows.
@@ -1552,5 +1572,36 @@ mod tests {
         let body = &out.files[0].1;
         // the cases are what reaches the `br`, not every address the function takes (0x101c)
         assert!(body.contains("switch (t) { case 0x1020ull: goto L_1020; case 0x1024ull: goto L_1024; default:"));
+    }
+
+    /// The module of `table_kept_when_the_function_is_split`. Wonder's main+0x108bf0: a table read from the function's
+    /// start, whose base is set before a later round of discover splits the function (here: at the block starts of an
+    /// unresolved `br`); from the piece the table no longer resolves. Its second case enters a run in the middle (0x1030),
+    /// where no block starts: only the table reaches it.
+    /// 0x1000: adrp x26, 0x1000; add x26, x26, #0x200; cbz x4, 0x1014; add x9, x9, x3; br x9
+    /// 0x1014: cmp w2, #1; b.hi 0x1038; adr x9, 0x101c; ldrsw x10, [x26, x2, lsl #2]; add x9, x9, x10; br x9
+    /// 0x102c: add x0, x0, #1; 0x1030: add x0, x0, #1; ret; 0x1038: ret; 0x1200: the table (0x10, 0x14)
+    fn split_table_image() -> Vec<u8> {
+        let mut img = Vec::new();
+        for w in [
+            0x9000001au32, 0x9108035a, 0xb4000064, 0x8b030129, 0xd61f0120, 0x7100045f, 0x54000108, 0x10000009, 0xb8a27b4a,
+            0x8b0a0129, 0xd61f0120, 0x91000400, 0x91000400, 0xd65f03c0, 0xd65f03c0,
+        ] {
+            img.extend_from_slice(&w.to_le_bytes());
+        }
+        img.resize(0x208, 0);
+        img[0x200..0x204].copy_from_slice(&0x10i32.to_le_bytes());
+        img[0x204..0x208].copy_from_slice(&0x14i32.to_le_bytes());
+        img
+    }
+
+    #[test]
+    fn table_kept_when_the_function_is_split() {
+        let img = split_table_image();
+        let m = Module { name: "t".into(), base: 0x1000, image: &img, text: 0x1000..0x103c, seeds: BTreeSet::from([0x1000]), functions: BTreeSet::new(), landing_pads: Vec::new() };
+        let out = lift_module(&m, &Options::default());
+        let all: String = out.files.iter().map(|f| f.1.as_str()).collect();
+        assert!(all.contains("L_1030:"), "the case only the table reaches is lifted");
+        assert_eq!(out.unresolved_computed, 1); // the first `br` only
     }
 }

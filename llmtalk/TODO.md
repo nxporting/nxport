@@ -2287,3 +2287,10 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
     makes NVN pools and the window, then "branch to code that was not lifted" at main+0x108e24 (lr main+0x108bcc, a
     computed branch; main has 129 unresolved computed branches, 1617 jump tables resolved). Same class as bring-up
     phase 3 (A): lifter gaps.
+    FIXED by the lifter change (branch_table keeps a table read once): rebuilt, Wonder plays title -> player and
+    character select -> World 1 level, 200 s at a median 59.6 fps, 0 problems. Cause: the table at main+0x108bf0
+    resolves from the function's start, but discover's later rounds split the function, and from the piece (+0x108bb8,
+    then +0x108bf0) its base (x26, set at +0x108a24) is out of sight, so the cases were dropped; +0x108e24 was reached
+    only through it. main: 1617 -> 1696 tables, 129 -> 115 unresolved computed branches. An overlay first runs discover
+    from its base's seeds, so it reads tables as its base did (else TotK's ov_main grew from 21 to 10047 functions).
+    TotK 1.1.2: main 1821 -> 1977 tables, 164 -> 139 unresolved; frames 3500/4100 same scene, 103 -> 106 fps.
