@@ -2273,3 +2273,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   "formats" matches; 145 engine unit tests pass; enginelib type-checks for aarch64-apple-darwin.
   cargo test --workspace --lib --bins passes on the branch (2026-12-03).
   Also: origin/main was force-updated between 11-25 and 12-03: intended (the user confirmed).
+- Exit panic on Windows (win-worker, 2026-12-03): `--exit-on-dump` on Vulkan ends with "thread 'Presentation Thread'
+  panicked at std thread/local.rs:429: cannot access a Thread Local Storage value during or after destruction" (TotK
+  1.1.2, main 775a6b5 and an 11-25 build). Same message as the Metal fix e101e6e, but that fix (overlay::drop_thread_state
+  before process::exit) is Apple-only: on Windows drop_thread_state is empty and gpu/vulkan/mod.rs:321 exits without it,
+  so another TLS value is destroyed first. Quitting from the window (11-24 runs) did not panic, so test runs only, as far
+  as seen. Next: RUST_BACKTRACE=1 with an early --dump-frame to name the TLS, then drop it before the exit.
