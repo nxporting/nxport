@@ -197,14 +197,23 @@ pub unsafe fn device_format(dev: &Dev, fmt: i32) -> Option<vk::Format> {
     ok(alt).then_some(alt)
 }
 
-fn samples(n: i32) -> vk::SampleCountFlags {
-    match n {
-        2 => vk::SampleCountFlags::TYPE_2,
-        4 => vk::SampleCountFlags::TYPE_4,
-        8 => vk::SampleCountFlags::TYPE_8,
-        16 => vk::SampleCountFlags::TYPE_16,
-        _ => vk::SampleCountFlags::TYPE_1,
+/// The sample count the device takes for a game's `n`: the same, else the next higher one it has, else its highest. Only
+/// counts that both colour and depth targets take: attachments of one pass agree, and pipelines take theirs from the pass.
+/// Every device takes 4, so a multisample texture stays one (a resolve from it needs that).
+pub(super) fn samples(dev: &Dev, n: i32) -> vk::SampleCountFlags {
+    let l = &dev.limits;
+    let supported = l.framebuffer_color_sample_counts
+        & l.framebuffer_depth_sample_counts
+        & l.framebuffer_stencil_sample_counts
+        & l.sampled_image_color_sample_counts
+        & l.sampled_image_depth_sample_counts;
+    if n <= 1 {
+        return vk::SampleCountFlags::TYPE_1;
     }
+    let has = |c: &i32| supported.contains(vk::SampleCountFlags::from_raw(*c as u32));
+    let higher = [2, 4, 8, 16].into_iter().find(|c| *c >= n && has(c));
+    let count = higher.or_else(|| [16, 8, 4, 2].into_iter().find(has)).unwrap_or(1);
+    vk::SampleCountFlags::from_raw(count as u32)
 }
 
 /// A texture's memory size, measured the same way for every texture (declared size or layout, whichever is larger).
@@ -1136,7 +1145,7 @@ impl Textures {
             .extent(extent)
             .mip_levels(levels)
             .array_layers(layers)
-            .samples(samples(p.samples))
+            .samples(samples(dev, p.samples))
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .flags(flags)
@@ -1206,7 +1215,7 @@ impl Textures {
             levels,
             layers,
             cube: flags.contains(vk::ImageCreateFlags::CUBE_COMPATIBLE),
-            samples: samples(p.samples),
+            samples: samples(dev, p.samples),
             gpu_written: false,
             views: FxHashMap::default(),
             checked: 0,

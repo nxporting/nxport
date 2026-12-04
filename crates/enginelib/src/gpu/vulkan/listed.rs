@@ -199,7 +199,7 @@ pub unsafe fn desc(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option
         depth_clamp: n.depth_clamp,
         colors: colors.iter().map(|f| f.as_raw()).collect(),
         depth: depth.as_raw(),
-        samples: n.samples.max(1),
+        samples: super::texture::samples(dev, n.samples.max(1) as i32).as_raw(),
         upper_left: !e.y_negate,
         gl_depth: e.depth_gl,
     })
