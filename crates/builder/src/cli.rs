@@ -119,7 +119,7 @@ pub enum Command {
         #[arg(last = true)]
         engine: Vec<String>,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     /// Write a synthetic frame capture (short NVN sequences with hand-encoded shaders) for gpu-replay
     GpuScenario {
         /// Scenario name (or "list")
@@ -518,7 +518,7 @@ pub fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             };
             macho::write_guest_dylib(&img, &out, platform, name)?;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Command::GpuScenario { name, out } => match out {
             Some(out) if name != "list" => nxport_enginelib::write_scenario(&name, &out)?,
             _ => println!("{}", nxport_enginelib::capture::scenarios::NAMES.join("\n")),

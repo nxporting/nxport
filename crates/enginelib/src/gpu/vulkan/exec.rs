@@ -73,7 +73,12 @@ struct Nvn {
     /// Stencil reference, value (read) mask and write mask, [front, back].
     stencil: [[u32; 2]; 3],
     blend_color: [f32; 4],
+    /// The graphics program bound last (for logs).
     program: usize,
+    /// The program each graphics stage takes its shader from, by NVNshaderStageBits bit: vertex, fragment, geometry,
+    /// tessellation control, tessellation evaluation. nvnCommandBufferBindProgram binds a program for the stages its
+    /// mask names; the others keep theirs (Bastion binds a vertex-only and a fragment-only program).
+    stage_programs: [usize; 5],
     compute_program: usize,
     vertex_buffers: [(u64, usize); 16],
     attribs: AttribState,
@@ -1303,7 +1308,10 @@ impl Ctx {
         let changed = match c {
             Cmd::SetDepthClamp(e) => st.depth_clamp != *e,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
-            Cmd::BindProgram { program, stages } => (stages & 0x1F != 0 || *stages == 0) && st.program != *program,
+            Cmd::BindProgram { program, stages } => {
+                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                st.stage_programs.iter().enumerate().any(|(i, p)| graphics & (1 << i) != 0 && p != program)
+            }
             Cmd::BindVertexAttribState(a) => st.attribs != **a,
             Cmd::BindVertexStreamState(s) => st.streams != *s,
             Cmd::BindBlendState(b) => st.blend.get((b & 0xF) as usize).is_some_and(|o| o != b),
@@ -1368,8 +1376,14 @@ impl Ctx {
                 if stages & 0x20 != 0 {
                     self.st.compute_program = *program;
                 }
-                if stages & 0x1F != 0 || *stages == 0 {
+                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                if graphics != 0 {
                     self.st.program = *program;
+                    for (i, p) in self.st.stage_programs.iter_mut().enumerate() {
+                        if graphics & (1 << i) != 0 {
+                            *p = *program;
+                        }
+                    }
                 }
             }
             Cmd::DispatchCompute { x, y, z } => self.dispatch(*x, *y, *z),
@@ -1378,6 +1392,7 @@ impl Ctx {
             | Cmd::CopyBufferToTexture { .. }
             | Cmd::CopyTextureToBuffer { .. }
             | Cmd::CopyTextureToTexture(_)
+            | Cmd::Downsample(_)
             | Cmd::ClearTexture(_) => self.exec_copy(c),
             Cmd::BindVertexBuffer { index, addr, size } => {
                 if let Some(v) = self.st.vertex_buffers.get_mut(*index as usize) {

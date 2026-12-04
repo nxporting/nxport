@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "formats"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -31,6 +31,7 @@ const DEPTH32F: i32 = 0x34;
 const DEPTH24_STENCIL8: i32 = 0x35;
 const TRIANGLES: i32 = 4;
 const TARGET_2D: i32 = 1;
+const TARGET_2D_MULTISAMPLE: i32 = crate::nvn::layout::NVN_TARGET_2D_MULTISAMPLE;
 const TEXTURE_COMPRESSIBLE: i32 = 0x8;
 const STAGE_FRAGMENT: i32 = 1;
 const STAGES_VERTEX_FRAGMENT: i32 = 0x3;
@@ -123,10 +124,16 @@ impl Env {
     }
 
     unsafe fn texture(&mut self, w: i32, h: i32, format: i32, flags: i32) -> usize {
+        self.texture_ms(w, h, format, flags, 1)
+    }
+
+    /// A multisample texture when `samples` > 1.
+    unsafe fn texture_ms(&mut self, w: i32, h: i32, format: i32, flags: i32, samples: i32) -> usize {
         let b = self.alloc(0x100) as *mut nvn::NvnTextureBuilder;
         nvn::hle_nvnTextureBuilderSetDefaults(b);
         nvn::hle_nvnTextureBuilderSetDevice(b, self.device);
-        nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_2D);
+        nvn::hle_nvnTextureBuilderSetTarget(b, if samples > 1 { TARGET_2D_MULTISAMPLE } else { TARGET_2D });
+        nvn::hle_nvnTextureBuilderSetSamples(b, samples);
         nvn::hle_nvnTextureBuilderSetWidth(b, w);
         nvn::hle_nvnTextureBuilderSetHeight(b, h);
         nvn::hle_nvnTextureBuilderSetFormat(b, format);
@@ -469,6 +476,38 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             // 32 pixels for the 32 texels: every pixel centre on a texel centre. At other scales some centres fall
             // exactly on texel edges, where nearest filtering may take either texel.
             e.draw(tex, &uv_quad(-1.0, -1.0, 0.0, 0.0));
+            e.end();
+            (t, vec![])
+        }
+        // A multisample target resolved into a single-sample one (nvnCommandBufferDownsample): edge pixels are averages.
+        "downsample" => {
+            let ms = e.texture_ms(size, size, RGBA8, TEXTURE_COMPRESSIBLE, 4);
+            let resolved = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let handle = e.sampled(resolved);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let tex = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            e.targets(&[ms], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            e.draw(
+                p,
+                &[
+                    vtx(-0.9, -0.8, 0.0, [1.0, 1.0, 1.0, 1.0]),
+                    vtx(0.85, -0.6, 0.0, [1.0, 1.0, 1.0, 1.0]),
+                    vtx(-0.2, 0.9, 0.0, [1.0, 1.0, 1.0, 1.0]),
+                ],
+            );
+            cmd::hle_typed_cb_Downsample(e.cmd, ms, resolved);
+            // Sampled 1:1 into the target the references hold.
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            cmd::hle_typed_cb_Barrier(e.cmd, 0x1 | 0x10);
+            cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+            e.draw(tex, &uv_quad(-1.0, -1.0, 1.0, 1.0));
             e.end();
             (t, vec![])
         }
