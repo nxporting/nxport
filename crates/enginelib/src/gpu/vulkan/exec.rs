@@ -1131,9 +1131,18 @@ impl Ctx {
         // it finds them in guest memory, as on the console, where the GPU writes that memory itself.
         if linear {
             if !self.pending_rt_reads.iter().any(|w| w.storage == t.storage) {
+                if crate::settings::get().log.log_rt_writeback {
+                    println!("[rt-writeback] frame {f}: linear {}x{} fmt {} @{:#x} size {:#x}", t.width, t.height, t.format, t.storage, t.size);
+                }
                 self.pending_rt_reads.push(*t);
             }
-        } else if (is_small || prev.is_none_or(|p| p + 4 < f)) && !self.writeback_rts.iter().any(|w| w.storage == t.storage) {
+        } else if (is_small || prev.is_none_or(|p| p + 4 < f))
+            && !crate::settings::get().graphics.no_rt_writeback
+            && !self.writeback_rts.iter().any(|w| w.storage == t.storage)
+        {
+            if crate::settings::get().log.log_rt_writeback {
+                println!("[rt-writeback] frame {f}: {}x{} fmt {} @{:#x} size {:#x}", t.width, t.height, t.format, t.storage, t.size);
+            }
             self.writeback_rts.push(*t);
         }
         if self.rt_history.len() > 1 << 14 {

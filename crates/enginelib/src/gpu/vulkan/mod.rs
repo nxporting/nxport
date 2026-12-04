@@ -345,6 +345,12 @@ impl Backend for Vulkan {
             return false;
         }
         PREV.fetch_max(serial, Ordering::AcqRel);
+        // --early-fence-strict: results the game may read are still being written: wait for them.
+        if guard::strict() && guard::GUEST_WRITE_SERIAL.load(Ordering::Acquire) > inflight::completed() {
+            if !inflight::wait(serial, timeout_ns) {
+                return false;
+            }
+        }
         if inflight::completed() >= serial {
             guard::release_all();
             return true;

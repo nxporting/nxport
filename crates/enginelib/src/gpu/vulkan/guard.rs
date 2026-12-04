@@ -38,6 +38,15 @@ pub(super) fn enabled() -> bool {
 /// Serial of the submit being recorded (records name it).
 pub(super) static RECORDING: AtomicU64 = AtomicU64::new(0);
 
+/// --early-fence-strict: the latest submit with GPU writes to guest memory the game can read (storage buffers, copy
+/// destinations, reports). While one is still running, guest-main's frame wait waits in full, as on Metal.
+pub(super) static GUEST_WRITE_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn strict() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::settings::get().graphics.early_fence_strict)
+}
+
 /// Blocks (signal-safe: atomics and sleeps) until `serial` completed; false after 2 s (the access then goes ahead
 /// rather than hang the game).
 fn wait_done(serial: u64) -> bool {
@@ -300,6 +309,9 @@ pub(super) fn note_read(a: usize, len: usize) {
 pub(super) fn note_write(a: usize, len: usize) {
     if !enabled() {
         return;
+    }
+    if strict() {
+        GUEST_WRITE_SERIAL.fetch_max(RECORDING.load(Ordering::Relaxed), Ordering::AcqRel);
     }
     if trap_on() && a >= 0x10000 && len > 0 {
         let serial = RECORDING.load(Ordering::Relaxed);

@@ -2453,3 +2453,28 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   only difference is that frame fence returning before its frame ran. Options: (a) find which in-place GPU read the
   game's next-frame writes reach (none of the paths tried: storage, vertex/index copies, uniforms, recording timing);
   (b) per-game early-fence = false for MK8D (60 fps cap, the overlap matters less) - the user's call.
+- MK8D input delay follow-up: the engine already has the fix candidate, Display > low latency (settings low_latency,
+  off by default): FIFO with the surface's minimum image count, at most one finished frame waiting. User to try it
+  on Select a Mii; if it cures the felt delay, consider defaulting it on for 60 fps-capped games.
+- Survey wave 1, Quake (Nightdive KEX, v524288): builds, then a null read in static constructors 5 s in (pc
+  0x7012059abc in a module above main, called from main+0x337890's constructor). Not worth chasing alone: the game
+  renders through guest Vulkan + EGL (vkCreateImage, eglCreateWindowSurface and ~180 other imports unresolved,
+  among them PlayFab Party networking), which nxport has no layer for. Any KEX port (Quake, Doom 64, Heretic...) needs
+  a guest-Vulkan path first. Balatro: the NAS serves it without a Content-Length, the downloader took 0 bytes for done
+  (fixed in the scratch downloader).
+- Kirby black shade FIXED (win-worker, 2026-12-04): the lighting's ambient term (irradiance cube x ambient colour x
+  SSAO) read zero, so every shaded surface was black. Its light probes (128x128 and 16x16 BC6H) are 2D arrays of 6
+  layers (NVN target 4) sampled through cube views; Vulkan made images cube-compatible only for cube targets, so the
+  view was refused and the bindless slot held a null descriptor. Now any square 2D array of 6+ layers is
+  cube-compatible (NVN allows cube views of those). A refused cube view now warns once. Ruled out on the way: the
+  format-61 720x405 texture (CPU constant, uploaded), SSAO passes, G-buffer alphas, the ambient uniform, the spot light
+  pass. Metal check (MAC-WORKER): does Metal create cube-capable textures for 2D arrays viewed as cubes? Kirby renders
+  well there per the user, so it likely does.
+- MK8D swap, narrowed (2026-12-04): Vulkan --early-fence-strict (ported from Metal, now real) removes it, but only
+  because some GPU write occurs every frame (reports, the 120x68 render-target write-back), forcing a full wait. The
+  visibility trap (--early-fence-trap=on) finds 0 stale reads. Decisive: --early-fence-guard=false (overlap kept, write
+  guard off) shows NO swaps; NXPORT-style test with only the hot-page holding off still swaps. So the guard's page
+  protection (pages running work reads made read-only after the early fence; a write faults, waits for that submit,
+  retries) changes what the game draws. Next: log the faults on Select a Mii (address, guest pc, what the page holds)
+  and compare a swap frame with a clean one; suspect a fault path that lets a write through to memory a later copy
+  reads, or a page the recording reads that the guard released.
