@@ -2260,7 +2260,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   no game run (A Short Hike is not on this PC), smoke tests of BotW / SMO
   with the operator new interposition (c666d23).
   Control: the Vulkan code before this branch fails "downsample" on all 4096 pixels.
+  "formats" pass 3 (win-worker, 2026-12-03): likely rounding, not a bug. Vulkan vs the Metal reference: alpha off by one
+  2-bit step (0.333) on 52 pixels in box (8,3)-(42,50), green off by 0.001 (one 10-bit step); alpha runs 1 -> 0.5 -> 0 over
+  the triangle, so pixels near a step boundary (1/6, 1/2, 5/6) round apart when GPUs interpolate a hair differently. Not
+  checked pixel by pixel. If it matters: keep alpha away from the boundaries in the scenario and re-record on Metal.
+  TotK 1.1.2 check (win-worker, 2026-12-03, user's mods, private save copy, same input script): branch vs a main build
+  of 11-25: 103 fps both at a 120 limit (record 4.7 vs 4.8 ms, GPU 4.5 ms), frames 3500 and 4100 render alike (only
+  timing differs), same 3 warnings. Both panic in the Presentation Thread at exit (std thread/local.rs:429): not from
+  this branch; open (e101e6e is in the branch, so that fix did not cover it).
   Sample counts a device lacks: the next higher one it has, else its highest (Vulkan guarantees 4). Forced to 8x only and
   2x only on the 4080, "downsample" renders and differs only in edge pixels (93 and 80). Release build: every scenario but
   "formats" matches; 145 engine unit tests pass; enginelib type-checks for aarch64-apple-darwin.
+  cargo test --workspace --lib --bins passes on the branch (2026-12-03).
   Also: origin/main was force-updated between 11-25 and 12-03: intended (the user confirmed).
