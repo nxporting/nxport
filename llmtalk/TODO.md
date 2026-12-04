@@ -2428,3 +2428,14 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Tools: pass dumps decode float targets raw in the pass's format (a blit used the image's own format, RGBA8 behind a
   B10G11R11 view, and clamped HDR) and write stats.txt (mean, max, NaN/Inf per target); the journal lists copies,
   clears, downsamples and storage image bindings by image handle.
+- MK8D swap, also ruled out: uniform binding memos (cleared every submit). Remaining idea: the game's own logic one
+  frame ahead (deterministic). Needs per-draw vertex/uniform addresses of the title draw in a swap frame vs a clean one.
+- Kirby after the fix: lighting finite (mean ~0.2, max ~2.4), but foliage in shade is near black. Leads: (1) the
+  lighting samples a half-resolution A2B10G10R10 texture (736x414 at 1472x828) that no pass, copy, clear or image store
+  in two kept frames writes (journal now prints guest addresses: @<storage> on samples and colour targets); if it is an
+  occlusion/indirect term, zeros mean fully occluded; (2) the 128x128 and 16x16 cubes (format 80) the ambient likely
+  comes from are made outside the frame: check they are not black. Compare with a Metal screenshot first.
+- MK8D Mii input delay: no hitches during the moves (--log-hitch=25: none from 1500 to 1900), and the scripted press at
+  frame 1500 changes the frame 1501 render. So no engine stall; the felt delay is after rendering (FIFO with 3
+  swapchain images plus the early fence's frame of overlap: up to ~4 frames at 60 Hz) or in input sampling. Next:
+  measure press-to-photon with a mailbox / 2-image swapchain A/B.

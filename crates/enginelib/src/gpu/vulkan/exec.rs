@@ -1649,6 +1649,9 @@ impl Ctx {
             for (i, c) in colors.iter().enumerate() {
                 if let (Some(_), Some(img)) = (c, bound.next()) {
                     l += &format!(" c{i} {:x}:{}", vk::Handle::as_raw(*img), nvn_colors.get(i).map_or(0, |f| f.0));
+                    if let Some(Some((d, _, _))) = color_targets.get(i) {
+                        l += &format!("@{:#x}", d.storage);
+                    }
                 }
             }
             if depth.is_some() {

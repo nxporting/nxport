@@ -1458,9 +1458,10 @@ impl Ctx {
         let fb = self.renders_to(&image);
         let (w, hgt, fmt) = (t.width, t.height, t.format);
         crate::gpu::history::journal_fmt(format_args!(
-            "    sample {:x}:{fmt} {w}x{hgt} at {level}/{layer}{}",
+            "    sample {:x}:{fmt} {w}x{hgt} at {level}/{layer}{} @{:#x}",
             vk::Handle::as_raw(image),
-            if fb { " feedback" } else { "" }
+            if fb { " feedback" } else { "" },
+            t.storage,
         ));
     }
 
