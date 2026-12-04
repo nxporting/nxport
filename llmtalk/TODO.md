@@ -2478,3 +2478,10 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   earlier still-running submits write in place (a GPU-ordered copy for those never triggered on this screen).
   INTERIM (pushed): profile/mk8d.rs turns the early fence off for MK8D on Windows (60 fps, no swaps in ten moves; also
   a frame less input delay). Root cause still open: the game behaves differently one frame ahead, deterministically.
+- Survey, Balatro 1.0.1 (v851968, LOVE, SDK 18.3.2; 2026-12-04, main's builder): renders through guest EGL + Vulkan
+  (eglGetDisplay, vkGetInstanceProcAddr unresolved), out of scope like Quake. Before that it stops 5 s in on unlifted
+  code: pc main+0x55578, lr main+0x198a4. Cause: LuaJIT.s interpreter. main+0x55550 is its bytecode dispatch (ldr w16,
+  [x21],#4; ldr x8,[x22 + op*8 + 0x2d8]; br x8); the opcode handlers (0x55578 one of them) are reached only through the
+  dispatch table LuaJIT fills at start-up (lj_vm_asm_begin + lj_bc_ofs), so discovery never sees them. Exact fix if a
+  LOVE game ever matters: seed from that offset table (find lj_bc_ofs by its use in lj_dispatch_init). Low priority:
+  LOVE renders through guest EGL.
