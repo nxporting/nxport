@@ -13,6 +13,8 @@ pub use nxport_lifterlib::Output;
 
 const R_AARCH64_RELATIVE: u64 = 1027;
 const STT_FUNC: u8 = 2;
+const STT_NOTYPE: u8 = 0;
+const STB_LOCAL: u8 = 0;
 
 /// Lifts the NSO at `path`, loaded at guest address `base`, into `out_dir` (C files and the runtime files).
 pub fn lift_nso(path: &Path, name: &str, base: u64, out_dir: &Path) -> Result<Output, Box<dyn std::error::Error>> {
@@ -495,12 +497,14 @@ fn cross_module_seeds(modules: &[nxport_enginelib::GuestModule]) -> Vec<BTreeSet
             }
             a += 4;
         }
-        if i == 0 || m.name == "sdk" {
-            continue; // the game's own modules: .eh_frame and relocations name their functions
-        }
+        // The game's own modules: .eh_frame and relocations name most of their functions, but not those without unwind
+        // tables whose address the code computes (Kirby and the Forgotten Land's main+0x40cefc, a callback made with
+        // ADRP + ADD and called through a register). Their ADRP + ADD addresses are seeds too; not their ADRs, which
+        // compilers use for the case labels of switches inside a function.
+        let game = i == 0 || m.name == "sdk";
         // The code a mod wrote at run time (a lift with its image): its trampolines, entered through addresses its .bss
         // holds. Every instruction of it.
-        for r in &m.patched {
+        for r in m.patched.iter().filter(|_| !game) {
             seeds[i].extend((r.start & !3..r.end).step_by(4).filter(|a| m.text.contains(a)));
         }
         // Addresses of code the module computes (ADR, ADRP + ADD): thread entries and callbacks a mod hands the system
@@ -509,7 +513,7 @@ fn cross_module_seeds(modules: &[nxport_enginelib::GuestModule]) -> Vec<BTreeSet
         while a + 4 <= m.text.end {
             if let Some(w) = word(a) {
                 let imm21 = || ((((w >> 5) & 0x7ffff) << 2 | (w >> 29) & 3) as i64) << 43 >> 43;
-                let target = if w & 0x9f00_0000 == 0x1000_0000 {
+                let target = if w & 0x9f00_0000 == 0x1000_0000 && !game {
                     Some(a.wrapping_add(imm21() as u64))
                 } else if w & 0x9f00_0000 == 0x9000_0000 {
                     let page = (a & !0xfff).wrapping_add((imm21() << 12) as u64);
@@ -528,6 +532,9 @@ fn cross_module_seeds(modules: &[nxport_enginelib::GuestModule]) -> Vec<BTreeSet
                 }
             }
             a += 4;
+        }
+        if game {
+            continue; // the words of its image that hold code addresses: relocations name them
         }
         for o in (0..m.image.len().saturating_sub(7)).step_by(8) {
             let v = u64::from_le_bytes(m.image[o..o + 8].try_into().unwrap());
@@ -594,6 +601,10 @@ fn lift_image(
                 if info & 0xf == STT_FUNC && shndx != [0, 0] {
                     seeds.insert(base + value);
                     functions.insert(base + value);
+                } else if info & 0xf == STT_NOTYPE && info >> 4 != STB_LOCAL && shndx != [0, 0] && text.contains(&(base + value)) {
+                    // A global label in the code without a type (assembly routines: MK8D's sdk+0x4c30): other modules'
+                    // imports are bound to it, so it is entered. An entry, not a function's bounds.
+                    seeds.insert(base + value);
                 }
             }
         }
