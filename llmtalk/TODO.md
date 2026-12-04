@@ -2443,3 +2443,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   by the lighting every frame and written by nothing (no pass target, copy, clear, image store; no conditional
   rendering in the frame). Either the game fills it outside gameplay frames or a step we do not record writes it.
   Stopped here (the user said shadows can wait); a Metal capture of the same frame (MAC-WORKER) would say which.
+- MK8D swap, three more A/Bs (all reverted), all frame-for-frame the same swaps: a 3 ms sleep before each submit's
+  recording (a late writer racing the copy), guest-main's early return waiting until no submit is being recorded on
+  another thread, and zero-timeout sync polls answered with the true completion state. So timing does not matter, only
+  the blocking frame wait returning before the GPU is done. Next: which wait it is (log the caller's lr and the serial
+  gap for each early return on Select a Mii), then make just that one wait in full and measure fps.
