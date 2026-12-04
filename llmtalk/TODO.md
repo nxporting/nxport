@@ -2439,3 +2439,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   frame 1500 changes the frame 1501 render. So no engine stall; the felt delay is after rendering (FIFO with 3
   swapchain images plus the early fence's frame of overlap: up to ~4 frames at 60 Hz) or in input sampling. Next:
   measure press-to-photon with a mailbox / 2-image swapchain A/B.
+- Kirby dark shade, more: over 30 kept frames the half-res A2B10G10R10 texture (@0x11cdea70000 in that run) is sampled
+  by the lighting every frame and written by nothing (no pass target, copy, clear, image store; no conditional
+  rendering in the frame). Either the game fills it outside gameplay frames or a step we do not record writes it.
+  Stopped here (the user said shadows can wait); a Metal capture of the same frame (MAC-WORKER) would say which.
