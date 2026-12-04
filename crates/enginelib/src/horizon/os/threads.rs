@@ -275,10 +275,16 @@ pub(crate) unsafe extern "C" fn set_memory_allocator_for_thread_local(
     println!("[+] HLE: nn::os::SetMemoryAllocatorForThreadLocal called");
 }
 
-pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, _dtor: *const ()) -> i32 {
+/// Each TLS slot's destructor (guest code; 0: none), run for a thread's non-null values when it exits.
+static TLS_DESTRUCTORS: [std::sync::atomic::AtomicUsize; 64] = [const { std::sync::atomic::AtomicUsize::new(0) }; 64];
+
+pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, dtor: *const ()) -> i32 {
     let slot = NEXT_TLS_SLOT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if !out_slot.is_null() {
         *out_slot = slot;
+    }
+    if let Some(d) = TLS_DESTRUCTORS.get(slot as usize) {
+        d.store(dtor as usize, std::sync::atomic::Ordering::Release);
     }
     println!("[+] HLE: nn::os::AllocateTlsSlot() -> slot {}", slot);
     0
@@ -300,7 +306,34 @@ pub(crate) unsafe extern "C" fn get_tls_value(slot: u32) -> u64 {
     }
 }
 
-pub(crate) unsafe extern "C" fn free_tls_slot(_slot: u32) {}
+pub(crate) unsafe extern "C" fn free_tls_slot(slot: u32) {
+    if let Some(d) = TLS_DESTRUCTORS.get(slot as usize) {
+        d.store(0, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// A guest thread's exit: the destructor of each TLS slot it holds a non-null value in runs with that value (on the
+/// thread's guest stack), as nn::os does. Kirby and the Forgotten Land gives each thread of its movie player a context
+/// from a pool of 48 through a TLS slot whose destructor returns it; without this, threads never gave theirs back and
+/// a later movie's thread took one from the empty pool (a null write at 0x18 on 'MovieEventHandler').
+unsafe fn run_tls_destructors(stack: (usize, usize)) {
+    // Repeated while destructors set values again (bounded, as POSIX bounds its passes).
+    for _ in 0..4 {
+        let mut ran = false;
+        for slot in 0..64 {
+            let d = TLS_DESTRUCTORS[slot].load(std::sync::atomic::Ordering::Acquire);
+            let v = THREAD_TLS_VALUES.with(|c| std::mem::take(&mut c.borrow_mut()[slot]));
+            if d != 0 && v != 0 {
+                println!("[+] HLE: TLS slot {slot} destructor {d:#x}({v:#x}) at thread exit");
+                crate::horizon::thread_stack::run(stack.0, stack.1, d, v as usize);
+                ran = true;
+            }
+        }
+        if !ran {
+            break;
+        }
+    }
+}
 
 pub(crate) unsafe extern "C" fn sleep_thread(nano: i64) {
     sanitize_darwin_tpidrro();
@@ -485,6 +518,7 @@ pub(crate) unsafe extern "C" fn start_thread(thread: *mut NnThreadType) {
             }
             setup_horizon_tpidrro(thread_ptr);
             crate::horizon::thread_stack::run(stack_lo, stack_hi, entry_usize, arg_usize);
+            run_tls_destructors((stack_lo, stack_hi));
             println!("[+] HLE: Guest thread '{}' ({:p}) returned", name_str, thread_ptr);
             (*thread_ptr).state = THREAD_STATE_EXITED;
             let (done, cv) = &*exit;
