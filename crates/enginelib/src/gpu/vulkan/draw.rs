@@ -212,20 +212,24 @@ const DRAW_MEMOS: usize = 8192;
 impl Ctx {
     /// The guest program's vertex, geometry, and fragment stages: (code, control section, content hash).
     fn graphics_stages(&self) -> Option<((u64, u64, u64), Option<(u64, u64, u64)>, Option<(u64, u64, u64)>)> {
-        let stages = self.programs.get(&self.st.program)?;
         let mut vs = None;
         let mut gs = None;
         let mut fs = None;
-        for &(data, control, content) in stages {
-            if data < 0x10000 {
-                continue;
-            }
-            let sph = unsafe { std::ptr::read_unaligned((data + 0x30) as *const u32) };
-            match (sph >> 10) & 0xF {
-                5 => fs = Some((data, control, content)),
-                4 => gs = Some((data, control, content)),
-                0 | 1 => vs = Some((data, control, content)),
-                _ => {}
+        // Each stage's shader comes from the program bound for that stage (Nvn::stage_programs: vertex, fragment,
+        // geometry; tessellation is not translated).
+        for (slot, &program) in self.st.stage_programs.iter().enumerate().take(3) {
+            let Some(stages) = self.programs.get(&program) else { continue };
+            for &(data, control, content) in stages {
+                if data < 0x10000 {
+                    continue;
+                }
+                let sph = unsafe { std::ptr::read_unaligned((data + 0x30) as *const u32) };
+                match (slot, (sph >> 10) & 0xF) {
+                    (1, 5) => fs = Some((data, control, content)),
+                    (2, 4) => gs = Some((data, control, content)),
+                    (0, 0 | 1) => vs = Some((data, control, content)),
+                    _ => {}
+                }
             }
         }
         Some((vs?, gs, fs))
@@ -323,7 +327,20 @@ impl Ctx {
             return None;
         };
         let Some(((vd, vc, vh), gs, fs)) = self.graphics_stages() else {
-            self.warn(format!("program {:#x} has no vertex stage", self.st.program));
+            // What the program bound for the vertex stage holds: no SetShaders seen for it, or its stages' header types
+            // (SPH word 0 bits 10..13).
+            let vp = self.st.stage_programs[0];
+            let held = match self.programs.get(&vp) {
+                None => "no stages set".to_string(),
+                Some(stages) => format!(
+                    "stage types {:?}",
+                    stages
+                        .iter()
+                        .map(|&(d, _, _)| if d < 0x10000 { -1 } else { ((unsafe { std::ptr::read_unaligned((d + 0x30) as *const u32) } >> 10) & 0xF) as i32 })
+                        .collect::<Vec<_>>()
+                ),
+            };
+            self.warn(format!("program {vp:#x} bound for the vertex stage has no vertex shader ({held})"));
             return None;
         };
         let (vstate, vkey) = self.vertex_state(topology == vk::PrimitiveTopology::POINT_LIST);
@@ -391,7 +408,7 @@ impl Ctx {
         if self.memo_hashes.0 != self.pipe_gen {
             let st = &self.st;
             let h = hash(&(
-                (st.program, st.attribs, &st.streams, st.blend),
+                (st.stage_programs, st.attribs, &st.streams, st.blend),
                 (st.color_state, st.channel_mask, st.depth_stencil, st.polygon, st.multisample, st.depth_clamp, st.prim_restart),
             ));
             self.memo_hashes.0 = self.pipe_gen;

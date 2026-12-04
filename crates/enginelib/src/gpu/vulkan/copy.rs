@@ -107,6 +107,7 @@ impl Ctx {
             Cmd::CopyTextureToBuffer { dst, .. } => ("copy texture to buffer (destination)", [*dst, 0, 0, 0]),
             Cmd::CopyTextureToTexture(_) => ("copy texture to texture", [0; 4]),
             Cmd::ClearTexture(_) => ("clear texture", [0; 4]),
+            Cmd::Downsample(_) => ("downsample", [0; 4]),
             _ => ("copy", [0; 4]),
         };
         self.checkpoint(what, args);
@@ -195,6 +196,7 @@ impl Ctx {
                     self.rec.cmd(move |d, cb| d.device.cmd_blit_image(cb, si, vk::ImageLayout::GENERAL, di, vk::ImageLayout::GENERAL, &[r], filter));
                 }
             }
+            Cmd::Downsample(p) => self.resolve(p),
             Cmd::ClearTexture(p) => {
                 let Some((t, d, image, at)) = self.tex_ref(&p.dst) else { return };
                 let img = self.tex.images.get_mut(&d).unwrap();
@@ -243,5 +245,52 @@ impl Ctx {
             _ => {}
         }
         self.barrier();
+    }
+
+    /// nvnCommandBufferDownsample: a multisample texture averaged into a single-sample one, as a pass that draws nothing
+    /// and resolves at its end. Through views in the textures' own formats: the images may be shared with another format
+    /// (format::alias_compatible), which vkCmdResolveImage does not allow for.
+    unsafe fn resolve(&mut self, p: &crate::nvn::cmd::DownsampleParams) {
+        let (Some((st_, sd, _, sat)), Some((dt, dd, _, dat))) = (self.tex_ref(&p.src), self.tex_ref(&p.dst)) else { return };
+        let level_of = |img: &texture::Image, r: &TexRef, at: (u32, u32)| {
+            let level = r.level as u32 + at.0;
+            (level, r.layer as u32 + at.1, ((img.extent.width >> level).max(1), (img.extent.height >> level).max(1)))
+        };
+        let (simg, dimg) = (&self.tex.images[&sd], &self.tex.images[&dd]);
+        let (slevel, slayer, sext) = level_of(simg, &p.src, sat);
+        let (dlevel, dlayer, dext) = level_of(dimg, &p.dst, dat);
+        let (ssamples, dsamples) = (simg.samples, dimg.samples);
+        let (sfmt, dfmt) = (
+            texture::device_format(&self.dev, st_.format).unwrap_or(simg.format),
+            texture::device_format(&self.dev, dt.format).unwrap_or(dimg.format),
+        );
+        if ssamples == vk::SampleCountFlags::TYPE_1 || dsamples != vk::SampleCountFlags::TYPE_1 {
+            self.warn("Downsample that is not from a multisample to a single-sample texture (skipped)");
+            return;
+        }
+        if sfmt != dfmt || sext != dext || format::is_depth(sfmt) || !matches!(format::kind(st_.format), format::Kind::Float) {
+            self.warn(format!("Downsample from {sfmt:?} {sext:?} to {dfmt:?} {dext:?} is not implemented"));
+            return;
+        }
+        let view = |dev: &Dev, img: &mut texture::Image, level, layer| {
+            Textures::view(dev, img, vk::ImageViewType::TYPE_2D, sfmt, level, 1, layer, 1, [2, 3, 4, 5], false)
+        };
+        let Some(sv) = view(&self.dev, self.tex.images.get_mut(&sd).unwrap(), slevel, slayer) else { return };
+        let dimg = self.tex.images.get_mut(&dd).unwrap();
+        let Some(dv) = view(&self.dev, dimg, dlevel, dlayer) else { return };
+        dimg.mark_gpu_write();
+        let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: sext.0, height: sext.1 } };
+        self.rec.cmd(move |d, cb| {
+            let a = [vk::RenderingAttachmentInfo::default()
+                .image_view(sv)
+                .image_layout(vk::ImageLayout::GENERAL)
+                .resolve_mode(vk::ResolveModeFlags::AVERAGE)
+                .resolve_image_view(dv)
+                .resolve_image_layout(vk::ImageLayout::GENERAL)
+                .load_op(vk::AttachmentLoadOp::LOAD)
+                .store_op(vk::AttachmentStoreOp::STORE)];
+            d.device.cmd_begin_rendering(cb, &vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&a));
+            d.device.cmd_end_rendering(cb);
+        });
     }
 }

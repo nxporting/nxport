@@ -6,5 +6,5 @@ pub(crate) mod image;
 pub(crate) mod maxwell;
 pub(crate) mod record;
 pub mod replay;
-#[cfg(nx_native)]
+#[cfg(nx_runtime)]
 pub mod scenarios;

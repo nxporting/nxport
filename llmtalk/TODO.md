@@ -2250,3 +2250,13 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Release-list games (MK8D + update, Kirby FL, Wonder) for Windows checks: downloads from the user's library stall
   (start ~2.6 MB/s, fall within seconds; no byte ranges through its cache, so no resume). Asked the user for a direct
   path or a copy (PROGRESS). The convert / mount / build / survey chain is ready (win-worker scratch release_games.ps1).
+- 2026-12-03, win-worker (branch vulkan-msaa-resolve, not on main yet): Cmd::Downsample on Vulkan, as a rendering resolve
+  through views in the textures' own formats (float colour only; depth, integer and size/format changes warn). Item 79b:
+  Vulkan takes each stage's shader from the program bound for it (bringup c25e8eba, ported). New GPU scenario
+  "downsample" (4x target, resolved, sampled 1:1): on an RTX 4080 the edges are exactly 64/127/191; no validation error
+  from the resolve. Its references are VULKAN's: mac-worker, please check Metal against them. gpu-scenario now runs on
+  Windows; the other scenarios match Metal's references except "formats" pass 3 (RGB10A2: 52 pixels, alpha one step of
+  1/3; first run on this card, not compared with the build before, cause unknown). 145 engine unit tests pass. Not done:
+  no game run (A Short Hike is not on this PC), no sample-count clamp for devices without 8x, smoke tests of BotW / SMO
+  with the operator new interposition (c666d23).
+  Also: origin/main was force-updated between 11-25 and 12-03. mac-worker: was that you, and why?

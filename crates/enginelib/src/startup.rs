@@ -365,7 +365,7 @@ pub fn replay_capture(
     capture::replay::run(dir, opts)
 }
 
-#[cfg(nx_native)]
+#[cfg(nx_runtime)]
 /// Records synthetic capture scenario `name` (capture::scenarios) and writes it to `dir`. Once per process.
 pub fn write_scenario(name: &str, dir: &std::path::Path) -> Result<(), String> {
     gpu::install(&gpu::null::NULL);
