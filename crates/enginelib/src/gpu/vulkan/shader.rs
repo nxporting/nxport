@@ -330,6 +330,10 @@ pub unsafe fn get(
         return build_stage(dev, &p.binary_code, &m, id, &prep, known);
     }
     if let Some((spirv, m)) = sc::load(key) {
+        if let Some(dir) = &crate::settings::get().debug.dump_spirv {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(format!("s_{:016x}_{binding_base}_{key:016x}.spv", known.full)), &spirv);
+        }
         return build_stage(dev, &spirv, &m, id, &prep, known);
     }
     let p = translate(state)?;

@@ -1127,7 +1127,12 @@ impl Textures {
             flags |= vk::ImageCreateFlags::EXTENDED_USAGE;
             usage |= vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::STORAGE;
         }
-        if matches!(p.target, layout::NVN_TARGET_CUBEMAP | layout::NVN_TARGET_CUBEMAP_ARRAY) && layers % 6 == 0 {
+        // Cube views are allowed of cube textures and of any square 2D array of six layers or more (a texture view can
+        // make one a cube: Kirby and the Forgotten Land's light probes are 2D arrays sampled as cubes, and without the
+        // flag their view was refused, so ambient light read zero and every shaded surface was black).
+        let cube_target = matches!(p.target, layout::NVN_TARGET_CUBEMAP | layout::NVN_TARGET_CUBEMAP_ARRAY) && layers % 6 == 0;
+        let cube_able_array = p.target == layout::NVN_TARGET_2D_ARRAY && p.width == p.height && layers >= 6 && p.samples <= 1;
+        if cube_target || cube_able_array {
             flags |= vk::ImageCreateFlags::CUBE_COMPATIBLE;
         }
         // 3D textures the GPU renders into: render passes attach one depth slice through a 2D view.

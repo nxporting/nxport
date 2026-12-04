@@ -1439,6 +1439,9 @@ impl Ctx {
         }
         self.bl = Some(slots);
         let resolved = view.is_some();
+        if !resolved && image != vk::Image::null() && matches!(declared, vk::ImageViewType::CUBE | vk::ImageViewType::CUBE_ARRAY) {
+            self.warn("a shader samples a texture as a cube that cannot be viewed as one (it reads zero)");
+        }
         if self.bl_cache.insert(key, BlEntry { word, image, place, serial, resolved, fb: fb.unwrap_or((0, 0)) }).is_none() {
             self.bl_by_slot.entry(crate::nvn::api::active_texture_slot(tex_id)).or_default().push(key);
         }
