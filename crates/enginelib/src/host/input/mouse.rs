@@ -334,8 +334,12 @@ pub fn update_npad() {
             }
         }
         let unit = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i32;
+        let mut changed = false;
         for (slot, v) in NPAD_STICKS[player].iter().zip([lx, ly, rx, ry]) {
-            slot.store(unit(v), Ordering::Release);
+            changed |= slot.swap(unit(v), Ordering::AcqRel) != unit(v);
+        }
+        if changed && crate::settings::get().log.log_hid {
+            println!("[hid] player {} sticks: left ({lx:.2}, {ly:.2}) right ({rx:.2}, {ry:.2})", player + 1);
         }
         NPAD_BUTTONS[player].store(buttons, Ordering::Release);
     }
