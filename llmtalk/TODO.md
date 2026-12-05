@@ -2859,3 +2859,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   Resolved (2026-12-05): the user meant the right stick (camera). The session log has all four right-stick
   diagonals reaching the game at (±0.71, ±0.71), so the keyboard and engine deliver them; how Captain Toad's camera
   uses a diagonal is the game's (it turns and tilts on separate steps). Not an engine bug.
+- Captain Toad camera diagonals (2026-12-05, user asked for an opt-in patch): holding J alone turns the camera
+  continuously (headless, in the first course: a half turn in 120 frames), so the camera reads the stick's value.
+  A keyboard diagonal is an exact tie (0.71, 0.71) and the game turns or tilts by one axis only, the newest key's.
+  The engine delivers both axes (--log-hid). A patch means finding Captain Toad's camera input code: the lift of
+  main (D:\nxport-games\tmp\toad-main-c, 51425 functions) has no import names, so the way in is main's dynsym
+  (nn::hid imports) -> sead controller -> camera. Asked the user whether it is worth the hours; off by default if done.
