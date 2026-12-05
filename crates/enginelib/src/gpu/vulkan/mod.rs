@@ -311,8 +311,11 @@ impl Backend for Vulkan {
                 Some(t) => {
                     let dir = std::env::var("NXPORT_DUMP_DIR").unwrap_or_else(|_| "/tmp".into());
                     let path = format!("{dir}/nxport_frame_{n}.ppm");
-                    let _ = std::fs::write(&path, ppm(&t));
-                    println!("[+] Gfx: dumped {}x{} frame to {path}", t.width, t.height);
+                    match std::fs::write(&path, ppm(&t)) {
+                        Ok(()) => println!("[+] Gfx: dumped {}x{} frame to {path}", t.width, t.height),
+                        // "/tmp" is on the current drive on Windows, and may not exist there.
+                        Err(e) => println!("[!] Gfx: frame {n} not dumped to {path}: {e} (set NXPORT_DUMP_DIR to a folder that exists)"),
+                    }
                 }
                 None => println!("[vulkan] frame {n}: the presented texture could not be read"),
             }
