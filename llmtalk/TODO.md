@@ -2695,3 +2695,14 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   a gpu-replay of a capture whose textures come from live uploads.
   Also found: nvnCommandBufferFenceSync is recorded but never decoded (a Sync fenced that way reads as signaled
   at once). Cuphead doesn't call it; other games might.
+  More (2026-12-05): with acquire waiting for all submitted GPU work (temporary switch) the repro is still broken,
+  so it isn't the CPU running ahead of the GPU. Cuphead's only generic (undecoded) NVN commands are
+  SetMemoryCallback(Data) and Save/RestoreZCullData: no deferred binds. The 60-frame journal has no texture uploads
+  (the atlas slots stay resident). So with everything drained, live reads are still wrong while the end-of-frame
+  replay is right.
+  Remaining differences between live and replay: (1) inline uniform updates (live applies them in stream order and
+  writes guest memory during recording; the replay sees the last value); (2) shadow buffers and repacked copies
+  ("guest memory does not change during one submit" in storage_buffer, untrue when the stream writes memory);
+  (3) per-draw memos (draw_memo, tex_memo).
+  Next: count UpdateUniformBuffer per frame in Cuphead, and try a replay of the capture with --cut-draw on pass 003's
+  first draw against the live pass dump.
