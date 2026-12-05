@@ -70,6 +70,9 @@ fn not_supported(what: &str) {
 
 /// nn::os::SuspendThread(ThreadType*): the thread stops until as many ResumeThread calls.
 pub(crate) unsafe extern "C" fn suspend_thread(thread: *mut NnThreadType) {
+    // Lifted hosts register no threads (thread_stack::run): say so on the first call rather than return silently.
+    #[cfg(not(nx_native))]
+    not_supported("SuspendThread");
     let mut t = THREADS.lock().unwrap();
     let Some(e) = t.iter_mut().find(|e| e.0 == thread as usize) else {
         return;
