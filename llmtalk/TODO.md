@@ -2750,3 +2750,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   cursor or focus problem: A goes to the selected button. Left: the click handler waits on something, or the dialog
   closes and reopens in the same frame because the reconnect fails again (the black background suggests no menu scene
   behind it). Still parked.
+- NVN functions without HLE trampolines (2026-12-05): TotK 1.1.2 asks for nvnDeviceApplyDeferredFinalizes and
+  nvnQueueAcquireTexture, which set_guest_entries never saw, so they run on the game's stack (harmless so far: both
+  are tiny). The warning now names the function. Likely cause, unverified: the scan takes only "nvn..." strings
+  with a NUL byte before them, and these names may be stored as the tail of a longer string the linker merged them
+  into. Changing the scan changes the trampolines in every guest.dll (apps must be rebuilt to match), so not before
+  the release.

@@ -525,12 +525,12 @@ pub unsafe extern "C" fn hle_nvnDeviceGetProcAddress(
     name: *const c_char,
 ) -> *const () {
     if name.is_null() {
-        return guest_entry(crate::hle!(hle_nvn_generic_stub()));
+        return guest_entry(crate::hle!(hle_nvn_generic_stub()), "(null name)");
     }
     let func_name = CStr::from_ptr(name).to_string_lossy();
     record_hle_call(format!("nvnDeviceGetProcAddress({})", func_name));
     println!("[+] NVN ProcAddress: requested '{}'", func_name);
-    guest_entry(resolve_proc(&func_name))
+    guest_entry(resolve_proc(&func_name), &func_name)
 }
 
 /// The engine function nvnDeviceGetProcAddress hands out for `func_name` (horizon::sdk's NVN tables).
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn hle_nvnBootstrapLoader(name: *const c_char) -> *const (
     }
     let func_name = CStr::from_ptr(name).to_string_lossy();
     println!("[+] NVN Bootstrap: Game requested API '{}'", func_name);
-    guest_entry(resolve_bootstrap(&func_name))
+    guest_entry(resolve_bootstrap(&func_name), &func_name)
 }
 
 /// The engine function nvnBootstrapLoader hands out for `func_name`.
@@ -710,11 +710,11 @@ pub fn set_guest_entries(images: &[(usize, usize)], make: &mut dyn FnMut(*const 
     let _ = GUEST_ENTRIES.set(map);
 }
 
-pub(crate) fn guest_entry(f: *const ()) -> *const () {
+pub(crate) fn guest_entry(f: *const (), name: &str) -> *const () {
     match GUEST_ENTRIES.get().and_then(|m| m.get(&(f as usize))) {
         Some(&t) => t as *const (),
         None => {
-            eprintln!("[!] NVN: {:p} has no HLE trampoline; it runs on the game's stack", f);
+            eprintln!("[!] NVN: {name} ({:p}) has no HLE trampoline; it runs on the game's stack", f);
             f
         }
     }
