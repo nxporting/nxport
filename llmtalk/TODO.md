@@ -2650,3 +2650,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   does nothing, or the button's handler waits on something. The log's only service error is GetCurrentProxySetting
   (ours returns 2110-0300, no connection), plus svcGetInfo type 16. Next: what "I Understand" calls (IL2CPP
   metadata names the method), and whether it waits on an EOS or nifm result.
+  Cuphead, more controls (2026-12-04 evening):
+  - Strong repro: dumping every frame (--dump-frame 4500..4559) breaks about half the frames: characters missing,
+    upside down, swapped sides, scattered.
+  - The same with --early-fence=false --early-fence-strict --frames-in-flight=1 --encode-worker=false, so not GPU
+    synchronization.
+  - --no-host-import: still flipped sprites, plus its own breakage of the film overlay (that mode copies stale data).
+  - One core still tears, which rules out memory-ordering races only. A wait that returns before the work it waits
+    for is done still breaks on one core, and the dump stalls change scheduling.
+  - nn::os semaphores (light and plain) share a side table keyed by address: sound.
+  - Exclusive-monitor ABA: only 1 LL/SC section in main loads through the exclusively-read value, and it doesn't look
+    like a pop. Unlikely.
+  Next: find Unity's sprite batch builder and its job wait (which nn::os or svc wait it uses), and check that wait's
+  HLE against the SDK.
