@@ -2663,3 +2663,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
     like a pop. Unlikely.
   Next: find Unity's sprite batch builder and its job wait (which nn::os or svc wait it uses), and check that wait's
   HLE against the SDK.
+- Kirby regression check with d6810def + 0d8f6785 (2026-12-04 evening): fine. From a new save, "Do Not Use" at "Would you
+  like to connect online?" leads into the opening (Warp Star, Kirby on the grass). "Use" calls
+  nn::web::ShowOfflineHtmlPage, which we report closed with Back, so the question returns. Consistent with declining.
+  Captain Toad with d6810def: walks the diorama, 60 fps.
