@@ -445,17 +445,23 @@ pub(crate) unsafe extern "C" fn show_controller_support(
     // ControllerSupportResultInfo { int8 playerCount; u8 pad[3]; NpadIdType selectedId; ... }.
     // playerCount == 0 means the user cancelled, and the game then shows the applet again, forever.
     // A real session ends with the requested player count and Npad No1 selected.
+    let min_players = if arg.is_null() { 1 } else { (*arg).max(1) };
+    let max_players = if arg.is_null() { 8 } else { (*arg.add(1)).max(min_players) };
+    // Fewer controllers than the game asks for (Captain Toad's two-player mode asks for exactly two): the screen waits
+    // for more (host/controller_prompt.rs); cancelling it is the console's ResultControllerSupportCanceled.
+    let Some(players) = crate::host::controller_prompt::wait(min_players, max_players) else {
+        return RESULT_CONTROLLER_SUPPORT_CANCELED as i32;
+    };
     if !result_info.is_null() {
         std::ptr::write_bytes(result_info, 0, 0x40);
-        let min_players = if arg.is_null() { 1 } else { (*arg).max(1) as i8 };
-        let max_players = if arg.is_null() { 8 } else { (*arg.add(1)).max(min_players as u8) as i8 };
-        let connected = crate::host::input::connected_player_count() as i8;
-        let player_count = connected.clamp(min_players, max_players);
-        *(result_info as *mut i8) = player_count;
+        *(result_info as *mut i8) = players as i8;
         *(result_info.add(4) as *mut u32) = 0; // NpadId::No1
     }
     0
 }
+
+/// nn::hid ResultControllerSupportCanceled (202, 3101): the user closed the controller applet.
+const RESULT_CONTROLLER_SUPPORT_CANCELED: u32 = 202 | 3101 << 9;
 
 pub(crate) unsafe extern "C" fn initialize_seven_six_axis_sensor(_buf: *mut u8, _size: usize) -> i32 {
     println!("[+] HLE: nn::hid::InitializeSevenSixAxisSensor called");
@@ -480,9 +486,11 @@ pub(crate) unsafe extern "C" fn is_seven_six_axis_sensor_at_rest() -> bool {
     true
 }
 
+/// Clears the buffer and returns no states. A state is 0x40 bytes (two 64-bit stamps, a reserved word, ten floats); 0x60
+/// ran past the end of Captain Toad's 32-state buffer when its Labo VR mode began reading the console's sensor.
 pub(crate) unsafe extern "C" fn get_seven_six_axis_sensor_states(out: *mut u8, count: i32) -> i32 {
     if !out.is_null() && count > 0 {
-        std::ptr::write_bytes(out, 0, (count as usize) * 0x60);
+        std::ptr::write_bytes(out, 0, (count as usize) * 0x40);
     }
     0
 }

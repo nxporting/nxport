@@ -20,4 +20,5 @@ pub mod thread_stats;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod ui;
 pub mod overlay;
+pub mod controller_prompt;
 pub mod live;

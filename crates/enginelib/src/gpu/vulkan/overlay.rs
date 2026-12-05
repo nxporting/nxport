@@ -442,7 +442,8 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
     let progress = crate::gpu::pipeline_list::take_frame_progress()
         .filter(|p| p.is_none() || crate::perf_stats::is_shader_indicator());
     let perf = crate::host::overlay::is_overlay_enabled();
-    if (!perf && !matches!(progress, Some(Some(_)))) || FAILED.with(|f| f.get()) {
+    let prompt = crate::host::controller_prompt::active().is_some();
+    if (!perf && !prompt && !matches!(progress, Some(Some(_)))) || FAILED.with(|f| f.get()) {
         return false;
     }
     STATE.with(|st| {
@@ -472,6 +473,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         if let Some(Some((done, total))) = progress {
             crate::perf_stats::draw_shader_progress(frame.ui(), w, h, done, total);
         }
+        crate::host::controller_prompt::draw(frame.ui(), w, h);
         let pending = frame.render(&o.consumer);
         let result = o.gpu.textures(dev, cb, pending).and_then(|rendered| o.gpu.draw(dev, cb, image, extent, slot, rendered.draw_data()));
         if let Err(e) = result {

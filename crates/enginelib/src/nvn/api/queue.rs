@@ -376,6 +376,7 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
             && (index as usize) < 4
         {
             crate::capture::record::on_present((*_window).textures[index as usize], (*_window).crop);
+            crate::host::controller_prompt::note_present((*_window).textures[index as usize], (*_window).crop);
             crate::gpu::backend().present((*_window).textures[index as usize], (*_window).crop);
         }
     }

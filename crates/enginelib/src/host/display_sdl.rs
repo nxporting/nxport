@@ -196,6 +196,10 @@ impl Host {
                     input::end_capture(input::Captured::Key(code));
                 }
             }
+            // The controller screen (host/controller_prompt.rs): Esc cancels it, the game does not see it.
+            Event::KeyDown { scancode: Some(Scancode::Escape), .. } if crate::host::controller_prompt::active().is_some() => {
+                crate::host::controller_prompt::cancel();
+            }
             Event::KeyDown { scancode: Some(sc), keymod, repeat, .. } => {
                 input::set_usb_key(sc.to_i32() as usize, true);
                 let alt = keymod.intersects(Mod::LALTMOD | Mod::RALTMOD);
