@@ -2613,3 +2613,19 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      before the block. bound now follows a block's single taken conditional branch (b.ls / b.lo) to its check
      (test check_in_a_dispatcher_block); all 16 resolve. Unresolved computed branches in Among Us: main 149 -> 53,
      sdk 65 -> 46, EOS 99 -> 78. Among Us then runs 7200 frames without a crash (headless, offline dialog).
+- Among Us (2026-12-04): renders right, docked and handheld (an earlier "half scale" note was a misread contact
+  sheet). After the menu it draws a loading scene and the "An unknown error disconnected you from the server"
+  dialog on black; A (key 6) reaches the game but the dialog stays (or comes back). Next: what the game's
+  connection attempt sees (nifm / EOS login results) versus a console without network.
+- OPEN (Cuphead title, 2026-12-04, build 3be69162): the title animation's character sprites tear at times: pieces
+  missing, strips of wrong texels (dumps at 3600-6000 of a fresh save with A every 150 frames). Same with
+  SuspendThread made a no-op (so not the safepoint change). Earlier entries didn't check the title animation frame
+  by frame, so it may be old. Next: pass dump of a torn frame: is the sprite atlas wrong (texture upload or
+  streaming race, a CopyBufferToTexture into a texture in use) or the geometry (vertex buffer written while drawn)?
+  Control: --early-fence=false still tears (1 of 6 dumps vs 3 of 6): torn sprites look like meshes with some
+  vertices from another animation frame (stretched atlas strips), so stale vertex (or index) data rather than a
+  bad atlas: a guest write to Unity's dynamic vertex ring that our upload/write tracking misses, or data read at
+  record time after the game refilled the region. Next: pass dump of a torn frame, compare the torn draw's vertex
+  bytes in guest memory with what the GPU drew.
+- Kirby FL regression check (2026-12-04, 3be69162: safepoints, dispatcher bounds, SDK 8.2 layer): title, Continue,
+  into the level at 30 fps (headless, a copy of the play save). App rebuilt at D:\nxport-games\apps\kirbyfl.
