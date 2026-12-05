@@ -176,7 +176,8 @@ impl PassDump {
         let (index, passes) = (self.index, self.passes);
         let _ = std::thread::Builder::new().name("pass-dump-write".into()).spawn(move || {
             if let Err(e) = std::fs::create_dir_all(&dir) {
-                return eprintln!("[!] Pass dump: {}: {e}", dir.display());
+                eprintln!("[!] Pass dump: {}: {e}", dir.display());
+                return crate::gpu::history::write_done();
             }
             let mut stats = String::new();
             for (name, (w, h), depth, float, hdr, data) in &out {
@@ -212,6 +213,7 @@ impl PassDump {
             let _ = std::fs::write(dir.join("passes.txt"), index);
             let _ = std::fs::write(dir.join("stats.txt"), stats);
             println!("[+] Pass dump: {passes} passes, {} targets written to {}", out.len(), dir.display());
+            crate::gpu::history::write_done();
         });
     }
 }

@@ -2838,3 +2838,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Crash-frame naming in the SDK is now exact (2026-12-05): a frame in the SDK's .text is named only by the export
   whose dynsym extent holds it, else left unnamed (closes the "nearest export" entry above). Main-module and NRO
   frames still use the nearest symbol below (no sizes kept for those).
+- --exit-on-dump now also ends a Vulkan run after the --history-dump-at capture (2026-12-05), once its frames and pass
+  dump are written (gpu/history.rs writes_started / write_done). Before, only --dump-frame exited, so history runs
+  went on until a crash or the caller's timeout: the two odd TotK runs above were that plus the exe/guest.dll
+  mismatch, not an exit race. mac-worker: the Metal backend has the same gap (debug.rs history write never exits);
+  the same two calls would close it.

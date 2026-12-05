@@ -154,3 +154,24 @@ pub fn write_frames(dir: &str, frames: &mut [(u64, usize, usize, Vec<u8>)]) {
         println!("[+] Frame history: wrote {} frames ({}..{}) and their journal to {dir}", frames.len(), first.0, last.0);
     }
 }
+
+/// Writes still running for the --history-dump-at capture (the frames and the pass dump), when --exit-on-dump ends the
+/// run after them.
+static EXIT_AFTER_WRITES: AtomicUsize = AtomicUsize::new(0);
+
+/// The capture at presented frame `pn` starts `writes` background writes: with --exit-on-dump, the --history-dump-at
+/// capture ends the run once they are done, unless a later --dump-frame is still to come.
+pub fn writes_started(pn: u64, writes: usize) {
+    let dump = &crate::settings::get().dump;
+    if dump.exit_on_dump && dump.history_dump_at == Some(pn) && !dump.dump_frame.iter().any(|&f| f > pn) {
+        EXIT_AFTER_WRITES.store(writes, Ordering::Release);
+    }
+}
+
+/// A capture write finished (its thread's last step).
+pub fn write_done() {
+    if EXIT_AFTER_WRITES.load(Ordering::Acquire) > 0 && EXIT_AFTER_WRITES.fetch_sub(1, Ordering::AcqRel) == 1 {
+        println!("[+] Frame history written, exiting on request (--exit-on-dump)");
+        std::process::exit(0);
+    }
+}
