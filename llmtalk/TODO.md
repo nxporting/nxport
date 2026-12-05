@@ -2670,3 +2670,11 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   Cuphead pacing: it fences and waits each frame (nvnQueueFenceSync, nvnSyncWait, nvnQueueWaitSync,
   nvnWindowAcquireTexture) and maps and flushes buffers (nvnBufferMap, FlushMappedRange), so pacing through the
   present queue is not the cause. Parked: the next step is reading Unity's sprite batching in main.
+  Cuphead, last controls (2026-12-05 early):
+  - GC ruled out: SuspendThread runs 40 times, all in frames 0-2, and never after through frame 4500. The collector
+    doesn't run on the title screen.
+  - Onset is random: one run was clean for 8 dumps (to 2550), the next tore at the 4th (1950).
+  - --hle-jitter=500 is within baseline (3/14). --hle-jitter=20 drops to 6 fps and its one dump tore.
+  - --unity-frame-rate=20 had no effect on Unity 2017: it still presents at 60.
+  PARKED. Next: read the sprite batching code in main, or capture (--capture-frame) a torn frame in the
+  dump-every-frame repro and see whether its vertex buffers hold the garbage (CPU side) or the replay is clean.
