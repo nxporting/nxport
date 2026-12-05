@@ -88,6 +88,7 @@ mod v3_5;
 mod v15_3;
 mod v20_5;
 mod v4_4;
+mod v5_5;
 mod v7_3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -124,7 +125,7 @@ pub struct Layer {
 }
 
 /// Version layers, oldest first.
-static LAYERS: &[&Layer] = &[&v0_12::LAYER, &v1_6::LAYER, &v3_5::LAYER, &v4_4::LAYER, &v7_3::LAYER, &v15_3::LAYER, &v20_5::LAYER];
+static LAYERS: &[&Layer] = &[&v0_12::LAYER, &v1_6::LAYER, &v3_5::LAYER, &v4_4::LAYER, &v5_5::LAYER, &v7_3::LAYER, &v15_3::LAYER, &v20_5::LAYER];
 
 static BASE: &Layer = &base::LAYER;
 

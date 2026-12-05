@@ -59,6 +59,32 @@ pub fn program_stages(p: usize) -> Vec<(u64, u64)> {
 pub(crate) static PROGRAM_STAGES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<usize, Vec<(u64, u64)>>>> =
     std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
 
+/// A stage's control section as the engine keeps it: the driver reads the control section while nvnProgramSetShaders
+/// runs, so the game may free it afterwards (Cuphead's Unity does: its blur weights, in the constant bank the control
+/// section locates, read as garbage). Copied once per distinct content, so the same shader keeps one address.
+unsafe fn retained_control(control: u64) -> u64 {
+    if control < 0x1_0000_0000 || *(control as *const u32) != 0x9876_1234 {
+        return control;
+    }
+    let len = *((control + 0x20) as *const u32) as usize;
+    if !(0x20..=0x10_0000).contains(&len) {
+        return control;
+    }
+    static COPIES: std::sync::Mutex<Option<std::collections::HashMap<Box<[u8]>, u64>>> = std::sync::Mutex::new(None);
+    let bytes = std::slice::from_raw_parts(control as *const u8, len);
+    let mut g = COPIES.lock().unwrap();
+    let map = g.get_or_insert_with(Default::default);
+    if let Some(&p) = map.get(bytes) {
+        return p;
+    }
+    // Leaked: programs and the backends' caches keep the address for the process's life. Words, for the readers'
+    // aligned loads; zero-padded to 0x800 bytes, as readers take fixed spans (Vulkan's guest_ctrl 0x780, Metal 0x400).
+    let copy: &'static mut [u64] = Box::leak(vec![0u64; len.max(0x800).div_ceil(8)].into_boxed_slice());
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy.as_mut_ptr() as *mut u8, len);
+    map.insert(bytes.into(), copy.as_ptr() as u64);
+    copy.as_ptr() as u64
+}
+
 pub(crate) unsafe fn program_set_shaders(
     p: *mut NvnProgram,
     count: i32,
@@ -73,7 +99,7 @@ pub(crate) unsafe fn program_set_shaders(
     let list: Vec<crate::gpu::ShaderStage> = (0..count as usize)
         .map(|i| crate::gpu::ShaderStage {
             data: std::ptr::read_unaligned(stages.add(i * stride_words)),
-            control: std::ptr::read_unaligned(stages.add(i * stride_words + 1)),
+            control: retained_control(std::ptr::read_unaligned(stages.add(i * stride_words + 1))),
         })
         .collect();
     if let Some(first) = list.first() {
