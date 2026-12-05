@@ -50,11 +50,19 @@ const MAX_ENTRIES: u64 = 4096;
 /// The targets of a jump through register `r` holding its value just before `pc` (a `br` there, or the instruction
 /// after one that sets it), in the function starting at `entry`; None if it is not a recognised table.
 pub fn resolve(mem: &dyn Memory, defs: Defs, entry: u64, pc: u64, r: u32) -> Option<Vec<u64>> {
+    resolve_with(mem, defs, &|_| Vec::new(), entry, pc, r)
+}
+
+/// The branches to an address in the function (not the fall-through into it).
+pub type BranchesTo<'a> = &'a dyn Fn(u64) -> Vec<u64>;
+
+/// resolve, following `to` back from the block that loads the entry to a check in another block.
+pub fn resolve_with(mem: &dyn Memory, defs: Defs, to: BranchesTo, entry: u64, pc: u64, r: u32) -> Option<Vec<u64>> {
     let Sym::Target { base, load: Load { table, idx, size, signed, scale, at }, shift } = value(mem, defs, entry, pc, r, 0)?
     else {
         return None;
     };
-    let count = bound(mem, entry, at, idx)?;
+    let count = bound(mem, to, entry, at, idx)?;
     if count == 0 || count > MAX_ENTRIES || (1u32 << scale) != size {
         return None;
     }
@@ -194,15 +202,34 @@ fn value(mem: &dyn Memory, defs: Defs, entry: u64, pc: u64, r: u32, depth: u32) 
 ///
 /// The compared register may also be a copy of the index, made before the index is zero-extended for the load:
 /// `mov w8, w2; mov w2, w2; cmp w8, #8; b.hi ..; ldrb w10, [x8, x2]` (the EOS NRO in Among Us, EOS+0x59e678).
-fn bound(mem: &dyn Memory, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64> {
+fn bound(mem: &dyn Memory, to: BranchesTo, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64> {
     let mut a = load_pc;
+    let mut steps = 0;
     let mut limit_cond = None;
     // The index (as the load uses it) was written by a 32-bit copy or a zero extension: its upper half is zero, so a
     // 32-bit copy of it holds all of it.
     let mut idx_zero_extended = false;
     // The check found on another register than the index (so far): that register and the entry count.
     let mut check: Option<(u32, u64)> = None;
-    while a > entry && load_pc - a < WINDOW * 4 {
+    while a > entry && steps < WINDOW {
+        steps += 1;
+        // A block entered only by branches (the instruction before it ends one), through one conditional branch's
+        // taken edge: that branch's condition and the compare before it bound the index (a dispatcher over value
+        // ranges, `cmp w9, #0xb; b.ls block`, each block loading from its own table: EOS_EResult_ToString).
+        if limit_cond.is_none() && check.is_none() && ends_flow(mem.word(a - 4)?) {
+            let from = to(a);
+            let [p] = from[..] else {
+                return None;
+            };
+            let w = mem.word(p)?;
+            // Taken: b.ls (cases 0..=imm) or b.cc (cases 0..imm).
+            if !is_bcond(w) || sext((bits(w, 5, 19) << 2) as u64, 21) as u64 != a.wrapping_sub(p) || !matches!(bits(w, 0, 4), 3 | 9) {
+                return None;
+            }
+            limit_cond = Some(bits(w, 0, 4));
+            a = p;
+            continue;
+        }
         a -= 4;
         let w = mem.word(a)?;
         if is_bcond(w) {
@@ -354,6 +381,11 @@ pub(crate) fn clobbered_callee_saved(mem: &dyn Memory, entry: u64) -> u32 {
 
 fn is_bcond(w: u32) -> bool {
     bits(w, 24, 8) == 0b0101_0100 && bits(w, 4, 1) == 0
+}
+
+/// `ret`, `br` or `b`: control does not go on to the next instruction.
+fn ends_flow(w: u32) -> bool {
+    w & 0xffff_fc1f == 0xd65f_0000 || w & 0xffff_fc1f == 0xd61f_0000 || w & 0xfc00_0000 == 0x1400_0000
 }
 
 /// Whether `w` may write general register `r` (conservative: anything with Rd = r that is not a store or a compare).
@@ -515,6 +547,27 @@ mod tests {
         let img = Img { base: 0x5000, data };
         let targets: Vec<u64> = (0..9).map(|k| 0x5034 + 4 * k).collect();
         assert_eq!(resolve(&img, &|_, _| None, 0x5000, 0x5030, 9), Some(targets));
+    }
+
+    #[test]
+    fn check_in_a_dispatcher_block() {
+        // EOS_EResult_ToString's shape: the check is in a dispatcher that branches to the block with the table load.
+        // 0x6000: cmp w9, #2; b.ls 0x600c; ret; 0x600c: adrp x8, 0x6000; add x8, x8, #0x100; adr x10, 0x6024;
+        // ldrh w11, [x8, x9, lsl #1]; add x10, x10, x11, lsl #2; br x10. Three entries (0..=2).
+        let code: [u32; 9] =
+            [0x7100093f, 0x54000049, 0xd65f03c0, 0x90000008, 0x91040108, 0x1000008a, 0x7869790b, 0x8b0b094a, 0xd61f0140];
+        let mut data = vec![0u8; 0x200];
+        for (i, w) in code.iter().enumerate() {
+            data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        for k in 0..3u16 {
+            data[0x100 + 2 * k as usize..][..2].copy_from_slice(&(2 - k).to_le_bytes());
+        }
+        let img = Img { base: 0x6000, data };
+        let to = |a: u64| if a == 0x600c { vec![0x6004] } else { Vec::new() };
+        assert_eq!(resolve_with(&img, &|_, _| None, &to, 0x6000, 0x6020, 10), Some(vec![0x6024, 0x6028, 0x602c]));
+        // Without the branch into the block, the check is out of sight.
+        assert_eq!(resolve(&img, &|_, _| None, 0x6000, 0x6020, 10), None);
     }
 }
 

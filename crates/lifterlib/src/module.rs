@@ -293,6 +293,7 @@ fn branch_table(
             reaching_defs(l, start, &preds_in(l, start, end), pc, r)
         })
     };
+    let to = |a: u64| preds.get(&a).cloned().unwrap_or_default();
     if let Some(targets) = l.tables.lock().unwrap().get(&br_pc) {
         return Some(Table::Cases(targets.clone()));
     }
@@ -303,7 +304,7 @@ fn branch_table(
     let (mut known, mut reach, mut blocks) = (BTreeSet::new(), Vec::new(), false);
     let Some(defs) = reaching_defs(l, entry, preds, br_pc, r) else {
         // A definition is out of sight (before the function, or past a call): the instructions just before the `br`.
-        return if let Some(targets) = jt::resolve(l.m, &defs_of, entry, br_pc, r) {
+        return if let Some(targets) = jt::resolve_with(l.m, &defs_of, &to, entry, br_pc, r) {
             exact(targets)
         } else if let Some(range) = jt::reach(l.m, &defs_of, entry, br_pc, r) {
             Some(Table::All { known: Vec::new(), reach: vec![range], blocks: false })
@@ -317,7 +318,7 @@ fn branch_table(
     };
     for d in defs {
         let w = jt::Memory::word(l.m, d).unwrap_or(0);
-        if let Some(targets) = jt::resolve(l.m, &defs_of, entry, d + 4, r) {
+        if let Some(targets) = jt::resolve_with(l.m, &defs_of, &to, entry, d + 4, r) {
             known.extend(targets);
         } else if w & 0x9f00_0000 == 0x1000_0000 {
             known.insert(d.wrapping_add(sext(((bits(w, 5, 19) << 2) | bits(w, 29, 2)) as u64, 21) as u64));
