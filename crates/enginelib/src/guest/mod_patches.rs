@@ -300,6 +300,8 @@ pub unsafe fn apply(
                     );
                     continue;
                 }
+                #[cfg(windows)]
+                record_mod_code(&mod_name, base + p.offset, &p.bytes, text, text_prot, lifted);
                 write_bytes(base + p.offset, &p.bytes, text, text_prot, lifted);
                 n += 1;
             }
@@ -328,6 +330,127 @@ pub fn take_not_lifted() -> Vec<(usize, usize)> {
 #[cfg(windows)]
 pub fn any_not_lifted() -> bool {
     !NOT_LIFTED.lock().unwrap().is_empty()
+}
+
+/// Per code mod added after the build (its patches reach the game through live patches): the ranges it changed, with the
+/// bytes before and after, so the Mods menu can turn it on or off while the game runs. Filled by record_mod_code at
+/// load, for enabled mods (apply, before it writes) and disabled ones (record_disabled_mods). Windows only for now (the
+/// live-patch thread-stop is Windows); mac-worker can port it.
+#[cfg(windows)]
+struct ModCodeRange {
+    mod_name: String,
+    addr: usize,
+    original: Vec<u8>,
+    patched: Vec<u8>,
+    prot: crate::platform::os::Prot,
+}
+#[cfg(windows)]
+static MOD_CODE: std::sync::Mutex<Vec<ModCodeRange>> = std::sync::Mutex::new(Vec::new());
+
+/// Records a code mod's range (addr, the mod's patched bytes, and the bytes in memory now as the original) so the Mods
+/// menu can turn it on or off while the game runs, whether or not it is applied at load. Only a range in the module's
+/// text that reaches the game through live patches (a mod added after the build, not a built-in lifted one). Reads the
+/// original from memory, so for a mod being applied call it before the patch is written. A range already recorded is
+/// left as it is.
+#[cfg(windows)]
+unsafe fn record_mod_code(mod_name: &str, addr: usize, patched: &[u8], text: (usize, usize), text_prot: crate::platform::os::Prot, lifted: bool) {
+    let in_text = addr < text.0 + text.1 && addr + patched.len() > text.0;
+    if !in_text || lifted || crate::settings::get().files.guest_library.is_none() {
+        return;
+    }
+    let mut code = MOD_CODE.lock().unwrap();
+    if code.iter().any(|r| r.mod_name == mod_name && r.addr == addr) {
+        return;
+    }
+    let original = std::slice::from_raw_parts(addr as *const u8, patched.len()).to_vec();
+    code.push(ModCodeRange {
+        mod_name: mod_name.to_string(),
+        addr,
+        original,
+        patched: patched.to_vec(),
+        prot: text_prot,
+    });
+}
+
+/// Whether mod `name` has code that can be toggled while the game runs (added after the build, reaching lifted code
+/// through live patches). Built-in (lifted) mods' code is baked and changes only at the next launch.
+#[cfg(windows)]
+pub fn mod_has_live_code(name: &str) -> bool {
+    MOD_CODE.lock().unwrap().iter().any(|r| r.mod_name == name)
+}
+
+/// Whether any code mod's ranges are recorded (enabled or shipped off): the live-patch dispatcher is enabled for them
+/// so the Mods menu can turn one on or off while the game runs, even one that is off at launch and without
+/// --live-patches. Filled by record_mod_code / record_disabled_mods.
+#[cfg(windows)]
+pub fn any_recorded_mod_code() -> bool {
+    !MOD_CODE.lock().unwrap().is_empty()
+}
+
+/// Turns mod `name`'s code patches on (its patched bytes) or off (the bytes from before it) while the game runs, then
+/// tells live patches the code changed so the affected functions follow it. Only the ranges record_mod_code recorded
+/// (those that reach the game through live patches). On Windows the guest bytes are data the interpreter reads, not
+/// running code, so writing them is safe; code_written does the thread-stopped work on the lifted dispatch. Returns
+/// whether any range changed.
+#[cfg(windows)]
+pub unsafe fn set_mod_code_active(name: &str, on: bool) -> bool {
+    let ranges = MOD_CODE.lock().unwrap();
+    let mut changed = false;
+    for r in ranges.iter().filter(|r| r.mod_name == name) {
+        let bytes: &[u8] = if on { &r.patched } else { &r.original };
+        let page = r.addr & !0x3fff;
+        let span = ((r.addr + bytes.len() + 0x3fff) & !0x3fff) - page;
+        let _ = crate::platform::os::protect(page, span, crate::platform::os::Prot::ReadWrite);
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), r.addr as *mut u8, bytes.len());
+        let _ = crate::platform::os::protect(page, span, r.prot);
+        crate::platform::os::flush_icache(r.addr, bytes.len());
+        crate::guest::exec::live_patch::code_written(r.addr, bytes.len());
+        changed = true;
+    }
+    changed
+}
+
+/// Records the code ranges of mods turned off at launch (apply skips them, so it does not record them): their patches
+/// are parsed but not written, so the Mods menu can still turn them on while the game runs. Call it after apply for the
+/// module with `build_id`. Enabled mods are recorded by apply itself, before it writes each patch.
+#[cfg(windows)]
+pub unsafe fn record_disabled_mods(build_id: &str, base: usize, size: usize, text: (usize, usize), text_prot: crate::platform::os::Prot) {
+    let s = crate::settings::get();
+    if s.files.no_exefs_patches || s.files.no_mods || s.files.guest_library.is_none() {
+        return;
+    }
+    let overlay = s.files.guest_overlay.is_some();
+    for (mod_name, dir) in crate::horizon::fs::all_mods() {
+        if !s.files.disabled_mods.iter().any(|n| n == &mod_name) {
+            continue; // enabled mods are recorded by apply
+        }
+        let exefs = crate::horizon::fs::mod_subdir(&dir, "exefs");
+        if overlay && crate::horizon::fs::built_in_mod(&exefs) {
+            continue; // built-in mods are baked, not live-toggleable
+        }
+        let Ok(rd) = std::fs::read_dir(&exefs) else { continue };
+        let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        files.sort();
+        for path in files {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let patches = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+                Some("ips") if id_matches(name.trim_end_matches(".ips").trim_end_matches(".IPS"), build_id) => {
+                    match std::fs::read(&path).ok().as_deref().and_then(parse_ips) {
+                        Some(p) => p,
+                        None => continue,
+                    }
+                }
+                Some("pchtxt") => parse_pchtxt(&String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()), build_id),
+                _ => continue,
+            };
+            for p in &patches {
+                if p.offset + p.bytes.len() > size {
+                    continue;
+                }
+                record_mod_code(&mod_name, base + p.offset, &p.bytes, text, text_prot, false);
+            }
+        }
+    }
 }
 
 unsafe fn write_bytes(addr: usize, bytes: &[u8], text: (usize, usize), text_prot: crate::platform::os::Prot, lifted: bool) {

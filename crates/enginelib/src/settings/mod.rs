@@ -644,6 +644,9 @@ group! {
         debug_close_after: Option<f64> = None,
         /// Hold keys in frame ranges: A-B:KEY[+KEY][,..]
         debug_input_script: Vec<HeldKeys> = Vec::new(),
+        /// Turn a code mod's live code on or off at a presented frame, as the Mods menu does but without remembering it:
+        /// NAME:FRAME[,..], each one flipping it (Vulkan, live patches)
+        debug_toggle_mod: Vec<FrameFile> = Vec::new(),
         /// Drive key events through the window system and check the pad state
         debug_input_selftest: bool = false,
         /// Fill new GPU-only textures with all-ones bytes (2: also CPU-writable ones)

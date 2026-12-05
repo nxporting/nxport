@@ -775,6 +775,10 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
                 (base, mem_space.text_size),
                 platform::os::Prot::ReadWrite,
             );
+            // Record the code ranges of mods turned off at launch too, so the Mods menu can turn them on while the game
+            // runs (desktop live patches); apply above recorded the enabled ones.
+            #[cfg(windows)]
+            guest::mod_patches::record_disabled_mods(&id, base, image, (base, mem_space.text_size), platform::os::Prot::ReadWrite);
             horizon::uemalloc::install(base, &id);
         }
         if let (Some(id), Some(sdk_mod)) =
@@ -788,6 +792,8 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
                 (sdk_mod.text_start, sdk_mod.text_size),
                 platform::os::Prot::ReadExec,
             );
+            #[cfg(windows)]
+            guest::mod_patches::record_disabled_mods(&id, sdk_mod.base, sdk_mod.total_size, (sdk_mod.text_start, sdk_mod.text_size), platform::os::Prot::ReadExec);
         }
     }
 
