@@ -263,6 +263,25 @@ pub(crate) mod safepoint {
         }
     }
 
+    /// Engine code that writes guest memory the way guest code does (memcpy, memmove, memset: they move the garbage
+    /// collector's references) runs as guest code: a thread suspended in engine code would otherwise go on moving them
+    /// while the collector marks. It parks before it starts, holding no lock; the guard returns it to engine code.
+    #[must_use]
+    pub(crate) struct Running;
+
+    impl Drop for Running {
+        #[inline]
+        fn drop(&mut self) {
+            enter_host();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn running() -> Running {
+        enter_guest();
+        Running
+    }
+
     #[cfg(windows)]
     #[link(name = "kernel32")]
     extern "system" {

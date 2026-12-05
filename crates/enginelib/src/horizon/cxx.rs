@@ -125,6 +125,7 @@ pub(crate) unsafe extern "C" fn hle_nnmusl_init_dso(
 // Libc / standard math pass-throughs
 #[no_mangle]
 pub(crate) unsafe extern "C" fn hle_memset(dest: *mut u8, c: i32, n: usize) -> *mut u8 {
+    let _running = crate::horizon::os::suspend::safepoint::running();
     #[cfg(nx_native)]
     let _copy = crate::gpu::metal::rt_guard::guest_copy_scope();
     if (dest as usize) < 0x10000 || n == 0 {
@@ -135,6 +136,7 @@ pub(crate) unsafe extern "C" fn hle_memset(dest: *mut u8, c: i32, n: usize) -> *
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn hle_memcpy(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    let _running = crate::horizon::os::suspend::safepoint::running();
     #[cfg(nx_native)]
     let _copy = crate::gpu::metal::rt_guard::guest_copy_scope();
     if (dest as usize) < 0x10000 || (src as usize) < 0x10000 || n == 0 {
@@ -145,6 +147,7 @@ pub(crate) unsafe extern "C" fn hle_memcpy(dest: *mut u8, src: *const u8, n: usi
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn hle_memmove(dest: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+    let _running = crate::horizon::os::suspend::safepoint::running();
     #[cfg(nx_native)]
     let _copy = crate::gpu::metal::rt_guard::guest_copy_scope();
     if (dest as usize) < 0x10000 || (src as usize) < 0x10000 || n == 0 {
