@@ -14,6 +14,7 @@ mod diag;
 mod ec;
 mod err;
 mod friends;
+mod nsd;
 mod fs;
 mod hid;
 mod irsensor;
@@ -68,6 +69,7 @@ static TABLES: &[&[Entry]] = &[
     ec::TABLE,
     err::TABLE,
     friends::TABLE,
+    nsd::TABLE,
     fs::TABLE,
     hid::TABLE,
     irsensor::TABLE,

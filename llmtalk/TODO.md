@@ -2558,3 +2558,22 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   at present 3600 while another build ran). Fix: SDK 8.2 layer with NVN 53.312 (initializeGraphicsSystem returned
   early on 311). The game is NSZ; its app is at D:\nxport-games\apps\captaintoad. Next: play a level, check fps.
 - Among Us: the lifter's split-switch fix does not change the EOS ctor16 crash (same function, EOS+0x5745cc).
+- Among Us EOS ctor16 crash: ROOT CAUSE found. The EOS NRO's static constructor builds UE's FDateTime from
+  nn::time::ToCalendarTime(cal, info, posix, rule) after nn::time::LoadTimeZoneRule(rule, device location); neither
+  was implemented, so the date was invalid, FDateTime logged "Invalid Date values" and the log path read an allocator
+  interface that EOS_Initialize has not set yet (EOS+0x1230c10). Both now implemented for UTC, the zone
+  GetDeviceLocationName reports (other names fail with the time service's not-found result; there is no tz database).
+  Note: the 3-argument ToCalendarTime converts with the host's local zone while the device location is reported as
+  UTC: an inconsistency to settle (which zone should games see?).
+- Among Us EOS, after the time zone fix (2026-12-04, uncommitted until the run checks out):
+  1. Lifter jt::bound: a bounds check on a copy of the index (`mov w8, w2; mov w2, w2; cmp w8, #8; b.hi; ldrb w10,
+     [x8, x2]`, EOS+0x59e678) was not followed: added (test check_on_a_copy_of_the_index).
+  2. nn::os::GetThreadCurrentPriority was not replaced: the SDK's own ran svc 0xC on our handle and aborted.
+  3. Lifter: clang's machine outliner makes functions that set callee-saved registers for their caller (EOS+0x7f598
+     sets x19/x20 and tail-calls). The register keeper trusted x19..x28 across every call. Now a call's reload takes
+     the registers the callee writes before saving them (jt::clobbered_callee_saved; test
+     outlined_callee_sets_callee_saved_registers). Other games built with the outliner may have hit this silently.
+  4. Lifter: calls to outlined leaves (straight-line, `ret`, e.g. EOS+0x4abe8 writing w10..w12) keep every register
+     they do not write, and callers rely on it (EOS+0x49934 keeps a table base in x15 across one, so its switch at
+     0x499e8 was unresolved). jt::call_preserves now answers per call for the table resolver (test
+     calls_to_outlined_code). Build logs' unresolved computed branch counts may drop in other outliner-built games.

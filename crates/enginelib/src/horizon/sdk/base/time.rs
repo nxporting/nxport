@@ -9,6 +9,8 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn4time13ClockSnapshotC1Ev", func!(crate::horizon::time::clock_snapshot_ctor(_))),
     Entry("_ZN2nn4time13IsInitializedEv", func!(crate::horizon::time::is_initialized())),
     Entry("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE", func!(crate::horizon::time::to_calendar_time(_, _, _))),
+    Entry("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeERKNS0_12TimeZoneRuleE", func!(crate::horizon::time::to_calendar_time_with_rule(_, _, _, _))),
+    Entry("_ZN2nn4time16LoadTimeZoneRuleEPNS0_12TimeZoneRuleERKNS0_12LocationNameE", func!(crate::horizon::time::load_time_zone_rule(_, _))),
     Entry("_ZN2nn4time18ToPosixTimeFromUtcERKNS0_12CalendarTimeE", func!(crate::horizon::time::to_posix_time_from_utc(_))),
     Entry("_ZN2nn4time19StandardSteadyClock3nowEv", func!(crate::horizon::time::steady_clock_now())),
     Entry("_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE", func!(crate::horizon::time::to_calendar_time_in_utc(_))),
