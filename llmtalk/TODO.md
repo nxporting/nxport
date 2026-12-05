@@ -2554,3 +2554,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Cuphead: PLAYABLE on Windows (headless, 2026-12-04, 94a611f4): title, menus, save slot, storybook intro, Elder
   Kettle's house with dialogue and walking, 60 fps. App at D:\nxport-games\apps\cuphead (C: is full). Not yet: a
   boss fight, audio check (headless), windowed run.
+- Captain Toad: Treasure Tracker (SDK 8.2): reaches its first diorama, rendering right (headless 2026-12-04, 43 fps
+  at present 3600 while another build ran). Fix: SDK 8.2 layer with NVN 53.312 (initializeGraphicsSystem returned
+  early on 311). The game is NSZ; its app is at D:\nxport-games\apps\captaintoad. Next: play a level, check fps.
+- Among Us: the lifter's split-switch fix does not change the EOS ctor16 crash (same function, EOS+0x5745cc).
