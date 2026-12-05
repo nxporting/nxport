@@ -69,6 +69,10 @@ impl Ctx {
             return None;
         }
         if write {
+            // Vertex data taken from this memory earlier in the submit is taken again (gpu_written_vertices).
+            if !self.vb_memo.is_empty() {
+                self.vb_memo.retain(|&(va, vs), _| va + vs <= a || va >= a + len);
+            }
             self.gpu_write_added(a, a + len);
             crate::guest::dirty_track::release_for_gpu(a, len);
             crate::gpu::vulkan::guard::note_write(a, len);

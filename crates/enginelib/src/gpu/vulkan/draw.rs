@@ -437,13 +437,53 @@ impl Ctx {
         self.memo_hashes.3
     }
 
+    /// Bound vertex data GPU work writes (a buffer copy earlier in this submit, or in one still running) that has no
+    /// shadow: copied on the GPU after those writes, outside the pass, into a buffer of this submit, which
+    /// bind_vertex_buffers then binds (vb_memo). Copied on the CPU now, it would hold the bytes from before those writes
+    /// (Cuphead uploads its sprite vertices with nvnCommandBufferCopyBufferToBuffer just before drawing them), and the
+    /// imported memory is not bound as vertex data in place (bind_vertex_buffers).
+    unsafe fn gpu_written_vertices(&mut self) {
+        let mut copies: Vec<(usize, usize, vk::Buffer, u64, vk::Buffer, u64)> = Vec::new();
+        for i in 0..self.st.vertex_buffers.len() {
+            let (addr, size) = self.st.vertex_buffers[i];
+            if addr == 0 || size == 0 {
+                continue;
+            }
+            let a = crate::nvn::api::translate_virtual(addr as usize);
+            if a <= 0x10000 || self.vb_memo.contains_key(&(a, size)) || !self.gpu_writes(a, a + size) {
+                continue;
+            }
+            if copies.iter().any(|c| c.0 == a && c.1 == size) || self.shadows.shadowed(a, size, super::super::inflight::completed()) {
+                continue;
+            }
+            let Some((src, src_off)) = self.imports.find(&self.dev, a, size) else { continue };
+            let Some((dst, dst_off, _)) = self.arena.alloc(&self.dev, size) else { continue };
+            copies.push((a, size, src, src_off, dst, dst_off));
+        }
+        if copies.is_empty() {
+            return;
+        }
+        self.end_pass();
+        self.barrier();
+        for (a, size, src, src_off, dst, dst_off) in copies {
+            let region = vk::BufferCopy { src_offset: src_off, dst_offset: dst_off, size: size as u64 };
+            self.rec.cmd(move |d, cb| d.device.cmd_copy_buffer(cb, src, dst, &[region]));
+            self.vb_memo.insert((a, size), (dst, dst_off));
+        }
+        self.barrier();
+    }
+
     pub(super) unsafe fn draw(&mut self, mode: i32, call: Draw, base_instance: i32, instances: i32) {
         // Pipelines listed by earlier sessions, made on worker threads from the first draw.
         if self.pipeline_cache.is_none() {
             let cache = self.pipeline_cache();
             crate::gpu::vulkan::listed::start(self.dev.clone(), cache);
         }
-        if self.st.render_disabled || self.st.rasterizer_discard || instances <= 0 || !self.begin_pass() {
+        if self.st.render_disabled || self.st.rasterizer_discard || instances <= 0 {
+            return;
+        }
+        self.gpu_written_vertices();
+        if !self.begin_pass() {
             return;
         }
         let memo_key = (mode, self.pipe_gen, self.pass_gen, crate::nvn::api::window_origin_mode(), crate::nvn::api::depth_mode());

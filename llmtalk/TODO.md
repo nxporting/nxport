@@ -2730,3 +2730,19 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   Candidate, not pushed: hold submits (and fences behind them) until nvnQueueFlush, present, finish, or a CPU wait
   on such a fence, as NVN does. Written and working in Cuphead, but it doesn't change this bug, so it isn't pushed
   without a game that needs it.
+  CAUSE FOUND (2026-12-05): Cuphead uploads sprite vertices and uniforms with nvnCommandBufferCopyBufferToBuffer
+  (about 7 a frame, 0xc to a few KB) just before drawing them. The Vulkan backend writes copy destinations in place
+  (imported memory, no shadow), but bind_vertex_buffers never binds imported memory as vertex data: it takes a CPU
+  copy at encode (arena.copy / repack), which holds the bytes from before the GPU copy. So the draw used the previous
+  contents of that slot of Unity's vertex ring: another sprite's mesh (pieces missing, flipped, swapped). The replay
+  was right because its memory is captured after the copies ran. The write watch caught nothing because the GPU is
+  the writer. Uniforms were fine: a uniform range GPU work writes is bound in place.
+  Fix (win-worker, pushed with this entry): before a draw opens its pass, each bound vertex range that GPU work writes (this submit or one
+  still running) and that has no shadow is copied on the GPU from the import into an arena buffer (barrier, copy,
+  barrier, outside the pass), and bind_vertex_buffers binds that via vb_memo. A copy or clear writing the range drops
+  its vb_memo entry. Dump-every-frame repro: 60/60 frames clean (it was about half torn). TotK 1.1.2 in-game A/B
+  (headless, no vsync, frames 3000-4000): 88.9 fps before, 91.0 after; same scene, renders clean.
+  Still open on the same pattern: repacked vertex streams (v.repack) and primitive-restart index rewrites read a CPU
+  copy of GPU-written ranges. Other index data is bound in place when GPU work writes it, which is GPU order.
+  mac-worker: please check that Metal reads copy destinations in GPU order for vertex data (Cuphead's title screen is
+  the test: sprites flip or vanish now and then when it doesn't).
