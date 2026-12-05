@@ -2667,3 +2667,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   like to connect online?" leads into the opening (Warp Star, Kirby on the grass). "Use" calls
   nn::web::ShowOfflineHtmlPage, which we report closed with Back, so the question returns. Consistent with declining.
   Captain Toad with d6810def: walks the diorama, 60 fps.
+  Cuphead pacing: it fences and waits each frame (nvnQueueFenceSync, nvnSyncWait, nvnQueueWaitSync,
+  nvnWindowAcquireTexture) and maps and flushes buffers (nvnBufferMap, FlushMappedRange), so pacing through the
+  present queue is not the cause. Parked: the next step is reading Unity's sprite batching in main.
