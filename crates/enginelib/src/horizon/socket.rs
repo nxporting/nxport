@@ -100,3 +100,13 @@ pub(crate) unsafe extern "C" fn inet_ntop(family: i32, src: *const u8, dst: *mut
     *dst.add(text.len()) = 0;
     dst
 }
+
+/// nnsocketGetHostByNameWithOptions (gethostbyname): a hostent*, null when the name is not found (no network).
+pub(crate) unsafe extern "C" fn get_host_by_name() -> *mut u8 {
+    std::ptr::null_mut()
+}
+
+/// nnsocketSetLastErrno(errno).
+pub(crate) unsafe extern "C" fn set_last_errno(e: i32) {
+    set_socket_errno(e);
+}

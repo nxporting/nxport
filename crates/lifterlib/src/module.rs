@@ -200,6 +200,19 @@ fn scan(l: &Lifted, entry: u64, end: u64) -> Scan {
         }
         a += 4;
     }
+    // Code past the last instruction the function reaches (by branches, fall-throughs and tables) is not part of it, even
+    // inside its range: a callback after its last `ret` that the range took in, no unwind information bounding it
+    // (Among Us main+0x1949450, taken with `adr` at +0x1949410 and called with blr), entered as a function as code
+    // outside the range is above. Only when every table is resolved, so that what the function reaches is known.
+    if s.tables.values().all(|t| matches!(t, Table::Cases(_))) {
+        let reached = reachable(l, entry, end, &s.tables);
+        let last = reached.last().copied().unwrap_or(entry);
+        for &t in &taken {
+            if t > last && l.in_text(t) {
+                s.external.insert(t);
+            }
+        }
+    }
     // An unresolved branch's possible targets become function starts, which it reaches through the dispatcher (a
     // switch into the function would do too, but compilers take minutes over a large function entered at hundreds of
     // labels): every instruction table entries can reach, or, when even that is not known, every block start (case
@@ -391,6 +404,32 @@ fn computed(l: &Lifted, entry: u64, br_pc: u64) -> bool {
         }
     }
     false
+}
+
+/// The instructions in entry..end control reaches from `entry`: by falling through, branching, and through resolved
+/// tables (`tables`, by the address of their `br`).
+fn reachable(l: &Lifted, entry: u64, end: u64, tables: &BTreeMap<u64, Table>) -> BTreeSet<u64> {
+    let (mut seen, mut work) = (BTreeSet::new(), vec![entry]);
+    while let Some(a) = work.pop() {
+        if !(entry..end).contains(&a) || !seen.insert(a) {
+            continue;
+        }
+        let insn = l.at(a);
+        match insn {
+            Insn::B(t) => work.push(*t),
+            Insn::BCond(_, t) => work.push(*t),
+            Insn::Br(_) => {
+                if let Some(Table::Cases(targets)) = tables.get(&a) {
+                    work.extend(targets);
+                }
+            }
+            _ => {}
+        }
+        if !insn.ends_block() {
+            work.push(a + 4);
+        }
+    }
+    seen
 }
 
 /// The addresses inside the function that it takes with `adr`: the labels a computed goto (`br` of a register no table
@@ -1608,6 +1647,20 @@ mod tests {
         let out = lift_module(&m, &Options::default());
         assert_eq!((out.functions, out.unresolved_computed), (4, 1)); // a start at each instruction a byte reaches
         assert!(out.files[0].1.contains("RT_FN void f_1014(Cpu *c) {"));
+    }
+
+    #[test]
+    fn callback_after_the_last_ret() {
+        // No unwind information bounds the function, so its range takes in the callback after it (Among Us
+        // main+0x1949450): 0x1000: adr x1, 0x1008; ret; 0x1008: mov x0, #1; ret
+        let mut img = Vec::new();
+        for w in [0x10000041u32, 0xd65f03c0, 0xd2800020, 0xd65f03c0] {
+            img.extend_from_slice(&w.to_le_bytes());
+        }
+        let m = Module { name: "t".into(), base: 0x1000, image: &img, text: 0x1000..0x1010, seeds: BTreeSet::from([0x1000]), functions: BTreeSet::new(), landing_pads: Vec::new() };
+        let out = lift_module(&m, &Options::default());
+        assert_eq!(out.functions, 2);
+        assert!(out.files[0].1.contains("RT_FN void f_1008(Cpu *c) {"));
     }
 
     #[test]
