@@ -2551,3 +2551,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   found in the whole function, with the piece's start as its lower bound, so it never saw the instructions before it
   (adrp+add) and ran out of depth. Fixed (test table_base_set_before_the_piece); may also recover tables in other
   games' split functions (unresolved computed branch counts in their build logs should drop).
+- Cuphead: PLAYABLE on Windows (headless, 2026-12-04, 94a611f4): title, menus, save slot, storybook intro, Elder
+  Kettle's house with dialogue and walking, 60 fps. App at D:\nxport-games\apps\cuphead (C: is full). Not yet: a
+  boss fight, audio check (headless), windowed run.
