@@ -401,9 +401,21 @@ pub(crate) fn writes(w: u32, r: u32) -> bool {
         let rn_wb = (bits(w, 27, 3) == 0b111 && bits(w, 24, 2) == 0 && bits(w, 21, 1) == 0 && bits(w, 10, 1) == 1)
             || (bits(w, 27, 3) == 0b101 && matches!(bits(w, 23, 2), 1 | 3));
         let pair_rt2 = bits(w, 27, 3) == 0b101 && load && bits(w, 26, 1) == 0 && bits(w, 10, 5) == r;
-        let excl_status = bits(w, 24, 6) == 0b001000 && !load && bits(w, 16, 5) == r;
+        // Exclusives and compare-and-swap: Rs is the store status (stxr, stxp) or the value read (cas*, with or
+        // without acquire; casp* also Rs+1); ldxp / ldaxp and casp* write a second register (Rt2, or Rs+1).
+        let excl = bits(w, 24, 6) == 0b001000;
+        let o1 = bits(w, 21, 1) == 1;
+        let excl_writes = excl
+            && ((bits(w, 16, 5) == r && (!load || o1))
+                || (o1 && bits(w, 23, 1) == 0 && (bits(w, 16, 5) + 1 == r || (load && bits(w, 10, 5) == r))));
+        // LSE atomics (ldadd, swp, ldset, .. and ldapr): Rt gets the old value, with or without the acquire / release
+        // bits that `load` reads as an opc.
+        let atomic = bits(w, 27, 3) == 0b111 && bits(w, 26, 1) == 0 && bits(w, 24, 2) == 0 && bits(w, 21, 1) == 1
+            && bits(w, 10, 2) == 0;
+        // SIMD structure loads and stores (ld1-ld4, st1-st4, multiple or single), post-indexed: Rn is written back.
+        let simd_wb = matches!(bits(w, 24, 6), 0b001100 | 0b001101) && bits(w, 23, 1) == 1 && bits(w, 5, 5) == r;
         return (load && bits(w, 26, 1) == 0 && bits(w, 0, 5) == r) || (rn_wb && bits(w, 5, 5) == r) || pair_rt2
-            || excl_status;
+            || excl_writes || (atomic && bits(w, 0, 5) == r) || simd_wb;
     }
     if is_branch(w) {
         return bits(w, 26, 5) == 0b00101 && bits(w, 31, 1) == 1 && r == 30;
@@ -424,6 +436,15 @@ mod tests {
     use super::*;
 
     /// dup v25.4h, v25.h[1] writes a vector register; umov w0, v1.s[0] a general one.
+    /// Writes call_preserves relies on when it trusts a caller's registers across an outlined leaf.
+    #[test]
+    fn atomic_exclusive_and_simd_writeback_writes() {
+        assert!(writes(0xf820_0041, 1) && !writes(0xf820_0041, 0)); // ldadd x0, x1, [x2]: x1 gets the old value
+        assert!(writes(0x88e0_7c41, 0)); // casa w0, w1, [x2]: w0 gets the value read
+        assert!(writes(0xc87f_0440, 0) && writes(0xc87f_0440, 1)); // ldxp x0, x1, [x2]
+        assert!(writes(0x4cdf_7020, 1) && !writes(0x4cdf_7020, 0)); // ld1 {v0.16b}, [x1], #16: x1 written back
+    }
+
     #[test]
     fn copy_group_writes_general_only_for_smov_umov() {
         assert!(!writes(0x0e0c_0739, 25));
