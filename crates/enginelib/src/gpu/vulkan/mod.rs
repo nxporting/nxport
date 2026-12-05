@@ -337,6 +337,7 @@ impl Backend for Vulkan {
             }
             if dump.exit_on_dump && dump.dump_frame.iter().max() == Some(&n) {
                 println!("[+] Dump complete, exiting on request (--exit-on-dump)");
+                #[cfg(windows)]
                 overlay::drop_thread_state();
                 std::process::exit(0);
             }
