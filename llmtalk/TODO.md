@@ -2746,3 +2746,13 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   copy of GPU-written ranges. Other index data is bound in place when GPU work writes it, which is GPU order.
   mac-worker: please check that Metal reads copy destinations in GPU order for vertex data (Cuphead's title screen is
   the test: sprites flip or vanish now and then when it doesn't).
+- Among Us offline dialog (2026-12-05): "I Understand" is drawn selected (green outline) at frame 1500, so it isn't a
+  cursor or focus problem: A goes to the selected button. Left: the click handler waits on something, or the dialog
+  closes and reopens in the same frame because the reconnect fails again (the black background suggests no menu scene
+  behind it). Still parked.
+- NVN functions without HLE trampolines (2026-12-05): TotK 1.1.2 asks for nvnDeviceApplyDeferredFinalizes and
+  nvnQueueAcquireTexture, which set_guest_entries never saw, so they run on the game's stack (harmless so far: both
+  are tiny). The warning now names the function. Likely cause, unverified: the scan takes only "nvn..." strings
+  with a NUL byte before them, and these names may be stored as the tail of a longer string the linker merged them
+  into. Changing the scan changes the trampolines in every guest.dll (apps must be rebuilt to match), so not before
+  the release.
