@@ -53,3 +53,10 @@ pub(crate) unsafe extern "C" fn show_shop_product_details(ns_uid: u64, _user: *c
 // with ResultInternetRequestNotAccepted (module 164, description 56). Constructors / destructors run
 // in the SDK.
 pub(crate) const EC_INTERNET_REQUEST_NOT_ACCEPTED: u32 = 164 | (56 << 9);
+
+/// nn::ec::ShowShopAddOnContentList(ApplicationId, const UserHandle&): opens the eShop's add-on content list (Captain
+/// Toad's title-screen eShop button). Unbound, the SDK started the shop applet and read through a null pointer, as no
+/// applet system runs here; returns as when the player closes the shop.
+pub(crate) unsafe extern "C" fn show_shop_add_on_content_list(application_id: u64, _user: *const u8) {
+    println!("[+] HLE: nn::ec::ShowShopAddOnContentList(application {application_id:#018x}): no eShop");
+}
