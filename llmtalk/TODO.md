@@ -2865,3 +2865,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   The engine delivers both axes (--log-hid). A patch means finding Captain Toad's camera input code: the lift of
   main (D:\nxport-games\tmp\toad-main-c, 51425 functions) has no import names, so the way in is main's dynsym
   (nn::hid imports) -> sead controller -> camera. Asked the user whether it is worth the hours; off by default if done.
+  Camera patch progress (2026-12-05, user said "do the real patch", off by default): --log-imports (new, local commit)
+  prints main's imports with GOT slots. Toad: GetNpadStates FullKey slot 0x70011640d8 -> PLT stub f_70007c0490
+  (handheld f_70007c0470), called only from f_7000632010 (main_033.c, sead's npad device read). Next: follow the
+  stick from that read to the float conversion (sead controller) and to the camera; the f_70005b5xxx angle-constant
+  candidates are matrix code, not it. Lift of main kept at D:\nxport-games\tmp\toad-main-c.
