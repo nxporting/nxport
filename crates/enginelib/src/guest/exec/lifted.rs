@@ -52,6 +52,7 @@ pub fn current() -> *mut Cpu {
 
 unsafe extern "C" fn host_call(c: *mut Cpu) {
     let prev = CURRENT.with(|cur| cur.replace(c));
+    crate::horizon::os::suspend::safepoint::enter_host();
     let c = &mut *c;
     #[cfg(windows)]
     let hooked = crate::guest::exec::live_patch::enabled() && crate::guest::exec::live_patch::hle_hooked(c.pc);
@@ -68,6 +69,7 @@ unsafe extern "C" fn host_call(c: *mut Cpu) {
         }
     };
     jitter(id);
+    crate::horizon::os::suspend::safepoint::enter_guest();
     CURRENT.with(|cur| cur.set(prev));
 }
 
