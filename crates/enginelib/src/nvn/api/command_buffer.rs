@@ -351,6 +351,41 @@ pub(crate) fn mark_command_lists_submitted(handles: &[u64]) {
     }
 }
 
+/// nvnCommandBufferFenceSync: the syncs each command buffer being recorded fences, by command buffer.
+static RECORDING_FENCES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<usize, Vec<usize>>>> =
+    std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
+static ANY_RECORDING_FENCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The syncs each recorded list fences, by list handle (only lists that fence any).
+static LIST_FENCES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<u64, Vec<usize>>>> =
+    std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
+static HAS_LIST_FENCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The lists `handles` (and the lists they call) were submitted as GPU work up to `serial`: the syncs they fence are
+/// signaled once it completed. Without this a sync fenced in a command buffer kept serial 0, which reads as signaled at
+/// once, so a CPU wait for it did not wait for the GPU.
+pub(crate) fn fence_list_syncs(handles: &[u64], serial: u64) {
+    if !HAS_LIST_FENCES.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    let fences = LIST_FENCES.lock().unwrap();
+    let lists = COMMAND_LISTS.read().unwrap();
+    let mut todo: Vec<u64> = handles.to_vec();
+    let mut seen = rustc_hash::FxHashSet::default();
+    while let Some(h) = todo.pop() {
+        if !seen.insert(h) {
+            continue;
+        }
+        if let Some(syncs) = fences.get(&h) {
+            for &s in syncs {
+                unsafe { (*(s as *mut super::NvnSync)).serial = serial };
+            }
+        }
+        if let Some(e) = lists.get(&h) {
+            todo.extend_from_slice(&e.4);
+        }
+    }
+}
+
 pub(crate) static COMMAND_LIST_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Whether `handle` was ever returned by EndRecording (for diagnosing missing lists).
@@ -561,6 +596,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBeginRecording(cmd: *mut NvnCommand
         return;
     }
     (*cmd).recording = 1;
+    if ANY_RECORDING_FENCES.load(std::sync::atomic::Ordering::Acquire) {
+        RECORDING_FENCES.lock().unwrap().remove(&(cmd as usize));
+    }
     // Command sets follow each other in the current block: no rewind.
     command_recording_begun(cmd as usize, (*cmd).command_used);
     if (*cmd).ops != 0 {
@@ -629,6 +667,20 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
             free_later(old.0);
         }
         command_list_recorded(cmd as usize, handle, (*cmd).command_used);
+        // The syncs it fences (a list recorded again at the same place replaces what it fenced).
+        if ANY_RECORDING_FENCES.load(std::sync::atomic::Ordering::Acquire) {
+            let syncs = RECORDING_FENCES.lock().unwrap().remove(&(cmd as usize));
+            let mut f = LIST_FENCES.lock().unwrap();
+            match syncs {
+                Some(s) => {
+                    f.insert(handle, s);
+                }
+                None => {
+                    f.remove(&handle);
+                }
+            }
+            HAS_LIST_FENCES.store(!f.is_empty(), std::sync::atomic::Ordering::Release);
+        }
         // The write lock only when over budget (taking it for every list held off every reader), the total read again
         // under it (another thread may have evicted meanwhile).
         let over = COMMAND_LIST_BYTES.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed) + bytes > COMMAND_LIST_BUDGET;
@@ -777,6 +829,12 @@ pub(crate) unsafe fn record_generic(
     drawable_cmd_probe(name);
     if cmd.is_null() || (*cmd).ops == 0 {
         return;
+    }
+    if name == "nvnCommandBufferFenceSync" && a1 != 0 {
+        RECORDING_FENCES.lock().unwrap().entry(cmd as usize).or_default().push(a1 as usize);
+        if !ANY_RECORDING_FENCES.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            println!("[+] NVN: the game fences syncs from command buffers");
+        }
     }
     // Settings of the command buffer object itself, not commands: they write no command memory. Counting them would make
     // TotK's re-recorded display lists longer than the slots it sizes for them.
