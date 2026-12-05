@@ -848,6 +848,13 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
             sdk_mod.text_start,
             sdk_mod.text_start + sdk_mod.text_size,
         );
+        // --log-imports: main's function imports with their GOT slots (offsets in main and as lifted addresses, main at
+        // 0x7000100000): the calls a lifted function makes through a PLT stub load one of these slots.
+        if crate::settings::get().log.log_imports {
+            for (off, name) in mem_space.imports() {
+                println!("[import] got +{off:#x} (0x{:x}) {name}", 0x70_0010_0000usize + off);
+            }
+        }
         // --list-hle-imports: report every game import not bound to the SDK's own definition.
         if crate::settings::get().log.list_hle_imports {
             for (off, name) in mem_space.imports() {

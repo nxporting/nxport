@@ -545,6 +545,8 @@ group! {
         /// The first call of each HLE function: its name, the frame and the thread (which engine functions an action in
         /// the game reaches)
         log_hle_first: bool = false,
+        /// Main's function imports and their GOT slots, at load (which SDK function a lifted PLT stub calls)
+        log_imports: bool = false,
         log_svc: bool = false,
         log_swizzle: bool = false,
         log_sync: bool = false,

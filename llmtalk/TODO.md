@@ -2856,3 +2856,17 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   so swap in target/release/nxport.exe after a rebuild when a later engine fix matters (same HLE table only).
   Update: --log-hid now prints each player's stick values when they change. The user's own session shows all eight
   directions, diagonals as (±0.71, ±0.71), so both keys reach the game; asked what Toad does with W+D.
+  Resolved (2026-12-05): the user meant the right stick (camera). The session log has all four right-stick
+  diagonals reaching the game at (±0.71, ±0.71), so the keyboard and engine deliver them; how Captain Toad's camera
+  uses a diagonal is the game's (it turns and tilts on separate steps). Not an engine bug.
+- Captain Toad camera diagonals (2026-12-05, user asked for an opt-in patch): holding J alone turns the camera
+  continuously (headless, in the first course: a half turn in 120 frames), so the camera reads the stick's value.
+  A keyboard diagonal is an exact tie (0.71, 0.71) and the game turns or tilts by one axis only, the newest key's.
+  The engine delivers both axes (--log-hid). A patch means finding Captain Toad's camera input code: the lift of
+  main (D:\nxport-games\tmp\toad-main-c, 51425 functions) has no import names, so the way in is main's dynsym
+  (nn::hid imports) -> sead controller -> camera. Asked the user whether it is worth the hours; off by default if done.
+  Camera patch progress (2026-12-05, user said "do the real patch", off by default): --log-imports (new, local commit)
+  prints main's imports with GOT slots. Toad: GetNpadStates FullKey slot 0x70011640d8 -> PLT stub f_70007c0490
+  (handheld f_70007c0470), called only from f_7000632010 (main_033.c, sead's npad device read). Next: follow the
+  stick from that read to the float conversion (sead controller) and to the camera; the f_70005b5xxx angle-constant
+  candidates are matrix code, not it. Lift of main kept at D:\nxport-games\tmp\toad-main-c.
