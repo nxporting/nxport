@@ -2529,7 +2529,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      (.eh_frame FDE ranges were tried first: this code has no FDEs.)
   2. FIXED: nn::friends::GetFriendInvitationNotificationEvent() builds its event from am's IApplicationFunctions (not
      emulated; GetApplicationFunctions() returns null): now an HLE event that is never signaled.
-  3. OPEN: crash in the EOS NRO's constructor 16 of 63 (init_array[16] = EOS+0x15c870, via DT_INIT 0x80 forward
+  3. FIXED (2026-12-04, missing nn::time time zone rule functions: the entry "Among Us EOS ctor16 crash: ROOT CAUSE"
+     below): crash in the EOS NRO's constructor 16 of 63 (init_array[16] = EOS+0x15c870, via DT_INIT 0x80 forward
      order) at EOS+0x574620: it reads [EOS+0x1230c10] (an allocator interface; fn at +0x18 called with ctx
      [EOS+0x1220ec0], 12, 0) after nn::os::GetTlsValue on a fresh slot returns 0. That object (+0x50 of the global at
      EOS+0x1230bc0) is constructed by constructor 22 (EOS+0x15f82c, store at 0x1603c0 is xzr), and no relocation or
@@ -2544,7 +2545,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      allows), so the constant bank (c1: its blur weights) read garbage and the post passes drew black. Affects
      Metal too (programs/const_bank read the same pointer). MAC-WORKER: the copy is in nvn/api/program.rs, so Metal
      gets it with no change of its own.
-  Next: past the title (press L+R), gameplay.
+  Done: past the title into gameplay (the "Cuphead: PLAYABLE" entry below).
 - Lifter: a switch table whose base is set before the piece holding its `br` (the function split by another start)
   was left unresolved, so the function became a function per block and a case reached by fall-through stopped as
   "branch to code not lifted" (Cuphead main+0xd7cb24 after the title screen). jt::value read the base's definition,
@@ -2587,3 +2588,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      is odd (0x2023239cbe1): the real one plus 1, so the 8-byte loads from it read one byte off. Something increments
      an IL2CPP object's first word. Next: find the writer (a guard page or the history capture on that object), then
      look at the atomics or HLE it goes through.
+- PARITY GAP (Windows/lifted hosts, 2026-12-04): nn::os::SuspendThread/ResumeThread/GetThreadContext do nothing.
+  thread_stack::run (not(nx_native)) never calls suspend::register_current, so a Unity game's Boehm GC "stops the
+  world" without stopping anything and reads zeroed contexts (sp 0) for other threads: their roots are invisible
+  and live objects can be freed. Candidate cause of Among Us's odd class pointer (a field pointing at reused memory)
+  and of rare Unity crashes later in play (Cuphead). Design questions: a suspended lifted thread's live guest
+  pointers may sit in host registers and on its host stack (lifted frames, registers kept in locals; sp itself may
+  be kept, so Cpu.sp can be stale), while the GC scans only the context's x0..x28 and [sp, stack top). Options:
+  (a) report sp = guest stack lo (whole guest stack, as the Apple path does in HLE calls) and fill x0..x28 with
+  the host GPRs + Cpu registers; misses host-stack spills. (b) Win32 SuspendThread, then copy the host stack span
+  (host rsp .. where the thread entered guest code) and host GPRs into a per-thread area the GC scans, e.g. a
+  GC_add_roots-style registration if the game's GC exposes one, or memory the context's sp covers. (c) Suspend
+  only at safepoints (rt_dispatch / HLE entry, where kept registers are spilled to the Cpu): exact, needs a
+  handshake (a flag the thread polls at calls/back-edges). (c) is exact without scanning host memory.
