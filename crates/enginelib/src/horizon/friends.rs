@@ -60,3 +60,15 @@ pub(crate) static FRIENDS_EMPTY: [u8; 0x100] = [0; 0x100];
 pub(crate) unsafe extern "C" fn try_pop_friend_invitation_notification_info() -> bool {
     false
 }
+
+/// nn::friends::GetFriendInvitationNotificationEvent(): the SDK makes it from an applet service (am's
+/// IApplicationFunctions, not emulated: Among Us read through its null proxy). No invitation ever arrives, so the event
+/// is never signaled.
+pub(crate) unsafe extern "C" fn get_friend_invitation_notification_event() -> usize {
+    static EVENT: std::sync::Mutex<[u64; 8]> = std::sync::Mutex::new([0; 8]);
+    let addr = EVENT.lock().unwrap().as_ptr() as usize;
+    if crate::horizon::os::objects::hle_system_event_lookup(addr).is_none() {
+        crate::horizon::os::objects::hle_system_event_register(addr);
+    }
+    addr
+}

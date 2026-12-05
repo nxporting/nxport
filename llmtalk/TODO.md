@@ -2507,3 +2507,33 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   (about 280 a frame, many sized up to 1 MiB past their address; per-submit memo already). Cheaper exact design to try
   if CPU-bound: take those copies on the GPU at the start of each chunk and have the early fence's return also wait for
   the current submit's copy steps (needs a fence per chunk, since chunks reach the queue while recording continues).
+- Guest OpenGL/EGL and Vulkan games (Balatro, Quake, Hades...): CORRECTION to "out of scope". seedds/nxnative implements
+  both on Metal (dm/gfx/gl/hle_gl.m 5.1k lines: EGL imports + desktop GL 4.5 core, GLSL captured on a first run and
+  compiled offline; dm/gfx/vk/hle_vk.m 4.1k lines for Hades/N64 NSO). NVIDIA's GL/Vulkan drivers (subsdk0/1) are never
+  loaded; the layer answers main's EGL imports. A Vulkan-backend equivalent here is a sizeable but bounded project;
+  their per-game notes (dm/games/<id>/README.md) and docs/reference/rendering.md "OpenGL layer" list the pitfalls.
+  Balatro would additionally need the LuaJIT dispatch handlers lifted (nxnative runs code natively, so it never hit that).
+  Recommendation (2026-12-04, discussed with the user): not before the first release. A GL frontend is a large new
+  bug surface (state machine, run-time GLSL needing a capture run, many fixes in nxnative's notes). Guest Vulkan on the
+  Windows Vulkan backend is a thinner pass-through (memory/handle translation, guest SPIR-V): the cheap experiment
+  after release, Hades as the test title.
+- Kirby FL guide movie "starts black the first time a session" (user, 2026-12-04): NOT reproduced on 27d2233c. Route
+  (from nxnative's note): kirby-play save, A at 1500/1800/2100/2400, hold W from 2700: Jump.webm opens near present
+  2985 and fades in with picture (dumps every 3 frames 2952-3003, headless). Guide movies are NV12 into the game's
+  buffer, then its CopyBufferToTexture (Y 480x270, UV 240x135) and Yuv2Rgb shader; the copy source is CPU-written
+  guest memory, the class ram_snapshot now copies at record time, so the user's sighting (older engine) may be gone.
+  Open: user to recheck in kirbyfl-new; if still black, try windowed (headless may differ in present timing).
+- Among Us (Unity IL2CPP, 2026-12-04): two stops fixed, a third open.
+  1. FIXED: printf output callback main+0x194eeb0, address taken by `adr x1` (main+0x194dd80) and called with blr:
+     the lifter's scan now enters out-of-function `adr` targets in .text as functions (case labels are in-function).
+     (.eh_frame FDE ranges were tried first: this code has no FDEs.)
+  2. FIXED: nn::friends::GetFriendInvitationNotificationEvent() builds its event from am's IApplicationFunctions (not
+     emulated; GetApplicationFunctions() returns null): now an HLE event that is never signaled.
+  3. OPEN: crash in the EOS NRO's constructor 16 of 63 (init_array[16] = EOS+0x15c870, via DT_INIT 0x80 forward
+     order) at EOS+0x574620: it reads [EOS+0x1230c10] (an allocator interface; fn at +0x18 called with ctx
+     [EOS+0x1220ec0], 12, 0) after nn::os::GetTlsValue on a fresh slot returns 0. That object (+0x50 of the global at
+     EOS+0x1230bc0) is constructed by constructor 22 (EOS+0x15f82c, store at 0x1603c0 is xzr), and no relocation or
+     static store sets it non-zero: so on hardware constructor 16 must branch away earlier (it builds UE-style FText:
+     "Message", "MessageDialog", "DefaultMessageTitle"; path ctor16 -> 0x585dc4 -> 0x585648 -> 0x58ca74 ->
+     0x5745cc). Next: a runtime trace of the branches in 0x58c8e0..0x58c9ec (a guard at EOS+0x1220fa8) to find the
+     value that differs. nxnative loads this NRO for other titles (offline) without a crash; it lists no Among Us.

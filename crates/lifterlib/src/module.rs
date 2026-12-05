@@ -170,6 +170,16 @@ fn scan(l: &Lifted, entry: u64, end: u64) -> Scan {
             Insn::Bl(t) if l.in_text(*t) => {
                 s.external.insert(*t);
             }
+            // Code the function takes the address of with `adr` outside itself is not one of its case labels (those are
+            // taken_labels): a callback it passes on (Among Us's printf output routine, main+0x194eeb0, handed to the
+            // formatter in x1 and called with `blr`), entered as a function.
+            Insn::Op(_) if jt::Memory::word(l.m, a).is_some_and(|w| w & 0x9f00_0000 == 0x1000_0000) => {
+                let w = jt::Memory::word(l.m, a).unwrap_or(0);
+                let t = a.wrapping_add(sext(((bits(w, 5, 19) << 2) | bits(w, 29, 2)) as u64, 21) as u64);
+                if !(entry..end).contains(&t) && t % 4 == 0 && l.in_text(t) {
+                    s.external.insert(t);
+                }
+            }
             Insn::Br(_) => match branch_table(l, entry, &preds, &taken, a) {
                 Some(Table::Cases(targets)) => {
                     for &t in &targets {
