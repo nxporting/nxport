@@ -393,12 +393,14 @@ fn clobbered_from(mem: &dyn Memory, entry: u64, seen: &mut Vec<(u64, Option<u32>
         if is_branch(w) {
             break;
         }
-        // stp / str of 64-bit registers (offset, pre- and post-index): saved before any write.
-        if matches!(w & 0xffc0_0000, 0xa900_0000 | 0xa980_0000 | 0xa880_0000) {
+        // stp / str of 64-bit registers to the stack (offset, pre- and post-index): saved before any write. A store to
+        // another base keeps a value somewhere, which does not save the register for its caller.
+        let to_stack = bits(w, 5, 5) == 31;
+        if to_stack && matches!(w & 0xffc0_0000, 0xa900_0000 | 0xa980_0000 | 0xa880_0000) {
             saved |= 1 << bits(w, 0, 5) | 1 << bits(w, 10, 5);
             continue;
         }
-        if w & 0xffc0_0000 == 0xf900_0000 || matches!(w & 0xffe0_0c00, 0xf800_0c00 | 0xf800_0400) {
+        if to_stack && (w & 0xffc0_0000 == 0xf900_0000 || matches!(w & 0xffe0_0c00, 0xf800_0c00 | 0xf800_0400)) {
             saved |= 1 << bits(w, 0, 5);
             continue;
         }
@@ -669,5 +671,8 @@ mod call_tests {
         let m = Words(0x7000, vec![0xaa0003f3, 0x14000003, 0xd503201f, 0xd503201f, 0xaa0103f5, 0xd65f03c0, 0x97fffffe, 0xd65f03c0]);
         assert_eq!(clobbered_callee_saved(&m, 0x7000), 1 << 19 | 1 << 21);
         assert_eq!(clobbered_callee_saved(&m, 0x7018), 1 << 21);
+        // 0x7020: str x19, [x0, #8]; mov x19, x1; ret   (keeps x19's value in an object, then sets it: not a save)
+        let m = Words(0x7020, vec![0xf9000413, 0xaa0103f3, 0xd65f03c0]);
+        assert_eq!(clobbered_callee_saved(&m, 0x7020), 1 << 19);
     }
 }
