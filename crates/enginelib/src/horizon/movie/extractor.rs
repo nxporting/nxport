@@ -127,9 +127,26 @@ unsafe fn read_client_stream(reader: usize, uri: *const c_char) -> Option<std::p
     if data.is_empty() {
         return None;
     }
-    let name = key(uri).bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    let path = std::env::temp_dir().join(format!("nxport_movie_{}_{name:016x}", std::process::id()));
-    std::fs::write(&path, &data).ok()?;
+    // Named by content, not by process: one file per distinct movie, written once and reused by later runs (a name per
+    // process left a copy of every movie behind each run, as nothing removes it when the process is killed).
+    let name = {
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        data.hash(&mut h);
+        h.finish()
+    };
+    let path = std::env::temp_dir().join(format!("nxport_movie_{name:016x}_{:x}", data.len()));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() == data.len() as u64) {
+        return Some(path);
+    }
+    // Written under a name of this process's and renamed, so another process never reads it half written.
+    let part = path.with_extension(format!("{}.part", std::process::id()));
+    std::fs::write(&part, &data).ok()?;
+    if std::fs::rename(&part, &path).is_err() {
+        // Another process put it there first (and may have it open): use theirs.
+        let _ = std::fs::remove_file(&part);
+        std::fs::metadata(&path).is_ok_and(|m| m.len() == data.len() as u64).then_some(())?;
+    }
     Some(path)
 }
 pub(crate) unsafe extern "C" fn x_set_source_buffer(_this: *mut usize, _buf: usize, _len: i32) -> u32 {
