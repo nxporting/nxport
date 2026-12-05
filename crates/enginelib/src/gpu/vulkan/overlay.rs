@@ -418,7 +418,14 @@ impl Gpu {
 unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
     let mut ctx = imgui::Context::create();
     let _ = ctx.set_ini_filename(None::<String>);
-    let source = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"]
+    // The system's UI font where there is one (else ImGui's own).
+    #[cfg(windows)]
+    let fonts = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"];
+    #[cfg(target_vendor = "apple")]
+    let fonts = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"];
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    let fonts = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"];
+    let source = fonts
         .iter()
         .find_map(|p| imgui::StbTrueTypeFontData::from_file(p).ok())
         .map(imgui::FontSource::stb_truetype)

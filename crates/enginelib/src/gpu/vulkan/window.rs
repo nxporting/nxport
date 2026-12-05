@@ -215,7 +215,6 @@ impl Window {
             acquired = s.swapchain.acquire_next_image(self.swapchain, 1_000_000_000, sem, vk::Fence::null());
         }
         let Ok((index, _)) = acquired else { return };
-        #[cfg(windows)]
         let slot_index = self.next;
         let slot = &self.slots[self.next];
         self.next = (self.next + 1) % SLOTS;
@@ -274,10 +273,7 @@ impl Window {
             .dst_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
             .dst_offsets([vk::Offset3D { x: dx, y: dy, z: 0 }, vk::Offset3D { x: dx + dw, y: dy + dh, z: 1 }]);
         d.cmd_blit_image(slot.cb, src, vk::ImageLayout::GENERAL, dst, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region], vk::Filter::LINEAR);
-        #[cfg(windows)]
         let drawn_over = super::overlay::record(dev, slot.cb, dst, self.extent, slot_index, SLOTS);
-        #[cfg(not(windows))]
-        let drawn_over = false;
         let (old_layout, src_access, src_stage) = if drawn_over {
             (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
         } else {
