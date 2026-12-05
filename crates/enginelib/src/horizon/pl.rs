@@ -53,12 +53,16 @@ pub(crate) unsafe extern "C" fn get_shared_font_address(ty: i32) -> *const u8 {
     }
 }
 
-pub(crate) unsafe extern "C" fn begin_vr_mode() {
+/// Returns success in w0: a caller that takes a result gets success instead of what x0 last held, and one that takes
+/// none ignores it.
+pub(crate) unsafe extern "C" fn begin_vr_mode() -> u32 {
     VR_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
+    0
 }
 
-pub(crate) unsafe extern "C" fn end_vr_mode() {
+pub(crate) unsafe extern "C" fn end_vr_mode() -> u32 {
     VR_MODE.store(false, std::sync::atomic::Ordering::Relaxed);
+    0
 }
 
 pub(crate) unsafe extern "C" fn is_vr_mode() -> bool {

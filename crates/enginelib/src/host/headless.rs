@@ -18,6 +18,9 @@ pub mod rumble;
 #[path = "live.rs"]
 pub mod live;
 
+#[path = "controller_prompt.rs"]
+pub mod controller_prompt;
+
 #[path = "menu.rs"]
 pub mod menu;
 

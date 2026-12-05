@@ -123,7 +123,8 @@ mod render_impl {
         let progress = crate::gpu::pipeline_list::take_frame_progress();
         let perf = is_overlay_enabled();
         let progress = progress.filter(|p| p.is_none() || is_shader_indicator());
-        if !perf && !matches!(progress, Some(Some(_))) {
+        let prompt = crate::host::controller_prompt::active().is_some();
+        if !perf && !prompt && !matches!(progress, Some(Some(_))) {
             return;
         }
 
@@ -175,6 +176,7 @@ mod render_impl {
                 if let Some(Some((done, total))) = progress {
                     crate::perf_stats::draw_shader_progress(ui, w, h, done, total);
                 }
+                crate::host::controller_prompt::draw(ui, w, h);
             }
 
             let pending = frame.render(state.renderer.consumer());
