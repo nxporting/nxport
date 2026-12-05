@@ -2545,3 +2545,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      Metal too (programs/const_bank read the same pointer). MAC-WORKER: the copy is in nvn/api/program.rs, so Metal
      gets it with no change of its own.
   Next: past the title (press L+R), gameplay.
+- Lifter: a switch table whose base is set before the piece holding its `br` (the function split by another start)
+  was left unresolved, so the function became a function per block and a case reached by fall-through stopped as
+  "branch to code not lifted" (Cuphead main+0xd7cb24 after the title screen). jt::value read the base's definition,
+  found in the whole function, with the piece's start as its lower bound, so it never saw the instructions before it
+  (adrp+add) and ran out of depth. Fixed (test table_base_set_before_the_piece); may also recover tables in other
+  games' split functions (unresolved computed branch counts in their build logs should drop).

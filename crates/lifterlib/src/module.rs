@@ -1614,4 +1614,16 @@ mod tests {
         assert!(all.contains("L_1030:"), "the case only the table reaches is lifted");
         assert_eq!(out.unresolved_computed, 1); // the first `br` only
     }
+
+    #[test]
+    fn table_base_set_before_the_piece() {
+        // As table_kept_when_the_function_is_split, with a start (another function's branch target) right after the base
+        // is set (0x1008): the piece holding the table sees the base's definitions only in the whole function, before
+        // its own start (Cuphead's main+0xd7ca80, x27 set at +0xd7c780 before a loop).
+        let img = split_table_image();
+        let m = Module { name: "t".into(), base: 0x1000, image: &img, text: 0x1000..0x103c, seeds: BTreeSet::from([0x1000, 0x1008]), functions: BTreeSet::from([0x1000]), landing_pads: Vec::new() };
+        let out = lift_module(&m, &Options::default());
+        let all: String = out.files.iter().map(|f| f.1.as_str()).collect();
+        assert!(all.contains("L_1030:"), "the case only the table reaches is lifted");
+    }
 }

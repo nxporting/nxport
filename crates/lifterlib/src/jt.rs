@@ -99,7 +99,11 @@ fn value(mem: &dyn Memory, defs: Defs, entry: u64, pc: u64, r: u32, depth: u32) 
         let ds = defs(pc, r)?;
         let mut out = None;
         for d in ds {
-            let v = match value(mem, defs, entry, d + 4, r, depth + 1)? {
+            // A definition before `entry` (found in the whole function when this piece starts after it: Cuphead's
+            // main+0xd7c784, a table base set before a loop) is read where it is, with the instructions just before it
+            // (the walk stops at a branch, as it does in the piece).
+            let from = if d < entry { d.saturating_sub(WINDOW * 4) } else { entry };
+            let v = match value(mem, defs, from, d + 4, r, depth + 1)? {
                 Sym::Const(v) => v,
                 _ => return None,
             };
