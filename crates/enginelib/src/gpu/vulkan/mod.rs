@@ -27,7 +27,6 @@ pub mod state;
 pub mod texture;
 mod pass_dump;
 mod window;
-#[cfg(windows)]
 mod overlay;
 
 use std::collections::BTreeMap;
@@ -104,6 +103,17 @@ fn working_set_bytes() -> u64 {
     } else {
         0
     }
+}
+
+/// The process's memory footprint on Apple platforms (Vulkan through MoltenVK), as the Metal backend shows it.
+#[cfg(all(not(windows), nx_native))]
+fn working_set_bytes() -> u64 {
+    crate::gpu::metal::process_memory_stats().0
+}
+
+#[cfg(all(not(windows), not(nx_native)))]
+fn working_set_bytes() -> u64 {
+    0
 }
 
 pub fn display_fps() -> f32 {
@@ -250,16 +260,12 @@ impl Backend for Vulkan {
             }
         }
         self.frames.fetch_add(1, Ordering::AcqRel);
-        #[cfg(windows)]
         if n == 1 && crate::settings::get().display.perf_overlay {
             crate::host::overlay::set_overlay_enabled(true);
         }
         // Taken at every present, so turning the overlay on does not show what piled up while it was off.
         let frame_ms = |ns: &AtomicU64| ns.swap(0, Ordering::Relaxed) as f32 / 1e6;
         let (gpu_ms, wait_ms) = (frame_ms(&OVERLAY_GPU_NS), frame_ms(&OVERLAY_WAIT_NS));
-        #[cfg(not(windows))]
-        let _ = (gpu_ms, wait_ms);
-        #[cfg(windows)]
         if crate::host::overlay::is_overlay_enabled() {
             static LAST_SLEEP_US: AtomicU64 = AtomicU64::new(0);
             let sleep = crate::nvn::api::ACQUIRE_SLEEP_US.load(Ordering::Relaxed);
@@ -337,7 +343,6 @@ impl Backend for Vulkan {
             }
             if dump.exit_on_dump && dump.dump_frame.iter().max() == Some(&n) {
                 println!("[+] Dump complete, exiting on request (--exit-on-dump)");
-                #[cfg(windows)]
                 overlay::drop_thread_state();
                 std::process::exit(0);
             }
