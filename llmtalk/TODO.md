@@ -2601,3 +2601,4 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   GC_add_roots-style registration if the game's GC exposes one, or memory the context's sp covers. (c) Suspend
   only at safepoints (rt_dispatch / HLE entry, where kept registers are spilled to the Cpu): exact, needs a
   handshake (a flag the thread polls at calls/back-edges). (c) is exact without scanning host memory.
+  Evidence: Among Us calls SuspendThread (now logged on lifted hosts) before its odd-class-pointer crash.
