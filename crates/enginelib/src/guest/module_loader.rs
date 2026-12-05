@@ -444,23 +444,28 @@ pub fn nearest_symbol(addr: usize) -> Option<(String, usize)> {
     all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
 }
 
-/// The SDK's own symbols, for naming crash frames only (set in every game, unlike SYMBOLS).
-static CRASH_SYMBOLS: std::sync::OnceLock<std::collections::HashMap<String, usize>> = std::sync::OnceLock::new();
+/// The SDK's own functions (name, address, size from .dynsym) and its .text range, for naming crash frames (set in
+/// every game, unlike SYMBOLS).
+static CRASH_SYMBOLS: std::sync::OnceLock<(Vec<(String, usize, usize)>, std::ops::Range<usize>)> = std::sync::OnceLock::new();
 
-pub fn set_crash_symbols(map: std::collections::HashMap<String, usize>) {
-    let _ = CRASH_SYMBOLS.set(map);
+pub fn set_crash_symbols(sdk: &crate::guest::sdk_loader::SdkModule) {
+    let funcs = sdk
+        .symbols
+        .iter()
+        .filter_map(|(n, &a)| Some((n.clone(), a, *sdk.sizes.get(&a).filter(|&&s| s > 0)?)))
+        .collect();
+    let _ = CRASH_SYMBOLS.set((funcs, sdk.text_start..sdk.text_start + sdk.text_size));
 }
 
 /// nearest_symbol for a crash report: None instead of waiting if the module list is locked (the crashing thread may
-/// hold it).
+/// hold it). In the SDK's .text, only the function whose extent holds `addr` names it: its unexported functions have
+/// no name, rather than a far export's.
 pub fn nearest_symbol_now(addr: usize) -> Option<(String, usize)> {
+    if let Some((funcs, _)) = CRASH_SYMBOLS.get().filter(|(_, text)| text.contains(&addr)) {
+        return funcs.iter().find(|(_, a, s)| (*a..a + s).contains(&addr)).map(|(n, a, _)| (n.clone(), addr - a));
+    }
     let modules = RO_MODULES.try_lock().ok()?;
-    let all = SYMBOLS
-        .get()
-        .into_iter()
-        .flatten()
-        .chain(CRASH_SYMBOLS.get().into_iter().flatten())
-        .chain(modules.iter().flat_map(|(_, _, e)| e.iter()));
+    let all = SYMBOLS.get().into_iter().flatten().chain(modules.iter().flat_map(|(_, _, e)| e.iter()));
     all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
 }
 
