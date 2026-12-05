@@ -2856,3 +2856,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   so swap in target/release/nxport.exe after a rebuild when a later engine fix matters (same HLE table only).
   Update: --log-hid now prints each player's stick values when they change. The user's own session shows all eight
   directions, diagonals as (±0.71, ±0.71), so both keys reach the game; asked what Toad does with W+D.
+  Resolved (2026-12-05): the user meant the right stick (camera). The session log has all four right-stick
+  diagonals reaching the game at (±0.71, ±0.71), so the keyboard and engine deliver them; how Captain Toad's camera
+  uses a diagonal is the game's (it turns and tilts on separate steps). Not an engine bug.
