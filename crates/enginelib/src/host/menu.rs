@@ -205,7 +205,7 @@ pub fn bar() -> Vec<Entry> {
     if listed.is_empty() {
         listed.push(Entry::Note("None".into()));
     }
-    title.push(sub("Mods (changes apply at the next launch)", listed));
+    title.push(sub("Mods (code mods apply now where supported, else at the next launch)", listed));
     let cheats = cheats();
     if !cheats.is_empty() {
         title.push(sub("Cheats", cheats));
@@ -334,17 +334,26 @@ fn mod_enabled(name: &str) -> bool {
     !d.get_or_insert_with(|| crate::settings::get().files.disabled_mods.clone()).iter().any(|n| n == name)
 }
 
-/// Turns mod `name` on or off at the next launch (files.disabled_mods, remembered for the game).
+/// Turns mod `name` on or off: remembered for the game (files.disabled_mods, applies at the next launch), and applied at
+/// once for a code mod added after the build on a platform with live patches (desktop); built-in and file mods still
+/// take effect at the next launch.
 fn toggle_mod(name: &str) {
     let mut d = DISABLED_MODS.lock().unwrap();
     let list = d.get_or_insert_with(|| crate::settings::get().files.disabled_mods.clone());
-    if let Some(i) = list.iter().position(|n| n == name) {
+    let now_enabled = if let Some(i) = list.iter().position(|n| n == name) {
         list.remove(i);
+        true
     } else {
         list.push(name.to_string());
-    }
+        false
+    };
     let list = list.clone();
+    drop(d);
     crate::config::remember(|p| p.files.disabled_mods = Some(list));
+    #[cfg(windows)]
+    if crate::guest::exec::live_patch::enabled() && crate::guest::mod_patches::mod_has_live_code(name) {
+        unsafe { crate::guest::mod_patches::set_mod_code_active(name, now_enabled) };
+    }
 }
 
 /// The mod behind menu command `cmd`.

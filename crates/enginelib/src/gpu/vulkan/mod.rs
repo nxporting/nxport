@@ -302,6 +302,22 @@ impl Backend for Vulkan {
         if crate::settings::get().log.hle_history_at == Some(n) {
             crate::horizon::call_log::summarize_hle_call_history();
         }
+        // --debug-toggle-mod=NAME:N,..: flips a code mod's live code at frame N (not remembered, unlike the Mods menu).
+        #[cfg(windows)]
+        for t in crate::settings::get().debug.debug_toggle_mod.iter().filter(|t| t.frame == n) {
+            let name = t.path.to_string_lossy();
+            static ON: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+            let mut on = ON.lock().unwrap();
+            let i = on.iter().position(|(m, _)| *m == name).unwrap_or_else(|| {
+                let at_launch = !crate::settings::get().files.disabled_mods.iter().any(|m| *m == name);
+                on.push((name.to_string(), at_launch));
+                on.len() - 1
+            });
+            on[i].1 = !on[i].1;
+            let live = crate::guest::exec::live_patch::enabled() && crate::guest::mod_patches::mod_has_live_code(&name);
+            let changed = live && unsafe { crate::guest::mod_patches::set_mod_code_active(&name, on[i].1) };
+            println!("[+] Mods: frame {n}: '{name}' turned {} (live code changed: {changed})", if on[i].1 { "on" } else { "off" });
+        }
         // --dump-frame=N,..: the presented image as /tmp/nxport_frame_N.ppm (as the Metal backend writes it), or in
         // NXPORT_DUMP_DIR when set (test runs side by side each give their own).
         let dump = &crate::settings::get().dump;

@@ -323,6 +323,10 @@ impl GuestLibrary {
                 }
                 // Code mods patched at load that the library was not lifted with (mods added after the build).
                 let for_mods = crate::guest::mod_patches::any_not_lifted();
+                // A mod that ships disabled has no load-time patch but is recorded so the Mods menu can turn it on while
+                // the game runs: enable the dispatcher for it too, so "off by default" mods stay toggleable at runtime
+                // without --live-patches.
+                let for_mods = for_mods || crate::guest::mod_patches::any_recorded_mod_code();
                 if !asked && for_mods && dispatcher.is_null() {
                     println!("[!] Mods: {} is too old for live patches (no nx_rt_dispatcher): code mods added after the build do nothing", path.display());
                 }
