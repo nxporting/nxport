@@ -50,12 +50,30 @@ fn geometry(t: &NvnTexture, img: &texture::Image, at: (u32, u32), r: &TexRef, re
     })
 }
 
+/// A copy from NVN format `s` (Vulkan `s_own`) to `d` (`d_own`) converts texels rather than copying bits: other colour
+/// encodings, both blittable (not integer, depth or compressed). sRGB and linear variants of one encoding copy as bits.
+fn converts(s: i32, s_own: vk::Format, d: i32, d_own: vk::Format) -> bool {
+    let plain = |f: vk::Format| match f {
+        vk::Format::R8G8B8A8_SRGB => vk::Format::R8G8B8A8_UNORM,
+        vk::Format::B8G8R8A8_SRGB => vk::Format::B8G8R8A8_UNORM,
+        vk::Format::A8B8G8R8_SRGB_PACK32 => vk::Format::A8B8G8R8_UNORM_PACK32,
+        f => f,
+    };
+    let blittable = |n: i32, f: vk::Format| {
+        matches!(format::kind(n), format::Kind::Float)
+            && !format::is_depth(f)
+            && !crate::nvn::layout::format_info(n).is_some_and(|i| i.block_w > 1)
+    };
+    plain(s_own) != plain(d_own) && blittable(s, s_own) && blittable(d, d_own)
+}
+
 impl Ctx {
-    /// A scaled CopyTextureToTexture between textures whose images hold another format of the same texel size (images
-    /// are shared across format::alias_compatible formats): a blit filters in the image's format, which would mix the
-    /// bits of the texture's own one (Captain Toad's title-to-book swipe: RGB10A2 texels in RGBA8 images, filtered as
-    /// bytes). The texels go bit for bit into images of the textures' own formats, are blitted there and come back.
-    unsafe fn scaled_copy_in_format(
+    /// A scaled or converting CopyTextureToTexture between textures whose images hold another format of the same texel
+    /// size (images are shared across format::alias_compatible formats): a blit filters and converts in the images'
+    /// formats, which would mix the bits of the textures' own ones (Captain Toad's title-to-book swipe: RGB10A2 texels
+    /// in RGBA8 images, filtered as bytes). The texels go bit for bit into images of the textures' own formats, are
+    /// blitted there and come back.
+    unsafe fn copy_in_format(
         &mut self,
         st: &NvnTexture,
         si: vk::Image,
@@ -88,7 +106,7 @@ impl Ctx {
             .dst_offset(dg.offset)
             .extent(dg.extent);
         let float = |f| matches!(format::kind(f), format::Kind::Float);
-        let filter = if float(st.format) && float(dt.format) { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
+        let filter = if float(st.format) && float(dt.format) && sg.extent != dg.extent { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
         self.rec.cmd(move |d, cb| {
             let g = vk::ImageLayout::GENERAL;
             d.device.cmd_copy_image(cb, si, g, ts, g, &[to_temp]);
@@ -99,7 +117,7 @@ impl Ctx {
         });
     }
 
-    /// A single-level 2D image of texture `t`'s own format and `extent`, for scaled_copy_in_format; made once per
+    /// A single-level 2D image of texture `t`'s own format and `extent`, for copy_in_format; made once per
     /// (format, size).
     unsafe fn scale_temp(&mut self, t: &NvnTexture, extent: vk::Extent3D) -> Option<vk::Image> {
         let key = (t.format, extent.width, extent.height);
@@ -281,9 +299,12 @@ impl Ctx {
                 // (format::alias_compatible), and a blit filters in the image's format.
                 let s_own = texture::device_format(&self.dev, st_.format).unwrap_or(sfmt);
                 let d_own = texture::device_format(&self.dev, dt.format).unwrap_or(dfmt);
-                if sg.extent != dg.extent && (s_own != sfmt || d_own != dfmt) && !format::is_depth(sfmt) {
-                    self.scaled_copy_in_format(&st_, si, &sg, &dt, di, &dg);
-                } else if sg.extent == dg.extent && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
+                // Copies between colour formats of other encodings convert, as the console's copy engine does (Captain Toad
+                // copies its RGB10A2 course renders into RGBA8 thumbnails); a bit-for-bit copy left RGB10A2 bits in RGBA8.
+                let convert = converts(st_.format, s_own, dt.format, d_own);
+                if (sg.extent != dg.extent || convert) && (s_own != sfmt || d_own != dfmt) && !format::is_depth(sfmt) {
+                    self.copy_in_format(&st_, si, &sg, &dt, di, &dg);
+                } else if sg.extent == dg.extent && !convert && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
                     let r = vk::ImageCopy::default()
                         .src_subresource(sub(&sg, saspect))
                         .src_offset(sg.offset)
@@ -292,7 +313,7 @@ impl Ctx {
                         .extent(sg.extent);
                     self.rec.cmd(move |d, cb| d.device.cmd_copy_image(cb, si, vk::ImageLayout::GENERAL, di, vk::ImageLayout::GENERAL, &[r]));
                 } else {
-                    // Different sizes: a scaled copy.
+                    // Different sizes (a scaled copy) or formats (a converting one).
                     let corners = |g: &Geometry| {
                         [g.offset, vk::Offset3D { x: g.offset.x + g.extent.width as i32, y: g.offset.y + g.extent.height as i32, z: g.offset.z + g.extent.depth as i32 }]
                     };
@@ -301,7 +322,7 @@ impl Ctx {
                         .src_offsets(corners(&sg))
                         .dst_subresource(sub(&dg, format::aspects(dfmt)))
                         .dst_offsets(corners(&dg));
-                    let filter = if format::is_depth(sfmt) { vk::Filter::NEAREST } else { vk::Filter::LINEAR };
+                    let filter = if format::is_depth(sfmt) || sg.extent == dg.extent { vk::Filter::NEAREST } else { vk::Filter::LINEAR };
                     self.rec.cmd(move |d, cb| d.device.cmd_blit_image(cb, si, vk::ImageLayout::GENERAL, di, vk::ImageLayout::GENERAL, &[r], filter));
                 }
             }

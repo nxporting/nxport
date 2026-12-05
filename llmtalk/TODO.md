@@ -2817,3 +2817,21 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   in pass 002 was not), then logging the copy's image formats. The VR course thumbnails probably share the cause:
   check. The NVN fence change (27f2c9f9) is not exercised by Captain Toad, Cuphead or TotK (none fences from a
   command buffer); Cuphead and TotK ran headless to frame 1200 with it.
+- Captain Toad eShop button (2026-12-05, win-worker): reproduced headless (input script 700-704:125,740-744:125,
+  780-786:6 on a save copy); the named crash frames show nn::ec::ShowShopAddOnContentList (unbound) ->
+  ec::detail::ShowShopPage -> applet::CreateLibraryApplet -> StartLibraryAppletImmediately reading 0x0 (no applet
+  system). Now bound: returns as when the player closes the shop, like ShowShopProductDetails. Other ShowShop* entry
+  points of nn::ec would crash the same way if a game calls them; bind them when their exact names turn up.
+- Captain Toad VR course thumbnails FIXED (2026-12-05, win-worker): not the scaled-copy cause. The game renders each
+  course into a 680x680 RGB10A2 target and copies a 364x300 region into an RGBA8 texture, same size, other format;
+  both images were RGBA8 (aliased), so the copy moved RGB10A2 bits into RGBA8. CopyTextureToTexture between colour
+  formats of other encodings now converts (blit, NEAREST at the same size), through images of the textures' own
+  formats when their images hold another (copy.rs converts / copy_in_format). Integer, depth, compressed and
+  sRGB-vs-linear pairs still copy bits. TotK (save select, 2500 frames) never takes that path.
+- Crash-frame names are the nearest export below the address, so a frame in an unexported function gets a far
+  export's name (TotK: "nn::settings::operator==+0x2bbd0"). Exact would need symbol sizes (dynsym st_size): only name
+  a frame inside [addr, addr+size). Until then read large offsets as "unnamed".
+- --history-dump-at with --exit-on-dump: one TotK run crashed in a guest thread after the dump (exit while guest
+  threads run; the plain --dump-frame exit was clean), and one with the user's mods kept running after the dump.
+  Also: an exe newer than a game's guest.dll crashed TotK at frame ~350 (guest f_70011b34c0 reading -1); the matched
+  rebuild ran clean. Rebuild apps after adding HLE bindings before smoke-testing.
