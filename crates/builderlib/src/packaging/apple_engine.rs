@@ -250,8 +250,13 @@ pub fn build(os: Os, toolchains: &Path, compiling: &dyn Fn(&str)) -> Result<Path
     let status = child.wait().map_err(|e| format!("cargo: {e}"))?;
     if !status.success() {
         let hint = if err.contains(rust_target) && err.contains("target may not be installed") { format!("\nrustup target add {rust_target}") } else { String::new() };
-        let tail: Vec<&str> = err.lines().rev().take(12).collect();
-        return Err(format!("building the {name} engine failed:\n{}{hint}", tail.into_iter().rev().collect::<Vec<_>>().join("\n")));
+        // The first compiler error with its context (warnings after it would push it out of a plain tail), else the tail.
+        let lines: Vec<&str> = err.lines().collect();
+        let shown = match lines.iter().position(|l| l.starts_with("error[") || l.starts_with("error: ") && !l.starts_with("error: could not compile")) {
+            Some(i) => lines[i..].iter().take_while(|l| !l.starts_with("warning: ")).take(30).copied().collect::<Vec<_>>(),
+            None => lines[lines.len().saturating_sub(12)..].to_vec(),
+        };
+        return Err(format!("building the {name} engine failed:\n{}{hint}", shown.join("\n")));
     }
     built_engine(os).filter(|e| e.is_file()).ok_or_else(|| format!("the {name} engine was not written"))
 }
