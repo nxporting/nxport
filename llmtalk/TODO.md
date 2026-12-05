@@ -2678,3 +2678,20 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   - --unity-frame-rate=20 had no effect on Unity 2017: it still presents at 60.
   PARKED. Next: read the sprite batching code in main, or capture (--capture-frame) a torn frame in the
   dump-every-frame repro and see whether its vertex buffers hold the garbage (CPU side) or the replay is clean.
+  Cuphead, BACKEND-SIDE (2026-12-05): a --capture-frame of a torn frame replays CLEAN (gpu-replay present_vs_live:
+  live 4523 upside down, replay right; 4520 live has the characters swapped and mirrored, replay right). Memory
+  after the frame's submit is right, so our backend fed the live GPU data read at the wrong time. Not the game,
+  not the lifter.
+  Ruled out with the dump-every-frame repro:
+  - vertex cache (vcache) bypassed: still broken;
+  - write tracking off (every texture compared by full hash each submit): still broken;
+  - GPU overlap all off: still broken.
+  Pass dump of a torn frame (4520): pass 003 has 4 draws of s_23a5f940f8909e16 (the characters and platforms)
+  sampling a 4096x4096 format-77 atlas that changes every frame. Slots are 16 MB apart (0x1e11908b000,
+  0x1e11808b000, 0x1e11b08b000): Cuphead streams its animation sheets into a pool of slots, with no texture
+  creations or uploads in the journal. Leading suspect: the atlas slot's contents at the moment we upload or
+  sample it versus at the end of the frame (a sheet streamed in after our upload, or before the draw that uses it).
+  Next: log each upload of those slots with frame and serial plus a content hash, against the hash at capture; or
+  a gpu-replay of a capture whose textures come from live uploads.
+  Also found: nvnCommandBufferFenceSync is recorded but never decoded (a Sync fenced that way reads as signaled
+  at once). Cuphead doesn't call it; other games might.
