@@ -576,10 +576,14 @@ pub(crate) unsafe extern "C" fn get_thread_id(thread: *const NnThreadType) -> u6
     }
 }
 
-pub(crate) unsafe extern "C" fn change_thread_priority(thread: *mut NnThreadType, prio: i32) {
+/// nn::os::ChangeThreadPriority(thread, priority): returns the priority the thread had (Cuphead asserts it equals
+/// GetThreadPriority's answer before the change).
+pub(crate) unsafe extern "C" fn change_thread_priority(thread: *mut NnThreadType, prio: i32) -> i32 {
+    let old = get_thread_priority(thread);
     if !thread.is_null() {
         (*thread).base_priority = prio;
     }
+    old
 }
 
 pub(crate) unsafe extern "C" fn get_thread_priority(thread: *const NnThreadType) -> i32 {

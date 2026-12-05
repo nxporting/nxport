@@ -2537,3 +2537,11 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      "Message", "MessageDialog", "DefaultMessageTitle"; path ctor16 -> 0x585dc4 -> 0x585648 -> 0x58ca74 ->
      0x5745cc). Next: a runtime trace of the branches in 0x58c8e0..0x58c9ec (a guard at EOS+0x1220fa8) to find the
      value that differs. nxnative loads this NRO for other titles (offline) without a crash; it lists no Among Us.
+- Cuphead (Unity, SDK 5.5.0, 2026-12-04): boots to its title screen (headless, 60 fps), three fixes:
+  1. nn::os::ChangeThreadPriority returns the previous priority (it returned nothing; main+0x1939878 asserts it).
+  2. SDK 5.5 layer: NVN API 53.209 (main+0x193c848 traps below; v4_4's 53.105 applied before).
+  3. Shader control sections are copied at nvnProgramSetShaders: Unity frees them after the call (as the driver
+     allows), so the constant bank (c1: its blur weights) read garbage and the post passes drew black. Affects
+     Metal too (programs/const_bank read the same pointer). MAC-WORKER: the copy is in nvn/api/program.rs, so Metal
+     gets it with no change of its own.
+  Next: past the title (press L+R), gameplay.
