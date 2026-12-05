@@ -357,8 +357,20 @@ pub fn entry_ref(addr: u64) -> Option<&'static Hle> {
     let f = entries().lock().unwrap().get(&addr).copied().unwrap_or(addr as usize);
     let h = adapter(f as *const ())?;
     let mut kept = KEPT.get_or_init(Default::default).lock().unwrap();
-    let h: &'static Hle = *kept.entry(addr).or_insert_with(|| Box::leak(Box::new(h)));
+    let mut first = false;
+    let h: &'static Hle = *kept.entry(addr).or_insert_with(|| {
+        first = true;
+        Box::leak(Box::new(h))
+    });
     drop(kept);
+    if first && crate::settings::get().log.log_hle_first {
+        println!(
+            "[hle-first] {} (frame {}, thread {:?})",
+            h.id(),
+            crate::gpu::backend().presented_frames(),
+            std::thread::current().name().unwrap_or("?")
+        );
+    }
     FOUND.with(|found| found.borrow_mut().insert(addr, h));
     Some(h)
 }

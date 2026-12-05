@@ -542,6 +542,9 @@ group! {
         log_rt_callers: bool = false,
         log_rt_writeback: bool = false,
         log_sizes: bool = false,
+        /// The first call of each HLE function: its name, the frame and the thread (which engine functions an action in
+        /// the game reaches)
+        log_hle_first: bool = false,
         log_svc: bool = false,
         log_swizzle: bool = false,
         log_sync: bool = false,

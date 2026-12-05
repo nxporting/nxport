@@ -2,10 +2,11 @@
 
 pub(crate) unsafe extern "C" fn err_show_error(result: u32) {
     eprintln!(
-        "[!] nn::err::ShowError(result={:#x}: module {}, description {})",
+        "[!] nn::err::ShowError(result={:#x}: module {}, description {}) callers: {}",
         result,
         result & 0x1ff,
-        result >> 9
+        result >> 9,
+        crate::horizon::call_log::guest_chain(crate::guest_reg!(x29))
     );
 }
 
