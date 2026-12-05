@@ -1910,6 +1910,21 @@ impl Ctx {
         }
     }
 
+    /// Warns once per kind when a CPU transform (vertex repack, index widening or restart rewrite, max index) reads guest
+    /// memory that GPU work in this submit, or one still running, writes: the CPU sees the bytes from before those
+    /// writes, unlike the in-place and GPU-copied paths (gpu_written_vertices).
+    fn note_cpu_read_of_gpu_write(&self, what: &'static str, a: usize, len: usize) {
+        if !self.gpu_writes(a, a + len) {
+            return;
+        }
+        static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        let mut seen = SEEN.lock().unwrap();
+        if !seen.contains(&what) {
+            seen.push(what);
+            println!("[!] Gfx: {what} reads GPU-written memory on the CPU ({a:#x}, {len:#x} bytes): it may use the bytes from before the GPU writes");
+        }
+    }
+
     /// Stream `v` at host `a` (`size` bytes) repacked for all its elements (at least `n`), from the cache when its
     /// guest bytes still hash the same, else made now.
     unsafe fn cached_repack(&mut self, a: usize, size: usize, v: &VStream, n: usize) -> Option<vk::Buffer> {
@@ -1922,6 +1937,7 @@ impl Ctx {
                 return Some(e.buf.buffer);
             }
         }
+        self.note_cpu_read_of_gpu_write("vertex repack", a, size);
         let elems = n.max(size.div_ceil(v.src_stride.max(1) as usize));
         let stride = v.stride as usize;
         let buf = self.dev.host_buffer((elems * stride).max(16) as u64, vk::BufferUsageFlags::VERTEX_BUFFER).ok()?;
@@ -1962,6 +1978,7 @@ impl Ctx {
         if let Some(&m) = self.max_indices.get(&key) {
             return m;
         }
+        self.note_cpu_read_of_gpu_write("max index", a, n << index_type.clamp(0, 2));
         let keep = |i: u32| r != Some(i);
         let m = match index_type {
             0 => std::slice::from_raw_parts(a as *const u8, n).iter().map(|&i| i as u32).filter(|&i| keep(i)).max().unwrap_or(0),
@@ -1982,6 +1999,7 @@ impl Ctx {
         match index_type {
             // 8-bit indices: widened to 16 bits (vectorized fast expansion).
             0 => {
+                self.note_cpu_read_of_gpu_write("8-bit index widening", a, n);
                 let src = std::slice::from_raw_parts(a as *const u8, n);
                 let mut wide = vec![0u16; n];
                 if let Some(r) = restart {
@@ -1999,6 +2017,7 @@ impl Ctx {
             }
             1 if restart.is_some_and(|r| r != 0xFFFF) => {
                 let r = restart.unwrap();
+                self.note_cpu_read_of_gpu_write("16-bit restart rewrite", a, n * 2);
                 let src = std::slice::from_raw_parts(a as *const u16, n);
                 let v: Vec<u8> = src.iter().flat_map(|&i| if i as u32 == r { 0xFFFF } else { i }.to_le_bytes()).collect();
                 self.arena.copy(&self.dev, &v).map(|(b, o)| (b, o, vk::IndexType::UINT16))
@@ -2021,6 +2040,7 @@ impl Ctx {
             }
             _ if restart.is_some_and(|r| r != u32::MAX) => {
                 let r = restart.unwrap();
+                self.note_cpu_read_of_gpu_write("32-bit restart rewrite", a, n * 4);
                 let src = std::slice::from_raw_parts(a as *const u32, n);
                 let v: Vec<u8> = src.iter().flat_map(|&i| if i == r { u32::MAX } else { i }.to_le_bytes()).collect();
                 self.arena.copy(&self.dev, &v).map(|(b, o)| (b, o, vk::IndexType::UINT32))
