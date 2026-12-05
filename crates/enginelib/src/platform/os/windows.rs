@@ -616,7 +616,22 @@ unsafe extern "system" fn unhandled(p: *mut ExceptionPointers) -> i32 {
         eprintln!("[crash] {what} of {:#x}", r.information[1]);
     }
     guest_state(pc);
-    eprintln!("[crash] stack:\n{}", std::backtrace::Backtrace::force_capture());
+    // Lifted functions appear as f_<guest address>: named after the export at or below them (the SDK's and the game's).
+    let stack: Vec<String> = std::backtrace::Backtrace::force_capture()
+        .to_string()
+        .lines()
+        .map(|l| {
+            let name = l.find("f_7").and_then(|i| {
+                let hex: String = l[i + 2..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+                usize::from_str_radix(&hex, 16).ok()
+            });
+            match name.and_then(crate::guest::module_loader::nearest_symbol_now) {
+                Some((n, off)) => format!("{l} ({n}+{off:#x})"),
+                None => l.to_string(),
+            }
+        })
+        .collect();
+    eprintln!("[crash] stack:\n{}", stack.join("\n"));
     #[cfg(nx_runtime)]
     crate::horizon::call_log::dump_guest_writes(None);
     crate::config::drain_log();

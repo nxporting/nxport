@@ -1072,6 +1072,12 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
         }
     }
 
+    // Crash reports name SDK frames after its own symbols, also in games without mods or extra modules (where the
+    // table above is not built).
+    if let Some(sdk_mod) = sdk.as_ref() {
+        guest::module_loader::set_crash_symbols(sdk_mod.symbols.iter().map(|(k, v)| (k.clone(), *v)).collect());
+    }
+
     // 4a'. Guest reads of tpidr_el0 get XNU's per-CPU value after a reschedule; point them at the stable
     //      copy of the guest TLS pointer (guest/exec/tpidr_rewrite.rs). Main text is still writable here; the SDK's is R-X.
     #[cfg(any(nx_native, windows))]

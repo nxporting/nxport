@@ -444,6 +444,26 @@ pub fn nearest_symbol(addr: usize) -> Option<(String, usize)> {
     all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
 }
 
+/// The SDK's own symbols, for naming crash frames only (set in every game, unlike SYMBOLS).
+static CRASH_SYMBOLS: std::sync::OnceLock<std::collections::HashMap<String, usize>> = std::sync::OnceLock::new();
+
+pub fn set_crash_symbols(map: std::collections::HashMap<String, usize>) {
+    let _ = CRASH_SYMBOLS.set(map);
+}
+
+/// nearest_symbol for a crash report: None instead of waiting if the module list is locked (the crashing thread may
+/// hold it).
+pub fn nearest_symbol_now(addr: usize) -> Option<(String, usize)> {
+    let modules = RO_MODULES.try_lock().ok()?;
+    let all = SYMBOLS
+        .get()
+        .into_iter()
+        .flatten()
+        .chain(CRASH_SYMBOLS.get().into_iter().flatten())
+        .chain(modules.iter().flat_map(|(_, _, e)| e.iter()));
+    all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
+}
+
 pub unsafe extern "C" fn ro_initialize() -> u32 {
     0
 }
