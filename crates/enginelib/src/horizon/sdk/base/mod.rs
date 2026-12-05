@@ -28,6 +28,7 @@ mod nv;
 mod nvn;
 mod oe;
 mod os;
+mod pctl;
 mod pdm;
 mod pl;
 mod prepo;
@@ -84,6 +85,7 @@ static TABLES: &[&[Entry]] = &[
     oe::TABLE,
     os::TABLE,
     os::FIBER_TABLE,
+    pctl::TABLE,
     pdm::TABLE,
     pl::TABLE,
     prepo::TABLE,
