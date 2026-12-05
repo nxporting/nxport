@@ -2529,7 +2529,8 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      (.eh_frame FDE ranges were tried first: this code has no FDEs.)
   2. FIXED: nn::friends::GetFriendInvitationNotificationEvent() builds its event from am's IApplicationFunctions (not
      emulated; GetApplicationFunctions() returns null): now an HLE event that is never signaled.
-  3. OPEN: crash in the EOS NRO's constructor 16 of 63 (init_array[16] = EOS+0x15c870, via DT_INIT 0x80 forward
+  3. FIXED (2026-12-04, missing nn::time time zone rule functions: the entry "Among Us EOS ctor16 crash: ROOT CAUSE"
+     below): crash in the EOS NRO's constructor 16 of 63 (init_array[16] = EOS+0x15c870, via DT_INIT 0x80 forward
      order) at EOS+0x574620: it reads [EOS+0x1230c10] (an allocator interface; fn at +0x18 called with ctx
      [EOS+0x1220ec0], 12, 0) after nn::os::GetTlsValue on a fresh slot returns 0. That object (+0x50 of the global at
      EOS+0x1230bc0) is constructed by constructor 22 (EOS+0x15f82c, store at 0x1603c0 is xzr), and no relocation or
@@ -2544,7 +2545,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      allows), so the constant bank (c1: its blur weights) read garbage and the post passes drew black. Affects
      Metal too (programs/const_bank read the same pointer). MAC-WORKER: the copy is in nvn/api/program.rs, so Metal
      gets it with no change of its own.
-  Next: past the title (press L+R), gameplay.
+  Done: past the title into gameplay (the "Cuphead: PLAYABLE" entry below).
 - Lifter: a switch table whose base is set before the piece holding its `br` (the function split by another start)
   was left unresolved, so the function became a function per block and a case reached by fall-through stopped as
   "branch to code not lifted" (Cuphead main+0xd7cb24 after the title screen). jt::value read the base's definition,
