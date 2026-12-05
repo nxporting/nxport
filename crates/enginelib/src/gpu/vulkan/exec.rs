@@ -243,7 +243,7 @@ pub struct Ctx {
     pub(super) max_indices: rustc_hash::FxHashMap<(usize, i32, i32, Option<u32>), u32>,
     /// Vertex streams bound in place or as copies in this submit, by (host address, size).
     pub(super) vb_memo: rustc_hash::FxHashMap<(usize, usize), (vk::Buffer, u64)>,
-    /// Images for scaled copies between textures whose images hold another format (copy.rs scaled_copy_in_format), by
+    /// Images for scaled or converting copies between textures whose images hold another format (copy.rs copy_in_format), by
     /// (NVN format, width, height); kept for reuse.
     pub(super) scale_temps: rustc_hash::FxHashMap<(i32, u32, u32), vk::Image>,
     /// Scratch for the driver constant buffer of a draw (draw.rs driver_cbuf).
