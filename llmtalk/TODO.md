@@ -2712,3 +2712,21 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   submit). The console copies the program's shaders into the command buffer at bind time, so a program re-set
   between bind and submit gives earlier draws the newer shaders. Worth fixing on its own: capture the stage hashes
   in Cmd::BindProgram.
+  Cuphead, per-draw hashes (2026-12-05, temporary logging): at the torn frame 4520 the live draw 2 of pass 003 (vb0
+  0x1e7be9bd100+0xc48, 0x381 indices: the character mesh) hashed a12a0a94... at encode; the capture memory (taken
+  at present) has 88756ee8..., which the replay draws correctly. A uniform (u1.0 0x1e7be970000+0x10, draw 6) differs
+  the same way. So the vertex data in memory at encode is not the frame's final data. Hashing again at present:
+  about 0.1 draws per frame change between encode and present, through the whole run.
+  Call order on the render thread (UnityGfxDeviceWorker), every frame: WindowAcquire, QueueWaitSync,
+  SubmitCommands, FenceSync, Flush, SyncWait, FenceSync, PresentTexture, all within ~0.5 ms; submits execute
+  synchronously on that thread. Nothing on it writes between submit and flush.
+  Ruled out: no virtual pool mappings (MapVirtual never called); no generic or copy commands. A write watch
+  (read-only pages on drawn vertex ranges for 2 frames, the fault logging thread and PC) caught no CPU write in
+  about 540 watches over 600 frames. Inconclusive, though: those ranges are in dirty-tracked pools, and
+  dirty_track's own protect/unprotect may have undone the watch.
+  Next: make the watch independent of dirty_track (skip pages dirty_track holds, or log from its handle_fault for
+  pages in the drawn set). Find who writes the mesh after encode: a Unity job thread finishing late (a sync
+  primitive returning early) or our own write-back.
+  Candidate, not pushed: hold submits (and fences behind them) until nvnQueueFlush, present, finish, or a CPU wait
+  on such a fence, as NVN does. Written and working in Cuphead, but it doesn't change this bug, so it isn't pushed
+  without a game that needs it.
