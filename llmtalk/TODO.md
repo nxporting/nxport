@@ -2706,3 +2706,9 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   (3) per-draw memos (draw_memo, tex_memo).
   Next: count UpdateUniformBuffer per frame in Cuphead, and try a replay of the capture with --cut-draw on pass 003's
   first draw against the live pass dump.
+  Cuphead calls nvnProgramInitialize and nvnProgramSetShaders about once a frame on the title. Engine gap (not
+  this bug: the torn 4520 and clean 4521 journals show the same shader pair for pass 003's 4 draws): BindProgram
+  records only the program address, and the stages are looked up at execution (programs queued until the next
+  submit). The console copies the program's shaders into the command buffer at bind time, so a program re-set
+  between bind and submit gives earlier draws the newer shaders. Worth fixing on its own: capture the stage hashes
+  in Cmd::BindProgram.
