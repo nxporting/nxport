@@ -2746,3 +2746,7 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   copy of GPU-written ranges. Other index data is bound in place when GPU work writes it, which is GPU order.
   mac-worker: please check that Metal reads copy destinations in GPU order for vertex data (Cuphead's title screen is
   the test: sprites flip or vanish now and then when it doesn't).
+- Among Us offline dialog (2026-12-05): "I Understand" is drawn selected (green outline) at frame 1500, so it isn't a
+  cursor or focus problem: A goes to the selected button. Left: the click handler waits on something, or the dialog
+  closes and reopens in the same frame because the reconnect fails again (the black background suggests no menu scene
+  behind it). Still parked.
