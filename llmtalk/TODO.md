@@ -2759,3 +2759,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Smoke check of 1dd33200 (GPU-ordered vertex copies), 2026-12-05, headless: Captain Toad's diorama renders at 60
   fps (frame 2400); Kirby reaches the online question at 56-59 fps (frame 1800), rendered right; TotK in-game same speed
   (above). No regressions seen.
+  Among Us lead: the dialog is DisconnectPopup (members DoShow, RegainUIControl, ShowCustom, OnTextChanged, _textArea,
+  transitionOpen; log string "DisconnectPopup_Real menu found, restore after new scene."). Next: map those methods to
+  addresses (IL2CPP method pointers from the code registration) and break on them when A is pressed.
