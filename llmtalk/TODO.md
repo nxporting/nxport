@@ -2588,3 +2588,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      is odd (0x2023239cbe1): the real one plus 1, so the 8-byte loads from it read one byte off. Something increments
      an IL2CPP object's first word. Next: find the writer (a guard page or the history capture on that object), then
      look at the atomics or HLE it goes through.
+- PARITY GAP (Windows/lifted hosts, 2026-12-04): nn::os::SuspendThread/ResumeThread/GetThreadContext do nothing.
+  thread_stack::run (not(nx_native)) never calls suspend::register_current, so a Unity game's Boehm GC "stops the
+  world" without stopping anything and reads zeroed contexts (sp 0) for other threads: their roots are invisible
+  and live objects can be freed. Candidate cause of Among Us's odd class pointer (a field pointing at reused memory)
+  and of rare Unity crashes later in play (Cuphead). Design questions: a suspended lifted thread's live guest
+  pointers may sit in host registers and on its host stack (lifted frames, registers kept in locals; sp itself may
+  be kept, so Cpu.sp can be stale), while the GC scans only the context's x0..x28 and [sp, stack top). Options:
+  (a) report sp = guest stack lo (whole guest stack, as the Apple path does in HLE calls) and fill x0..x28 with
+  the host GPRs + Cpu registers; misses host-stack spills. (b) Win32 SuspendThread, then copy the host stack span
+  (host rsp .. where the thread entered guest code) and host GPRs into a per-thread area the GC scans, e.g. a
+  GC_add_roots-style registration if the game's GC exposes one, or memory the context's sp covers. (c) Suspend
+  only at safepoints (rt_dispatch / HLE entry, where kept registers are spilled to the Cpu): exact, needs a
+  handshake (a flag the thread polls at calls/back-edges). (c) is exact without scanning host memory.
