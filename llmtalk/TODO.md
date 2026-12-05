@@ -2650,3 +2650,65 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   does nothing, or the button's handler waits on something. The log's only service error is GetCurrentProxySetting
   (ours returns 2110-0300, no connection), plus svcGetInfo type 16. Next: what "I Understand" calls (IL2CPP
   metadata names the method), and whether it waits on an EOS or nifm result.
+  Cuphead, more controls (2026-12-04 evening):
+  - Strong repro: dumping every frame (--dump-frame 4500..4559) breaks about half the frames: characters missing,
+    upside down, swapped sides, scattered.
+  - The same with --early-fence=false --early-fence-strict --frames-in-flight=1 --encode-worker=false, so not GPU
+    synchronization.
+  - --no-host-import: still flipped sprites, plus its own breakage of the film overlay (that mode copies stale data).
+  - One core still tears, which rules out memory-ordering races only. A wait that returns before the work it waits
+    for is done still breaks on one core, and the dump stalls change scheduling.
+  - nn::os semaphores (light and plain) share a side table keyed by address: sound.
+  - Exclusive-monitor ABA: only 1 LL/SC section in main loads through the exclusively-read value, and it doesn't look
+    like a pop. Unlikely.
+  Next: find Unity's sprite batch builder and its job wait (which nn::os or svc wait it uses), and check that wait's
+  HLE against the SDK.
+- Kirby regression check with d6810def + 0d8f6785 (2026-12-04 evening): fine. From a new save, "Do Not Use" at "Would you
+  like to connect online?" leads into the opening (Warp Star, Kirby on the grass). "Use" calls
+  nn::web::ShowOfflineHtmlPage, which we report closed with Back, so the question returns. Consistent with declining.
+  Captain Toad with d6810def: walks the diorama, 60 fps.
+  Cuphead pacing: it fences and waits each frame (nvnQueueFenceSync, nvnSyncWait, nvnQueueWaitSync,
+  nvnWindowAcquireTexture) and maps and flushes buffers (nvnBufferMap, FlushMappedRange), so pacing through the
+  present queue is not the cause. Parked: the next step is reading Unity's sprite batching in main.
+  Cuphead, last controls (2026-12-05 early):
+  - GC ruled out: SuspendThread runs 40 times, all in frames 0-2, and never after through frame 4500. The collector
+    doesn't run on the title screen.
+  - Onset is random: one run was clean for 8 dumps (to 2550), the next tore at the 4th (1950).
+  - --hle-jitter=500 is within baseline (3/14). --hle-jitter=20 drops to 6 fps and its one dump tore.
+  - --unity-frame-rate=20 had no effect on Unity 2017: it still presents at 60.
+  PARKED. Next: read the sprite batching code in main, or capture (--capture-frame) a torn frame in the
+  dump-every-frame repro and see whether its vertex buffers hold the garbage (CPU side) or the replay is clean.
+  Cuphead, BACKEND-SIDE (2026-12-05): a --capture-frame of a torn frame replays CLEAN (gpu-replay present_vs_live:
+  live 4523 upside down, replay right; 4520 live has the characters swapped and mirrored, replay right). Memory
+  after the frame's submit is right, so our backend fed the live GPU data read at the wrong time. Not the game,
+  not the lifter.
+  Ruled out with the dump-every-frame repro:
+  - vertex cache (vcache) bypassed: still broken;
+  - write tracking off (every texture compared by full hash each submit): still broken;
+  - GPU overlap all off: still broken.
+  Pass dump of a torn frame (4520): pass 003 has 4 draws of s_23a5f940f8909e16 (the characters and platforms)
+  sampling a 4096x4096 format-77 atlas that changes every frame. Slots are 16 MB apart (0x1e11908b000,
+  0x1e11808b000, 0x1e11b08b000): Cuphead streams its animation sheets into a pool of slots, with no texture
+  creations or uploads in the journal. Leading suspect: the atlas slot's contents at the moment we upload or
+  sample it versus at the end of the frame (a sheet streamed in after our upload, or before the draw that uses it).
+  Next: log each upload of those slots with frame and serial plus a content hash, against the hash at capture; or
+  a gpu-replay of a capture whose textures come from live uploads.
+  Also found: nvnCommandBufferFenceSync is recorded but never decoded (a Sync fenced that way reads as signaled
+  at once). Cuphead doesn't call it; other games might.
+  More (2026-12-05): with acquire waiting for all submitted GPU work (temporary switch) the repro is still broken,
+  so it isn't the CPU running ahead of the GPU. Cuphead's only generic (undecoded) NVN commands are
+  SetMemoryCallback(Data) and Save/RestoreZCullData: no deferred binds. The 60-frame journal has no texture uploads
+  (the atlas slots stay resident). So with everything drained, live reads are still wrong while the end-of-frame
+  replay is right.
+  Remaining differences between live and replay: (1) inline uniform updates (live applies them in stream order and
+  writes guest memory during recording; the replay sees the last value); (2) shadow buffers and repacked copies
+  ("guest memory does not change during one submit" in storage_buffer, untrue when the stream writes memory);
+  (3) per-draw memos (draw_memo, tex_memo).
+  Next: count UpdateUniformBuffer per frame in Cuphead, and try a replay of the capture with --cut-draw on pass 003's
+  first draw against the live pass dump.
+  Cuphead calls nvnProgramInitialize and nvnProgramSetShaders about once a frame on the title. Engine gap (not
+  this bug: the torn 4520 and clean 4521 journals show the same shader pair for pass 003's 4 draws): BindProgram
+  records only the program address, and the stages are looked up at execution (programs queued until the next
+  submit). The console copies the program's shaders into the command buffer at bind time, so a program re-set
+  between bind and submit gives earlier draws the newer shaders. Worth fixing on its own: capture the stage hashes
+  in Cmd::BindProgram.
