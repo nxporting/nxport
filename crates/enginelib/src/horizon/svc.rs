@@ -462,6 +462,7 @@ unsafe fn get_info(r: &mut [u64; 8]) -> u64 {
         13 => alias_size as u64,
         14 => 0, // stack region: none reserved
         15 => 0,
+        16 => crate::game::system_resource_size(), // system resource size (total)
         18 => crate::game::title_id().unwrap_or(0), // program id
         20 => {
             // User exception context area (newer SDKs' SetDyingMessageRegion writes to +0x1c0).

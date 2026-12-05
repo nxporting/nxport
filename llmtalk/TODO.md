@@ -2638,3 +2638,15 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   ABA: CAS-based ldxr/stxr succeed after an A-B-A change that real LL/SC would fail (a global per-address version
   bumped by every successful store-exclusive would catch the exclusive-store cases); (3) a run with one guest worker
   thread, if Unity's job worker count can be set, to separate races from single-threaded miscomputation.
+  Correction (2026-12-04, later): with d6810def and 0d8f6785 in the build, two more 14-dump runs tore 2/14 and 4/14
+  (two badly: sprites flipped). Run-to-run variance is as large as any change measured, so the single-run comparisons
+  above do not show the lifter fixes reduced it. It behaves like a race: next, several runs per build, and a pass
+  capture of a torn frame to see whether the vertex data or the transforms are wrong.
+  Cuphead, process pinned to one core (2 runs): still 2-3 torn of 14. Not parallel threads racing; GPU fence timing
+  was ruled out earlier (--early-fence=false, --frames-in-flight=1). Testing --no-host-import next.
+- Among Us offline dialog (2026-12-04): A reaches the game. --log-hid-buttons shows A in 10 full-key npad 0 reads
+  over frames 1500-1508, from two call paths (latest state, and a 16-state history read). The dialog stays put frame by
+  frame (dumps at 1490, 1506, 1512, 1530, 1560, 1620, 1800), so it never closes and reopens: the game takes A and
+  does nothing, or the button's handler waits on something. The log's only service error is GetCurrentProxySetting
+  (ours returns 2110-0300, no connection), plus svcGetInfo type 16. Next: what "I Understand" calls (IL2CPP
+  metadata names the method), and whether it waits on an EOS or nifm result.
