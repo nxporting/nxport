@@ -2835,3 +2835,6 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   threads run; the plain --dump-frame exit was clean), and one with the user's mods kept running after the dump.
   Also: an exe newer than a game's guest.dll crashed TotK at frame ~350 (guest f_70011b34c0 reading -1); the matched
   rebuild ran clean. Rebuild apps after adding HLE bindings before smoke-testing.
+- Crash-frame naming in the SDK is now exact (2026-12-05): a frame in the SDK's .text is named only by the export
+  whose dynsym extent holds it, else left unnamed (closes the "nearest export" entry above). Main-module and NRO
+  frames still use the nearest symbol below (no sizes kept for those).
