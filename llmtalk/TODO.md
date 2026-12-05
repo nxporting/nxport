@@ -2843,3 +2843,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   went on until a crash or the caller's timeout: the two odd TotK runs above were that plus the exe/guest.dll
   mismatch, not an exit race. mac-worker: the Metal backend has the same gap (debug.rs history write never exits);
   the same two calls would close it.
+- Keyboard stick, two keys at once (2026-12-05, user report, open): "I can't use two keys to control the same
+  joystick at the same time" (Captain Toad). Code reads right: mouse.rs combines each direction key independently,
+  normalises diagonals into the circle (0.707 per axis), and display_sdl.rs never clears held keys on repeat or other
+  keys. Asked the user which case (diagonal, two keys on one direction, or stick + button). Next: headless Toad with
+  two keys held in --debug-input-script and --log-hid, to see the stick values the game reads.
+- Among Us offline dialog (2026-12-05, win-worker): --log-hle-first with A at frames 1500-1506 (au-new app, fresh
+  save): no HLE function is called for the first time after frame ~170, so "I Understand" reaches no new engine
+  call (no nifm, socket or EOS service it had not used). The handler's work stays in game code (or repeats calls
+  already made). Next would be the IL2CPP method addresses of DisconnectPopup (still parked).
+  Note: an app built by the builder carries the builder's embedded engine (au-new's nxport.exe predates 3d4ed40c),
+  so swap in target/release/nxport.exe after a rebuild when a later engine fix matters (same HLE table only).
+  Update: --log-hid now prints each player's stick values when they change. The user's own session shows all eight
+  directions, diagonals as (±0.71, ±0.71), so both keys reach the game; asked what Toad does with W+D.
