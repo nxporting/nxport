@@ -2629,3 +2629,12 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   bytes in guest memory with what the GPU drew.
 - Kirby FL regression check (2026-12-04, 3be69162: safepoints, dispatcher bounds, SDK 8.2 layer): title, Continue,
   into the level at 30 fps (headless, a copy of the play save). App rebuilt at D:\nxport-games\apps\kirbyfl.
+  Bisect and controls (2026-12-04): with the 94a611f4 lifter (everything else current) the title tears far worse
+  (exploded, flipped, mirrored sprites); 7cf464f0 (jt::writes for atomics / exclusive pairs / SIMD writeback)
+  left 9 of 14 dumps clean, the tearing starting later; making memcpy / memmove / memset non-safepoints (they move
+  the collector's references) did not change it (5 of 14 torn). So the lifter is the likely source: each lifter
+  correctness fix today reduced it. Still open; ideas not yet tried: (1) find the function that builds the sprite
+  batch (Unity's dynamic batching / SpriteRenderer, on job threads) and check its lifted code; (2) exclusive-monitor
+  ABA: CAS-based ldxr/stxr succeed after an A-B-A change that real LL/SC would fail (a global per-address version
+  bumped by every successful store-exclusive would catch the exclusive-store cases); (3) a run with one guest worker
+  thread, if Unity's job worker count can be set, to separate races from single-threaded miscomputation.
