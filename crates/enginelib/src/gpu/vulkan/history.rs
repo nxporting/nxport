@@ -164,6 +164,7 @@ impl History {
                 .collect();
             crate::gpu::history::write_frames(&dir, &mut frames);
             let _ = std::fs::write(format!("{dir}/journal.txt"), journal);
+            crate::gpu::history::write_done();
         });
     }
 }

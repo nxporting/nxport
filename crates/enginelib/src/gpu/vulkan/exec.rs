@@ -1277,6 +1277,7 @@ impl Ctx {
         }
         crate::gpu::history::rotate(frame);
         if crate::gpu::history::due(frame) {
+            crate::gpu::history::writes_started(frame, 1 + self.history.is_some() as usize);
             if let Some(h) = self.history.as_ref() {
                 h.write(&self.dev, frame);
             }
