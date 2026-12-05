@@ -118,7 +118,7 @@ fn value(mem: &dyn Memory, defs: Defs, entry: u64, pc: u64, r: u32, depth: u32) 
     while a > entry && pc - a < WINDOW * 4 {
         a -= 4;
         let w = mem.word(a)?;
-        if is_branch(w) && !is_bcond(w) && !(is_call(w) && callee_saved(r)) {
+        if is_branch(w) && !is_bcond(w) && !(is_call(w) && call_preserves(mem, a, r)) {
             return reached();
         }
         if !writes(w, r) {
@@ -191,9 +191,15 @@ fn value(mem: &dyn Memory, defs: Defs, entry: u64, pc: u64, r: u32, depth: u32) 
 /// index is copied from further back, with no write to that register in between:
 /// `mov w12, w11; cmp w11, #3; b.hi ..; ldrsw x11, [x26, x12, lsl #2]`; an earlier `cmp w11, #1` (for a ccmp) is not
 /// the bound.
+///
+/// The compared register may also be a copy of the index, made before the index is zero-extended for the load:
+/// `mov w8, w2; mov w2, w2; cmp w8, #8; b.hi ..; ldrb w10, [x8, x2]` (the EOS NRO in Among Us, EOS+0x59e678).
 fn bound(mem: &dyn Memory, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64> {
     let mut a = load_pc;
     let mut limit_cond = None;
+    // The index (as the load uses it) was written by a 32-bit copy or a zero extension: its upper half is zero, so a
+    // 32-bit copy of it holds all of it.
+    let mut idx_zero_extended = false;
     // The check found on another register than the index (so far): that register and the entry count.
     let mut check: Option<(u32, u64)> = None;
     while a > entry && load_pc - a < WINDOW * 4 {
@@ -205,7 +211,7 @@ fn bound(mem: &dyn Memory, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64
             }
             continue;
         }
-        if is_branch(w) && !(is_call(w) && callee_saved(idx)) {
+        if is_branch(w) && !(is_call(w) && call_preserves(mem, a, idx)) {
             return None;
         }
         // cmp wN / xN, #imm (subs zr, rn, #imm): the first one is the check.
@@ -225,7 +231,10 @@ fn bound(mem: &dyn Memory, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64
         }
         if writes(w, idx) {
             match mov_reg(w).or_else(|| zero_extend(w)) {
-                Some(src) => idx = src,
+                Some(src) => {
+                    idx_zero_extended |= zero_extend(w).is_some() || bits(w, 31, 1) == 0;
+                    idx = src;
+                }
                 None => return None,
             }
             if let Some((reg, entries)) = check {
@@ -235,9 +244,13 @@ fn bound(mem: &dyn Memory, entry: u64, load_pc: u64, mut idx: u32) -> Option<u64
             }
             continue;
         }
-        // The compared register changed between the copy and the check: they hold different values.
-        if let Some((reg, _)) = check {
+        if let Some((reg, entries)) = check {
             if writes(w, reg) {
+                // The compared register is a copy of the index: the check bounds the index.
+                if mov_reg(w) == Some(idx) && (bits(w, 31, 1) == 1 || idx_zero_extended) {
+                    return Some(entries);
+                }
+                // The compared register changed between the copy and the check: they hold different values.
                 return None;
             }
         }
@@ -268,6 +281,75 @@ pub(crate) fn callee_saved(r: u32) -> bool {
 fn is_branch(w: u32) -> bool {
     bits(w, 26, 5) == 0b00101 || bits(w, 25, 7) == 0b0101010 || bits(w, 25, 6) & 0b111110 == 0b011010
         || bits(w, 25, 7) == 0b1101011
+}
+
+/// Whether the call at `pc` leaves register `r` as it was. AAPCS64 keeps x19..x28 (unless the callee is outlined code
+/// that sets them: clobbered_callee_saved); a `bl` to a leaf that only moves registers and returns (clang's machine
+/// outliner: EOS+0x4abe8 in Among Us writes w10..w12) keeps every register it does not write, and its caller relies on
+/// that (EOS+0x49934 keeps a table base in x15 across it).
+pub(crate) fn call_preserves(mem: &dyn Memory, pc: u64, r: u32) -> bool {
+    let Some(w) = mem.word(pc) else { return false };
+    if w & 0xfc00_0000 != 0x9400_0000 {
+        return callee_saved(r); // blr: the callee is not known here
+    }
+    let t = pc.wrapping_add(sext((bits(w, 0, 26) << 2) as u64, 28) as u64);
+    if let Some(written) = leaf_writes(mem, t) {
+        return r != 30 && written & 1 << r == 0;
+    }
+    callee_saved(r) && clobbered_callee_saved(mem, t) & 1 << r == 0
+}
+
+/// The registers a straight-line leaf at `entry` writes, ending in `ret` with no call or other branch before it; None
+/// for any other function.
+fn leaf_writes(mem: &dyn Memory, entry: u64) -> Option<u32> {
+    let mut out = 0u32;
+    for i in 0..64 {
+        let w = mem.word(entry + 4 * i)?;
+        if w == 0xd65f_03c0 {
+            return Some(out);
+        }
+        if is_branch(w) {
+            return None;
+        }
+        for r in 0..31 {
+            if writes(w, r) {
+                out |= 1 << r;
+            }
+        }
+    }
+    None
+}
+
+/// The callee-saved registers (x19..x28, as a bit mask) the function at `entry` writes before saving them: none for a
+/// function that keeps AAPCS64 (its prologue stores them first), some for code clang's machine outliner made, which
+/// sets registers for its caller and tail-calls (the EOS NRO in Among Us, EOS+0x7f598: x19, x20). Read from the
+/// straight-line start of the function, calls included, up to its first other branch.
+pub(crate) fn clobbered_callee_saved(mem: &dyn Memory, entry: u64) -> u32 {
+    let (mut saved, mut out) = (0u32, 0u32);
+    for i in 0..64 {
+        let Some(w) = mem.word(entry + 4 * i) else { break };
+        if is_call(w) {
+            continue;
+        }
+        if is_branch(w) {
+            break;
+        }
+        // stp / str of 64-bit registers (offset, pre- and post-index): saved before any write.
+        if matches!(w & 0xffc0_0000, 0xa900_0000 | 0xa980_0000 | 0xa880_0000) {
+            saved |= 1 << bits(w, 0, 5) | 1 << bits(w, 10, 5);
+            continue;
+        }
+        if w & 0xffc0_0000 == 0xf900_0000 || matches!(w & 0xffe0_0c00, 0xf800_0c00 | 0xf800_0400) {
+            saved |= 1 << bits(w, 0, 5);
+            continue;
+        }
+        for r in 19..=28 {
+            if saved & 1 << r == 0 && writes(w, r) {
+                out |= 1 << r;
+            }
+        }
+    }
+    out
 }
 
 fn is_bcond(w: u32) -> bool {
@@ -412,5 +494,62 @@ mod tests {
         }
         let img = Img { base: 0x4000, data };
         assert_eq!(resolve(&img, &|_, _| None, 0x4000, 0x4020, 11), Some(vec![0x4024, 0x4028, 0x402c, 0x4030]));
+    }
+
+    #[test]
+    fn check_on_a_copy_of_the_index() {
+        // Among Us's EOS NRO, EOS+0x59e678 (moved to 0x5000): mov w8, w2; add x0, x0, #2; mov w2, w2; cmp w8, #0x40;
+        // b.hi ..; cmp w8, #8; b.hi ..; adrp x8, 0x5000; add x8, x8, #0x100; adr x9, 0x5034; ldrb w10, [x8, x2];
+        // add x9, x9, x10, lsl #2; br x9. Nine entries (sizes 0..=8).
+        let code: [u32; 13] = [
+            0x2a0203e8, 0x91000800, 0x2a0203e2, 0x7101011f, 0x54000188, 0x7100211f, 0x54000168, 0x90000008,
+            0x91040108, 0x10000089, 0x3862690a, 0x8b0a0929, 0xd61f0120,
+        ];
+        let mut data = vec![0u8; 0x200];
+        for (i, w) in code.iter().enumerate() {
+            data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        for k in 0..9u8 {
+            data[0x100 + k as usize] = k;
+        }
+        let img = Img { base: 0x5000, data };
+        let targets: Vec<u64> = (0..9).map(|k| 0x5034 + 4 * k).collect();
+        assert_eq!(resolve(&img, &|_, _| None, 0x5000, 0x5030, 9), Some(targets));
+    }
+}
+
+#[cfg(test)]
+mod call_tests {
+    use super::*;
+
+    struct Words(u64, Vec<u32>);
+    impl Memory for Words {
+        fn word(&self, a: u64) -> Option<u32> {
+            self.1.get(a.checked_sub(self.0)? as usize / 4).copied()
+        }
+        fn bytes(&self, _: u64, _: usize) -> Option<&[u8]> {
+            None
+        }
+    }
+
+    #[test]
+    fn calls_to_outlined_code() {
+        // 0x6000: bl 0x6010; bl 0x6020; nop; nop
+        // 0x6010: mov w10, w27; mov w11, w26; mov w12, w28; ret   (Among Us EOS+0x4abe8: keeps x15)
+        // 0x6020: adrp x20, 0x6000; add x20, x20, #0x100; mov x19, x0; b 0x6000   (EOS+0x7f598: sets x19, x20)
+        let m = Words(
+            0x6000,
+            vec![
+                0x94000004, 0x94000007, 0xd503201f, 0xd503201f, 0x2a1b03ea, 0x2a1a03eb, 0x2a1c03ec, 0xd65f03c0,
+                0x90000014, 0x91040294, 0xaa0003f3, 0x17fffff5,
+            ],
+        );
+        assert!(call_preserves(&m, 0x6000, 15));
+        assert!(!call_preserves(&m, 0x6000, 10));
+        assert!(!call_preserves(&m, 0x6000, 30));
+        assert!(!call_preserves(&m, 0x6004, 15)); // not a leaf: AAPCS64
+        assert!(!call_preserves(&m, 0x6004, 20));
+        assert!(call_preserves(&m, 0x6004, 21));
+        assert_eq!(clobbered_callee_saved(&m, 0x6020), 1 << 19 | 1 << 20);
     }
 }

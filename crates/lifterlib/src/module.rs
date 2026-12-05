@@ -365,7 +365,7 @@ fn reaching_defs(l: &Lifted, entry: u64, preds: &BTreeMap<u64, Vec<u64>>, pc: u6
         let w = jt::Memory::word(l.m, a)?;
         if jt::writes(w, r) {
             defs.insert(a);
-        } else if jt::is_call(w) && !jt::callee_saved(r) {
+        } else if jt::is_call(w) && !jt::call_preserves(l.m, a, r) {
             return None;
         } else {
             arrive(a, &mut work)?;
@@ -674,6 +674,25 @@ const KEPT: usize = 6;
 
 /// x19..x29 and sp: a callee preserves them (AAPCS64), so they are not loaded again after a call.
 const CALLEE_SAVED: Regs = (0x7ff << 19) | (1 << 31);
+
+/// For a call to `t`: a comment naming the callee-saved registers the callee writes for its caller (outlined code,
+/// jt::clobbered_callee_saved), which keep_registers loads again after the call; nothing for a callee that keeps AAPCS64.
+fn clobbers(l: &Lifted, t: u64) -> String {
+    match jt::clobbered_callee_saved(l.m, t) {
+        0 => String::new(),
+        m => format!(" /*clobbers {m:#x}*/"),
+    }
+}
+
+/// The registers a call's `clobbers` comment in `code` names.
+fn clobbered(code: &str) -> Regs {
+    code.find("/*clobbers 0x")
+        .and_then(|i| {
+            let hex: String = code[i + 13..].chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+            Regs::from_str_radix(&hex, 16).ok()
+        })
+        .unwrap_or(0)
+}
 
 /// The guest register a "c->x[N]" or "c->sp" at the start of `s` names, and its length.
 fn reg_at(s: &str) -> Option<(u32, usize)> {
@@ -1054,10 +1073,11 @@ fn keep_registers(lines: &mut [Line]) -> (Regs, Regs) {
         pre.push(uses(head));
     }
     let spills: Vec<bool> = lines.iter().map(|l| l.code.contains("SPILL")).collect();
-    // Registers a RELOAD leaves to the locals: callee-saved ones after a call, none after svc.
+    // Registers a RELOAD leaves to the locals: callee-saved ones after a call (but those the callee sets for its caller:
+    // `clobbers`), none after svc.
     let trusted: Vec<Option<Regs>> = lines
         .iter()
-        .map(|l| l.code.contains("RELOAD").then(|| if l.code.contains("RT_RETURNED") { CALLEE_SAVED } else { 0 }))
+        .map(|l| l.code.contains("RELOAD").then(|| if l.code.contains("RT_RETURNED") { CALLEE_SAVED & !clobbered(&l.code) } else { 0 }))
         .collect();
     // Dirty registers on entry to each line (forward, any path).
     let mut dirty_in = vec![0 as Regs; n];
@@ -1169,9 +1189,11 @@ fn emit_function(l: &Lifted, entry: u64, end: u64, out: &mut String, refs: &mut 
             Insn::BCond(cond, t) => format!("if ({cond}) {{ {} }}", jump(*t, refs)),
             Insn::Bl(t) if l.direct(*t) => {
                 refs.insert(*t);
-                format!("c->x[30] = {ra}; SPILL {}(c); RELOAD RT_RETURNED(c, {ra})", fname(*t))
+                format!("c->x[30] = {ra}; SPILL {}(c); RELOAD RT_RETURNED(c, {ra}){}", fname(*t), clobbers(l, *t))
             }
-            Insn::Bl(t) => format!("c->x[30] = {ra}; c->pc = {}; SPILL rt_dispatch(c); RELOAD RT_RETURNED(c, {ra})", hx(*t)),
+            Insn::Bl(t) => {
+                format!("c->x[30] = {ra}; c->pc = {}; SPILL rt_dispatch(c); RELOAD RT_RETURNED(c, {ra}){}", hx(*t), clobbers(l, *t))
+            }
             Insn::Blr(target) => format!(
                 "c->pc = {target}; c->x[30] = {ra}; SPILL {{ GuestFn rt_f = rt_hit(c->pc); if (rt_f) rt_f(c); else rt_dispatch(c); }} RELOAD RT_RETURNED(c, {ra})"
             ),
@@ -1365,6 +1387,29 @@ mod tests {
         // lies in it too as far as the base knows.
         let got: Vec<u64> = overlay_functions(&o, &starts).into_iter().collect();
         assert_eq!(got, [0x200, 0x280, 0x300, 0x310, 0x400]);
+    }
+
+    #[test]
+    fn outlined_callee_sets_callee_saved_registers() {
+        // As the EOS NRO in Among Us (EOS+0x7ef98 calling the outlined EOS+0x7f598, which sets x19/x20 for it):
+        // 0x10000: stp x29, x30, [sp, #-0x20]!; stp x20, x19, [sp, #0x10]; bl 0x10020; ldr w0, [x20, #4];
+        //          ldp x20, x19, [sp, #0x10]; ldp x29, x30, [sp], #0x20; ret; nop
+        // 0x10020: adrp x20, 0x10000; add x20, x20, #0x100; ret
+        let code: [u32; 11] = [
+            0xa9be7bfd, 0xa9014ff4, 0x94000006, 0xb9400680, 0xa9414ff4, 0xa8c27bfd, 0xd65f03c0, 0xd503201f, 0x90000014,
+            0x91040294, 0xd65f03c0,
+        ];
+        let mut img = vec![0u8; 0x200];
+        for (i, w) in code.iter().enumerate() {
+            img[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let starts = BTreeSet::from([0x10000, 0x10020]);
+        let m = Module { name: "t".into(), base: 0x10000, image: &img, text: 0x10000..0x1002c, seeds: starts.clone(), functions: starts, landing_pads: Vec::new() };
+        let out = lift_module(&m, &Options::default());
+        let all: String = out.files.iter().map(|f| f.1.as_str()).collect();
+        let after_call = all.split("f_10020(c);").nth(1).expect("the call");
+        let next = &after_call[..after_call.find("RT_RETURNED").expect("the return check")];
+        assert!(next.contains("gx20 = c->x[20]"), "x20 is loaded again after the call: {next}");
     }
 
     #[test]
