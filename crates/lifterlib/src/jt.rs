@@ -350,13 +350,45 @@ fn leaf_writes(mem: &dyn Memory, entry: u64) -> Option<u32> {
 /// The callee-saved registers (x19..x28, as a bit mask) the function at `entry` writes before saving them: none for a
 /// function that keeps AAPCS64 (its prologue stores them first), some for code clang's machine outliner made, which
 /// sets registers for its caller and tail-calls (the EOS NRO in Among Us, EOS+0x7f598: x19, x20). Read from the
-/// straight-line start of the function, calls included, up to its first other branch.
+/// straight-line start of the function up to its first other branch, through the calls and tail call it makes there.
 pub(crate) fn clobbered_callee_saved(mem: &dyn Memory, entry: u64) -> u32 {
+    clobbered_from(mem, entry, &mut Vec::new())
+}
+
+/// x19..x28.
+const CALLEE_SAVED_MASK: u32 = 0x1ff8_0000;
+
+/// clobbered_callee_saved: what the calls it makes before its first other branch, and a function it tail-calls, write
+/// is written for its caller too unless it saved them first (outlined code calling outlined code). `seen`: the functions
+/// scanned so far and their results (None while in progress: a cycle through straight-line code never runs, so it adds
+/// nothing). Past 64 functions every callee-saved register counts as written (nothing is trusted across the call).
+fn clobbered_from(mem: &dyn Memory, entry: u64, seen: &mut Vec<(u64, Option<u32>)>) -> u32 {
+    if let Some(&(_, r)) = seen.iter().find(|s| s.0 == entry) {
+        return r.unwrap_or(0);
+    }
+    if seen.len() >= 64 {
+        return CALLEE_SAVED_MASK;
+    }
+    seen.push((entry, None));
     let (mut saved, mut out) = (0u32, 0u32);
     for i in 0..64 {
-        let Some(w) = mem.word(entry + 4 * i) else { break };
-        if is_call(w) {
+        let a = entry + 4 * i;
+        let Some(w) = mem.word(a) else { break };
+        // bl / b: the callee's writes to registers this function has not saved reach its caller.
+        if w & 0x7c00_0000 == 0x1400_0000 {
+            let t = a.wrapping_add(sext((bits(w, 0, 26) << 2) as u64, 28) as u64);
+            let theirs = match leaf_writes(mem, t) {
+                Some(written) => written & CALLEE_SAVED_MASK,
+                None => clobbered_from(mem, t, seen),
+            };
+            out |= theirs & !saved;
+            if w & 0x8000_0000 == 0 {
+                break; // b: a tail call, which returns to this function's caller
+            }
             continue;
+        }
+        if is_call(w) {
+            continue; // blr: an unknown callee, taken to keep AAPCS64
         }
         if is_branch(w) {
             break;
@@ -375,6 +407,9 @@ pub(crate) fn clobbered_callee_saved(mem: &dyn Memory, entry: u64) -> u32 {
                 out |= 1 << r;
             }
         }
+    }
+    if let Some(s) = seen.iter_mut().find(|s| s.0 == entry) {
+        s.1 = Some(out);
     }
     out
 }
@@ -625,5 +660,14 @@ mod call_tests {
         assert!(!call_preserves(&m, 0x6004, 20));
         assert!(call_preserves(&m, 0x6004, 21));
         assert_eq!(clobbered_callee_saved(&m, 0x6020), 1 << 19 | 1 << 20);
+    }
+
+    #[test]
+    fn clobbers_through_calls_and_tail_calls() {
+        // 0x7000: mov x19, x0; b 0x7010; nop; nop; 0x7010: mov x21, x1; ret   (an outlined function tail-calling one that
+        // sets a register for the caller); 0x7018: bl 0x7010; ret   (calling it)
+        let m = Words(0x7000, vec![0xaa0003f3, 0x14000003, 0xd503201f, 0xd503201f, 0xaa0103f5, 0xd65f03c0, 0x97fffffe, 0xd65f03c0]);
+        assert_eq!(clobbered_callee_saved(&m, 0x7000), 1 << 19 | 1 << 21);
+        assert_eq!(clobbered_callee_saved(&m, 0x7018), 1 << 21);
     }
 }
