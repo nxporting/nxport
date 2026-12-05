@@ -2577,3 +2577,13 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
      they do not write, and callers rely on it (EOS+0x49934 keeps a table base in x15 across one, so its switch at
      0x499e8 was unresolved). jt::call_preserves now answers per call for the table resolver (test
      calls_to_outlined_code). Build logs' unresolved computed branch counts may drop in other outliner-built games.
+  5. nnsocketGetHostByNameWithOptions returned -1 as its hostent* (mapped to socket_fail): the game dereferenced it.
+     Now null; nnsocketSetLastErrno was mapped to socket_close and set nothing: now sets the errno.
+  6. Lifter: an `adr`-taken callback after a function's last `ret`, inside the function's range when no unwind
+     information bounds it (main+0x1949450), was an in-function label: code past the last instruction the function
+     reaches is now a start (test callback_after_the_last_ret).
+  7. Among Us now runs its render loop (present #100, ~28 fps headless, before the first dump at 600), then jumps to
+     0x680000007003c2b7 from main+0x39ed1e0 (a virtual call: obj [x19+0x10], class pointer [obj]). The class pointer
+     is odd (0x2023239cbe1): the real one plus 1, so the 8-byte loads from it read one byte off. Something increments
+     an IL2CPP object's first word. Next: find the writer (a guard page or the history capture on that object), then
+     look at the atomics or HLE it goes through.

@@ -32,7 +32,7 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("nnsocketClose", func!(crate::guest::module_loader::socket_close(_))),
     Entry("nnsocketConnect", func!(crate::guest::module_loader::socket_connect(_, _, _))),
     Entry("nnsocketFcntl", func!(crate::guest::module_loader::socket_fail())),
-    Entry("nnsocketGetHostByNameWithOptions", func!(crate::guest::module_loader::socket_fail())),
+    Entry("nnsocketGetHostByNameWithOptions", func!(crate::horizon::socket::get_host_by_name())),
     Entry("nnsocketGetLastErrno", func!(crate::guest::module_loader::socket_get_last_errno())),
     Entry("nnsocketGetPeerName", func!(crate::guest::module_loader::socket_fail())),
     Entry("nnsocketGetSockName", func!(crate::guest::module_loader::socket_fail())),
@@ -44,7 +44,7 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("nnsocketResolverGetOption", func!(crate::guest::module_loader::socket_fail())),
     Entry("nnsocketResolverSetOption", func!(crate::guest::module_loader::socket_fail())),
     Entry("nnsocketSend", func!(crate::guest::module_loader::socket_send(_, _, _, _))),
-    Entry("nnsocketSetLastErrno", func!(crate::guest::module_loader::socket_close(_))),
+    Entry("nnsocketSetLastErrno", func!(crate::horizon::socket::set_last_errno(_))),
     Entry("nnsocketSetSockOpt", func!(crate::guest::module_loader::socket_fail())),
     Entry("nnsocketSocket", func!(crate::guest::module_loader::socket_socket(_, _, _))),
     // Overloads with nn::socket's own types (the EOS NRO in Among Us), the BSD-style functions the table lacked, and
