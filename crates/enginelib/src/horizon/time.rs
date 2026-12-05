@@ -67,6 +67,41 @@ pub(crate) unsafe extern "C" fn to_calendar_time(cal: *mut u8, info: *mut u8, po
     RESULT_SUCCESS
 }
 
+// TimeZoneRule is opaque to the game (0x4000 bytes): ours holds a tag and the location name it was loaded from. Only the
+// zone GetDeviceLocationName reports (UTC) is known; there is no time zone database to build others from.
+const RULE_TAG: u64 = u64::from_le_bytes(*b"nxtzrule");
+/// The time service's result for a location it has no rule for (module 116, description 989).
+const RESULT_TIME_ZONE_NOT_FOUND: u32 = 116 | (989 << 9);
+
+/// nn::time::LoadTimeZoneRule(TimeZoneRule*, const LocationName&). The Epic Online Services NRO (Among Us) loads the
+/// device's rule in a static constructor and converts the current time with it.
+pub(crate) unsafe extern "C" fn load_time_zone_rule(rule: *mut u8, name: *const u8) -> u32 {
+    if rule.is_null() || name.is_null() {
+        return RESULT_TIME_ZONE_NOT_FOUND;
+    }
+    let n = std::slice::from_raw_parts(name, 36);
+    let n = &n[..n.iter().position(|&c| c == 0).unwrap_or(36)];
+    if n != b"UTC" {
+        eprintln!("[!] nn::time::LoadTimeZoneRule: no rule for {:?}", String::from_utf8_lossy(n));
+        return RESULT_TIME_ZONE_NOT_FOUND;
+    }
+    std::ptr::write_bytes(rule, 0, 8 + 36);
+    *(rule as *mut u64) = RULE_TAG;
+    std::ptr::copy_nonoverlapping(n.as_ptr(), rule.add(8), n.len());
+    RESULT_SUCCESS
+}
+
+/// nn::time::ToCalendarTime(CalendarTime*, CalendarAdditionalInfo*, const PosixTime&, const TimeZoneRule&).
+pub(crate) unsafe extern "C" fn to_calendar_time_with_rule(cal: *mut u8, info: *mut u8, posix: *const i64, rule: *const u8) -> u32 {
+    if rule.is_null() || *(rule as *const u64) != RULE_TAG || posix.is_null() {
+        return RESULT_TIME_ZONE_NOT_FOUND;
+    }
+    // Loaded rules are UTC only (load_time_zone_rule).
+    let tm = crate::platform::os::utc_time(*posix);
+    fill_calendar(&tm, cal, info, b"UTC", false, 0);
+    RESULT_SUCCESS
+}
+
 /// nn::time::ToCalendarTimeInUtc(const PosixTime&) -> CalendarTime (8-byte struct, returned in x0).
 pub(crate) unsafe extern "C" fn to_calendar_time_in_utc(posix: *const i64) -> u64 {
     let tm = crate::platform::os::utc_time(if posix.is_null() { 0 } else { *posix });

@@ -20,6 +20,7 @@ pub mod time;
 pub mod bcat;
 pub mod nfp;
 pub mod friends;
+pub mod nsd;
 pub mod ec;
 pub mod pl;
 pub mod swkbd;

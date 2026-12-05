@@ -62,6 +62,8 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn2os17FreeAddressRegionEm", func!(crate::horizon::os::free_address_region(_))),
     Entry("_ZN2nn2os17GetThreadCoreMaskEPiPmPKNS0_10ThreadTypeE", func!(crate::horizon::os::get_thread_core_mask(_, _, _))),
     Entry("_ZN2nn2os17GetThreadPriorityEPKNS0_10ThreadTypeE", func!(crate::horizon::os::get_thread_priority(_))),
+    // Current (with priority inheritance) and base priority are the same here: threads are not boosted.
+    Entry("_ZN2nn2os24GetThreadCurrentPriorityEPKNS0_10ThreadTypeE", func!(crate::horizon::os::get_thread_priority(_))),
     Entry("_ZN2nn2os17SetMemoryHeapSizeEm", func!(crate::horizon::os::set_memory_heap_size(_))),
     Entry("_ZN2nn2os17SetThreadCoreMaskEPNS0_10ThreadTypeEim", func!(crate::horizon::os::set_thread_core_mask(_, _, _))),
     Entry("_ZN2nn2os17TryWaitTimerEventEPNS0_14TimerEventTypeE", func!(crate::horizon::os::try_wait_timer_event(_))),
