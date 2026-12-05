@@ -243,6 +243,9 @@ pub struct Ctx {
     pub(super) max_indices: rustc_hash::FxHashMap<(usize, i32, i32, Option<u32>), u32>,
     /// Vertex streams bound in place or as copies in this submit, by (host address, size).
     pub(super) vb_memo: rustc_hash::FxHashMap<(usize, usize), (vk::Buffer, u64)>,
+    /// Images for scaled copies between textures whose images hold another format (copy.rs scaled_copy_in_format), by
+    /// (NVN format, width, height); kept for reuse.
+    pub(super) scale_temps: rustc_hash::FxHashMap<(i32, u32, u32), vk::Image>,
     /// Scratch for the driver constant buffer of a draw (draw.rs driver_cbuf).
     pub(super) driver_scratch: Vec<u8>,
     /// What driver_scratch was built for: (stage, base vertex, base instance, storage_gen, uniform_gen and dispatch size
@@ -758,6 +761,7 @@ impl Ctx {
             bl_memo: Box::new([Default::default(); sass2spv::accessor::BINDLESS_PUSH_WORDS as usize]),
             max_indices: Default::default(),
             vb_memo: Default::default(),
+            scale_temps: Default::default(),
             driver_scratch: Vec::new(),
             driver_key: None,
             dispatch_size: [0; 3],

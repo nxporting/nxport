@@ -51,6 +51,79 @@ fn geometry(t: &NvnTexture, img: &texture::Image, at: (u32, u32), r: &TexRef, re
 }
 
 impl Ctx {
+    /// A scaled CopyTextureToTexture between textures whose images hold another format of the same texel size (images
+    /// are shared across format::alias_compatible formats): a blit filters in the image's format, which would mix the
+    /// bits of the texture's own one (Captain Toad's title-to-book swipe: RGB10A2 texels in RGBA8 images, filtered as
+    /// bytes). The texels go bit for bit into images of the textures' own formats, are blitted there and come back.
+    unsafe fn scaled_copy_in_format(
+        &mut self,
+        st: &NvnTexture,
+        si: vk::Image,
+        sg: &Geometry,
+        dt: &NvnTexture,
+        di: vk::Image,
+        dg: &Geometry,
+    ) {
+        let (Some(ts), Some(td)) = (self.scale_temp(st, sg.extent), self.scale_temp(dt, dg.extent)) else { return };
+        let color = |level, layer| {
+            vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).mip_level(level).base_array_layer(layer).layer_count(1)
+        };
+        let zero = vk::Offset3D::default();
+        let to_temp = vk::ImageCopy::default()
+            .src_subresource(color(sg.level, sg.base_layer))
+            .src_offset(sg.offset)
+            .dst_subresource(color(0, 0))
+            .dst_offset(zero)
+            .extent(sg.extent);
+        let end = |e: vk::Extent3D| vk::Offset3D { x: e.width as i32, y: e.height as i32, z: 1 };
+        let blit = vk::ImageBlit::default()
+            .src_subresource(color(0, 0))
+            .src_offsets([zero, end(sg.extent)])
+            .dst_subresource(color(0, 0))
+            .dst_offsets([zero, end(dg.extent)]);
+        let from_temp = vk::ImageCopy::default()
+            .src_subresource(color(0, 0))
+            .src_offset(zero)
+            .dst_subresource(color(dg.level, dg.base_layer))
+            .dst_offset(dg.offset)
+            .extent(dg.extent);
+        let float = |f| matches!(format::kind(f), format::Kind::Float);
+        let filter = if float(st.format) && float(dt.format) { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
+        self.rec.cmd(move |d, cb| {
+            let g = vk::ImageLayout::GENERAL;
+            d.device.cmd_copy_image(cb, si, g, ts, g, &[to_temp]);
+            d.full_barrier(cb);
+            d.device.cmd_blit_image(cb, ts, g, td, g, &[blit], filter);
+            d.full_barrier(cb);
+            d.device.cmd_copy_image(cb, td, g, di, g, &[from_temp]);
+        });
+    }
+
+    /// A single-level 2D image of texture `t`'s own format and `extent`, for scaled_copy_in_format; made once per
+    /// (format, size).
+    unsafe fn scale_temp(&mut self, t: &NvnTexture, extent: vk::Extent3D) -> Option<vk::Image> {
+        let key = (t.format, extent.width, extent.height);
+        if let Some(&i) = self.scale_temps.get(&key) {
+            return Some(i);
+        }
+        let mut d = texture::Desc::of(t);
+        d.storage = 0;
+        d.params.target = crate::nvn::layout::NVN_TARGET_2D;
+        d.params.width = extent.width as i32;
+        d.params.height = extent.height as i32;
+        d.params.depth = 1;
+        d.params.levels = 1;
+        d.params.samples = 1;
+        d.params.flags = 0;
+        d.params.stride = 0;
+        let img = self.tex.create(&self.dev, &d)?;
+        let i = img.image;
+        // Kept for the life of the device (a few per game at most).
+        std::mem::forget(img);
+        self.scale_temps.insert(key, i);
+        Some(i)
+    }
+
     /// The image a recorded texture reference names: the texture, its image's description, image and where the
     /// texture starts in it.
     unsafe fn tex_ref(&mut self, r: &TexRef) -> Option<(NvnTexture, texture::Desc, vk::Image, (u32, u32))> {
@@ -204,7 +277,13 @@ impl Ctx {
                 let sub = |g: &Geometry, aspect| {
                     vk::ImageSubresourceLayers::default().aspect_mask(aspect).mip_level(g.level).base_array_layer(g.base_layer).layer_count(g.layers.min(sg.layers))
                 };
-                if sg.extent == dg.extent && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
+                // The texels' own formats: an image may be shared with another format of the same size
+                // (format::alias_compatible), and a blit filters in the image's format.
+                let s_own = texture::device_format(&self.dev, st_.format).unwrap_or(sfmt);
+                let d_own = texture::device_format(&self.dev, dt.format).unwrap_or(dfmt);
+                if sg.extent != dg.extent && (s_own != sfmt || d_own != dfmt) && !format::is_depth(sfmt) {
+                    self.scaled_copy_in_format(&st_, si, &sg, &dt, di, &dg);
+                } else if sg.extent == dg.extent && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
                     let r = vk::ImageCopy::default()
                         .src_subresource(sub(&sg, saspect))
                         .src_offset(sg.offset)

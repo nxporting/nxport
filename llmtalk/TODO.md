@@ -2762,3 +2762,58 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   Among Us lead: the dialog is DisconnectPopup (members DoShow, RegainUIControl, ShowCustom, OnTextChanged, _textArea,
   transitionOpen; log string "DisconnectPopup_Real menu found, restore after new scene."). Next: map those methods to
   addresses (IL2CPP method pointers from the code registration) and break on them when A is pressed.
+- nvnCommandBufferFenceSync (2026-12-05, win-worker): a sync fenced from inside a command buffer kept serial 0, which
+  reads as signaled at once, so a CPU wait for it returned before the GPU work. Now record_generic notes the syncs a
+  command buffer fences; EndRecording files them under the list handle (only lists that fence any); and a submit
+  gives them its serial, following the lists the submitted ones call. Signaled when the whole submit completes, not
+  at the fence's place in the stream: never early, sometimes later. No cost when no game fences from a command buffer.
+- Captain Toad "two controllers" (2026-12-05, win-worker, user report): its two-player mode calls ShowControllerSupport
+  with min 2 / max 2 players; we clamped the connected count up to the minimum and reported 2 with one pad. Now too few
+  pads cancel the applet (ResultControllerSupportCanceled, 202-3101), as the console's only exit is cancelling.
+- Captain Toad eShop button crash (2026-12-05, win-worker, user report, open): guest-main reads 0x0 in sdk f_700334e1e0
+  (x0 = 0), after two nn::account::GetUserId calls; callers f_700334daa0 <- f_70034633a0 <- f_70034607a0 <- f_700345cb10
+  (SDK, loaded at 0x70032d0000) <- main f_70001dab80. Crash reports now name lifted frames after the export at or below
+  them (nearest_symbol_now), so the next repro says which SDK call it is.
+  Follow-up (same day): after the fix the 2P marker still shows. With --log-hle-first and --log-hid the game's only input
+  queries are at startup (style sets No1/No2/Handheld, FullKey states No1, DebugPad zeroed) and all say one player, and it
+  calls nothing input-related later; the leading explanation is the save, written while the old answer said two players.
+  Open: confirm with a fresh --save-dir copy.
+- Labo VR mode in Captain Toad (2026-12-05, user report, open): the "put the console on a flat surface" screen runs, then
+  A returns to the main menu. Handheld mode is on. GetSevenSixAxisSensorStates returns no samples (the console's own
+  motion sensor); whether that is the cause is not shown yet: next, a --log-hle-first run through the A press.
+- --log-hle-first (debug): prints each HLE function's name the first time any thread calls it, with the frame and thread,
+  from entry_ref's slow path (no cost per call).
+- Captain Toad Labo VR mode (2026-12-05, win-worker, user report): works now (stereo view renders; user confirmed). Two
+  causes: nn::pl::BeginVrMode returned nothing, and the game read leftover x0 (a pointer) as its result and showed it
+  through nn::err::ShowError (found with --log-hle-first: BeginVrMode then ShowError 30 frames later); now returns 0.
+  Then GetSevenSixAxisSensorStates cleared count * 0x60 bytes, past the end of the game's 32-state buffer (the fault
+  at +0xbe0 bounds a state below 0x5f bytes); a state is 0x40 (libnx HidSevenSixAxisSensorState). Still no console
+  sensor samples: VR head tracking does not follow anything yet.
+- Captain Toad course thumbnails garbled (2026-12-05, user report, open): the course book's preview pictures show their
+  shapes with scrambled colour and detail, in VR (persistent; history_1767) and for a moment on the title screen at
+  launch before they come right. Not JPEG (no nn::image calls). Next: headless title-screen run with --log-tex-init and
+  frame dumps while garbled; candidates: a texture whose memory is written after we first read it, or a format/layout
+  mismatch fixed by a later refresh.
+- Controller screen (2026-12-05, win-worker, user asked): ShowControllerSupport with fewer controllers than its minimum
+  now shows our own screen (host/controller_prompt.rs): the game's last frame re-presented with a centred box, waiting
+  until enough controllers connect (answers that count) or Esc (ResultControllerSupportCanceled). Headless cancels at
+  once. Drawn by the Vulkan and Metal overlays; Esc is wired in display_sdl only. mac-worker: please wire Esc (and a
+  touch / button way to cancel on iOS) to controller_prompt::cancel().
+  Update (same day): the garble is the title-to-book swipe's snapshot. history_16849 (frames 16790..16849): from about
+  16840 the 1280x720 scene pass is not cleared and samples 248912accd0 (format 61, RGB10A2, 1920x1080), which one
+  CopyTextureToTexture filled from the scene target 248871ba8d0 (format 61, 1280x720, both at 0/0); nothing else
+  touches its memory in the journal. The copy is a plain cmd_copy_image (same extent) and both go through
+  Textures::locate. Shapes survive, colour and fine detail are scrambled (block-linear-like). Next: headless run that
+  presses START on the title (input script), --capture-frame at a garbled frame, gpu-replay pass by pass.
+- Captain Toad diagonal line (2026-12-05, user report, open): history_22493: a faint dashed line from the centre
+  pointer reticle to the bottom-right corner in a level, static over 60 frames, "in this run specifically"; the user thinks it is intermittent or tied to
+  starting in handheld mode, not VR.
+- Captain Toad swipe garble FIXED (2026-12-05, win-worker): the snapshot is a scaled CopyTextureToTexture (RGB10A2
+  1280x720 into 1920x1080), and both textures' images were RGBA8 (shared with RGBA8 textures over the same memory),
+  so vkCmdBlitImage filtered RGB10A2 texels as bytes, mixing bits across channels. A scaled copy whose images hold
+  another format now copies the texels bit for bit into images of the textures' own formats, blits there and copies
+  back (copy.rs scaled_copy_in_format; the images are made once per format and size). Found by reproducing headless
+  (input script 700-706:6 on a save copy, --history-dump-at 749: the snapshot pass 000 was garbled and the same shader
+  in pass 002 was not), then logging the copy's image formats. The VR course thumbnails probably share the cause:
+  check. The NVN fence change (27f2c9f9) is not exercised by Captain Toad, Cuphead or TotK (none fences from a
+  command buffer); Cuphead and TotK ran headless to frame 1200 with it.
