@@ -15,6 +15,8 @@ struct HostThread {
     lo: usize,
     hi: usize,
     suspends: i32,
+    #[cfg(not(nx_native))]
+    state: std::sync::Arc<safepoint::State>,
 }
 
 static THREADS: Mutex<Vec<(usize, HostThread)>> = Mutex::new(Vec::new());
@@ -30,7 +32,9 @@ pub(crate) fn register_current(thread: *mut NnThreadType, lo: usize, hi: usize) 
     let port = 0;
     let mut t = THREADS.lock().unwrap();
     t.retain(|e| e.0 != thread as usize);
-    t.push((thread as usize, HostThread { port, lo, hi, suspends: 0 }));
+    #[cfg(not(nx_native))]
+    let state = safepoint::register_current(crate::guest::exec::lifted::thread_cpu());
+    t.push((thread as usize, HostThread { port, lo, hi, suspends: 0, #[cfg(not(nx_native))] state }));
 }
 
 #[cfg(all(nx_native, target_vendor = "apple"))]
@@ -70,9 +74,6 @@ fn not_supported(what: &str) {
 
 /// nn::os::SuspendThread(ThreadType*): the thread stops until as many ResumeThread calls.
 pub(crate) unsafe extern "C" fn suspend_thread(thread: *mut NnThreadType) {
-    // Lifted hosts register no threads (thread_stack::run): say so on the first call rather than return silently.
-    #[cfg(not(nx_native))]
-    not_supported("SuspendThread");
     let mut t = THREADS.lock().unwrap();
     let Some(e) = t.iter_mut().find(|e| e.0 == thread as usize) else {
         return;
@@ -83,7 +84,14 @@ pub(crate) unsafe extern "C" fn suspend_thread(thread: *mut NnThreadType) {
             e.1.suspends += 1;
         }
     }
-    #[cfg(not(all(nx_native, target_vendor = "apple")))]
+    #[cfg(not(nx_native))]
+    {
+        let s = e.1.state.clone();
+        e.1.suspends += 1;
+        drop(t); // the wait below must not hold the registry
+        safepoint::suspend(&s);
+    }
+    #[cfg(all(nx_native, not(target_vendor = "apple")))]
     {
         let _ = e;
         not_supported("SuspendThread");
@@ -105,7 +113,12 @@ pub(crate) unsafe extern "C" fn resume_thread(thread: *mut NnThreadType) {
             e.1.suspends -= 1;
         }
     }
-    #[cfg(not(all(nx_native, target_vendor = "apple")))]
+    #[cfg(not(nx_native))]
+    {
+        e.1.suspends -= 1;
+        safepoint::resume(&e.1.state);
+    }
+    #[cfg(all(nx_native, not(target_vendor = "apple")))]
     not_supported("ResumeThread");
 }
 
@@ -153,9 +166,138 @@ pub(crate) unsafe extern "C" fn get_thread_context(out: *mut u8, thread: *const 
             std::ptr::write_unaligned(out.add(0x314) as *mut u32, v.fpsr);
         }
     }
-    #[cfg(not(all(nx_native, target_vendor = "apple")))]
+    // Lifted: the Cpu of a thread stopped at a safepoint is its exact guest state.
+    #[cfg(not(nx_native))]
+    {
+        if e.1.state.suspends.load(std::sync::atomic::Ordering::Acquire) <= 0 {
+            return;
+        }
+        let c = &*e.1.state.cpu;
+        let w = |off: usize, v: u64| std::ptr::write_unaligned(out.add(off) as *mut u64, v);
+        for k in 0..31 {
+            w(k * 8, c.x[k]);
+        }
+        w(0xf8, c.sp);
+        w(0x100, c.pc);
+        std::ptr::write_unaligned(out.add(0x108) as *mut u32, c.nzcv as u32);
+        std::ptr::copy_nonoverlapping(c.v.as_ptr() as *const u8, out.add(0x110), 0x200);
+        std::ptr::write_unaligned(out.add(0x310) as *mut u32, c.fpcr as u32);
+        std::ptr::write_unaligned(out.add(0x314) as *mut u32, c.fpsr as u32);
+    }
+    #[cfg(all(nx_native, not(target_vendor = "apple")))]
     {
         let _ = e;
         not_supported("GetThreadContext");
+    }
+}
+
+// Lifted hosts: a guest thread is stopped at a safepoint, never at an arbitrary instruction. Lifted code keeps guest
+// registers in host locals between calls and stores them all to its Cpu before any call into the engine (the lifter's
+// SPILL), so while a thread is in engine code its Cpu is its exact guest state. SuspendThread waits until the thread
+// is in engine code (it gets there at its next HLE call or svc; a blocked thread already is), and the thread does not
+// return to guest code while it is suspended: it parks on the way out. The thread keeps running engine code meanwhile
+// (a wait that completes), so it holds no lock the suspender could need.
+//
+// The two sides form an asymmetric Dekker pair: the thread writes `in_guest` then reads `suspends` with plain accesses
+// (no fence on its hot path); the suspender writes `suspends`, then FlushProcessWriteBuffers makes every thread's
+// pending writes visible before it reads `in_guest`.
+// Native hosts register no safepoint state: the transitions do nothing there.
+#[cfg_attr(nx_native, allow(dead_code))]
+pub(crate) mod safepoint {
+    use nxport_lifterlib::abi::Cpu;
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use std::sync::Arc;
+
+    pub(crate) struct State {
+        in_guest: AtomicBool,
+        pub(super) suspends: AtomicI32,
+        thread: std::thread::Thread,
+        pub(super) cpu: *mut Cpu,
+    }
+    unsafe impl Send for State {}
+    unsafe impl Sync for State {}
+
+    thread_local! {
+        static ME: std::cell::Cell<*const State> = const { std::cell::Cell::new(std::ptr::null()) };
+        static KEEP: std::cell::RefCell<Option<Arc<State>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    /// The calling thread runs guest code in `cpu` from now on.
+    pub(crate) fn register_current(cpu: *mut Cpu) -> Arc<State> {
+        let s = Arc::new(State { in_guest: AtomicBool::new(false), suspends: AtomicI32::new(0), thread: std::thread::current(), cpu });
+        ME.with(|m| m.set(Arc::as_ptr(&s)));
+        KEEP.with(|k| *k.borrow_mut() = Some(s.clone()));
+        s
+    }
+
+    /// Guest code calls engine code: its registers are in its Cpu.
+    #[inline]
+    pub(crate) fn enter_host() {
+        let s = ME.with(|m| m.get());
+        if !s.is_null() {
+            unsafe { (*s).in_guest.store(false, Ordering::Release) };
+        }
+    }
+
+    /// Engine code returns to (or calls) guest code: parks first while the thread is suspended.
+    #[inline]
+    pub(crate) fn enter_guest() {
+        let s = ME.with(|m| m.get());
+        if s.is_null() {
+            return;
+        }
+        let s = unsafe { &*s };
+        loop {
+            s.in_guest.store(true, Ordering::Relaxed);
+            #[cfg(not(windows))]
+            std::sync::atomic::fence(Ordering::SeqCst);
+            #[cfg(windows)]
+            std::sync::atomic::compiler_fence(Ordering::SeqCst);
+            if s.suspends.load(Ordering::Acquire) <= 0 {
+                return;
+            }
+            s.in_guest.store(false, Ordering::Release);
+            while s.suspends.load(Ordering::Acquire) > 0 {
+                std::thread::park();
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FlushProcessWriteBuffers();
+    }
+
+    /// Stops `s` at its next safepoint (now, if it is in engine code); returns once it is there.
+    pub(super) fn suspend(s: &State) {
+        s.suspends.fetch_add(1, Ordering::SeqCst);
+        if std::ptr::eq(s, ME.with(|m| m.get())) {
+            return;
+        }
+        let start = std::time::Instant::now();
+        let mut logged = false;
+        loop {
+            #[cfg(windows)]
+            unsafe {
+                FlushProcessWriteBuffers()
+            };
+            #[cfg(not(windows))]
+            std::sync::atomic::fence(Ordering::SeqCst);
+            if !s.in_guest.load(Ordering::Acquire) {
+                return;
+            }
+            if !logged && start.elapsed().as_secs() >= 1 {
+                logged = true;
+                println!("[!] HLE: nn::os::SuspendThread: a thread has run game code for 1 s without a call into the engine");
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    pub(super) fn resume(s: &State) {
+        if s.suspends.fetch_sub(1, Ordering::SeqCst) == 1 {
+            s.thread.unpark();
+        }
     }
 }

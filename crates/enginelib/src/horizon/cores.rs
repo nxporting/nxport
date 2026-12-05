@@ -60,26 +60,37 @@ pub fn enable_lifted() {
 /// engine code that blocks after a callback holds no core.
 #[inline]
 pub fn guest_call<R>(f: impl FnOnce() -> R) -> R {
-    if !ENABLED.load(Ordering::Relaxed) || HELD.with(|h| h.get()) != usize::MAX || !GUEST.with(|g| g.get()) {
-        return f();
-    }
-    acquire();
-    let r = f();
-    lend();
+    enter_guest();
+    let r = if !ENABLED.load(Ordering::Relaxed) || HELD.with(|h| h.get()) != usize::MAX || !GUEST.with(|g| g.get()) {
+        f()
+    } else {
+        acquire();
+        let r = f();
+        lend();
+        r
+    };
+    enter_host();
     r
 }
 
 /// Runs engine code `f` for game code on a lifted host: the core is lent while it runs, as hle_glue does.
 #[inline]
 pub fn engine_call<R>(f: impl FnOnce() -> R) -> R {
+    enter_host();
     if !ENABLED.load(Ordering::Relaxed) {
-        return f();
+        let r = f();
+        enter_guest();
+        return r;
     }
     lend();
     let r = f();
+    enter_guest(); // before taking the core: a suspended thread parks holding none
     acquire();
     r
 }
+
+// Safepoints for thread suspension (os::suspend): engine code is one, guest code is not.
+use crate::horizon::os::suspend::safepoint::{enter_guest, enter_host};
 
 fn my_core() -> usize {
     let g = crate::horizon::os::threads::CORES_GEN.load(Ordering::Relaxed);

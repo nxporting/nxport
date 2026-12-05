@@ -2602,3 +2602,14 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   only at safepoints (rt_dispatch / HLE entry, where kept registers are spilled to the Cpu): exact, needs a
   handshake (a flag the thread polls at calls/back-edges). (c) is exact without scanning host memory.
   Evidence: Among Us calls SuspendThread (now logged on lifted hosts) before its odd-class-pointer crash.
+  8. DONE (prototype, design (c)): thread suspension on lifted hosts by safepoints. A thread is "in guest" between
+     guest_call/engine_call transitions (cores.rs) and host_call; lifted code spills every kept register to its Cpu
+     before any engine call, so a thread in engine code has an exact Cpu. SuspendThread waits until the thread is in
+     engine code; the thread parks on its way back to guest code while suspended. Asymmetric Dekker:
+     plain store/load on the thread's side, FlushProcessWriteBuffers on the suspender's. GetThreadContext reads the
+     Cpu. Among Us: the odd-class-pointer crash is gone (1550+ frames at 60 fps, the offline dialog renders).
+  9. Next stop: EOS+0x2635d0, a case of EOS_EResult_ToString's 16 tables: each block loading a table is entered
+     only by `cmp w9, #N; b.ls block` in a dispatcher over value ranges, so jt::bound's backward walk hit the `ret`
+     before the block. bound now follows a block's single taken conditional branch (b.ls / b.lo) to its check
+     (test check_in_a_dispatcher_block); all 16 resolve. Unresolved computed branches in Among Us: main 149 -> 53,
+     sdk 65 -> 46, EOS 99 -> 78. Among Us then runs 7200 frames without a crash (headless, offline dialog).

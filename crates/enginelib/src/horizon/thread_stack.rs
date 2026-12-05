@@ -71,6 +71,7 @@ pub unsafe fn run(lo: usize, hi: usize, entry: usize, arg: usize) {
 #[cfg(not(nx_native))]
 pub unsafe fn run(lo: usize, hi: usize, entry: usize, arg: usize) {
     BOUNDS.with(|b| b.set((lo, hi)));
+    crate::horizon::os::suspend::register_current(crate::horizon::os::get_current_thread(), lo, hi);
     let cpu = crate::guest::exec::lifted::thread_cpu();
     let saved_sp = cpu.sp;
     cpu.sp = (hi & !15) as u64;
