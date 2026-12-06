@@ -3391,3 +3391,25 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
 - Networking/NSA-token: Apple parity CONFIRMED (2026-12-06) - macOS engine AND iOS engine both build green with the
   socket/DNS/online/NSA-token changes (builder macos-engine + ios-engine), per the cfg-gated-edit rule. Windows
   unit tests pass. All three targets build. Pushed: 3c914fc7.
+- nsmount Fortnite NCZ zstd failure, NARROWED (2026-12-06), then parked: NOT block-compressed (no NCZBLOCK magic in
+  the file). The update NCA's NCZSECTN table has 85,506 sections (one per BKTR bucket-tree subsection - expected for a
+  heavily-patched update, storage.rs:357), table ends at file offset 5,489,248, and the bytes there ARE a valid zstd
+  frame (28 b5 2f fd ...). So nsmount feeds zstd a correctly-located solid frame that decodes fine at the start but
+  hits ZSTD corruption PARTWAY through. Two remaining hypotheses: (a) a sparse download corruption my 6x64KB NAS
+  compare missed, or (b) an nsmount large-offset Store/sub-reader bug feeding wrong bytes deep into the 17 GB file
+  (StoreReader in storage.rs, copy_decode path). To decide: stream-hash the whole local nsz vs a fresh NAS stream
+  (17 GB x2 I/O - heavy, do when not parked), or cross-check the mount vs Ryujinx. Parked with Fortnite. If (b), it
+  would affect ANY large/heavily-patched NSZ, so worth fixing for the library before relying on nsmount for big
+  updates - but not tonight.
+- nsmount NCZ zstd failure, LEADING HYPOTHESIS + FIX (2026-12-06): nsmount decodes the NCZ with
+  zstd::stream::copy_decode (storage.rs:396), which decodes EVERY frame in the stream until the reader hits EOF. The
+  Fortnite frame header is "28b5 2ffd 00..." - FHD byte 0x00 = NO declared content size. So copy_decode finds the
+  solid frame's last block, then keeps reading; if the comp region (sub(ncz, p, ncz.size()-p)) has ANY trailing bytes
+  after the frame (NCA padding, or ncz overshoots the real NCA end), it parses them as a second frame and fails
+  "Data corruption detected". Small/unpadded NCZs have no trailing bytes so they work - matches why most titles mount
+  and this big one doesn't. FIX (for a deliberate nsmount session): decode EXACTLY total-0x4000 bytes - wrap the
+  StoreReader in .take(self.total-0x4000) and use zstd::Decoder reading that many bytes, OR stop at the first
+  complete frame - instead of copy_decode consuming the whole stream. Then re-mount Fortnite to confirm. This would
+  fix ANY NCZ whose frame is followed by padding, not just Fortnite. NOT done (separate repo, parked game, deliberate
+  change). Still unconfirmed vs the sparse-download-corruption alternative, but this is the more likely cause given
+  the valid frame start + partway failure.
