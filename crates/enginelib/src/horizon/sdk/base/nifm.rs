@@ -8,6 +8,9 @@ pub(super) static TABLE: &[Entry] = &[
     // nn::nifm
     Entry("_ZN2nn4nifm20CancelNetworkRequestEv", func!(crate::horizon::nifm::cancel_network_request())),
     Entry("_ZN2nn4nifm20SubmitNetworkRequestEv", func!(crate::guest::module_loader::nifm_submit_network_request())),
+    Entry("_ZN2nn4nifm27SubmitNetworkRequestAndWaitEv", func!(crate::horizon::nifm::submit_network_request_and_wait())),
+    Entry("_ZN2nn4nifm22GetCurrentIpConfigInfoEP7in_addrS2_S2_S2_S2_", func!(crate::horizon::nifm::current_ip_config_info(_, _, _, _, _))),
+    Entry("_ZN2nn4nifm22GetCurrentIpConfigInfoEPNS_6socket6InAddrES3_S3_S3_S3_", func!(crate::horizon::nifm::current_ip_config_info(_, _, _, _, _))),
     Entry("_ZN2nn4nifm22GetCurrentProxySettingEPNS0_12ProxySettingE", func!(crate::horizon::nifm::current_proxy_setting(_))),
     Entry("_ZN2nn4nifm22IsNetworkRequestOnHoldEv", func!(crate::guest::module_loader::nifm_false())),
     Entry("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEP7in_addr", func!(crate::horizon::nifm::current_primary_ip_address(_))),

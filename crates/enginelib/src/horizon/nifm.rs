@@ -47,6 +47,43 @@ pub(crate) unsafe extern "C" fn current_primary_ip_address(out: *mut u8) -> u32 
     0
 }
 
+/// GetCurrentIpConfigInfo(in_addr* ip, netmask, gateway, dns1, dns2): online, the host's address plus sensible
+/// /24 defaults (EOS reads this on the online path; a no-op default stub would hand it garbage). Args in the order the
+/// SDK stores them: address, netmask, gateway, primary DNS, secondary DNS (each 4 bytes, network order).
+pub(crate) unsafe extern "C" fn current_ip_config_info(
+    ip: *mut u8,
+    netmask: *mut u8,
+    gateway: *mut u8,
+    dns1: *mut u8,
+    dns2: *mut u8,
+) -> u32 {
+    let Some(a) = online().then(host_ipv4).flatten() else {
+        return no_internet_connection(ip);
+    };
+    let put = |p: *mut u8, v: [u8; 4]| {
+        if !p.is_null() {
+            std::ptr::copy_nonoverlapping(v.as_ptr(), p, 4);
+        }
+    };
+    put(ip, a);
+    put(netmask, [255, 255, 255, 0]);
+    let gw = [a[0], a[1], a[2], 1]; // /24 gateway guess (informational; EOS resolves names via getaddrinfo)
+    put(gateway, gw);
+    put(dns1, gw);
+    put(dns2, [8, 8, 8, 8]);
+    0
+}
+
+/// SubmitNetworkRequestAndWait(): the blocking "bring the connection up" call. Online -> it is already up, so succeed
+/// at once; offline -> no connection.
+pub(crate) unsafe extern "C" fn submit_network_request_and_wait() -> u32 {
+    if online() {
+        0
+    } else {
+        110 | (300 << 9)
+    }
+}
+
 /// The local address the host routes internet traffic from: a UDP socket "connected" to a public address (no
 /// packet is sent) reports it. Found once and cached: the routed address rarely changes within a run, and a game may
 /// poll GetCurrentPrimaryIpAddress, so this stays off the per-call syscall path.
