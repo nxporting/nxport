@@ -386,14 +386,85 @@ pub unsafe extern "C" fn rename_file(
     old_path: *const c_char,
     new_path: *const c_char,
 ) -> i32 {
+    rename(old_path, new_path, false)
+}
+
+/// nn::fs::RenameDirectory(from, to).
+pub unsafe extern "C" fn rename_directory(old_path: *const c_char, new_path: *const c_char) -> i32 {
+    rename(old_path, new_path, true)
+}
+
+/// RenameFile / RenameDirectory as Horizon has them: the source must be an entry of that kind (else PathNotFound) and
+/// the destination must not exist (PathAlreadyExists). The host's rename would replace an existing file instead.
+unsafe fn rename(old_path: *const c_char, new_path: *const c_char, dir: bool) -> i32 {
     let (Some((_, from)), Some((_, to))) = (save_host_path(old_path), save_host_path(new_path))
     else {
         return RESULT_PATH_NOT_FOUND;
     };
-    if let Err(err) = std::fs::rename(&from, &to) {
+    rename_host(&from, &to, dir)
+}
+
+fn rename_host(from: &std::path::Path, to: &std::path::Path, dir: bool) -> i32 {
+    if !std::fs::metadata(from).is_ok_and(|m| m.is_dir() == dir) {
+        return RESULT_PATH_NOT_FOUND;
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return RESULT_PATH_ALREADY_EXISTS;
+    }
+    if let Err(err) = std::fs::rename(from, to) {
         return errno_to_result(&err);
     }
     0
+}
+
+/// nn::fs::DeleteDirectory(path): an empty directory (DirectoryNotEmpty otherwise; PathNotFound for a file).
+pub unsafe extern "C" fn delete_directory(path: *const c_char) -> i32 {
+    let Some((guest, host)) = save_host_path(path) else {
+        return RESULT_PATH_NOT_FOUND;
+    };
+    let r = delete_directory_host(&host);
+    if r == 0 {
+        println!("[+] HLE: nn::fs::DeleteDirectory '{}'", guest);
+    }
+    r
+}
+
+fn delete_directory_host(host: &std::path::Path) -> i32 {
+    if !std::fs::metadata(host).is_ok_and(|m| m.is_dir()) {
+        return RESULT_PATH_NOT_FOUND;
+    }
+    match std::fs::remove_dir(host) {
+        Ok(()) => 0,
+        Err(err) => errno_to_result(&err),
+    }
+}
+
+#[cfg(test)]
+mod rename_delete_tests {
+    use super::*;
+
+    /// Horizon's rules: no replacing an existing destination, the source must be the right kind, DeleteDirectory only
+    /// takes an empty directory.
+    #[test]
+    fn rename_and_delete_follow_horizon() {
+        let d = std::env::temp_dir().join(format!("nxport-fs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        std::fs::write(d.join("f"), b"1").unwrap();
+        std::fs::write(d.join("g"), b"2").unwrap();
+        assert_eq!(rename_host(&d.join("f"), &d.join("g"), false), RESULT_PATH_ALREADY_EXISTS);
+        assert_eq!(std::fs::read(d.join("g")).unwrap(), b"2");
+        assert_eq!(rename_host(&d.join("a"), &d.join("h"), false), RESULT_PATH_NOT_FOUND);
+        assert_eq!(rename_host(&d.join("f"), &d.join("h"), true), RESULT_PATH_NOT_FOUND);
+        assert_eq!(rename_host(&d.join("a"), &d.join("b"), true), 0);
+        std::fs::write(d.join("b").join("x"), b"").unwrap();
+        assert_eq!(delete_directory_host(&d.join("b")), RESULT_DIRECTORY_NOT_EMPTY);
+        assert_eq!(delete_directory_host(&d.join("f")), RESULT_PATH_NOT_FOUND);
+        std::fs::remove_file(d.join("b").join("x")).unwrap();
+        assert_eq!(delete_directory_host(&d.join("b")), 0);
+        assert!(!d.join("b").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 pub(crate) unsafe extern "C" fn fs_is_save_data_existing(_uid: *const u8) -> bool {

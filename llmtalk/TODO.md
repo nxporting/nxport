@@ -3788,3 +3788,16 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   guest::call (+ new guest::call_f32 for lodBias). WINDOWS STILL GREYED: calling Unity from inside an HLE wait on a
   lifted host branched to 0x35 right after frame 1 (Cuphead) - nested guest calls from HLE code need work on lifted.
   Also fixed: the Unity Frame Rate menu only handled 3 of 5 choices (120 fps / Unlimited did nothing).
+- Unity calls on lifted hosts (Windows) - ruled out so far (2026-12-06, reading rt.c / module.rs / hle_abi.rs): the
+  nested guest::call runs on the caller's own Cpu (thread_cpu() == CURRENT during an HLE); sp is current (SPILL runs
+  before runtime entries); callee-saved regs are not reloaded after calls but the callee restores them; pc ends right
+  (call restores x30, the HLE adapter then sets pc = x30). Not yet checked: what the crash's pc 0x35 / lr 0 frame is
+  (run with --log-hle-first + the unity texture option and dump the guest chain at the bad branch), and whether
+  Unity's setter itself must not run inside a vsync wait (call it from a different HLE, e.g. present). Repro:
+  cuphead-audio app built with the Unity gate removed, --unity-texture-size 2, crashes right after frame 1.
+- nxnative item 1 (fs) DONE (2026-12-06): bound DeleteDirectory, RenameDirectory, GetFileOpenMode (open handles now
+  record their mode), ReadFile(handle,off,buf,size,ReadOption&) and Commit(names,count). Exact Horizon semantics:
+  rename never replaces an existing destination (PathAlreadyExists; the host rename replaced files - RenameFile
+  had that bug too, fixed), the source must be the right kind (PathNotFound), DeleteDirectory takes only an empty
+  directory (DirectoryNotEmpty 2002-0008). Unit-tested on host paths. Left from item 1: MountAddOnContent +
+  QueryMountAddOnContentCacheSize (with the DLC entry), Enable/DisableGlobalFileDataCache.

@@ -84,6 +84,7 @@ fn save_root() -> &'static str {
 // nn::fs Results (module 2): raw = module | (description << 9).
 const RESULT_PATH_NOT_FOUND: i32 = 0x202; // 2002-0001
 const RESULT_PATH_ALREADY_EXISTS: i32 = 0x402; // 2002-0002
+const RESULT_DIRECTORY_NOT_EMPTY: i32 = 0x1002; // 2002-0008
 const RESULT_TARGET_NOT_FOUND: i32 = 2 | (1002 << 9); // 2002-1002
 
 /// Every mount name the game has mounted and not unmounted (nn::fs::IsMounted). The routing tables below are kept
@@ -198,6 +199,7 @@ fn is_save_path(guest_path: &str) -> bool {
 fn errno_to_result(err: &std::io::Error) -> i32 {
     match err.kind() {
         std::io::ErrorKind::AlreadyExists => RESULT_PATH_ALREADY_EXISTS,
+        std::io::ErrorKind::DirectoryNotEmpty => RESULT_DIRECTORY_NOT_EMPTY,
         _ => RESULT_PATH_NOT_FOUND,
     }
 }
@@ -214,6 +216,8 @@ struct OpenFile {
     size: i64,
     /// Where it starts in `data`'s file: non-zero for a file inside a mod's romfs.bin (opened read-only, so writes fail).
     base: u64,
+    /// The OpenMode the game passed (GetFileOpenMode).
+    mode: i32,
 }
 
 static OPEN_FILES: Mutex<Vec<Option<OpenFile>>> = Mutex::new(Vec::new());
@@ -333,6 +337,7 @@ pub unsafe extern "C" fn open_file(
             path: path_str.to_string(),
             size,
             base: 0,
+            mode,
         }));
         *out_handle = files.len() as u64;
         println!(
@@ -347,7 +352,7 @@ pub unsafe extern "C" fn open_file(
 
     match image_entry(&path_str) {
         Some(ImageEntry::Dir) => return 0x00202602, // ResultTargetIsDirectory, as below
-        Some(ImageEntry::File(image, off, size, zs)) => return open_image_file(out_handle, &path_str, image, off, size, zs),
+        Some(ImageEntry::File(image, off, size, zs)) => return open_image_file(out_handle, &path_str, image, off, size, zs, mode),
         None => {}
     }
 
@@ -435,6 +440,7 @@ pub unsafe extern "C" fn open_file(
         path: path_str.to_string(),
         size,
         base: 0,
+        mode,
     }));
 
     let handle_id = (handle_idx + 1) as u64;
@@ -450,7 +456,7 @@ pub unsafe extern "C" fn open_file(
 }
 
 /// OpenFile of a file in a mod's romfs.bin, with its fallback: a path that found only `<path>.zs` reads decompressed.
-unsafe fn open_image_file(out_handle: *mut u64, path: &str, image: &RomfsImage, off: u64, size: u64, zs: bool) -> i32 {
+unsafe fn open_image_file(out_handle: *mut u64, path: &str, image: &RomfsImage, off: u64, size: u64, zs: bool, mode: i32) -> i32 {
     let opened = File::open(&image.path).and_then(|mut f| {
         if !zs {
             return Ok((FileData::Fd(f), size, off));
@@ -470,7 +476,7 @@ unsafe fn open_image_file(out_handle: *mut u64, path: &str, image: &RomfsImage, 
         }
     };
     let mut files = OPEN_FILES.lock().unwrap();
-    files.push(Some(OpenFile { data, path: path.to_string(), size: size as i64, base }));
+    files.push(Some(OpenFile { data, path: path.to_string(), size: size as i64, base, mode }));
     *out_handle = files.len() as u64;
     println!("[+] HLE: nn::fs::OpenFile handle={} path='{path}' -> {}+{off:#x} ({size} bytes)", files.len(), image.path.display());
     0
@@ -489,6 +495,15 @@ pub unsafe extern "C" fn get_file_size(out_size: *mut i64, handle: u64) -> i32 {
     } else {
         eprintln!("[-] HLE: nn::fs::GetFileSize invalid handle {}", handle);
         RESULT_PATH_NOT_FOUND
+    }
+}
+
+/// nn::fs::GetFileOpenMode(FileHandle) -> int: the OpenMode the file was opened with.
+pub unsafe extern "C" fn get_file_open_mode(handle: u64) -> i32 {
+    let files = OPEN_FILES.lock().unwrap();
+    match handle.checked_sub(1).and_then(|i| files.get(i as usize)) {
+        Some(Some(entry)) => entry.mode,
+        _ => 0,
     }
 }
 
@@ -608,6 +623,18 @@ pub unsafe extern "C" fn read_file_simple(
     )
 }
 
+/// nn::fs::ReadFile(FileHandle, long, void*, size_t, const ReadOption&): read_file_simple with read options (none
+/// changes what a read returns).
+pub unsafe extern "C" fn read_file_simple_option(
+    handle: u64,
+    offset: i64,
+    buffer: *mut u8,
+    size: usize,
+    option: *const (),
+) -> i32 {
+    read_file(std::ptr::null_mut(), handle, offset, buffer, size, option)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn close_file(handle: u64) {
     if handle == 0 {
@@ -679,6 +706,18 @@ pub unsafe extern "C" fn get_entry_type(out_type: *mut i32, path: *const c_char)
 
 #[no_mangle]
 pub unsafe extern "C" fn commit(_name: *const c_char) -> i32 {
+    0
+}
+
+/// nn::fs::Commit(const char* const* names, int count): commits several mounts together; each is committed as
+/// `commit` does (save writes reach the host files directly, so there is nothing held back to commit).
+pub unsafe extern "C" fn commit_many(names: *const *const c_char, count: i32) -> i32 {
+    for i in 0..count.max(0) as usize {
+        let r = commit(*names.add(i));
+        if r != 0 {
+            return r;
+        }
+    }
     0
 }
 
