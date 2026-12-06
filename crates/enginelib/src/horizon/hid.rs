@@ -325,7 +325,7 @@ pub(crate) unsafe extern "C" fn send_vibration_values(
 
 pub(crate) unsafe extern "C" fn is_vibration_permitted(out_permitted: *mut bool) -> i32 {
     if !out_permitted.is_null() {
-        *out_permitted = true;
+        *out_permitted = crate::host::live::rumble();
     }
     0
 }
@@ -701,3 +701,144 @@ pub(crate) fn send_vibration(handle: u32, v: [f32; 4]) {
 /// Which handheld Joy-Cons count as an active controller (both / either / none); the engine's controller is the
 /// keyboard / gamepad, so the mode is only kept for the game to read back.
 pub(crate) static HANDHELD_ACTIVATION_MODE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+// ---- gestures, debug pad, communication mode, six-axis fusion settings, firmware update (2026-12-06) ----
+// Without these the game's SDK code asks the hid service over IPC, which nxport does not serve.
+
+/// nn::hid::InitializeGesture(): nothing to connect to.
+pub(crate) unsafe extern "C" fn initialize_gesture() {}
+
+/// nn::hid::GetGestureStates(GestureState*, int) -> int: no gesture states (there is no gesture recognizer; the
+/// console reports none in docked mode, where the touch screen is out of reach).
+pub(crate) unsafe extern "C" fn get_gesture_states(_out: *mut u8, _count: i32) -> i32 {
+    0
+}
+
+/// nn::hid::GetDebugPadStates(DebugPadState*, int) -> int: the debug pad is not connected: each 32-byte state is zero
+/// (attributes 0: not connected) but for its sampling number, newest first.
+pub(crate) unsafe extern "C" fn get_debug_pad_states(out: *mut u8, count: i32) -> i32 {
+    let n = count.max(0) as usize;
+    if out.is_null() || n == 0 {
+        return 0;
+    }
+    let top = SAMPLING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    for i in 0..n {
+        let s = out.add(32 * i);
+        std::ptr::write_bytes(s, 0, 32);
+        (s as *mut i64).write_unaligned(top - i as i64);
+    }
+    n as i32
+}
+
+/// nn::hid::IsVibrationPermitted(): the Vibration setting.
+pub(crate) unsafe extern "C" fn is_vibration_permitted_now() -> bool {
+    crate::host::live::rumble()
+}
+
+static COMMUNICATION_MODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// nn::hid::GetNpadCommunicationMode(): the mode last set (wireless timing has no host meaning).
+pub(crate) unsafe extern "C" fn get_npad_communication_mode() -> i32 {
+    COMMUNICATION_MODE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// nn::hid::SetNpadCommunicationMode(NpadCommunicationMode).
+pub(crate) unsafe extern "C" fn set_npad_communication_mode(mode: i32) {
+    COMMUNICATION_MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Six-axis sensor fusion settings per SixAxisSensorHandle (u32): (enabled, revisePower, reviseRange). Stored and
+/// answered back; the host has no fusion to apply them to.
+fn fusion() -> &'static std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>>> = std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+unsafe fn sensor(h: *const u32) -> u32 {
+    if h.is_null() {
+        0
+    } else {
+        *h
+    }
+}
+
+/// nn::hid::EnableSixAxisSensorFusion(const SixAxisSensorHandle&, bool).
+pub(crate) unsafe extern "C" fn enable_six_axis_sensor_fusion(h: *const u32, on: bool) {
+    fusion().lock().unwrap().entry(sensor(h)).or_insert((false, 0.0, 0.0)).0 = on;
+}
+
+/// nn::hid::IsSixAxisSensorFusionEnabled(const SixAxisSensorHandle&): as set (off until then).
+pub(crate) unsafe extern "C" fn is_six_axis_sensor_fusion_enabled(h: *const u32) -> bool {
+    fusion().lock().unwrap().get(&sensor(h)).is_some_and(|f| f.0)
+}
+
+/// nn::hid::GetSixAxisSensorFusionParameters(float*, float*, const SixAxisSensorHandle&): as set; 0 before any
+/// SetSixAxisSensorFusionParameters (the console's defaults are not known here).
+pub(crate) unsafe extern "C" fn get_six_axis_sensor_fusion_parameters(power: *mut f32, range: *mut f32, h: *const u32) {
+    let (_, p, r) = fusion().lock().unwrap().get(&sensor(h)).copied().unwrap_or((false, 0.0, 0.0));
+    if !power.is_null() {
+        *power = p;
+    }
+    if !range.is_null() {
+        *range = r;
+    }
+}
+
+/// nn::hid::SetSixAxisSensorFusionParameters(const SixAxisSensorHandle&, float revisePower, float reviseRange).
+pub(crate) unsafe extern "C" fn set_six_axis_sensor_fusion_parameters(h: *const u32, power: f32, range: f32) {
+    let mut f = fusion().lock().unwrap();
+    let e = f.entry(sensor(h)).or_insert((false, 0.0, 0.0));
+    (e.1, e.2) = (power, range);
+}
+
+/// nn::hid::ResetSixAxisSensorFusionParameters(const SixAxisSensorHandle&): back to the values before any Set.
+pub(crate) unsafe extern "C" fn reset_six_axis_sensor_fusion_parameters(h: *const u32) {
+    if let Some(e) = fusion().lock().unwrap().get_mut(&sensor(h)) {
+        (e.1, e.2) = (0.0, 0.0);
+    }
+}
+
+/// nn::hid::IsFirmwareUpdateAvailableForSixAxisSensor(const SixAxisSensorHandle&): no update.
+pub(crate) unsafe extern "C" fn is_firmware_update_available_for_six_axis_sensor(_h: *const u32) -> bool {
+    false
+}
+
+/// nn::hid::ShowControllerFirmwareUpdate(const ControllerFirmwareUpdateArg&): no applet; success, as after an update
+/// that had nothing to do.
+pub(crate) unsafe extern "C" fn show_controller_firmware_update(_arg: *const u8) -> u32 {
+    0
+}
+
+/// nn::hid::SetNpadJoyAssignmentModeSingle(NpadIdType* other, const NpadIdType&, NpadJoyDeviceType) -> bool: whether the
+/// other Joy-Con went to a new npad. Controllers stay one here (assignment_noop), so it never does.
+pub(crate) unsafe extern "C" fn set_npad_joy_assignment_mode_single_out(_other: *mut u32, _id: *const u32, _ty: i32) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod more_hid_tests {
+    use super::*;
+
+    #[test]
+    fn fusion_settings_and_debug_pad() {
+        let h = 0x1234u32;
+        unsafe {
+            assert!(!is_six_axis_sensor_fusion_enabled(&h));
+            enable_six_axis_sensor_fusion(&h, true);
+            assert!(is_six_axis_sensor_fusion_enabled(&h));
+            set_six_axis_sensor_fusion_parameters(&h, 0.5, 0.25);
+            let (mut p, mut r) = (0f32, 0f32);
+            get_six_axis_sensor_fusion_parameters(&mut p, &mut r, &h);
+            assert_eq!((p, r), (0.5, 0.25));
+            reset_six_axis_sensor_fusion_parameters(&h);
+            get_six_axis_sensor_fusion_parameters(&mut p, &mut r, &h);
+            assert_eq!((p, r), (0.0, 0.0));
+            let mut pads = [0xffu8; 64];
+            assert_eq!(get_debug_pad_states(pads.as_mut_ptr(), 2), 2);
+            let s0 = i64::from_ne_bytes(pads[..8].try_into().unwrap());
+            let s1 = i64::from_ne_bytes(pads[32..40].try_into().unwrap());
+            assert_eq!(s0 - 1, s1);
+            assert!(pads[8..32].iter().all(|&b| b == 0));
+        }
+    }
+}

@@ -3805,3 +3805,9 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   effect within a day tried and kept only if it maps back exactly), StandardUserSystemClock::GetSystemClockContext
   (offset + steady time point, fixed source id), ClockSnapshot::CreateWithAdjustableSystemClock (= the standard
   snapshot). Unit test round-trips under any host zone.
+- nxnative item 3 (hid) DONE (2026-12-06): bound InitializeGesture, GetGestureStates (0 states: no gesture recognizer
+  - OPEN: handheld touch gestures, nxnative recognizes them from touch points), GetDebugPadStates (not connected,
+  sampling numbers newest first), IsVibrationPermitted() (the Vibration setting; the out-param variant now follows it
+  too, it said true always), Get/SetNpadCommunicationMode (kept), six-axis fusion enable/params (stored and answered
+  back; params start at 0 - OPEN: the console's defaults), IsFirmwareUpdateAvailableForSixAxisSensor (no),
+  ShowControllerFirmwareUpdate (success), SetNpadJoyAssignmentModeSingle 3-arg (false: controllers stay one).

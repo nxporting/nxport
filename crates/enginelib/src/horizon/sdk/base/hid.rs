@@ -84,6 +84,41 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn3hid29SetNpadHandheldActivationModeENS0_26NpadHandheldActivationModeE", func!(crate::horizon::hid::set_handheld_activation_mode(_))),
     Entry("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKj", func!(crate::horizon::hid::assignment_noop())),
     Entry("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE", func!(crate::horizon::hid::assignment_noop())),
+    Entry(
+        "_ZN2nn3hid30SetNpadJoyAssignmentModeSingleEPjRKjNS0_17NpadJoyDeviceTypeE",
+        func!(crate::horizon::hid::set_npad_joy_assignment_mode_single_out(_, _, _)),
+    ),
+    Entry("_ZN2nn3hid17InitializeGestureEv", func!(crate::horizon::hid::initialize_gesture())),
+    Entry("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", func!(crate::horizon::hid::get_gesture_states(_, _))),
+    Entry("_ZN2nn3hid17GetDebugPadStatesEPNS0_13DebugPadStateEi", func!(crate::horizon::hid::get_debug_pad_states(_, _))),
+    Entry("_ZN2nn3hid20IsVibrationPermittedEv", func!(crate::horizon::hid::is_vibration_permitted_now())),
+    Entry("_ZN2nn3hid24GetNpadCommunicationModeEv", func!(crate::horizon::hid::get_npad_communication_mode())),
+    Entry("_ZN2nn3hid24SetNpadCommunicationModeENS0_21NpadCommunicationModeE", func!(crate::horizon::hid::set_npad_communication_mode(_))),
+    Entry("_ZN2nn3hid25EnableSixAxisSensorFusionERKNS0_19SixAxisSensorHandleEb", func!(crate::horizon::hid::enable_six_axis_sensor_fusion(_, _))),
+    Entry(
+        "_ZN2nn3hid28IsSixAxisSensorFusionEnabledERKNS0_19SixAxisSensorHandleE",
+        func!(crate::horizon::hid::is_six_axis_sensor_fusion_enabled(_)),
+    ),
+    Entry(
+        "_ZN2nn3hid32GetSixAxisSensorFusionParametersEPfS1_RKNS0_19SixAxisSensorHandleE",
+        func!(crate::horizon::hid::get_six_axis_sensor_fusion_parameters(_, _, _)),
+    ),
+    Entry(
+        "_ZN2nn3hid32SetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleEff",
+        func!(crate::horizon::hid::set_six_axis_sensor_fusion_parameters(_, _, _)),
+    ),
+    Entry(
+        "_ZN2nn3hid34ResetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleE",
+        func!(crate::horizon::hid::reset_six_axis_sensor_fusion_parameters(_)),
+    ),
+    Entry(
+        "_ZN2nn3hid41IsFirmwareUpdateAvailableForSixAxisSensorERKNS0_19SixAxisSensorHandleE",
+        func!(crate::horizon::hid::is_firmware_update_available_for_six_axis_sensor(_)),
+    ),
+    Entry(
+        "_ZN2nn3hid28ShowControllerFirmwareUpdateERKNS0_27ControllerFirmwareUpdateArgE",
+        func!(crate::horizon::hid::show_controller_firmware_update(_)),
+    ),
     Entry("_ZN2nn3hid32ResetSevenSixAxisSensorTimestampEv", func!(crate::horizon::hid::reset_seven_six_axis_sensor_timestamp())),
     Entry("_ZN2nn3hid6detail13GetMouseStateEPNS0_10MouseStateE", func!(crate::horizon::hid::get_mouse_state(_))),
     Entry("_ZN2nn3hid6detail14GetMouseStatesEPiPNS0_10MouseStateEi", func!(crate::horizon::hid::detail_get_mouse_states(_, _, _))),
