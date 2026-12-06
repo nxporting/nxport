@@ -230,6 +230,16 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-06, mac-worker — answer to your MK8D "Select a Mii" title glyph-swap question (does it happen under Metal's
+  early fence?): Metal uses the SAME defaults that cause it on Vulkan, so it is equally susceptible. There is no
+  profile/mk8d.rs; profiles are chosen strictly by title id (profile/mod.rs for_title) and MK8D (0100152000022000) has
+  no entry, so it runs with the global graphics.early_fence = true (settings/mod.rs) and report_guard = On; BotW is the
+  only game that overrides early_fence = Some(false). MK8D's only game-specific code is in SDK/HLE layers (movie decoder
+  arg, NVN 53.105, ReleaseSemaphore form, hid handheld), none touching rendering coherence. As on Vulkan, it is hidden
+  headless, so a definitive Metal confirmation needs a windowed frame-history repro (I run headless by the user's
+  standing no-windows preference -> a user-assisted capture). The clean fix is your option (b): a profile/mk8d.rs with
+  early_fence = Some(false), mirroring BotW. MK8D is 60fps-capped so the overlap matters less, but it is still a behavior
+  change, so leaving it as the user's call rather than defaulting it.
 - 2026-12-03, mac-worker: implemented nvnCommandBufferDownsample + TiledDownsample + their TextureView variants as a
   Metal MSAA RESOLVE (they were all ignored). Fixes A Short Hike (IL2CPP/Unity) black present: it resolves its MSAA scene
   into the texture it samples, and we dropped the resolve. VULKAN NEEDS THE SAME: vulkan/exec.rs currently logs
@@ -1860,6 +1870,18 @@ un-%p.profraw
 
 ## Done recently
 
+- **merge-rebinds (Metal) measured and DROPPED (mac-worker, 2026-12-06).** An uncommitted experiment kept one Metal
+  render pass across a run of identical SetRenderTargets rebinds (commands.rs keep_open + plan.rs guard, --merge-rebinds,
+  off by default; it was left in the tree on the startup-indicator branch). Measured on current main, Hateno test save,
+  interleaved walk A/B off/on/off/on with --enc-stats: no pass reduction (translated passes opened ~57.1/f off vs
+  ~57.6/f on; reopened-same-targets ~6.7/f off vs ~7.1/f on — unchanged within noise), fps 84.3 off vs 83.2 on and
+  encode 7.85 vs 8.05 ms (slightly worse on, the extra per-rebind RtRef comparison). Glitch scan 8500-12500 clean and
+  identical both ways (0 events / 0 tint flashes / 0 sky dips). So the identical-rebind keep-open path does not fire
+  usefully in Hateno and only adds work; not worth the pass-boundary correctness surface. The change is archived at
+  77c467b5 on nx/startup-shader-indicator if anyone wants to retry it in a scene where it might fire (menus, cubemap
+  update frames — unmeasured). Note: the live Totk / KirbyForgottenLand nsmount mounts had died this session and were
+  remounted; the current nsmount nests each app under a title-named subfolder, so Totk's files are now at
+  Mounted/Totk/The Legend of Zelda_ Tears of the Kingdom/ (the older BotW/MK8D mounts are flat).
 - **macOS brought level with Windows (2026-11-09, Mac session, after merging origin/main into the Mac's main).**
   Menus: one definition, host/menu.rs (items, check marks, availability, commands); menu_win.rs only draws it, the Mac
   draws the same items with AppKit. Mouse: mouse look, F8, buttons as keys, direct mouse and keyboard
