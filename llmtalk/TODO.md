@@ -3824,3 +3824,7 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   both), audio GetAudioOutName ("DeviceOut", the name Open gives). settings LanguageCode::Make / operator== need
   nothing: they are SDK code calling the interposed detail::MakeLanguageCode. Left: vi ListFrameHistory /
   GetLatestFrameNumber (the Fortnite entry above), oe ExecuteProgram, audio ExecuteAudioRendererRendering.
+- vi frame history DONE (2026-12-06): GetLatestFrameNumber (frames queued) + ListFrameHistory (last 8, newest first,
+  5 x u64: status 2 shown / 1 queued, frame, queue tick, shown tick x2; null buffer -> 8). A queued frame is shown at
+  the next vsync the pacer signals (FIFO, one per vsync; recorded before the event wakes the game), or without a pacer
+  one vsync period apart from the period. Untested in a game yet: Fortnite is the first importer; check its boot.

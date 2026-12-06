@@ -102,6 +102,7 @@ pub(crate) fn nn_vi_start_vsync_pacer(ev: std::sync::Arc<HleSystemEvent>) {
     std::thread::Builder::new()
         .name("hle-vsync".into())
         .spawn(|| {
+            PACER_RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
             let period = || std::time::Duration::from_nanos(VSYNC_PERIOD_NS.load(std::sync::atomic::Ordering::Relaxed));
             let mut next = std::time::Instant::now() + period();
             loop {
@@ -111,6 +112,8 @@ pub(crate) fn nn_vi_start_vsync_pacer(ev: std::sync::Arc<HleSystemEvent>) {
                 }
                 // A late wake-up (or a change of rate) starts the grid again rather than signalling to catch up.
                 next = (next + period()).max(std::time::Instant::now());
+                // The flip this vsync makes, before the game it wakes reads the frame history.
+                frame_vsync(crate::platform::clock::ticks());
                 for e in EVENTS.lock().unwrap().iter() {
                     hle_system_event_signal(e);
                 }
@@ -162,3 +165,120 @@ pub(crate) fn present_paced_wait() {
 /// nn::vi::CloseDisplay(Display*) / DestroyLayer(Layer*) / Finalize(): the display and its layer are the host window,
 /// which stays for the run; nothing to release.
 pub(crate) unsafe extern "C" fn release_noop() {}
+
+// ---- frame history (nn::vi::GetLatestFrameNumber / ListFrameHistory) ----
+// The console's compositor shows every frame the game queues, in order, one per refresh. Unreal's Switch renderer tracks
+// its flips by this history (its viewport thread waits for each vsync, lists the history and takes the newest frame
+// shown as the latest flip, which completes its frame-end fences); without it, it waits forever after its first frames.
+// Here a queued frame is shown at the next vsync the pacer signals (FIFO, one per vsync), so the flips a game reads
+// agree with the vsync events it waits on. Without a pacer (no game asked for the vsync event), frames are shown on the
+// same rule from the vsync period when the history is read.
+
+/// A frame of the history: (frame number, queue tick, shown tick or 0).
+type FrameEntry = (u64, u64, u64);
+
+struct FrameHistory {
+    /// The newest frames, oldest first (at most FRAME_HISTORY).
+    frames: std::collections::VecDeque<FrameEntry>,
+    /// Frames queued so far (GetLatestFrameNumber).
+    latest: u64,
+}
+
+const FRAME_HISTORY: usize = 8;
+
+static FRAMES: StdMutex<FrameHistory> = StdMutex::new(FrameHistory { frames: std::collections::VecDeque::new(), latest: 0 });
+static PACER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The game queued a frame for presentation (nvnQueuePresentTexture).
+pub(crate) fn frame_queued() {
+    let mut h = FRAMES.lock().unwrap();
+    h.latest += 1;
+    let n = h.latest;
+    h.frames.push_back((n, crate::platform::clock::ticks(), 0));
+    while h.frames.len() > FRAME_HISTORY {
+        h.frames.pop_front();
+    }
+}
+
+/// A vsync: the oldest frame queued before it and not yet shown is shown now.
+fn frame_vsync(now: u64) {
+    let mut h = FRAMES.lock().unwrap();
+    if let Some(f) = h.frames.iter_mut().find(|f| f.2 == 0 && f.1 <= now) {
+        f.2 = now;
+    }
+}
+
+/// Without the pacer: frames shown one per vsync period after being queued, in order, up to `now`.
+fn frames_shown_by_period(h: &mut FrameHistory, now: u64) {
+    let period = crate::platform::clock::ns_to_ticks(VSYNC_PERIOD_NS.load(std::sync::atomic::Ordering::Relaxed));
+    let mut prev = 0u64;
+    for f in h.frames.iter_mut() {
+        if f.2 == 0 {
+            let at = (f.1 + period).max(prev + period);
+            if at > now {
+                break;
+            }
+            f.2 = at;
+        }
+        prev = f.2;
+    }
+}
+
+/// nn::vi::GetLatestFrameNumber(u64*, const Layer*): the frames queued so far.
+pub(crate) unsafe extern "C" fn get_latest_frame_number(out: *mut u64, _layer: *const ()) -> u32 {
+    if !out.is_null() {
+        *out = FRAMES.lock().unwrap().latest;
+    }
+    0
+}
+
+/// nn::vi::ListFrameHistory(FrameInfo*, int, const Layer*) -> int: the last 8 frames, newest first. FrameInfo is 40 bytes:
+/// u64 status (2 shown, 1 queued), frame number, queue tick, then the shown tick twice (0 while queued). A null buffer
+/// asks for the size: 8.
+pub(crate) unsafe extern "C" fn list_frame_history(out: *mut u64, count: i32, _layer: *const ()) -> i32 {
+    if out.is_null() || count <= 0 {
+        return FRAME_HISTORY as i32;
+    }
+    let mut h = FRAMES.lock().unwrap();
+    if !PACER_RUNNING.load(std::sync::atomic::Ordering::Relaxed) {
+        frames_shown_by_period(&mut h, crate::platform::clock::ticks());
+    }
+    let mut k = 0usize;
+    for &(n, queued, shown) in h.frames.iter().rev().take(count as usize) {
+        let o = out.add(5 * k);
+        o.write_unaligned(if shown != 0 { 2 } else { 1 });
+        o.add(1).write_unaligned(n);
+        o.add(2).write_unaligned(queued);
+        o.add(3).write_unaligned(shown);
+        o.add(4).write_unaligned(shown);
+        k += 1;
+    }
+    k as i32
+}
+
+#[cfg(test)]
+mod frame_history_tests {
+    use super::*;
+
+    #[test]
+    fn fifo_one_per_vsync_newest_first() {
+        for _ in 0..10 {
+            frame_queued();
+        }
+        let now = crate::platform::clock::ticks();
+        frame_vsync(now);
+        frame_vsync(now);
+        let mut out = [0u64; 5 * 8];
+        assert_eq!(unsafe { list_frame_history(std::ptr::null_mut(), 0, std::ptr::null()) }, 8);
+        PACER_RUNNING.store(true, std::sync::atomic::Ordering::Relaxed);
+        let k = unsafe { list_frame_history(out.as_mut_ptr(), 8, std::ptr::null()) };
+        assert_eq!(k, 8);
+        // Newest first: frames 10..3; the two oldest kept (3, 4) were shown by the two vsyncs.
+        assert_eq!((out[1], out[5 * 7 + 1]), (10, 3));
+        assert_eq!((out[5 * 7], out[5 * 6], out[5 * 5]), (2, 2, 1));
+        assert_eq!(out[0], 1);
+        let mut latest = 0u64;
+        unsafe { get_latest_frame_number(&mut latest, std::ptr::null()) };
+        assert_eq!(latest, 10);
+    }
+}
