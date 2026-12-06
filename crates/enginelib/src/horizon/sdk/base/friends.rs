@@ -21,6 +21,15 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends12SetAllocatorEPFPvmEPFvS1_mE", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
     Entry("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
+    // EOS SDK overloads, which take a NetworkServiceAccountId* in place of Friend*/the extra Uid: same int* count
+    // first arg, so reuse the empty-list stubs (an empty but valid list, vs the loader default stub's garbage count).
+    Entry("_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
+    Entry("_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
+    Entry("_ZN2nn7friends18GetBlockedUserListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEii", func!(crate::horizon::friends::get_friend_list(_))),
+    Entry("_ZN2nn7friends18GetBlockedUserListEPiPNS_7account23NetworkServiceAccountIdEii", func!(crate::horizon::friends::get_friend_list(_))),
+    Entry("_ZN2nn7friends25EnsureFriendListAvailableEPNS0_12AsyncContextE", func!(crate::horizon::friends::ok())),
+    Entry("_ZN2nn7friends30EnsureBlockedUserListAvailableEPNS0_12AsyncContextE", func!(crate::horizon::friends::ok())),
+    Entry("_ZN2nn7friends30EnsureBlockedUserListAvailableEPNS0_12AsyncContextERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends25EnsureFriendListAvailableEPNS0_12AsyncContextERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends27CheckFriendListAvailabilityEPbRKNS_7account3UidE", func!(crate::horizon::friends::out_true(_))),
