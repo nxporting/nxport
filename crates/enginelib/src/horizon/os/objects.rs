@@ -719,16 +719,11 @@ pub(crate) fn hle_system_event_register(addr: usize) -> std::sync::Arc<HleSystem
     ev
 }
 
-// nn::os::SystemEvent (class) wraps a SystemEventType; accept a pointer to either,
-// i.e. the registered address or a small offset into it.
+// The exact SystemEventType address only. (nn::os::SystemEvent's only member is its SystemEventType, so a pointer to
+// the class is the same address.) Matching nearby addresses too made a game's own event alias a registered one:
+// FMOD's quit event sits 0x30 after its AudioOut buffer event, so the first released buffer stopped Cuphead's mixer.
 pub(crate) fn hle_system_event_lookup(addr: usize) -> Option<std::sync::Arc<HleSystemEvent>> {
-    HLE_SYSTEM_EVENTS
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|(a, _)| addr >= *a && addr - *a < 0x40)
-        .min_by_key(|(a, _)| addr - *a)
-        .map(|(_, e)| e.clone())
+    HLE_SYSTEM_EVENTS.lock().unwrap().iter().find(|(a, _)| *a == addr).map(|(_, e)| e.clone())
 }
 
 pub(crate) fn hle_system_event_signal(ev: &HleSystemEvent) {
@@ -762,4 +757,20 @@ pub(crate) fn me() -> usize {
 /// Signals an nn::os::EventType the game initialised through the HLE (for HLE'd libraries that report to the game).
 pub(crate) fn signal_event_at(ev: usize) {
     unsafe { crate::horizon::os::signal_event(ev as *mut u8) }
+}
+
+#[cfg(test)]
+mod system_event_tests {
+    use super::*;
+
+    /// A game's own event right after a registered one must not alias it (FMOD's quit event, 0x30 after its AudioOut
+    /// event, read as signaled and stopped Cuphead's mixer).
+    #[test]
+    fn lookup_is_exact() {
+        let a = 0x7fff_0000_1000usize;
+        hle_system_event_register_signaled(a);
+        assert!(hle_system_event_lookup(a).is_some());
+        assert!(hle_system_event_lookup(a + 0x30).is_none());
+        HLE_SYSTEM_EVENTS.lock().unwrap().retain(|(x, _)| *x != a);
+    }
 }

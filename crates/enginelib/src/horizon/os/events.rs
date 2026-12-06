@@ -553,7 +553,19 @@ pub(crate) unsafe extern "C" fn try_wait_timer_event(ev: *mut ()) -> bool {
 pub(crate) unsafe extern "C" fn try_wait_system_event(event: *mut ()) -> u8 {
     record_hle_call("os::try_wait_system_event");
     match hle_system_event_lookup(event as usize) {
-        Some(ev) => std::mem::replace(&mut *ev.signaled.lock().unwrap(), ev.after_wait()) as u8,
+        Some(ev) => {
+            // Only a signal that is there is consumed (auto-clear) or kept (manual-clear); an unsignaled event stays
+            // unsignaled. (Writing after_wait() unconditionally signaled every manual-clear event on its first
+            // TryWait: FMOD's quit event, so Cuphead's mixer quit at once and the game was silent.)
+            let mut s = ev.signaled.lock().unwrap();
+            let was = *s;
+            *s = was && ev.after_wait();
+            drop(s);
+            if crate::settings::try_get().is_some_and(|s| s.log.log_sysevent_waits) {
+                println!("[sysevent] TryWait({event:p}) -> {was}");
+            }
+            was as u8
+        }
         None => {
             static SEEN: StdMutex<Vec<usize>> = StdMutex::new(Vec::new());
             let mut seen = SEEN.lock().unwrap();
@@ -574,7 +586,7 @@ pub(crate) unsafe extern "C" fn try_wait_system_event(event: *mut ()) -> u8 {
 pub(crate) unsafe extern "C" fn timed_wait_system_event(event: *mut (), timeout_ns: i64) -> bool {
     crate::profile::main_thread_tick("timed_wait_system_event");
     record_hle_call("os::timed_wait_system_event");
-    if crate::settings::get().log.log_sysevent_waits {
+    if crate::settings::try_get().is_some_and(|s| s.log.log_sysevent_waits) {
         static SEEN: StdMutex<Vec<usize>> = StdMutex::new(Vec::new());
         let mut seen = SEEN.lock().unwrap();
         if !seen.contains(&(event as usize)) {
@@ -652,6 +664,9 @@ pub(crate) unsafe extern "C" fn wait_system_event(event: *mut ()) {
 /// nn::os::CreateSystemEvent(SystemEventType*, EventClearMode, bool interprocess): an event the game signals and waits
 /// on itself (EventClearMode 0 ManualClear, 1 AutoClear). The SDK's version creates a kernel event by syscall.
 pub(crate) unsafe extern "C" fn create_system_event(event: *mut (), clear_mode: i32, _interprocess: bool) -> u32 {
+    if crate::settings::try_get().is_some_and(|s| s.log.log_sysevent_waits) {
+        println!("[sysevent] Create({event:p}, clear_mode={clear_mode})");
+    }
     let ev = hle_system_event_register(event as usize);
     ev.manual.store(clear_mode == 0, std::sync::atomic::Ordering::Relaxed);
     0
@@ -659,6 +674,9 @@ pub(crate) unsafe extern "C" fn create_system_event(event: *mut (), clear_mode: 
 
 /// nn::os::SignalSystemEvent(SystemEventType*).
 pub(crate) unsafe extern "C" fn signal_system_event(event: *mut ()) {
+    if crate::settings::try_get().is_some_and(|s| s.log.log_sysevent_waits) {
+        println!("[sysevent] Signal({event:p}) by the game");
+    }
     if let Some(ev) = hle_system_event_lookup(event as usize) {
         hle_system_event_signal(&ev);
     }
@@ -945,4 +963,33 @@ pub(crate) unsafe extern "C" fn timed_send_message_queue(mq: *mut u8, data: u64,
 
 pub(crate) unsafe extern "C" fn timed_jam_message_queue(mq: *mut u8, data: u64, timeout_ns: i64) -> bool {
     mq_send(mq as usize, data, true, deadline_ns(timeout_ns))
+}
+
+#[cfg(test)]
+mod system_event_try_wait_tests {
+    use super::*;
+
+    /// A try-wait leaves an unsignaled event unsignaled, keeps a manual-clear signal and consumes an auto-clear one.
+    /// (An unsignaled ManualClear event once read as signaled from its second TryWait on: FMOD's quit event, which
+    /// silenced Cuphead.)
+    #[test]
+    fn try_wait_keeps_or_consumes_only_a_real_signal() {
+        // The HLE entry points note coverage, which reads the settings.
+        let _ = crate::settings::try_install(crate::settings::Settings::default());
+        let mut manual = [0u8; 0x30];
+        let mut auto = [0u8; 0x30];
+        let (m, a) = (manual.as_mut_ptr() as *mut (), auto.as_mut_ptr() as *mut ());
+        unsafe {
+            create_system_event(m, 0, false);
+            create_system_event(a, 1, false);
+            assert_eq!((try_wait_system_event(m), try_wait_system_event(m)), (0, 0));
+            assert_eq!((try_wait_system_event(a), try_wait_system_event(a)), (0, 0));
+            signal_system_event(m);
+            signal_system_event(a);
+            assert_eq!((try_wait_system_event(m), try_wait_system_event(m)), (1, 1));
+            assert_eq!((try_wait_system_event(a), try_wait_system_event(a)), (1, 0));
+            destroy_system_event(m);
+            destroy_system_event(a);
+        }
+    }
 }

@@ -3730,3 +3730,39 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   rebuild restores it. Lesson: a swapped exe also drops the icon, not only risks a trampoline mismatch.
 - C: hit 847 MB (2026-12-06 12:40): the pagefile grew to 11 GB (Fortnite builder ~10 GB RAM + Cuphead) on top of the
   19 GB Fortnite unpack temp. Freed target/xcheck + target/debug (12 GB free). Build test builders on D:, not C:.
+- Unity menu options are no-ops on Windows (found 2026-12-06 answering the user): profile/unity.rs tick() returns
+  unless cfg!(nx_native) (Apple Silicon only: "a lifted game's code is not called directly"), but host/menu.rs shows
+  Texture Size / Frame Rate / LOD whenever unity::detected(), which works on Windows. So on Windows the Unity options
+  show and change nothing. Fix: call the resolved icalls through the lifted entry (the lifter has a guest-call path
+  for HLE callbacks) or hide the submenu where tick() cannot apply. Asked the user whether Texture Size changed
+  anything in their Windows Cuphead.
+- Cuphead silence ROOT CAUSE (2026-12-06, supersedes the PlayedSampleCount guess above): FMOD's "audio out thread"
+  (main+0x22a8928) loops WaitSystemEvent(obj+0x3d0, AudioOut event) -> refill -> TryWaitSystemEvent(obj+0x400 = its
+  QUIT event) and exits on true. hle_system_event_lookup matched any address within 0x40 AFTER a registered event, so
+  the unregistered quit event (0x30 later) aliased the AudioOut event, read as signaled after the first released
+  buffer, and the mixer quit. Fix: exact-address lookup (objects.rs; SystemEvent's only member is its
+  SystemEventType, so class pointers are the same address). Also fixes friends.rs:70 / oe.rs:145 register-if-missing,
+  which a nearby event satisfied. Test app D:\nxport-games\apps\cuphead-audio (audio WAV check pending).
+- nxnative HLE MINING (user asked, 2026-12-06): 170 functions that our mounted games import (TotK, MK8D, Toad,
+  Cuphead, Kirby FL, Among Us, Fortnite), that nxnative (seedds/nxnative, clone in Downloads, efdac60) implements, and
+  that our source never names. They resolve to the game's own SDK code, which talks to services over IPC - and we
+  serve NO service IPC (svc.rs send_sync_request: "service IPC is not supported here"), so each one FAILS when called
+  (nn::fs aborts on unexpected results). None hit in boot runs: latent, triggered by actions. Ranked:
+  1. fs (crash risk on save paths): DeleteDirectory, RenameDirectory, GetFileOpenMode, ReadFile(+ReadOption) [Among
+     Us, Cuphead]; Commit(char const* const*, int) [Among Us]; MountAddOnContent + QueryMountAddOnContentCacheSize
+     [Among Us, Toad, Cuphead, Fortnite, MK8D: DLC - ties to the DLC entry]; Enable/DisableGlobalFileDataCache
+     [Among Us, Fortnite] (no-op).
+  2. time: ToPosixTime(int*,PosixTime*,int,CalendarTime const&) [Among Us, Toad, Cuphead];
+     StandardUserSystemClock::GetSystemClockContext [Among Us, Cuphead]; ClockSnapshot::CreateWithAdjustableSystemClock
+     [Kirby].
+  3. hid: InitializeGesture/GetGestureStates [Among Us, Cuphead], GetDebugPadStates [Cuphead], six-axis fusion get/
+     set/reset/enable/is-enabled, Get/SetNpadCommunicationMode, IsVibrationPermitted, ShowControllerFirmwareUpdate,
+     SetNpadJoyAssignmentModeSingle(3-arg), IsFirmwareUpdateAvailableForSixAxisSensor.
+  4. vi/oe/misc: vi CloseDisplay/DestroyLayer/Finalize [Kirby], ListFrameHistory/GetLatestFrameNumber [Fortnite];
+     oe Enable/DisableScreenShot [Fortnite], Enable/DisableCrashReport [Among Us], ExecuteProgram [Fortnite];
+     nifm SetLocalNetworkMode [Among Us, Cuphead, MK8D]; audio GetAudioOutName [Fortnite]; settings
+     LanguageCode::Make [MK8D], operator==(LanguageCode, Language) [Toad, Kirby].
+  5. online-only (park with online): ssl (17, incl. nnssl* C API), ec (24, eShop), friends (19), account (11), ngc,
+     prepo, web, err Show*.
+  Each nxnative entry has a one-line behaviour note (HLE_FORCE second string): table in scratch (re-derivable: grep
+  HLE_FORCE in nxnative dm/). Next: implement 1-2 first, each with the exact console behaviour (read the SDK), tests.

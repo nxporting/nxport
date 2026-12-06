@@ -39,7 +39,9 @@ struct Out {
     channels: u32,
     started: bool,
     /// Appended buffers with the time their last sample plays (None until started).
-    queue: VecDeque<(usize, Option<Instant>, Duration)>,
+    queue: VecDeque<(usize, Option<Instant>, Duration, u64)>,
+    /// Sample frames of the buffers that finished playing (GetAudioOutPlayedSampleCount).
+    played: u64,
     released: VecDeque<usize>,
     /// When the last scheduled buffer finishes.
     tail: Option<Instant>,
@@ -71,12 +73,13 @@ impl Out {
         }
     }
     fn retire(&mut self, now: Instant) {
-        while let Some(&(b, Some(end), _)) = self.queue.front() {
+        while let Some(&(b, Some(end), _, frames)) = self.queue.front() {
             if end > now {
                 break;
             }
             self.queue.pop_front();
             self.released.push_back(b);
+            self.played += frames;
         }
     }
 }
@@ -111,6 +114,7 @@ unsafe extern "C" fn open_default(o: *mut AudioOutHead, p: *const i32) -> u32 {
             started: false,
             queue: VecDeque::new(),
             released: VecDeque::new(),
+            played: 0,
             tail: None,
             event: None,
         },
@@ -178,10 +182,12 @@ unsafe extern "C" fn sample_byte_size(format: i32) -> usize {
 }
 
 unsafe extern "C" fn close(o: *mut AudioOutHead) {
+    println!("[audout] CloseAudioOut({o:p})");
     let mut g = OUTS.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(HashMap::new).remove(&(o as usize));
 }
 unsafe extern "C" fn start(o: *mut AudioOutHead) -> u32 {
+    println!("[audout] StartAudioOut({o:p})");
     (*o).state = STATE_STARTED;
     with(o, |s| {
         s.started = true;
@@ -190,6 +196,7 @@ unsafe extern "C" fn start(o: *mut AudioOutHead) -> u32 {
     0
 }
 unsafe extern "C" fn stop(o: *mut AudioOutHead) {
+    println!("[audout] StopAudioOut({o:p})");
     (*o).state = STATE_STOPPED;
     with(o, |s| {
         // Stopping releases nothing by itself; unplayed buffers are rescheduled from the next start.
@@ -251,7 +258,7 @@ unsafe extern "C" fn append(o: *mut AudioOutHead, b: *mut AudioOutBuffer) -> boo
     with(o, |s| {
         let frames = size / (2 * s.channels.max(1) as u64);
         let d = Duration::from_nanos(frames * 1_000_000_000 / s.rate.max(1) as u64);
-        s.queue.push_back((b as usize, None, d));
+        s.queue.push_back((b as usize, None, d, frames));
         s.schedule(Instant::now());
         true
     })
@@ -286,6 +293,15 @@ unsafe extern "C" fn flush(o: *mut AudioOutHead) -> bool {
         true
     })
     .unwrap_or(false)
+}
+/// GetAudioOutPlayedSampleCount: sample frames played since the output opened (whole buffers, as they finish).
+/// FMOD (Cuphead) paces its mixer with it.
+unsafe extern "C" fn played_sample_count(o: *const AudioOutHead) -> u64 {
+    with(o, |s| {
+        s.retire(Instant::now());
+        s.played
+    })
+    .unwrap_or(0)
 }
 unsafe extern "C" fn set_volume(_o: *mut AudioOutHead, _v: f32) {}
 unsafe extern "C" fn get_volume(_o: *const AudioOutHead) -> f32 {
@@ -333,6 +349,7 @@ pub fn lookup(name: &str) -> Option<usize> {
         "_ZN2nn5audio22GetAudioOutBufferCountEPKNS0_8AudioOutE" => a!(buffer_count(_)),
         "_ZN2nn5audio21FlushAudioOutBuffersEPNS0_8AudioOutE" => a!(flush(_)),
         "_ZN2nn5audio17SetAudioOutVolumeEPNS0_8AudioOutEf" => a!(set_volume(_, _)),
+        "_ZN2nn5audio28GetAudioOutPlayedSampleCountEPKNS0_8AudioOutE" => a!(played_sample_count(_)),
         "_ZN2nn5audio17GetAudioOutVolumeEPKNS0_8AudioOutE" => a!(get_volume(_)),
         _ => None,
     }
