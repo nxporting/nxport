@@ -363,7 +363,7 @@ pub fn entry_ref(addr: u64) -> Option<&'static Hle> {
         Box::leak(Box::new(h))
     });
     drop(kept);
-    if first && crate::settings::get().log.log_hle_first {
+    if first && crate::settings::try_get().is_some_and(|s| s.log.log_hle_first) {
         println!(
             "[hle-first] {} (frame {}, thread {:?})",
             h.id(),

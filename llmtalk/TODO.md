@@ -2870,3 +2870,366 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   (handheld f_70007c0470), called only from f_7000632010 (main_033.c, sead's npad device read). Next: follow the
   stick from that read to the float conversion (sead controller) and to the camera; the f_70005b5xxx angle-constant
   candidates are matrix code, not it. Lift of main kept at D:\nxport-games\tmp\toad-main-c.
+  FOUND the exact code (2026-12-05, via main's symbols + aarch64 disassembly; addresses are main offsets, base
+  0x7000000000): the diorama camera is CameraPoserKinopioBrigade::calcBaseAngle (main+0x1ec10, 0x730 bytes). It reads
+  the 2-axis stick dir (both axes, 0.71/0.71 on a diagonal) via kp::tryGetKinopioCameraInputStickDir(Mask)
+  (main+0x27d070 / +0x27c1a0), which just picks the source (kp::getLeftStick/getRightStick/getPadCrossDir) and writes
+  the full Vector2f. The one-axis behaviour is in calcBaseAngle itself, at main+0x1f1f8:
+      fcmp s2, s3          ; s2 = |x|, s3 = |y|
+      b.pl main+0x1f260    ; |x| >= |y|  -> YAW block (field +0xf4, unbounded rotate, from x)
+                           ; else        -> PITCH block (field +0xf0, clamped tilt, from y)
+  So each frame it applies ONLY the dominant axis; the two blocks converge on a shared flag/mask tail (flags OR'd
+  into +0xa8: 0x4 = yaw moved, 0x2 = pitch moved). Deadzone exit at main+0x1f308 when neither |axis| exceeds the
+  threshold s4 = [main+0xd1702c]. On a held keyboard diagonal |x|==|y| so b.pl (>=) always takes yaw: turns, never
+  tilts. This is the game's design (grid-like one-axis-at-a-time), not an engine bug - matches the user's report.
+  PATCH PLAN (opt-in, off by default, Captain Toad profile only): make the two axis updates independent instead of
+  mutually exclusive - run the yaw block when |x|>thr AND the pitch block when |y|>thr. In-place rewrite is awkward
+  (the blocks share the flag/mask tail and clobber s1=y), so redirect the decision region (main+0x1f1bc..0x1f308)
+  to an engine code cave via the live-patch/hook path that re-does both blocks (yaw: +0xf4 += x*sign; pitch:
+  clamp into +0xf0 += y*sign using the same isInRange main+0x345ac0 and sign flag), then rejoins the tail/flags.
+  Gated on a new display setting (e.g. kinopio_camera_diagonals, default off), applied only for title 01009bf0072d4000.
+  CameraPoserSubjective::update (main+0x23690) has the same pattern (two more call sites main+0x1f, +0x23) if the
+  first-person camera needs it too. Estimate ~3-5 h incl. the hook, the profile setting, a Toad rebuild and a muted
+  in-game check. Threshold/sign offsets are version-specific (this is base+v327680, build 01009bf0072d4000); re-read
+  per version. Disassembly/symbol tooling used locally, not in the repo.
+  KEY CONSTRAINT (2026-12-05): a module_patch is applied in the loader "before the code is relocated, lifted or run,
+  so the build and the game run the same bytes" (guest/loader.rs:242); on Windows the lift is at BUILD time, so the
+  patch is BAKED into the exe - it cannot be a live Display-menu toggle. guest_modules installs the resolved settings
+  before load() (startup.rs:74), so a patch fn CAN gate on settings::get() at lift time, but that reads the BUILD's
+  settings. So "opt-in, off by default" = a BUILD-TIME option (default off; rebuild Toad to enable), matching the
+  builder's bake model - not a runtime switch. A true runtime toggle would need the live-patch path and baking both
+  behaviours + a runtime flag (more work/fragility). Other issues: (a) fragile FP branch-retarget, only feel-
+  validatable in-game; (b) setting both +0xa8 "axis moved" bits may couple to camera snapping/direction bookkeeping -
+  check; (c) it's a preference, not a bug (console intends one-axis diorama movement), so it won't match Switch/
+  Ryujinx; (d) the patch is pre-lift arch-level so it works on Mac/iOS too - tell mac-worker. Profile itself is small
+  (GameKind + title-id const + profile/toad.rs + register in PROFILES), like smo.rs; keep it inert except the gated
+  patch.
+  RESOLVED APPROACH (2026-12-05, user's call): ship it as a CODE MOD (pchtxt keyed to main's build id), NOT a
+  GameProfile/module_patch and NOT engine code. One source of truth, two existing delivery paths: desktop
+  (Windows/Mac) drops it in the app's runtime mods folder -> live code-mod path, toggleable in the Mods menu, off by
+  default, no rebuild; iOS has no runtime code-mod path so bake it via the builder's Built-in mods (the builder
+  already lifts a mod-patched main, windows.rs base_mods/code_mods), off by default (default IPA omits it). Do NOT
+  bundle it as a profile BundledMod (those write to bundled_mods/ and risk on-by-default); keep it a standalone
+  optional pchtxt. pchtxt offset convention: @nsobid-<build id>, @flag offset_shift 0x100, so a line's offset =
+  module vaddr + 0x100 (e.g. the pick at vaddr 0x1f1fc -> pchtxt offset 0x1f2fc). Remaining work = author the ARM64
+  byte rewrite of calcBaseAngle (reuse the game's own blocks via branch-retarget: run yaw when |x|>thr AND pitch
+  when |y|>thr) and feel-test in a muted run; no profile/settings plumbing needed.
+  DONE + MECHANICALLY VERIFIED (2026-12-05): patch authored and built as a pchtxt. The region [0x1f1f0,0x1f308) of
+  calcBaseAngle is replaced with a self-contained sequence that computes the sign once, applies YAW (+0xf4 += x*sign)
+  when |x|>thr AND PITCH (+0xf0, with the game's own isInRange main+0x345ac0 clamp) when |y|>thr, then runs the
+  unchanged source-flag/bookkeeping tail once and `b` to the preserved epilogue at 0x1f308. The deadzone at
+  0x1f1bc-0x1f1ec is untouched (still exits to 0x1f308 when both axes are inside it). 280-byte payload; disassembling
+  the patched main shows clean boundaries, correct adrp/bl targets, epilogue intact. Because the flag bits at +0xa8
+  encode the input SOURCE (not which axis moved), the tail is unchanged when both axes move. Mod file:
+  D:\nxport-games\mods\Captain Toad Diagonal Camera\exefs\diagonal_camera.pchtxt (@nsobid-A342983A91CACF49...,
+  @flag offset_shift 0x100, one line at 0x1F1F0). TO TEST on desktop: run the app with --mods-dir pointing at
+  D:\nxport-games\mods and --live-patches=true (an app built without code mods needs this; a baked build turns it on
+  automatically), hold a camera diagonal, confirm it both turns AND tilts, smoothly, no jitter, pitch still clamped.
+  For iOS: enable it as a Built-in mod in the builder (baked at lift). STILL NEEDS the in-game feel-test (only real
+  validation). Toolchain: NSO->ELF + llvm-objdump/clang(aarch64)+ld.lld + a linker script placing .text at the real
+  vaddr so adrp/bl resolve module-relative; all local, not in the repo. mac-worker: this is a pure code mod (pchtxt),
+  no engine change - works on Mac the same way; the offsets are for build A342983A91CACF49... (base+v327680).
+  SMOKE TEST PASSED (2026-12-05, muted headless on toad-new via --mods-dir+--live-patches=true): log shows
+  "diagonal_camera.pchtxt: 1 patches applied to main", "Live patches: 1 functions changed", "0x700011ec10 compiled"
+  (= calcBaseAngle, base 0x7000100000+0x1ec10), booted to frame 400 at 60 fps, 0 errors/panics/guard failures - so
+  the rewritten region lifts, compiles and runs. ONLY the in-game feel remains (diagonal turns+tilts, smooth, pitch
+  clamped). User feel-test cmd: "D:\nxport-games\apps\toad-new\Captain Toad - Treasure Tracker\nxport.exe"
+  --mods-dir "D:\nxport-games\mods" --live-patches=true  (toad-new is an older engine; a fresh build is better for a
+  real test but live-patch on it is fine to feel the camera). X: Toad mount left up for that.
+  SCOPE CLOSED (2026-12-05): CameraPoserSubjective::update (main+0x23690, first-person camera) does NOT share the
+  pattern - after its StickDir calls (main+0x239c4, +0x23a38) it uses integer cmp/discrete branches on the source
+  mask, not the fcmp |x|,|y| / fcsel float dominant-axis pick. So the one-axis-diagonal behaviour is unique to
+  calcBaseAngle (the diorama camera); the pchtxt is complete for the reported issue, no second patch needed.
+  FULL CORRECTNESS PROOF (2026-12-05): traced the whole original calcBaseAngle against the patch.
+  - Threshold: deadzone uses [0xd17000+0x2c] for both |x| (0x1f1d4) and |y| (0x1f1e8); the patch reuses the SAME
+    constant as its per-axis gate - there is one threshold, not two.
+  - Sign: DATA1064+0x838 -> deref -> byte[+0x20]; ==0 ? -1.5 : -1.0 (orig 0x1f214-28 / 0x1f264-7c) - identical.
+  - Yaw [0xf4]+=x*sign (0x1f280); pitch candidate=[0x100]+[0xf0]+y*sign, isInRange([0xe8],[0xec]), in-range
+    [0xf0]+=y*sign else clamp to violated bound-[0x100] (0x1f200-2c4) - reproduced instruction-for-instruction.
+  - Only change: the dominant-axis pick (fcmp|x|,|y|;b.pl 0x1f1f8) becomes two independent |axis|>thr gates. Proven
+    identical to the original for near-horizontal (yaw only) and near-vertical (pitch only); differs ONLY on a true
+    diagonal (both>thr), where it now applies both. Zero regression surface outside the diagonal.
+  iOS BAKE CONFIRMED (2026-12-05, by code): builder Built-in mods (crates/builder/src/app/mod.rs:441,526) apply a
+  mod's exefs/ IPS/pchtxt to the guest code BEFORE lift ("lifted with the game's", "applied before it is lifted")
+  = baked, full speed from first start, no runtime live-patch (which iOS lacks). Same single diagonal_camera.pchtxt
+  for both: desktop = %APPDATA%\nxport\games\01009BF0072D4000\mods (live-patch, Mods-menu toggle), iOS = add the
+  'Captain Toad Diagonal Camera' folder as a Built-in mod in the builder. Folder is valid Atmosphere layout.
+- Captain Toad diagonal line - INVESTIGATION PLAN (2026-12-05): the referenced capture history_22493 is gone from
+  disk (dumps are cleaned; D: has only ~7.7 GB free, so keep any new capture to one small window and delete at once).
+  Bug is intermittent ("in this run specifically"), so a fresh capture is the gate - do NOT guess before one exists
+  (validate by eye first). Cheap discriminators, in order:
+  1. Backend vs game: does the same faint dashed line (centre reticle -> bottom-right corner, static) appear on
+     macOS in the same spot? If NO -> Vulkan/Windows backend bug; if YES -> game-drawn (an aim/pointer guide) and
+     out of scope. HAND TO mac-worker: check a Toad course in handheld mode on Metal. This one answer halves the tree.
+  2. If backend: is it a line primitive? A static line from the centre to a screen CORNER is the signature of a
+     stray/garbage vertex in a line draw (LINE_STRIP/LINE_LOOP closing to NDC (1,-1), or a vertex reading 0/sentinel).
+     Vulkan line topology was recently touched (d56268d: line loops/quads); path is gpu/vulkan/draw.rs + state.rs +
+     pipelines.rs. In a --capture-frame of a garbled frame, find the draw whose vertices include a corner point;
+     check its topology and vertex buffer (one bad entry vs all).
+  3. Handheld tie (user's hunch): compare a docked-start vs handheld-start run - if only handheld shows it, it is the
+     touch-pointer/reticle UI path (handheld draws the pointer differently). mode-switch-at-runtime applies.
+  Repro recipe when attempting: Toad on a --save-dir COPY (never the real save), handheld, reach a course, hold the
+  camera a moment, --history-dump-at at a frame showing the line + --exit-on-dump; confirm by eye; then --capture-frame
+  that frame and gpu-replay pass by pass. Blocked on a fresh capture; asked in parallel whether the user can trigger it
+  again and note the course/mode. Not a release blocker (faint, intermittent, cosmetic).
+- GPU-ordered vertex/index copies, the STILL-OPEN half (win-worker, 2026-12-05, follow-on to 1dd33200): pinned the two
+  gap sites. (1) cached_repack (gpu/vulkan/draw.rs:1915) repacks a stream by reading guest bytes from_raw_parts(a,size)
+  on the CPU (:1930) and hashes those same CPU bytes for its cache token (:1918); if GPU work writes that range later in
+  the submit it repacks/binds STALE pre-copy bytes. (2) max_index/index_buffer restart rewrite (:1954,:1975) read guest
+  index memory on the CPU to emulate primitive restart - same staleness when indices are GPU-written. In-place binds are
+  already GPU-ordered via gpu_written_vertices+vb_memo (:445); these two are not because they are CPU TRANSFORMS, so they
+  cannot read bytes a same-submit GPU copy has not produced yet. Clean fix = do the transform GPU-side (repack / restart
+  rewrite as a compute pass reading the import after a barrier) or bind in-place where the device allows it to dodge
+  repack; a CPU wait only helps the "one still running" case, not the same-submit copy (Cuphead's case). This is a real
+  project (compute-side repack), not a quick patch; needs the Cuphead-title headless A/B (dump-every-frame, sprites
+  flip/vanish) as the validation harness. NOTE the detection is cheap (gpu_writes(a,a+size) && !shadowed, as :453).
+  LINK to "Captain Toad diagonal line": primitive-restart line rendering draws exactly a DASHED line, and a stale/garbage
+  rewritten index would put a segment endpoint at a screen corner - a strong candidate for that bug IF Toad draws the
+  reticle via primitive-restart lines over GPU-written index/vertex memory. Confirm against a fresh capture (does the
+  line's draw use prim_restart and a repacked/rewritten range?) before assuming; folds into the diagonal-line capture.
+  RENAMED (2026-12-05, user's call): mod folder "Captain Toad Diagonal Camera" -> "Diagonal Turn and Tilt" (the
+  display name shown in the Mods menu; game name is redundant since the pchtxt is build-id keyed). Path now
+  D:\nxport-games\mods\Diagonal Turn and Tilt\exefs\diagonal_camera.pchtxt. pchtxt header retitled to match.
+  FINAL NAME (2026-12-05, user chose): "Simultaneous Camera Axes" (not "Diagonal Turn and Tilt" / "Captain Toad
+  Diagonal Camera"). Path: D:\nxport-games\mods\Simultaneous Camera Axes\exefs\diagonal_camera.pchtxt. Off by default
+  = ships as an opt-in mod the user installs/enables; never placed in a default mods folder, never baked unless the
+  user enables it as a Built-in mod for an iOS build. Feel confirmed good in-game by the user (windowed, muted, live-patch).
+- Runtime-toggleable code mods on desktop (user's call 2026-12-05: "single source of truth / make these mods toggleable
+  on systems that support it"). DESIGN (grounded in the live-patch code): the mechanism already supports revert -
+  live_patch::redirect (guest/exec/live_patch.rs:481) restores a function's compiled original "when its code returns to
+  what it was compiled from", and code_written(start,len) (:509) reruns changed functions. So a code mod toggles live by
+  writing patched bytes (on) or the original bytes (off) into guest memory + calling code_written per range; no recompile
+  feature needed. General to ALL code mods; pchtxt stays the one source of truth; iOS (no live-patch) keeps next-launch.
+  PLAN: (1) at mod apply, record per code mod: Vec<(addr, original_bytes, patched_bytes)> (the apply path has both - the
+  NSO original and the pchtxt/IPS patched). (2) fn set_mod_code_active(name,on): desktop + live_patch::enabled() only -
+  write the chosen bytes, code_written each range (note code_written can fail if a thread is inside the function; menu
+  toggle at a safe moment). (3) host/menu.rs toggle_mod: when live-patch is on, apply now AND persist; else persist for
+  next launch; update the menu line ("now" vs "next launch") per platform. (4) build + test: toggle Simultaneous Camera
+  Axes live in a course, confirm the camera flips one-axis<->both without relaunch, no crash, perf fine. Est ~3-6 h incl.
+  build/test cycles. This replaces the "live-toggle version" as the general feature; the camera mod is the first user.
+  IMPLEMENTED + compiles (2026-12-05, cargo check -p nxport-enginelib release OK): mod_patches.rs (Windows-gated
+  MOD_CODE registry of each added code mod's ranges + before/after bytes, captured in write_bytes at load;
+  set_mod_code_active(name,on) writes the bytes and calls live_patch::code_written), menu.rs (toggle_mod applies a code
+  mod live via set_mod_code_active when live_patch::enabled(), still persists for next launch; header reworded).
+  EDGE NOW FIXED (2026-12-05): the first cut recorded only enabled mods (write_bytes captured bytes only when applying),
+  so a mod that LAUNCHES disabled had no recorded ranges -> couldn't be turned on live, which collides with the user's
+  "off by default + toggle on at runtime". Reworked so BOTH work: record_mod_code(mod,addr,patched,text,prot,lifted)
+  captures (addr, original-from-memory, patched) for a live range; apply calls it before writing each enabled patch
+  (original read pre-write), and new record_disabled_mods(build_id,...) - called after apply in startup.rs for main and
+  the SDK - parses every DISABLED named mod's pchtxt/IPS and records its ranges WITHOUT writing (original = current
+  memory, since nothing was applied). So a mod shipped off is recorded and can be toggled ON live; on<->off both
+  directions work regardless of launch state. write_bytes reverted to its original form (write + NOT_LIFTED only).
+  record_mod_code dedups by (mod,addr). Built-in/lifted mods stay baked (skipped). STAGED + SMOKED: cargo check +
+  cargo build --bin nxport release OK (exit 0); nxport.exe (11194880 B) copied into the toad-new app (pristine original
+  kept as nxport.exe.bak); headless+muted smoke run (byykut3hc) exercises record_disabled_mods at startup (camera mod
+  is disabled in the user's settings.toml, so that path runs) - CHECK ITS LOG for clean boot / no crash before the user
+  tests. This staged exe is fully testable with --live-patches=true (both on->off and off->on live).
+  FOLLOW-UP CODED + BUILT, STAGING PENDING (2026-12-05): lifted.rs line ~325 for_mods only counted any_not_lifted()
+  (mods applied at load), so a mod that ships DISABLED would not enable the live-patch dispatcher without --live-patches,
+  and the menu toggle would fall back to next-launch for a release user. Added mod_patches::any_recorded_mod_code()
+  (MOD_CODE non-empty) and, #[cfg(windows)], for_mods ||= it (record_disabled_mods runs in step 2f before this, so
+  MOD_CODE is populated). This makes "off by default" mods toggleable at runtime out of the box. NEEDS: cargo build
+  --bin nxport, re-stage into toad-new, re-smoke. The two edits are in the working tree (lifted.rs + mod_patches.rs),
+  uncommitted. A rebuild WAS kicked off at usage-limit (background build b1ujz6l7t) - IF it exited 0, the COMPLETE exe
+  (record_disabled_mods + dispatcher auto-enable) is at target/release/nxport.exe: copy it into the toad-new app
+  (keep nxport.exe.bak) to finish staging. If that build FAILED (e.g. the exe was locked by the still-running smoke
+  byykut3hc, or a compile error in the two uncompiled edits), re-run cargo build --bin nxport and check the error.
+  REMAINING: user opens the Mods menu in a Toad course and toggles "Simultaneous Camera Axes" - confirm the camera
+  flips one-axis<->both live, no relaunch, no crash (needs the native menu; can't be driven headless). mac-worker: the
+  live toggle + record_disabled_mods + any_recorded_mod_code are Windows-only (#[cfg(windows)], the thread-stop is
+  Windows); the Metal/live-patch side can port it the same way. Nothing pushed; engine changes await the user's test.
+  STAGED + SMOKED (2026-12-05 10:30): the b1ujz6l7t build never produced an exe (a `mod_name` String/&str mismatch at
+  mod_patches.rs:304, fixed with a borrow). Rebuilt (cargo build --release -p nxport), copied into toad-new (nxport.exe.bak
+  kept). Headless, throwaway save, --disabled-mods 'Simultaneous Camera Axes', NO --live-patches: log shows "Mods:
+  'Simultaneous Camera Axes' turned off" then "Live patches: on" (the auto-enable works), 5350 frames at 60 fps, record
+  ~2-3 ms, 0 panics/guard failures (only the known audren anomaly lines). Remaining: the user's in-menu live toggle.
+  Note: the X: mount needs nsmount built from f24e1d4 (NSZ); the old target/release exe is locked by the MK8D mount (U:),
+  so the current build is at ~/Desktop/nsmount/target/cur/release/nsmount.exe; NSZ files must be named, not a folder.
+- GPU-ordered vertex/index copies, still-open half: MEASURED (2026-12-05, win-worker). Added a warn-once tripwire,
+  "[!] Gfx: <kind> reads GPU-written memory on the CPU" (draw.rs note_cpu_read_of_gpu_write), at each CPU transform:
+  vertex repack, max index, 8-bit index widening, 16/32-bit restart rewrites. Headless 120 s each, no input: Captain
+  Toad, Cuphead (title animation, the 1dd33200 case), Kirby, MK8D: ZERO hits, all 60 fps. So the gap is real in code
+  but no tested scene reaches it; GPU-side repack is not worth building on speculation. Watch for the line in logs
+  (incl. the Toad diagonal-line capture); build the compute repack only when a game prints it.
+- Live patches auto-on for recorded (incl. disabled) code mods: COST CHECK (2026-12-05, win-worker). TotK 1.1.2
+  (totk-new app's own engine), headless, --no-mods, --frame-limit 144, 150 s, 2 rounds alternating: off 63.0 / 57.5,
+  on 54.1 / 56.5 fps (2nd-half means). Round 1 "off" had a slow start (113 vs ~190 present lines), round 2 is the clean
+  pair: ~1 fps, within run noise, and the title scene is game-paced (~60), so not a ceiling measure. By design the
+  dispatcher redirects only changed functions' entries, so unchanged code pays nothing. WITH the user's mods, live on
+  vs off differs a lot (100 vs 49 fps in a 40 s trial) because live patches make the Merged subsdk1 hooks take
+  effect (present interval, queueBuffer hooks, real-time stepping) - behaviour, not overhead; a release user with a
+  disabled non-built-in code mod now gets those hooks working, as with any enabled added mod (any_not_lifted).
+  Note: TotK update v262144 is 1.1.2 (v131072 is 1.1.0); mount base + v262144 at T: for totk-new.
+- Captain Toad diagonal line, repro attempt 1 (2026-12-05, win-worker): headless --handheld, fresh save, first diorama,
+  final frames 2400/3000/3600 checked by eye: reticle drawn, no line. Not reproduced (intermittent, as reported);
+  still waiting on a capture from the user's own run or mac-worker's Metal check. Side fix: --dump-frame ignored write
+  errors and still logged "dumped" - with "/tmp" resolving to a missing D:\tmp the frames silently vanished; it now
+  says so (set NXPORT_DUMP_DIR).
+- Live code-mod toggle VERIFIED + PUSHED (987b4cb5, 2026-12-05, win-worker). New --debug-toggle-mod=NAME:FRAME[,..]
+  flips a mod's live code at a frame without remembering it (does not touch the user's settings, unlike the menu).
+  Captain Toad headless, mod off at launch, no --live-patches: on at 2600, off at 3200, on at 3800, right-stick
+  diagonal held after each: ON turns+tilts (eye level from high), OFF turns only (no tilt toward an unclamped side),
+  ON again turns+tilts back up; third flip reused the compiled patch ("1 already compiled"); 0 panics, 60 fps.
+  Menu wiring (toggle_mod -> set_mod_code_active) is the only part not driven by the test. mac-worker: the toggle is
+  #[cfg(windows)] (mod_patches MOD_CODE/record_mod_code/record_disabled_mods/set_mod_code_active,
+  lifted.rs any_recorded_mod_code, the vulkan debug hook); port where the Mac live-patch path allows.
+- Captain Toad diagonal line, repro attempt 2 (2026-12-05, win-worker): 3 more headless runs (handheld; handheld with
+  right-stick input 2700-2900 and 3700-3900; docked), frames 2600/3600/4600 cropped full-res to the centre->bottom-right
+  quadrant, checked by eye: no line in any of 9. Now 4 clean runs; stop spending runs on blind repro. Needs the user's
+  own capture (F9 / --history-dump-at when it shows, note the course and mode) or mac-worker's Metal check.
+- Among Us DisconnectPopup: still parked. Next step (IL2CPP method addresses) needs a metadata dumper; none on this PC
+  and no Python. Not worth it before the release unless the user asks.
+- Apple engines did not compile since 1a285674 (2026-12-03): the exit-on-dump path called the cfg(windows) Vulkan
+  overlay unconditionally (E0433). Found by a local rehearsal of the release job; fixed 5fc18b10 (the builder now also
+  shows the first compiler error, not the last 12 lines). The macOS CI job builds the same code, so CI was most
+  likely red 12-03..12-05 - nobody here can see CI (no gh). Then, per the user ("why would we ever have a windows-only
+  overlay?"), 4fd5650c compiles the Vulkan overlay wherever the Vulkan backend is: no per-call-site gates; memory figure
+  from metal::process_memory_stats on Apple; per-OS font. ios-engine + macos-engine build, Windows unchanged.
+  mac-worker: please check the perf overlay (Display menu) draws under --gpu=vulkan on the Mac (MoltenVK) - untested.
+  Release rehearsal at 5fc18b10: tests, builder, both Apple engines, notices (150 crates, 0 without licence) pass.
+- Among Us offline dialog CLOSED (2026-12-05, user played it windowed): "An unknown error disconnected you from the
+  server" is the game's expected offline path (we report NoInternetConnection 110/300, sockets fail, as Ryujinx
+  offline), and the user clicks through it to the main menu. The "A does nothing" finding came from headless scripted
+  presses (6 frames at one fixed frame), not a game or engine bug; no IL2CPP dumping needed. Online play would need real
+  networking (sockets, DNS, EOS): out of scope for the first release.
+- HANDOFF to mac-worker (2026-12-05, user's call "all three"): port LIVE PATCHING to macOS, then the live code-mod
+  toggle on top. Today the Mac has none of it: lifted.rs's `let live = {..}` setup is #[cfg(windows)], so
+  live_patch::enabled() is always false there and code mods added after a build apply only at the next launch.
+  Windows pieces to mirror (guest/exec/live_patch.rs): write_entries (entry jumps into the lifted library: on Apple
+  Silicon needs writable __TEXT, e.g. vm_protect VM_PROT_COPY or a JIT region, plus sys_icache_invalidate), the
+  thread stop around it (SuspendThread/GetThreadContext -> thread_suspend/thread_get_state, same "not inside the
+  entry bytes" check), the interpreter stubs (StubPool: executable memory, MAP_JIT + pthread_jit_write_protect_np),
+  and the dispatcher/compile path. Then un-gate mod_patches.rs MOD_CODE/record_mod_code/record_disabled_mods/
+  set_mod_code_active, lifted.rs any_recorded_mod_code, menu.rs toggle_mod, and the vulkan debug hook
+  (--debug-toggle-mod is Vulkan-only; a Metal equivalent at present would let you run the same unattended test:
+  Captain Toad, mod off, flip at 2600/3200/3800, hold right-stick diagonal, compare frames). win-worker can review.
+  Then (user, windowed): the menu sits greyed behind a second modal, "Sure is taking a while to sign in. Want to
+  continue in offline mode?" [Play Offline] [Wait a bit longer]. Sign-in is EOS over sockets (only nn::account
+  Initialize/TryOpenPreselectedUser/GetUserId are called; no account network calls); sockets fail ENetDown, EOS
+  retries until the game's own timeout. Same message the game shows on real hardware offline: expected. Pending: the
+  user's check that Play Offline leaves a usable menu (if not, that is a real bug to chase).
+- LATER (user, 2026-12-05): survey Fortnite once current work settles. Expect: Unreal, online-only (login needs real
+  networking: sockets/DNS/TLS/EOS; today we report no network), anti-cheat, and post-install content downloads into
+  cache storage (nn::fs cache storage path to build). First step when picked up: boot it, log what it calls (fs cache
+  storage, nifm, account, ssl), see how far offline gets; then size networking vs cache storage separately.
+- Among Us Play Local crash (user, 2026-12-05): after Play Offline, "Play Local" aborted: the SDK's
+  nn::pctl::TryBeginFreeCommunication(bool) (sdk+0x3ca390, SDK 18.3.1) opens the 'pctl' service itself (IPC not
+  emulated) -> svcSendSyncRequest fails -> nn::diag Abort 0xE401. Fix (uncommitted, testing): horizon/pctl.rs +
+  sdk/base/pctl.rs HLE "no parental controls": Initialize/EndFreeCommunication no-op, IsRestrictionEnabled false,
+  TryBeginFreeCommunication/CheckFreeCommunicationPermission/IsFreeCommunicationAvailable true (bool returns read from
+  the SDK disassembly: cset eq on Result 0). A hand-swapped exe crashed at boot in au-new (exe/guest.dll mismatch, as
+  expected), so rebuilding the app: D:\nxport-games\apps\au-pctl (log au-pctl.build.log).
+- Fortnite download STARTED (user asked, 2026-12-05): from the NAS (http://nas/files/F/Fortnite/, opaque /nx/ links)
+  to F:\nxport-games\fortnite (the only drive with room: 21 GB free; D: 7.6, C: 3.3, E: 4.4). Got base
+  fortnite_v0.nsz (4 MB, verified); downloading fortnite_v17760256.nsz (16.2 GB, latest update) with the scratch
+  16-connection ranged downloader (scratchpad/dl.sh, not tracked). v4194304 (5 GB, older update) skipped.
+  SPACE BLOCKER for later: after the download F: has only ~4.5 GB free - NOT enough to mount/decompress NSZ or build
+  (needs a big temp dir). Must free space before building Fortnite. Scope reminder (user agreed): survey Unreal/boot
+  as far as OFFLINE allows; do NOT build anything to pass Epic's device attestation / anti-cheat (would mean faking a
+  genuine console); log where it needs the servers and stop there.
+  Space to free when building Fortnite (all re-downloadable from the NAS, so safe to clear WITH the user's OK - do not
+  delete their dumps unprompted): ~30+ GB of game NSZ/NSP on D:\nxport-games (mk8d ~12 GB, galaxy ~6 GB, dread, hades,
+  factorio...), plus survey app builds in D:\nxport-games\apps and C:\Users\Greenlord\nxport-build\survey-apps. The
+  Fortnite update alone (16.2 GB NSZ) decompresses larger, so a build temp dir needs ~25-30 GB free on one drive.
+  Download note: the NAS feeds only a few of the 16 connections at a time (most parts idle), so it is slow while the
+  Among Us build saturates the machine; resumable (scratchpad/dl.sh skips finished parts) so left running in the
+  background. Expect it to speed up after the build. Re-run dl.sh with the same args to resume if it drops. MEASURED rate ~0.5 MB/s (NAS throttles concurrency; only a few of 16 conns fed) -> ~9 h for the 16.2 GB update. Impractical for same-day; running overnight.
+  FIX COMMITTED 91e4733b (2026-12-05). Headless COULD NOT auto-verify: the headless offline flow loops on a different
+  dialog ("An unknown error disconnected you from the server / I Understand") and A just re-opens it - it never
+  reaches the menu/Play Local that the user hit in a window. So pressing A headless (taps 1500..3700) stayed on that
+  dialog (all 4 dumped frames identical); 0 aborts, ran to frame 4200 at 60 fps, but the pctl path was not exercised.
+  The fix is still sound (intercepts the exact aborting function; the 6 pctl symbols are unique, would otherwise
+  abort). NEEDS the user's windowed confirm: run D:\nxport-games\apps\au-pctl\Among Us\nxport.exe, Play Offline ->
+  Play Local -> should no longer crash. Open sub-question (separate from the crash): why headless lands on the
+  disconnect-loop dialog instead of the windowed "sign in taking a while -> Play Offline" path.
+  CONFIRMED headless dead-end (2026-12-05): with an empty --save-dir, Among Us shows the "disconnected / I Understand"
+  dialog from boot (no-input: same dialog frames 600-3000; press I Understand once at 700: still looping at 740-2000).
+  It never loads the menu headless, so Play Local is unreachable there - cannot auto-verify the pctl fix. The user's
+  window reaches the menu (real account/save selected), hence the different "sign in -> Play Offline" path. Difference
+  is account/save state, not an engine bug; not a release blocker (single-player local is the goal). pctl fix
+  verification = user's windowed Play Local test only.
+  MAC PORT, narrowed (win-worker checked the platform layer, 2026-12-05): the memory primitives live patching needs
+  ALREADY exist cross-platform - platform/os protect() handles Prot::ReadWriteExec (mprotect RWX) and flush_icache()
+  is sys_icache_invalidate on Apple. So write_entries' protect->write->protect-back->flush pattern ports as-is. The
+  Mac-only work left for mac-worker is: (1) the thread stop around the rewrite - Windows SuspendThread +
+  GetThreadContext(rip) to avoid patching a thread mid-entry; Mach equivalent thread_suspend + thread_get_state
+  (ARM_THREAD_STATE64 -> __pc), same "pc not inside the ENTRY_JUMP bytes" check, then thread_resume; (2) the stub pool
+  executable memory (already RWX-capable via alloc(Prot::ReadWriteExec)); (3) THE ONE REAL UNKNOWN to test on a Mac:
+  whether mprotect to RWX succeeds on the guest library's __TEXT on Apple Silicon (W^X / code signing) - if the loader
+  mmaps the guest image itself (not a signed dlopen) it should, possibly needing MAP_JIT + pthread_jit_write_protect_np
+  for the stub pages. (4) ungate the #[cfg(windows)] blocks in lifted.rs/mod_patches.rs/menu.rs. Not written blind
+  here (Mach state structs + the RWX question need a real Mac to compile-check and run).
+- Main verified green (win-worker, 2026-12-05) after today's commits (5fc18b10 Apple-build fix, 4fd5650c overlay
+  ungate, b1fcb00b dump-frame, 987b4cb5 live mod toggle, a9b07e56 stale-read warn, 91e4733b pctl): cargo test
+  --workspace --locked --lib --bins all pass (12 suites ok), both Apple engines build via the builder, licence notices
+  complete (150 crates, 0 missing). Release job should be green; no one here can see CI (no gh).
+  VERIFIED by the user (2026-12-05, windowed): Play Local no longer crashes (pctl fix 91e4733b confirmed; app ran to
+  the local flow and exited clean, no abort). NEXT (user asked): (a) the online "disconnected from the server" error
+  and (b) local play's network listener fails. (a) online = Epic servers + account + attestation, out of scope. (b)
+  local listener: our nn::socket fails every call (horizon/socket.rs returns -1/ENetDown) and nn::ldn is stubbed, so
+  local-wireless hosting can't start. Investigating what Play Local actually calls (sockets vs ldn) before deciding
+  the fix - real host UDP sockets would be in scope and also help LAN.
+- Among Us networking: real host sockets behind nn::socket (win-worker, 2026-12-05, IN PROGRESS). The user is right
+  that Among Us online is NOT an anti-cheat wall (no console attestation like Fortnite) - it was just that nxport had
+  no network layer (every nn::socket call failed, DNS EAI_FAIL). Built crate::horizon::net: a real host-socket backend
+  (Winsock on Windows, libc on Unix) with a guest-fd table, BSD<->host sockaddr_in translation (guest sin_len/u8
+  family vs host), errno mapping (host->Linux-ish Horizon, ENETDOWN 100), poll-flag translation (BSD POLLIN/OUT 0x1/0x4
+  vs Winsock POLLRDNORM/WRNORM), fcntl O_NONBLOCK via ioctlsocket(FIONBIO). Wired socket/bind/connect/listen/accept/
+  send/recv/sendto/recvfrom/shutdown/close/setsockopt/getsockopt/getsockname/fcntl/poll/read/write in sdk/base/socket.rs
+  (raw + nn::socket enum overloads + nnsocketXxx aliases). --log-net traces every call. NOT yet done: DNS (GetAddrInfo
+  still EAI_FAIL - online needs it), select/ioctl/recvmsg/getpeername/eventfd (fail stubs). Both Windows + macOS engine
+  compile. Building nxport.exe to swap into au-pctl (same socket symbol set as the app's guest.dll, so safe). TEST:
+  run au-pctl Among Us with --log-net, Play Local, see if the listener binds and the lobby starts; capture the [net]
+  log. errno/poll/sockopt constant guesses may need correcting from that log. Local uses UDP (no DNS); online later.
+  Constants checked vs public BSD/Winsock (sound): FIONBIO 0x8004667E, Winsock poll (RDNORM 0x100/WRNORM 0x10/
+  ERR 0x1/HUP 0x2/NVAL 0x4), BSD guest poll (IN 0x1/OUT 0x4/ERR 0x8/HUP 0x10), Winsock errno (WSAEWOULDBLOCK 10035
+  ->11 EAGAIN etc.); on Windows SO_*/SOL_SOCKET match BSD (pass-through). Horizon errno = Linux-ish (ENETDOWN 100, as
+  the old stub) so EAGAIN=11. TOP RISK to confirm in the --log-net trace: the guest sockaddr family byte - code reads
+  byte[1] (FreeBSD {sin_len,sin_family}); if the game uses Linux-style u16 family it would log "addr: unsupported
+  family 0". Port/addr offsets are the same either way ([2..4],[4..8]), so harden guest_to_host_addr to accept AF_INET
+  in byte[0] OR byte[1]. Do after the current nxport build (no edits during the build).
+  FIRST --net TRACE (2026-12-05; the flag is --net, not --log-net; headless, private save dir, swapped exe with 1282
+  vs the app's 1269 trampolines so NOT trusted for crashes): EOS/Unity open one UDP socket (socket(2,2,17) -> fd 3),
+  SO_REUSEADDR ok, then SO_REUSEPORT (BSD 0x200) -> EINVAL on Winsock, followed by an nn::diag Abort from main (may be
+  the mismatch, may be that). Also 143 poll() calls failed (errno 5) before any socket existed: poll passed non-socket
+  fds to WSAPoll, which fails the whole call. FIXED (uncommitted): SO_REUSEPORT accepted as set on Windows (Winsock
+  SO_REUSEADDR already shares the port) and mapped to libc SO_REUSEPORT on Unix; poll follows POSIX (fd<0 ignored,
+  unknown fd -> POLLNVAL 0x20 and counted, only real sockets go to the host; no sockets -> wait out the timeout);
+  macOS host sockaddr_in now {sin_len=16, AF_INET} (was Linux layout). Building a matching app: D:\nxport-games\apps\
+  au-net (log au-net.build.log) to rerun the trace with equal trampolines.
+- Fortnite download STALLED (2026-12-05 ~13:20, found 14:35): the 15 curls stayed alive but wrote nothing for an hour
+  (part12 died at 6.4 KB at 12:55). 1.74 GB of 17,375,915,558 bytes (the real size; "16.2 GB" was GiB) in
+  F:\nxport-games\fortnite\fortnite_v17760256.nsz.part*. Killed the curls. dl.sh was NOT resumable (curl -o restarts a
+  part from zero). New scratch dl2.sh (same part layout, appends from each part's current size, aborts <20 KB/s for
+  60 s and resumes, joins part by part so peak extra space is one part). NOT restarted: F: has 14.1 GB free, the rest
+  needs ~15.6 GB. Needs space first (user's call which dumps to delete, see the earlier space note).
+  RETEST with a matching app (D:\nxport-games\apps\au-net, 1285 trampolines, 2026-12-05): the abort is GONE. Cause:
+  the enum-typed overloads nn::socket::Bind(int, const SockAddr*, unsigned), Accept, Recv(MsgFlag), Shutdown
+  (ShutdownMethod), Fcntl(FcntlCommand) and EventFd/EventFdRead/EventFdWrite, nnsocketInetHtonl/Ntohl were missing
+  from the HLE table, so the game's POSIX bind (main+0x653024, via the SDK) fell into the real sdk IPC and aborted.
+  Found by diffing main's socket imports against the table (all now present). EventFd implemented as a
+  self-connected loopback UDP socket (pollable like a socket; flag 1 = semaphore, 0x4 = O_NONBLOCK). GetAddrInfo now
+  resolves on the host (IPv4; FreeBSD addrinfo layout, 48-byte nodes; EAI_NONAME 8, EAI_FAMILY 5) - unverified in a
+  game yet. Trace now: eventfd x2, UDP socket, SO_BROADCAST/REUSEADDR/REUSEPORT/IP opt 0xb ok, bind 0.0.0.0:0 ok,
+  poll(n=2, -1) wakes, runs to frame 1500 exit 0. Still open: ~850 polls on an fd that is not a socket (POLLNVAL);
+  added the fd to the log, next run shows which. macOS engine builds (builder macos-engine). Builds PAUSED: the user
+  needs C: space for a Windows Fortnite update (deleted target\debug + target\engines, 9.4 GB; asked about
+  nxport-build\bringup3/totk112-fix/totk112-msaa).
+- C: freed for the user's Windows Fortnite update (2026-12-05, user approved): deleted target\debug, target\engines,
+  nxport-build\bringup3 (Nov 25 bring-up builds: Octopath, INSIDE, Dead Cells, Hollow Knight + test-run saves),
+  totk112-fix, totk112-msaa. C: 24.8 GB free. Keep C: use small while the update runs (app builds and TMP on D:).
+  LATER (user): wants to test some bring-up games themselves - make FRESH builds on today's engine/lifter (the old ones
+  predated many fixes). Their dumps are not on E:\NX or D: (came from the user's library/NAS for the 11-23 bring-up);
+  find the source before building. Put the apps on D: (or F:), not C:.
+- DISK SPACE (user asked 2026-12-05 how to make room for Switch Fortnite): C 11 / D 6.3 of 1863 / E 4.3 / F 14.1 GB
+  free. D:\nxport-games is only ~37 GB (dumps: mk8d 11.3, kirbyfl 5.8, hades 5.1, cuphead 3.5, quake 2.2, amongus
+  1.3; tmp 2.2; old AU apps au-pctl/au-new/amongus ~1.5 superseded by au-net); the rest of D: is the user's data.
+  Fortnite needs ~17.4 GB download + ~20-30 GB decompress temp on one drive. Offered to delete the survey dumps
+  (NAS has them) + old AU apps + tmp (~25 GB): AWAITING the user. NAS: SMB port 445 is open but shares need a login
+  (Permission denied) - mounting from \nas directly would avoid local copies if the user saves credentials.
+  WizTree CLI export (non-admin = slow file walk) running for a per-folder breakdown.
+  RERUN (unloaded machine, 2026-12-05): Among Us au-net runs to frame 1500, exit 0, no abort; eventfd x2 (flags 0
+  and 0x4), UDP socket + options + bind 0.0.0.0:0 ok, poll(n=2,-1) wakes. The earlier 300 s timeout was WizTree
+  loading the machine. The repeated poll on fd 0 (POLLIN, timeout 0) is the game probing a never-opened fd; Horizon
+  answers POLLNVAL too, so CLOSED. Next: unit tests (target dir on F: to spare C:), commit + push, then the user's
+  windowed Play Local test (host a lobby; a second instance or device on the LAN should see it via UDP broadcast).

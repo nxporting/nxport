@@ -24,6 +24,7 @@ pub mod nsd;
 pub mod ec;
 pub mod pl;
 pub mod swkbd;
+pub mod net;
 pub mod socket;
 pub mod prepo;
 pub mod nifm;

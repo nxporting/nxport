@@ -493,6 +493,8 @@ group! {
 group! {
     /// Logging and verification.
     Log "Logging" {
+        /// Every nn::socket call and its result (network bring-up)
+        net: bool = false,
         /// GPU time per pass of one frame every N frames (0: off)
         gpu_pass_profile: u64 = 0,
         /// Commands recorded but dropped, at this presented frame
