@@ -152,6 +152,14 @@ pub(crate) fn nsa_token() -> Option<&'static [u8]> {
                         eprintln!("[!] nsa_token: {} is empty", path.display());
                         None
                     } else {
+                        if !looks_like_jwt(&token) {
+                            eprintln!(
+                                "[!] nsa_token: {} does not look like a JWT (expected three base64url parts split by \
+                                 '.'); serving it anyway, but the sign-in will fail if it is not the id token. Export \
+                                 the network-service-account ID token from your Switch.",
+                                path.display()
+                            );
+                        }
                         println!("[+] nn::account: network service account ID token loaded ({} bytes)", token.len());
                         Some(token)
                     }
@@ -163,6 +171,16 @@ pub(crate) fn nsa_token() -> Option<&'static [u8]> {
             }
         })
         .as_deref()
+}
+
+/// Whether `t` has the shape of a JWT: three non-empty base64url segments separated by '.'. A network-service-account
+/// ID token is a JWT, so a file that is not one is almost certainly the wrong thing.
+fn looks_like_jwt(t: &[u8]) -> bool {
+    let parts: Vec<&[u8]> = t.split(|&b| b == b'.').collect();
+    parts.len() == 3
+        && parts.iter().all(|p| {
+            !p.is_empty() && p.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
 }
 
 /// IsNetworkServiceAccountAvailable(bool* out, UserHandle): available when a token is configured.
@@ -292,3 +310,23 @@ pub(crate) const USER_UID: [u64; 2] = [0x0123456789ABCDEF, 0xFEDCBA9876543210];
 // ResultNetworkServiceAccountUnavailable (module 124, description 200). An AsyncContext the
 // failed calls never started reports done with that result; its event is signaled.
 pub(crate) const ACCOUNT_NSA_UNAVAILABLE: u32 = 124 | (200 << 9);
+
+#[cfg(test)]
+mod tests {
+    use super::looks_like_jwt;
+
+    #[test]
+    fn jwt_shape() {
+        // Three base64url segments: looks like a JWT.
+        assert!(looks_like_jwt(b"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.ZHVtbXlfc2ln"));
+        assert!(looks_like_jwt(b"aA0-_.bB1-_.cC2-_"));
+        // Wrong shape.
+        assert!(!looks_like_jwt(b"")); // empty
+        assert!(!looks_like_jwt(b"notajwt")); // no dots
+        assert!(!looks_like_jwt(b"only.two")); // two parts
+        assert!(!looks_like_jwt(b"a.b.c.d")); // four parts
+        assert!(!looks_like_jwt(b"a..c")); // empty middle part
+        assert!(!looks_like_jwt(b"a.b+c.d")); // '+' is base64, not base64url
+        assert!(!looks_like_jwt(b"a.b.c=")); // padding '=' not in base64url token
+    }
+}

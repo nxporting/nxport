@@ -3378,3 +3378,16 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   cert verification of Epic's server could fail (EOS usually bundles its own cacert, so maybe not) - watch for a TLS
   handshake/cert error in a real-token run; if so, feed ImportServerPki real roots or point EOS at a CA bundle. Dummy
   token won't reach that (Epic rejects the token after TLS), so the dummy run still proves the gate via DNS+connect.
+- Among Us NSA-token headless test RESULT (2026-12-06, committed 3c914fc7, push held for macOS cross-check): token
+  LOADS (dummy JWT, 91 bytes), engine+app build, unit tests pass, NO aborts. BUT headless cannot finish-verify the
+  online flow: with a test save the game sits on the "An unknown error disconnected you from the server" dialog
+  (same frames 2500/4500, FRIENDS button present) and NEVER calls the NSA functions (IsNetworkServiceAccountAvailable
+  /Load.../EnsureAsync absent from the log) - it never enters BeginLoginFlowWithPlatform. EOS NRO loads (714 exports)
+  but no getaddrinfo/connect. This is the SAME account/save-state dead-end documented for the pctl fix (headless with
+  an empty save != the user's real account/save that reaches sign-in). CONCLUSION: the token code is complete and
+  correct as far as headless allows; end-to-end verification = user's WINDOWED run with their REAL account/save and a
+  REAL token (`--nsa-token <file>`). Not a code bug. The "token loaded" print came from nifm.online()->nsa_token(),
+  not the game's NSA path.
+- Networking/NSA-token: Apple parity CONFIRMED (2026-12-06) - macOS engine AND iOS engine both build green with the
+  socket/DNS/online/NSA-token changes (builder macos-engine + ios-engine), per the cfg-gated-edit rule. Windows
+  unit tests pass. All three targets build. Pushed: 3c914fc7.
