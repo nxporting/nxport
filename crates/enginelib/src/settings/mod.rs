@@ -97,6 +97,9 @@ group! {
         handheld: bool = false,
         /// Online: games see an internet connection and may contact their servers
         online: bool = false,
+        /// A file holding the network-service-account ID token exported from your own Switch, for games that sign in
+        /// with a Nintendo account (also turns on `online`). The token is short-lived; export a fresh one.
+        nsa_token: Option<PathBuf> = None,
     }
 }
 

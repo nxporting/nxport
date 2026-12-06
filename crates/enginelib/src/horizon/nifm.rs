@@ -16,7 +16,8 @@ pub(crate) unsafe extern "C" fn handle_network_request_error_result() -> bool {
 }
 
 fn online() -> bool {
-    crate::settings::try_get().is_some_and(|s| s.system.online)
+    // A configured NSA token means the user wants to go online, so it implies the connection too.
+    crate::settings::try_get().is_some_and(|s| s.system.online) || crate::horizon::account::nsa_token().is_some()
 }
 
 /// IsNetworkAvailable: with system.online (or a mod that logs its sockets).

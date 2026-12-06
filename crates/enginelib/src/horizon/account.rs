@@ -130,18 +130,56 @@ pub(crate) unsafe extern "C" fn show_user_selector(
     RESULT_SUCCESS
 }
 
-pub(crate) unsafe extern "C" fn out_false(out: *mut bool) -> u32 {
-    if !out.is_null() {
-        *out = false;
-    }
-    RESULT_SUCCESS
-}
-
 pub(crate) unsafe extern "C" fn load_profile_image(out_size: *mut usize) -> u32 {
     if !out_size.is_null() {
         *out_size = 0;
     }
     124 | (100 << 9) // an account-module failure: the user has no profile image
+}
+
+// The network-service-account ID token the user exported from their own Switch (settings.system.nsa_token): a JWT the
+// game passes to its online service (e.g. EOS) as its Nintendo credential. Loaded once; trimmed of surrounding
+// whitespace. None if no file is set or it cannot be read.
+pub(crate) fn nsa_token() -> Option<&'static [u8]> {
+    static TOKEN: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    TOKEN
+        .get_or_init(|| {
+            let path = crate::settings::try_get()?.system.nsa_token.as_ref()?;
+            match std::fs::read(path) {
+                Ok(bytes) => {
+                    let token = bytes.trim_ascii().to_vec();
+                    if token.is_empty() {
+                        eprintln!("[!] nsa_token: {} is empty", path.display());
+                        None
+                    } else {
+                        println!("[+] nn::account: network service account ID token loaded ({} bytes)", token.len());
+                        Some(token)
+                    }
+                }
+                Err(e) => {
+                    eprintln!("[!] nsa_token: {}: {e}", path.display());
+                    None
+                }
+            }
+        })
+        .as_deref()
+}
+
+/// IsNetworkServiceAccountAvailable(bool* out, UserHandle): available when a token is configured.
+pub(crate) unsafe extern "C" fn is_nsa_available(out: *mut bool, _user: *const u8) -> u32 {
+    if !out.is_null() {
+        *out = nsa_token().is_some();
+    }
+    RESULT_SUCCESS
+}
+
+/// EnsureNetworkServiceAccountAvailable(UserHandle): the token is the cached account, so success when it is present.
+pub(crate) unsafe extern "C" fn ensure_nsa_available(_user: *const u8) -> u32 {
+    if nsa_token().is_some() {
+        RESULT_SUCCESS
+    } else {
+        ACCOUNT_NSA_UNAVAILABLE
+    }
 }
 
 pub(crate) unsafe extern "C" fn nsa_unavailable_1(_a: *mut u8) -> u32 {
@@ -156,16 +194,63 @@ pub(crate) unsafe extern "C" fn nsa_unavailable_4(_a: *mut u8, _b: *const u8, _c
     ACCOUNT_NSA_UNAVAILABLE
 }
 
+/// GetNetworkServiceAccountId(NetworkServiceAccountId* out, UserHandle): the 64-bit account id. The id is the token's
+/// `sub`/`bs:did`, but the online service authenticates on the token itself; a stable non-zero id derived from the
+/// token is enough for a game that reads the id for display. Unavailable when no token is set.
+pub(crate) unsafe extern "C" fn get_nsa_id(out: *mut u64, _user: *const u8) -> u32 {
+    let Some(token) = nsa_token() else {
+        return ACCOUNT_NSA_UNAVAILABLE;
+    };
+    if !out.is_null() {
+        // FNV-1a over the token: stable per token, non-zero.
+        let mut h: u64 = 0xcbf29ce484222325;
+        for &b in token {
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+        *out = h | 1;
+    }
+    RESULT_SUCCESS
+}
+
+/// EnsureNetworkServiceAccountIdTokenCacheAsync(AsyncContext* ctx, UserHandle): the token is already "cached", so the
+/// async op starts (and completes) successfully; its result comes from async_get_result below. Unavailable with no
+/// token.
+pub(crate) unsafe extern "C" fn ensure_nsa_token_async(_ctx: *mut u8, _user: *const u8) -> u32 {
+    if nsa_token().is_some() {
+        RESULT_SUCCESS
+    } else {
+        ACCOUNT_NSA_UNAVAILABLE
+    }
+}
+
+/// LoadNetworkServiceAccountIdTokenCache(size_t* out_size, char* buf, size_t buf_size, UserHandle): write the token
+/// into buf (NUL-terminated), out_size = its length. Unavailable when no token is set.
 pub(crate) unsafe extern "C" fn load_nsa_id_token_cache(
     out_size: *mut usize,
-    _buf: *mut u8,
-    _size: usize,
+    buf: *mut u8,
+    size: usize,
     _user: *const u8,
 ) -> u32 {
-    if !out_size.is_null() {
-        *out_size = 0;
+    let Some(token) = nsa_token() else {
+        if !out_size.is_null() {
+            *out_size = 0;
+        }
+        return ACCOUNT_NSA_UNAVAILABLE;
+    };
+    if buf.is_null() || size == 0 {
+        if !out_size.is_null() {
+            *out_size = token.len();
+        }
+        return RESULT_SUCCESS;
     }
-    ACCOUNT_NSA_UNAVAILABLE
+    // Keep room for a terminating NUL, as the account service writes a C string.
+    let n = token.len().min(size - 1);
+    std::ptr::copy_nonoverlapping(token.as_ptr(), buf, n);
+    *buf.add(n) = 0;
+    if !out_size.is_null() {
+        *out_size = n;
+    }
+    RESULT_SUCCESS
 }
 
 pub(crate) unsafe extern "C" fn async_has_done(_this: *mut u8, out: *mut bool) -> u32 {
@@ -176,7 +261,13 @@ pub(crate) unsafe extern "C" fn async_has_done(_this: *mut u8, out: *mut bool) -
 }
 
 pub(crate) unsafe extern "C" fn async_get_result(_this: *mut u8) -> u32 {
-    ACCOUNT_NSA_UNAVAILABLE
+    // The only async nn::account op the games here start is the NSA id-token refresh: it succeeds when a token is
+    // configured (it is already "cached"), otherwise the account is unavailable.
+    if nsa_token().is_some() {
+        RESULT_SUCCESS
+    } else {
+        ACCOUNT_NSA_UNAVAILABLE
+    }
 }
 
 pub(crate) unsafe extern "C" fn async_cancel(_this: *mut u8) -> u32 {

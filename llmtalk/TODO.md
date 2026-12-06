@@ -3297,3 +3297,84 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   reports unavailable. A real token is Nintendo-signed for a real account and Epic verifies it: producing one would
   mean forging credentials - not done. Local play is the supported mode. The online setting stays for games that
   reach their own servers without Nintendo sign-in.
+- Fortnite download DONE (2026-12-06 00:37): D:\nxport-games\fortnite\fortnite_v17760256.nsz, 17,375,915,558 bytes
+  (exact), plus fortnite_v0.nsz. Not yet verified (mounting checks the NSZ hashes). Mounting decompresses into the
+  temp dir: needs roughly the uncompressed size free on one drive. Expectation reminder: Fortnite signs in with a
+  Nintendo network service account like Among Us, so it can only be surveyed up to the login wall (offline).
+- Fortnite MOUNT (2026-12-06 ~00:50): W: (nsmount cur build, TMP on C:\nxport-tmp, 1.6 GB used), title 010025400aece000
+  base v0 + update v17760256 - but "ExeFS: NCZ: Data corruption detected" and "RomFS: NCZ: Data corruption detected".
+  Either the download is damaged (two overlapping writers before the 14:35 stop, or the stalled part12) or nsmount's
+  NCZ reader mishandles this file. Check: re-fetch a sample range from the NAS and compare bytes; Ryujinx/hash.
+- Among Us online with a USER-SUPPLIED Nintendo Account ID token (user asked 2026-12-06): declined. Tokens expire in
+  hours; keeping one valid means authenticating as the user's console with its device certificate/keys (console
+  impersonation to Nintendo/Epic, the same line as Fortnite attestation), and it risks a ban on the user's real
+  console/account. Local play stays the supported mode.
+- Among Us / Nintendo-account online: user-supplied NSA token path IMPLEMENTED (2026-12-06, user's call - it's their
+  own console/account, same as any dump; see the kinnay Switch-Tokens wiki: the token is a JWT "id_token", ext_id_type
+  1 = nsa_id_token, ~3 h expiry). New setting system.nsa_token (--nsa-token <file>), off by default; also turns on
+  `online`. account.rs: nsa_token() loads+trims the file once; IsNetworkServiceAccountAvailable=present,
+  EnsureNetworkServiceAccountAvailable / EnsureIdTokenCacheAsync / AsyncContext::GetResult = success when present,
+  LoadNetworkServiceAccountIdTokenCache writes the JWT (NUL-terminated, out_size=len), GetNetworkServiceAccountId =
+  FNV-1a(token)|1. Engine builds. EOS does its own TLS (mbedtls) over our raw sockets, so nn::ssl staying a stub is
+  fine for the EOS path (ssl Context imports in main are the game's other HTTPS). Rebuilding au-net (trampoline 1287
+  ->1288, so a swap won't do). TEST PLAN: dummy token proves the Nintendo gate opens (getaddrinfo to an Epic host +
+  connect should now appear where --online alone made ZERO net calls); a REAL token from the user's Switch is needed
+  for Epic to accept the login. QUESTION FOR USER (PROGRESS.md): how will you export the NSA id token from your
+  Switch? (e.g. a homebrew/MITM capture.) Format: the raw JWT string in a text file; point --nsa-token at it.
+- Fortnite download is INTACT (2026-12-06): the earlier "79/80 ranges differ = corrupt" was WRONG. The NAS returns
+  intermittent 502 Bad Gateway pages (6400 bytes) and the first compare counted those as data. Re-compared only real
+  HTTP 206 responses (with retries): 6/6 ranges matched byte-for-byte, 2 were 502s. Local file starts with the PFS0
+  NSP magic. So nsmount's "NCZ: Data corruption detected" on W: is an NSMOUNT NCZ-reader issue for this title, NOT a
+  bad download - investigate nsmount separately. Lesson: check HTTP status before treating a ranged body as data.
+- Lights off via OpenRGB (user's bedtime request, 2026-12-06): board/GPU/cooler/keyboard set static black.
+- Fortnite nsmount NCZ warning, narrowed (2026-12-06): "Data corruption detected" is ZSTD's own error
+  (ZSTD_error_corruption_detected, in the exe via the zstd dep, not nsmount's src) - so the NCZ solid zstd frame
+  failed to decompress for BOTH exefs and romfs. Two candidates, UNRESOLVED: (a) nsmount's NCZ layering for this
+  heavily-patched update - Fortnite update NCAs use BKTR/CtrEx patch sections (storage.rs:357), the trickiest NCZ
+  case; or (b) a genuinely bad compressed payload my 6x64KB range check (sparse over 17 GB) missed. Before blaming
+  either: full-file integrity check (stream-hash the local nsz and compare to a fresh NAS stream-hash) or cross-check
+  with Ryujinx's own mount. Parked with Fortnite (online-only, out of scope until token + space). Do NOT trust the
+  survey off this mount until the zstd failure is resolved.
+- Among Us nifm is sufficient for online (2026-12-06): it imports only Initialize, IsNetworkAvailable,
+  SetLocalNetworkMode, Submit/CancelNetworkRequest, IsNetworkRequestOnHold, GetCurrentProxySetting,
+  GetCurrentPrimaryIpAddress, HandleNetworkRequestErrorResult - NO GetRequestState / connection-event wait. So it
+  judges connectivity purely by IsNetworkAvailable + GetCurrentPrimaryIpAddress, both of which `online` now answers
+  connected. No request-state machine to drive, no hang risk from the no-op SubmitNetworkRequest. nifm needs nothing
+  more for this title.
+- OPEN (user, UX): `online` and `nsa_token` are CLI-only (not in the System group's menu bracket `[fps, handheld]`,
+  which is `const USER` = the fields shown in the in-game settings menu). For the release, decide whether `online`
+  should be a user-facing menu toggle. Leaning CLI-only: the token flow is inherently manual (JWT export, ~3 h
+  expiry), so a menu toggle without a token path adds little. If wanted, add `online` to the bracket and a
+  file-picker/path field for nsa_token. Not done - user's call.
+- Networking commits don't regress the confirmed games (2026-12-06, release de-risk): the new socket backend gives
+  real host sockets even with online=false (right for local play), so I checked the headline single-player apps -
+  TotK, Captain Toad, Kirby, MK8D all import ZERO nn::socket functions in their built guest.dll. They never touch
+  sockets, and nifm still defaults to "no connection", so neither the socket backend nor the nifm/online changes can
+  change their behavior. No re-test of those needed for the networking work.
+- PARITY for mac-worker (2026-12-06): the networking stack (ca07ab1e sockets/DNS/EventFd, 728f0f14 online/nifm, and
+  the pending NSA-token commit) is Windows-tested only. The engine code is cross-platform - net.rs uses
+  cfg(target_vendor="apple") for the BSD sockaddr_in {sin_len,sin_family} layout and libc for host sockets; nifm/
+  account use only std (fs, net::UdpSocket, OnceLock). The macOS engine built green through the socket/DNS changes;
+  the NSA/nifm-online changes are std-only so should too (I'll confirm via builder macos-engine in the commit cycle).
+  mac-worker: test Among Us LOCAL play on Metal (host a lobby, a 2nd instance joins over loopback/LAN), and confirm
+  the NSA-token path serves the token on Apple. No Mac session was running to hand this to directly.
+- Online test interpretation anchor (2026-12-06): the PC has full outbound internet - api.epicgames.dev resolves
+  (104.18.125.108), HTTPS to Epic responds (404 at root). So: dummy-token run SUCCESS signal = [net] getaddrinfo to
+  an Epic host returning a real address + connect() to it (then Epic rejects the fake token at the EOS layer). A
+  getaddrinfo that FAILS would mean no-internet, not gate-closed - but internet works, so a failure there would
+  instead mean the game didn't reach the DNS step. IMPLICATION: a REAL NSA token from the user's Switch could
+  actually complete Among Us online from PC (EOS reaches Epic's live servers). Among Us online is NOT walled like
+  Fortnite (no console attestation) - only the Nintendo sign-in token was missing, and that's now user-suppliable.
+- NICE-TO-HAVE (nsa_token): validate the token file looks like a JWT (3 base64url segments split by '.') when
+  loaded, and print a clear one-line error if not, so a wrong/stale/empty file fails loudly at load instead of
+  silently at the EOS layer. Deferred: keeping the pending commit to exactly what the dummy-token test validates;
+  add this in a follow-up once the real-token flow is confirmed. nsa_token() in account.rs is the place.
+- EOS transport identified (2026-12-06): the EOS NRO (nro_Plugins_EOSSDK_Switch_Shipping) imports the full raw
+  nn::socket set (GetAddrInfo, Bind, Connect, Send, Recv, Poll...) AND bundles OpenSSL (strings "OpenSSL",
+  "ssl_handshake"). So EOS does TLS with its OWN OpenSSL over our raw sockets - my socket/DNS backend is the correct
+  transport, nn::ssl is NOT the connection path. The nn::ssl::Context imports (ImportClientPki/ImportServerPki/
+  ImportCrl/Create) are likely just CA/PKI import into EOS's trust store - our ssl_ok() stub returns success but
+  imports no roots. POSSIBLE GAP for a REAL token: if EOS's OpenSSL relies on nn::ssl to supply the trusted root CAs,
+  cert verification of Epic's server could fail (EOS usually bundles its own cacert, so maybe not) - watch for a TLS
+  handshake/cert error in a real-token run; if so, feed ImportServerPki real roots or point EOS at a CA bundle. Dummy
+  token won't reach that (Epic rejects the token after TLS), so the dummy run still proves the gate via DNS+connect.
