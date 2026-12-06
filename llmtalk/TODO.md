@@ -3413,3 +3413,120 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   fix ANY NCZ whose frame is followed by padding, not just Fortnite. NOT done (separate repo, parked game, deliberate
   change). Still unconfirmed vs the sparse-download-corruption alternative, but this is the more likely cause given
   the valid frame start + partway failure.
+- FOLLOW-UP (nifm hot-path, 2026-12-06): horizon/nifm.rs current_primary_ip_address() calls host_ipv4() which does a
+  fresh UdpSocket::bind+connect on EVERY call. GetCurrentPrimaryIpAddress is usually called rarely (connection
+  setup), so low risk, but per the hot-path-hooks rule (no syscalls per call) cache the host IPv4 in a OnceLock (it
+  rarely changes within a run). Cheap insurance against a game that polls it. Minor; fold into the next engine build,
+  not worth a rebuild alone.
+- Fortnite download IS CORRUPT — correcting the earlier "intact" claim (2026-12-06, DEFINITIVE). Decoded the program
+  NCA's zstd frame DIRECTLY from the local file (offset 5,489,248), bypassing the mount tool's Store entirely: it
+  fails identically, "Data corruption detected after 1,690,304,512 decompressed bytes". A direct std::fs read hitting
+  the same error means the LOCAL COMPRESSED BYTES are corrupt — NOT a mount-tool bug. My earlier 6x64KB range compare
+  + exact size + clean zstd block-HEADER walk all passed, but none catch a flipped byte inside a block's compressed
+  PAYLOAD (headers valid, entropy-coded content bad). LESSON: you cannot verify a compressed dump by sparse range
+  samples or size; only a full decode (or full hash vs a known-good source) proves it. NEXT if Fortnite is ever
+  un-parked: re-download (the ~15.6 GB resumed part came over a flaky 502-prone NAS at ~2 MB/s - a bit error is
+  plausible), then decode-verify; if the re-download also fails, the NAS SOURCE is corrupt. Fortnite stays parked
+  (online-only, Nintendo sign-in).
+- Mount tool trailing-data hardening (SUGGESTED, not applied; 2026-12-06): separate from the corruption above, I found
+  and tested a real latent bug - the NCZ decode uses zstd copy_decode which decodes the WHOLE stream; for a multi-NCA
+  .nsz where the compressed NCA is not last, the bytes after its single frame get fed back to the decoder as a bad
+  2nd frame ("corruption"). FIX: zstd::stream::read::Decoder::new(reader)?.single_frame() (stops at frame end), keep
+  the got==total-0x4000 check. I built+tested this: Captain Toad (NSZ, ExeFS+RomFS) mounts clean, 0 warnings, 2077
+  files - so it does NOT regress normal titles. I REVERTED it to keep the mount-tool repo pristine (it's speculative -
+  no current title actually triggers it; Fortnite's failure is the download, not this). Apply deliberately if a real
+  multi-NCA title ever hits the trailing-frame error. (Tool name kept generic here per the repo rule.)
+- Among Us online CA question RESOLVED (2026-12-06, de-risks the user's real-token test): the EOS NRO BUNDLES ITS OWN
+  CA trust store - it embeds the issuer names of the public roots (DigiCert, GlobalSign, COMODO, Baltimore,
+  USERTrust) and uses OpenSSL's X509_STORE + CAfile/CApath. So EOS validates Epic's TLS cert against its own roots and
+  does NOT depend on nn::ssl for them. Our nn::ssl stub (imports nothing) is therefore NOT a blocker for the EOS TLS
+  path. Combined with real sockets+DNS and a valid user-supplied NSA token, Among Us online should go end-to-end:
+  NSA token -> EOS Connect login -> getaddrinfo(Epic) -> connect -> OpenSSL TLS (EOS's own CAs) -> Epic auth. The
+  real-token windowed test is the confirmation; nothing else in the TLS path looks missing.
+- Among Us online path TECHNICALLY COMPLETE from the engine side (2026-12-06 summary): token loading (--nsa-token,
+  3c914fc7+86c77d76), real host sockets + DNS (ca07ab1e), nifm reports connected (728f0f14), and the TLS path is
+  clear (EOS bundles its own CAs; nn::ssl stub not a blocker). Headless can't drive the game to its sign-in flow
+  (account/save state keeps it on the disconnect dialog; it never enters BeginLoginFlowWithPlatform without the real
+  save), so the end-to-end confirmation = the user's WINDOWED run with a real token. Everything in the path that the
+  engine owns is in place and cross-platform-built. Not chasing a headless RE of the login gate - low value vs the
+  user's imminent test.
+- WANTED but BLOCKED by disk (2026-12-06): a headless TotK smoke-test on the CURRENT engine would verify the flagship
+  still renders right after the recent Vulkan-overlay commit (4fd5650c) + tonight's engine state - the one high-value
+  release check not covered by CI/build/test or the Among Us runtime. TotK is mounted (T:), totk-new app exists (Dec 5
+  engine, predates the current state). BLOCKER: a TotK rebuild needs more build-temp than D: (16 GB) or C: (21 GB)
+  safely has, and TotK builds have filled drives before - not a risk to take unattended. The space to reclaim is the
+  corrupt 17.4 GB Fortnite (D:\nxport-games\fortnite\fortnite_v17760256.nsz, useless). CHAIN FOR USER: delete the
+  corrupt Fortnite -> D: ~33 GB -> I can rebuild+smoke-test TotK on the current engine. Logged rather than risk a
+  disk-fill or delete the user's file unprompted.
+- TotK flagship concern RESOLVED by code review, no rebuild needed (2026-12-06): the Vulkan-overlay commit 4fd5650c
+  only changes the overlay path (overlay.rs + overlay-draw code in vulkan/mod.rs,window.rs) - it un-gates the perf
+  window + shader indicator from Windows-only to all platforms and adds the Apple memory/font source. The overlay
+  draws ONLY when perf_overlay/shader_indicator is enabled (both default OFF), and on Windows that code was ALREADY
+  compiled+active before this commit, so TotK's DEFAULT rendering on Windows is unchanged. New platforms (Mac/Linux)
+  just gain the overlay; Apple engines build green (verified). => no flagship render regression; the disk-blocked
+  TotK rebuild/smoke-test is NOT required for release confidence. (If anyone wants runtime proof anyway, it still
+  needs disk freed per the corrupt-Fortnite note.)
+- Among Us LAN-join mechanism, specified from the il2cpp dump (2026-12-06) - so the test is precise: local
+  multiplayer discovery is UDP BROADCAST on port 47777, NOT nn::ldn. Classes: GameDiscovery.SearchForLdnGames
+  (client search) + UdpBroadcastListener/UdpBroadcaster fields, AmongUsClient.CoBroadcastManager (host broadcasts),
+  DiscoveryState.Broadcast, BroadcastPacket with GetBroadcastVersionBytes (version-gated). Matches the runtime: the
+  host binds 0.0.0.0:47777 with SO_BROADCAST (opt 0x20, our engine returns ok) and broadcasts; clients listen on
+  47777. Our real UDP sockets + SO_BROADCAST carry this. HOW TO TEST: two instances on the SAME IP subnet (same
+  WiFi/LAN) - host Creates a Game, the other goes Play Local and should see the lobby. SAME-MACHINE two-instance test
+  is UNCERTAIN: Windows usually does not loop a 255.255.255.255 broadcast back to other local sockets, so two copies
+  on one PC may not discover each other even though the code+engine are correct - a second device (or VM/another PC on
+  the LAN) is the reliable test. (Also: our two instances don't fit the commit limit anyway, per no-tests-while-
+  playing.) So the LAN test is genuinely the user's (two endpoints on one LAN); the engine side is in place.
+- Among Us online login paths (dump + disasm, 2026-12-06): EOSManager has BOTH BeginLoginFlowWithPlatform (Nintendo
+  NSA token -> EOS, main+0x1b709d0) AND BeginLoginFlowWithDeviceID / LoginWithDeviceID / StartTempAccountFlow (Epic
+  ANONYMOUS device-ID login, no Nintendo account, main+0x1b70a60). StartInitialLoginFlow (main+0x1b70820) chooses
+  between them with flag branches; which it picks when NSA is unavailable isn't cleanly decidable from the partial
+  disasm (needs deeper tracing; low value vs the user just trying it). USEFUL TEST STRATEGY FOR USER: try Online
+  WITHOUT a token FIRST - if the game falls back to the device-ID (anonymous) flow, you may get online with NO token
+  (and no 3 h expiry hassle); only if that fails/forces Nintendo sign-in do you need --nsa-token with a real token.
+  Our engine supports both: sockets/DNS/TLS for the EOS calls either flow makes; the NSA path additionally needs the
+  token. Report which happens and I can tune from there.
+- Among Us online: no missing HLE on the path (2026-12-06). The online-attempt run logs NO "NOT FOUND"/unresolved HLE
+  function (only harmless Unity optional-export probes), and the EOS NRO's imports (full nn::socket set + getaddrinfo)
+  are all bound. So up to where headless reaches (the disconnect dialog), nothing is missing; combined with the EOS
+  calls deeper in using only those socket/DNS imports + EOS's own OpenSSL, there's no KNOWN engine gap for the online
+  flow. The remaining unknowns (does EOS_Platform_Create succeed, does device-ID vs NSA get chosen) are empirical -
+  the user's windowed Online test settles them. Engine-side online readiness analysis: COMPLETE.
+- EOS/online load-time readiness (2026-12-06): the loader binds any unbound nn:: import to a default do-nothing stub
+  (guest/loader.rs:473 warns per symbol; module_loader unresolved_import), so a missing import never crashes the
+  game - it no-ops. In the online run, NO per-symbol "Unresolved external relocation" warning appeared (the "968 PLT
+  GOT entries with default HLE stub" line is just the initial state before resolution), so everything the game + EOS
+  actually invoked resolved to a real HLE fn. ONE theoretical deeper gap: nn::ssl::Context::ImportClientPki and
+  ImportCrl are NOT in our ssl table (we have Initialize/Create/ImportServerPki as ssl_ok stubs); if EOS calls them in
+  TLS setup they default-stub to a no-op. Likely benign - EOS does the real TLS with its own OpenSSL + CAs, not
+  nn::ssl - but WATCH for a TLS/SSL setup error in the user's online test; if seen, add ImportClientPki/ImportCrl as
+  ssl_ok stubs (trivial). Otherwise online load-time readiness is complete.
+- UPDATE (2026-12-06): the ssl client-PKI/CRL gap above is now FIXED in the engine (da510193, local - behind the
+  push-blocked notes commit): nn::ssl::Context::ImportClientPki + ImportCrl accepted as ssl_ok. So EOS's TLS-setup
+  nn::ssl calls now return proper success instead of the default stub's arbitrary value. To reach the user's au-net
+  test it needs an app rebuild (not done - speculative; the current au-net default-stubs them, which is probably
+  fine). No known remaining engine gap for the online path.
+- BUILD INSIGHT + correction (2026-12-06): on Windows the APP's nxport.exe IS the nxport-builder binary (winapp.rs:
+  "the engine: the builder itself"). So enginelib changes reach an app ONLY after rebuilding nxport-builder (cargo
+  build -p nxport-builder) and then the app; `cargo build -p nxport` alone updates only the standalone
+  target/release/nxport.exe, NOT what apps run. CONSEQUENCE: my au-net rebuild tonight used the old builder-engine
+  (NSA-token era) and does NOT contain a3c03cca (nifm cache) or da510193 (ssl client-PKI) - both are std/data-only
+  source changes awaiting a builder rebuild. au-net DOES have everything critical for the online test (sockets, DNS,
+  online, NSA token, profanity/pctl fixes). The nifm/ssl fixes are nice-to-haves (nifm=perf; ssl=probably-benign TLS
+  hardening since EOS uses its own OpenSSL) - fold into the next deliberate builder+app rebuild, not worth another
+  ~15 min build now. (The app's guest.dll is the cached game lift, correctly reused; smoke test of the rebuilt app:
+  0 aborts, reached frame 900, clean exit, 1288 trampolines.)
+- INCIDENT (2026-12-06): au-net got BROKEN then restored. Chain: I rebuilt the builder (to add nifm/ssl/JWT to the
+  app) and rebuilt au-net with TMP=D:, but D: was 100% full (corrupt Fortnite 17.4 GB) -> zig cc couldn't write temps
+  -> 262/589 C files failed -> the build had already copied the new exe but the lift failed so guest.dll stayed stale
+  -> exe/guest.dll MISMATCH -> au-net segfaulted on boot (exit 139). RESTORING with a fresh build, TMP=C: (19 GB free;
+  obj already goes to C:\...\AppData\Roaming\nxport\builds). LESSON: (a) never point TMP at a near-full drive for a
+  build - zig cc temps fail silently as compile errors; (b) a failed app build can leave the app in a broken exe/
+  guest.dll state (copies exe early, lifts after), so always boot-test after a build and keep a known-good backup
+  before rebuilding a working app. The nice-to-have fixes (nifm/ssl/JWT) that started this were NOT worth the risk -
+  au-net already had every critical fix.
+- INCIDENT RESOLVED (2026-12-06): au-net rebuilt clean (TMP=C:, D: left full), boots cleanly (exit 0, no segfault),
+  and is now FULLY CURRENT - verified the JWT warning fires on a bad token file (so nifm cache + ssl + JWT are all in
+  the app, alongside the critical NSA token/online/sockets/profanity/pctl). au-net is ready for the user's online
+  test. Net: the app ends up better than before; the costly detour's lasting value is the two build-gotcha memories
+  ([[windows-app-is-the-builder]]). Done spawning rebuilds - au-net is good.
