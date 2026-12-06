@@ -3701,3 +3701,14 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   match the local file. Repair = ranged re-fetch of just those runs (~630 KB) written with dd conv=notrunc and read back;
   no 17 GB re-download. dl2.sh now uses curl -f. NAS link: http://nas/nx/c15b75243a6e33a4. Lesson: any ranged/resumed
   download must fail on HTTP errors (curl -f) and be decode-verified, not size-verified.
+- Fortnite download REPAIRED + VERIFIED (2026-12-06): all 5 runs re-fetched (HTTP 206 only, retried through NAS 502s)
+  and written in place; a full streaming zstd decode of the program NCZ (f04f45..ncz) now succeeds end to end:
+  18,991,749,120 bytes, no error (before: failed at ~1.69 GB). The file is good; no re-download needed. Mounting it
+  still materialises that ~19 GB plaintext in the temp dir (C: has ~21 GB) - tight; pick a temp drive with room first.
+  Fortnite stays parked (online-only; NSA token parked by the user).
+- net.rs finding #1 DONE (2026-12-06): guest FreeBSD MSG_* flags are now translated per host (OOB/PEEK/DONTROUTE,
+  WAITALL 0x40 -> Linux 0x100 / Winsock 0x8, dropped on Winsock datagram sockets as FreeBSD ignores it there; DONTWAIT
+  0x80 -> MSG_DONTWAIT, on Winsock one non-blocking call via FIONBIO). Also: Apple errno was passed through raw (EAGAIN
+  35 etc.) - now mapped by name to the Linux numbers the games read; SIGPIPE can no longer kill the process on a send to
+  a closed peer (MSG_NOSIGNAL on Linux, SO_NOSIGPIPE on Apple). 3 new tests (loopback PEEK / DONTWAIT -> EAGAIN 11 /
+  WAITALL on UDP); engine checks on Windows, macOS, iOS. Finding #2 (SO_ERROR) was already done in e4614225.

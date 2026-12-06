@@ -38,6 +38,7 @@ mod sys {
         pub fn getsockname(s: Raw, addr: *mut u8, len: *mut i32) -> i32;
         pub fn WSAPoll(fds: *mut WsaPollFd, n: u32, timeout: i32) -> i32;
         pub fn WSAGetLastError() -> i32;
+        pub fn WSASetLastError(e: i32);
     }
     #[repr(C)]
     pub struct WsaPollFd {
@@ -207,7 +208,128 @@ fn map_errno(host: i32) -> i32 {
     }
     #[cfg(not(windows))]
     {
-        host // host is already the libc errno (Linux values match what the games expect)
+        // The games read Linux numbers. On Linux/Android the host errno already is one; Apple's BSD numbers differ for
+        // most socket errors (EAGAIN 35, EINPROGRESS 36, ECONNREFUSED 61, ...), so map by name.
+        match host {
+            libc::EAGAIN => 11,
+            libc::EINPROGRESS => 115,
+            libc::EALREADY => 114,
+            libc::EISCONN => 106,
+            libc::ENOTCONN => 107,
+            libc::ECONNREFUSED => 111,
+            libc::ETIMEDOUT => 110,
+            libc::ECONNRESET => 104,
+            libc::ECONNABORTED => 103,
+            libc::ENETUNREACH => 101,
+            libc::EHOSTUNREACH => 113,
+            libc::ENETDOWN => 100,
+            libc::EADDRINUSE => 98,
+            libc::EADDRNOTAVAIL => 99,
+            libc::EMSGSIZE => 90,
+            libc::ENOTSOCK => 88,
+            libc::EDESTADDRREQ => 89,
+            libc::EPROTOTYPE => 91,
+            libc::ENOPROTOOPT => 92,
+            libc::EPROTONOSUPPORT => 93,
+            libc::EOPNOTSUPP => 95,
+            libc::EAFNOSUPPORT => 97,
+            libc::ENOBUFS => 105,
+            libc::EPIPE => 32,
+            libc::EINTR => 4,
+            libc::EACCES => 13,
+            libc::EINVAL => 22,
+            libc::EBADF => 9,
+            libc::EMFILE => 24,
+            libc::ENFILE => 23,
+            libc::EFAULT => 14,
+            libc::ENOMEM => 12,
+            _ => 5, // EIO, as on Windows
+        }
+    }
+}
+
+// ---- MSG_* flags ----
+// Guest (FreeBSD) send/recv flag bits. OOB / PEEK / DONTROUTE are the same everywhere; WAITALL and DONTWAIT are not
+// (Linux 0x100 / 0x40, Winsock 0x8 / none). Bits with no meaning for these calls on a host (EOR, TRUNC, CTRUNC,
+// NOSIGNAL, ...) are dropped. Horizon has no signals, so a send to a closed peer must never raise SIGPIPE: Linux sends
+// carry MSG_NOSIGNAL, Apple sockets get SO_NOSIGPIPE when made (no_sigpipe), Windows has no SIGPIPE.
+const G_MSG_OOB: i32 = 0x1;
+const G_MSG_PEEK: i32 = 0x2;
+const G_MSG_DONTROUTE: i32 = 0x4;
+const G_MSG_WAITALL: i32 = 0x40;
+const G_MSG_DONTWAIT: i32 = 0x80;
+
+/// Guest MSG_* -> (host flags, emulate DONTWAIT). Winsock has no MSG_DONTWAIT, so there the caller makes the one call
+/// non-blocking itself; elsewhere the host flag does it.
+fn host_msg_flags(g: i32, send: bool) -> (i32, bool) {
+    #[cfg(windows)]
+    let (oob, peek, dontroute, waitall, dontwait) = (0x1, 0x2, 0x4, 0x8, 0);
+    #[cfg(not(windows))]
+    let (oob, peek, dontroute, waitall, dontwait) =
+        (libc::MSG_OOB, libc::MSG_PEEK, libc::MSG_DONTROUTE, libc::MSG_WAITALL, libc::MSG_DONTWAIT);
+    let mut h = 0;
+    if g & G_MSG_OOB != 0 {
+        h |= oob;
+    }
+    if g & G_MSG_DONTROUTE != 0 {
+        h |= dontroute;
+    }
+    if !send {
+        // PEEK and WAITALL are receive flags; a host may reject them on a send.
+        if g & G_MSG_PEEK != 0 {
+            h |= peek;
+        }
+        if g & G_MSG_WAITALL != 0 {
+            h |= waitall;
+        }
+    }
+    h |= if g & G_MSG_DONTWAIT != 0 { dontwait } else { 0 };
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    if send {
+        h |= libc::MSG_NOSIGNAL;
+    }
+    (h, cfg!(windows) && g & G_MSG_DONTWAIT != 0)
+}
+
+/// Run one send/recv-family call with the guest's MSG_* flags translated. None: `fd` is not a socket.
+unsafe fn with_msg_flags(fd: i32, guest: i32, send: bool, call: impl FnOnce(sys::Raw, i32) -> i32) -> Option<i32> {
+    let (h, nonblock) = with_fds(|fds| fds.map.get(&fd).map(|e| (e.host, e.nonblock)))?;
+    #[allow(unused_mut)]
+    let (mut flags, emulate_dontwait) = host_msg_flags(guest, send);
+    #[cfg(windows)]
+    {
+        // FreeBSD returns one datagram for WAITALL on a datagram socket; Winsock fails it (WSAEOPNOTSUPP). SO_TYPE
+        // is read only on this rare path.
+        if flags & 0x8 != 0 {
+            let (mut ty, mut len) = (0i32, 4i32);
+            if sys::getsockopt(h, 0xffff, 0x1008, &mut ty as *mut i32 as *mut u8, &mut len) == 0 && ty == 2 {
+                flags &= !0x8;
+            }
+        }
+        if emulate_dontwait && !nonblock {
+            // Non-blocking for this call only, then back to blocking; a call already waiting on another thread is
+            // not affected (Winsock applies the mode to calls made after it).
+            let mut on = 1u32;
+            sys::ioctlsocket(h, sys::FIONBIO, &mut on);
+            let r = call(h, flags);
+            let e = sys::last_error();
+            let mut off = 0u32;
+            sys::ioctlsocket(h, sys::FIONBIO, &mut off);
+            sys::WSASetLastError(e);
+            return Some(r);
+        }
+    }
+    let _ = (emulate_dontwait, nonblock);
+    Some(call(h, flags))
+}
+
+/// Apple: a socket must not raise SIGPIPE (see MSG_* flags above).
+#[allow(unused_variables)]
+unsafe fn no_sigpipe(h: sys::Raw) {
+    #[cfg(target_vendor = "apple")]
+    {
+        let one: libc::c_int = 1;
+        libc::setsockopt(h, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, &one as *const _ as *const libc::c_void, 4);
     }
 }
 
@@ -355,6 +477,7 @@ pub unsafe extern "C" fn socket(domain: i32, ty: i32, proto: i32) -> i32 {
         log!("socket(dom={domain}, ty={ty}, proto={proto}) -> fail errno {e}");
         return -1;
     }
+    no_sigpipe(h);
     let fd = insert(h);
     log!("socket(dom={domain}, ty={ty}, proto={proto}) -> fd {fd}");
     fd
@@ -429,17 +552,17 @@ pub unsafe extern "C" fn accept(fd: i32, addr: *mut u8, addrlen: *mut i32) -> i3
     if !addr.is_null() {
         host_to_guest_addr(&hb, addr, addrlen);
     }
+    no_sigpipe(nh);
     let nfd = insert(nh);
     log!("accept(fd={fd}) -> fd {nfd}");
     nfd
 }
 
 pub unsafe extern "C" fn send(fd: i32, buf: *const u8, len: usize, flags: i32) -> isize {
-    let Some(h) = host_of(fd) else {
+    let Some(r) = with_msg_flags(fd, flags, true, |h, f| sys::send(h, buf, len as i32, f)) else {
         set_socket_errno(9);
         return -1;
     };
-    let r = sys::send(h, buf, len as i32, flags & !0); // guest MSG_* flags rarely used; pass low bits
     if r == sys::ERROR {
         let e = fail_errno();
         log!("send(fd={fd}, {len}) -> errno {e}");
@@ -450,11 +573,10 @@ pub unsafe extern "C" fn send(fd: i32, buf: *const u8, len: usize, flags: i32) -
 }
 
 pub unsafe extern "C" fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> isize {
-    let Some(h) = host_of(fd) else {
+    let Some(r) = with_msg_flags(fd, flags, false, |h, f| sys::recv(h, buf, len as i32, f)) else {
         set_socket_errno(9);
         return -1;
     };
-    let r = sys::recv(h, buf, len as i32, flags & !0);
     if r == sys::ERROR {
         let e = fail_errno();
         log!("recv(fd={fd}, {len}) -> errno {e}");
@@ -465,16 +587,15 @@ pub unsafe extern "C" fn recv(fd: i32, buf: *mut u8, len: usize, flags: i32) -> 
 }
 
 pub unsafe extern "C" fn sendto(fd: i32, buf: *const u8, len: usize, flags: i32, to: *const u8, tolen: i32) -> isize {
-    let Some(h) = host_of(fd) else {
-        set_socket_errno(9);
-        return -1;
-    };
     let ha = guest_to_host_addr(to, tolen);
     let (p, l) = match &ha {
         Some(a) => (a.as_ptr(), 16),
         None => (std::ptr::null(), 0),
     };
-    let r = sys::sendto(h, buf, len as i32, flags & !0, p, l);
+    let Some(r) = with_msg_flags(fd, flags, true, |h, f| sys::sendto(h, buf, len as i32, f, p, l)) else {
+        set_socket_errno(9);
+        return -1;
+    };
     if r == sys::ERROR {
         let e = fail_errno();
         log!("sendto(fd={fd}, {len}) -> errno {e}");
@@ -485,13 +606,12 @@ pub unsafe extern "C" fn sendto(fd: i32, buf: *const u8, len: usize, flags: i32,
 }
 
 pub unsafe extern "C" fn recvfrom(fd: i32, buf: *mut u8, len: usize, flags: i32, from: *mut u8, fromlen: *mut i32) -> isize {
-    let Some(h) = host_of(fd) else {
+    let mut hb = [0u8; 16];
+    let mut hl = 16i32;
+    let Some(r) = with_msg_flags(fd, flags, false, |h, f| sys::recvfrom(h, buf, len as i32, f, hb.as_mut_ptr(), &mut hl)) else {
         set_socket_errno(9);
         return -1;
     };
-    let mut hb = [0u8; 16];
-    let mut hl = 16i32;
-    let r = sys::recvfrom(h, buf, len as i32, flags & !0, hb.as_mut_ptr(), &mut hl);
     if r == sys::ERROR {
         let e = fail_errno();
         log!("recvfrom(fd={fd}, {len}) -> errno {e}");
@@ -897,5 +1017,62 @@ pub unsafe extern "C" fn free_addr_info(mut ai: *mut u8) {
         let next = *(ai.add(40) as *const *mut u8);
         std::alloc::dealloc(ai, layout);
         ai = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn msg_flags_translate() {
+        assert_eq!(host_msg_flags(0, false), (0, false));
+        let (peek, _) = host_msg_flags(G_MSG_PEEK, false);
+        assert_eq!(peek, 0x2);
+        // PEEK / WAITALL are receive-only; DONTWAIT is native except on Windows.
+        assert_eq!(host_msg_flags(G_MSG_PEEK | G_MSG_WAITALL, true).0 & 0x2, 0);
+        #[cfg(windows)]
+        {
+            assert_eq!(host_msg_flags(G_MSG_WAITALL, false), (0x8, false));
+            assert_eq!(host_msg_flags(G_MSG_DONTWAIT, false), (0, true));
+        }
+        #[cfg(not(windows))]
+        {
+            assert_eq!(host_msg_flags(G_MSG_WAITALL, false).0, libc::MSG_WAITALL);
+            assert_eq!(host_msg_flags(G_MSG_DONTWAIT, false), (libc::MSG_DONTWAIT, false));
+        }
+    }
+
+    #[test]
+    fn errno_would_block_is_linux_eagain() {
+        #[cfg(windows)]
+        assert_eq!(map_errno(10035), 11);
+        #[cfg(not(windows))]
+        assert_eq!(map_errno(libc::EAGAIN), 11);
+    }
+
+    /// Loopback UDP through the guest entry points: PEEK leaves the datagram queued, DONTWAIT on an empty blocking
+    /// socket fails with EAGAIN (11) instead of blocking.
+    #[test]
+    fn udp_peek_and_dontwait() {
+        unsafe {
+            let fd = socket(2, 2, 0);
+            assert!(fd >= 0);
+            let mut a = [16u8, 2, 0, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(bind(fd, a.as_ptr(), 16), 0);
+            let mut alen = 16i32;
+            assert_eq!(getsockname(fd, a.as_mut_ptr(), &mut alen), 0);
+            assert_eq!(sendto(fd, b"hi!".as_ptr(), 3, 0, a.as_ptr(), 16), 3);
+            let mut buf = [0u8; 8];
+            assert_eq!(recv(fd, buf.as_mut_ptr(), 8, G_MSG_PEEK), 3);
+            assert_eq!(recv(fd, buf.as_mut_ptr(), 8, 0), 3);
+            assert_eq!(&buf[..3], b"hi!");
+            assert_eq!(recv(fd, buf.as_mut_ptr(), 8, G_MSG_DONTWAIT), -1);
+            assert_eq!(super::super::socket::get_last_errno(), 11);
+            // WAITALL on a datagram socket returns the one datagram (FreeBSD), not an error.
+            assert_eq!(sendto(fd, b"x".as_ptr(), 1, 0, a.as_ptr(), 16), 1);
+            assert_eq!(recv(fd, buf.as_mut_ptr(), 8, G_MSG_WAITALL), 1);
+            assert_eq!(close(fd), 0);
+        }
     }
 }
