@@ -3233,3 +3233,50 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   loading the machine. The repeated poll on fd 0 (POLLIN, timeout 0) is the game probing a never-opened fd; Horizon
   answers POLLNVAL too, so CLOSED. Next: unit tests (target dir on F: to spare C:), commit + push, then the user's
   windowed Play Local test (host a lobby; a second instance or device on the LAN should see it via UDP broadcast).
+- SPACE FREED (2026-12-05, user approved each): Unreal project caches on D: (Intermediate, DerivedDataCache,
+  Saved\Cooked, Saved\StagedBuilds, webcache; Autosaves/Backup kept) 15.7 GB; my leftovers 10.2 GB (Hades, Quake,
+  Balatro, partial Dread/Galaxy/Factorio dumps; superseded AU apps; old kirbyfl/captaintoad apps; old survey-apps
+  mk8d/wonder/balatro; old tmp). D: 32.3 GB, C: 22.0 GB free. Kept (needed again soon): mk8d, kirbyfl, captaintoad,
+  cuphead, amongus dumps; au-net, toad-new, totk-new, mk8d-new; target\release; tmp\au-re; F:\nxport-target (unit
+  tests on F: to spare C:). Rule: delete only what won't be regenerated soon (no phantom space).
+  Switch Fortnite plan once resumed: download to F: with scratch dl2.sh, decompress/build on D:.
+  WAITING: the user is testing Among Us Play Local -> Create Game in au-net (windowed).
+- Among Us LOCAL PLAY (user's windowed test, 2026-12-05, au-net = ca07ab1e): Play Offline -> Play Local -> Create
+  Game OPENS THE LOBBY - host and client talk over loopback UDP (fd 7 <-> fd 8 sendto/recvfrom). Picking Classic
+  mode then closes the window: the log shows level4 loading, a few packets, close(fd 6), AllocateTlsSlot, then
+  "Native nnMain returned cleanly", exit code 0 (the game quit itself; not a kill, no abort). Reproducing headless.
+  HOW TO GET PAST THE BOOT DIALOGS (user): the first screen is a network error overlaid on the EULA "I Understand":
+  press B to close the error, THEN A for I Understand (A alone just reopens the error - why headless looked stuck).
+  Save copy for tests: D:\nxport-games\tmp\au-save-copy (from the user's AppData save after this run).
+  REPRODUCED HEADLESS (2026-12-05): script (au-net, save copy from the user's AppData save, keys macOS codes):
+  700-730:7 (B, close net error), 1000-1030:7, 1300-1330:6 (A, EULA I Understand), wait for the "Sure is taking a
+  while to sign in" prompt (up by frame 4500, menu dimmed until then), 4500-4530:6 (Play Offline), 4800-4830:6
+  (Play), 5100-5115:124 (DPAD RIGHT: focus moves into the panel; A without it does nothing), 5300-5330:6 (Local),
+  5700-5730:6 (Create Game). Helper: D:\nxport-games\tmp\au-run.sh "<script>" "<dump frames>" [timeout].
+  CRASH: level4 loads, loopback packets, close(fd 6 = LAN advertiser on :47777), then "Lifted: a branch to code that
+  was not lifted; pc 0x637275502e656e69" (ASCII "ine.Purc", likely "...Engine.Purchasing..."), lr main+0x1e43a3c.
+  main+0x1e439e0(this, x1, string x2, out x3, w4): converts x2 (bl 0x364cbc0), then this->field@0x10->vfunc@0x38
+  via thunk 0x66e7f0 (ldr x8,[x0]; ldr x4,[x8,#0x38]; br x4). The object's vtable ptr (0x1d77006f130) is HOST HEAP,
+  not in main or the EOS NRO (0x70069fc000): use-after-free/reused memory or a non-C++ object in that field. The
+  user's windowed run ended with nnMain returning (exit 0) at the same point; headless takes the lifted-miss path.
+  Next: determinism rerun; identify the C# method (il2cpp metadata) at main+0x1e439e0 and its caller chain
+  (f_7001cf1de0 < f_7001c96090 < f_70046f8cc0 < f_70006dfc04 ...).
+  DETERMINISTIC: rerun crashes at the same site (lr main+0x1e43a3c) with pc 0x726f7272694d6e69 = "inMirror" - the
+  object's memory holds string data both times: a freed-and-reused native object (use-after-free). Next step needs
+  the C# method names: Il2CppDumper v6.7.46 (net7 build, run with DOTNET_ROLL_FORWARD=Major) is unpacked in
+  C:\Users\Greenlord\Downloads\Il2CppDumper, metadata copied to D:\nxport-games\tmp\au-re; running it was blocked by
+  the permission check - asked the user.
+  ROOT CAUSE (2026-12-05, via Il2CppDumper names; dump in D:\nxport-games\tmp\au-re\dump): the crash is
+  nn.ngc.ProfanityFilter.MaskProfanityWordsInText (main+0x1e439e0) <- BlockedWords.CensorWords <-
+  NetworkedPlayerInfo.<CoCensorNameAsync>d__38.MoveNext <- SetupCoroutine.InvokeMoveNext: censoring player names as
+  the lobby fills. The C# wrapper holds a native nn::ngc::ProfanityFilter (field 0x10) and calls Mask through its
+  vtable (slot 0x38). The engine stubbed ProfanityFilterC1Ev to a no-op, so the object never got its vtable (memory
+  left holding old strings: "ine.Purc", "inMirror") -> jump into text. The SDK's C1Ev (sdk+0x39c090) only zeroes
+  fields and stores the vptr, no IPC. FIX (uncommitted, NOT BUILT): drop the C1Ev stub; HLE the three
+  MaskProfanityWordsInText overloads (Pc/PDs/Pt) as "nothing to mask" (count 0, text unchanged, success) - the real
+  one checks the init flag Initialize's HLE never sets. D1Ev stays stubbed (it would close an ngc:u session never
+  opened). Needs: engine build + Among Us rebuild (heavy: lift on all cores) - HELD, user asked for no long
+  fan-spinning work right now. Then rerun au-run.sh with the Create Game script and dump past frame 6000.
+  Checked the ngc ctor in another SDK: Captain Toad (SDK 8.2) ProfanityFilterC1Ev = field zeroing + vptr store, no
+  calls, same as Among Us (18.3.1). Dropping the stub is safe across versions. The stub came from the first commit,
+  no recorded reason.

@@ -18,3 +18,11 @@ pub(crate) unsafe extern "C" fn ngc_check_words(
     }
     RESULT_SUCCESS
 }
+
+/// MaskProfanityWordsInText(int* count, text, PatternList): nothing to mask, so the text stays as it is.
+pub(crate) unsafe extern "C" fn ngc_mask_text(_this: *mut u8, count: *mut i32, _text: *mut u8, _patterns: u32) -> u32 {
+    if !count.is_null() {
+        *count = 0;
+    }
+    RESULT_SUCCESS
+}
