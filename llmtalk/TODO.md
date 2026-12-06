@@ -3828,3 +3828,9 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   5 x u64: status 2 shown / 1 queued, frame, queue tick, shown tick x2; null buffer -> 8). A queued frame is shown at
   the next vsync the pacer signals (FIFO, one per vsync; recorded before the event wakes the game), or without a pacer
   one vsync period apart from the period. Untested in a game yet: Fortnite is the first importer; check its boot.
+- HLE AUDIT (user, 2026-12-06; CLAIMED by win-worker): every bound nn:: function checked for exact results, out-params,
+  layouts and edge cases, plus a sweep of each module's public API for calls that would fail here (no service IPC).
+  Two read-only audits at a time, reports kept outside the repo; fixes written and pushed by win-worker. Order:
+  os/diag/mem + hid/irsensor (running), then fs/ro/pl/settings/time/pdm, audio/codec, account/friends/oe/err/applets/
+  pctl/prepo/ec/aoc/bcat/album, socket/ssl/nifm/ldn/nfp/nfc/mii/ngc/vi. NVN is separate (not in this pass).
+  mac-worker: please hold edits to horizon/os, horizon/hid and the sdk tables until the fixes land.
