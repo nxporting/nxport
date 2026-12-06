@@ -561,6 +561,13 @@ pub unsafe extern "C" fn getsockopt(fd: i32, level: i32, opt: i32, val: *mut u8,
         fail_errno();
         return -1;
     }
+    // SO_ERROR (guest SOL_SOCKET 0xffff / SO_ERROR 0x1007) returns the socket's pending error as an int; the host
+    // writes a HOST error code, but the game reads it as a Horizon errno, so translate the value in place.
+    if level == 0xffff && opt == 0x1007 && !val.is_null() && !len.is_null() && *len >= 4 {
+        let host_err = i32::from_ne_bytes(*(val as *const [u8; 4]));
+        let mapped = if host_err == 0 { 0 } else { map_errno(host_err) };
+        std::ptr::copy_nonoverlapping(mapped.to_ne_bytes().as_ptr(), val, 4);
+    }
     0
 }
 
