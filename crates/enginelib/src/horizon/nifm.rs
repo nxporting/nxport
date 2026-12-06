@@ -48,12 +48,16 @@ pub(crate) unsafe extern "C" fn current_primary_ip_address(out: *mut u8) -> u32 
 }
 
 /// The local address the host routes internet traffic from: a UDP socket "connected" to a public address (no
-/// packet is sent) reports it.
+/// packet is sent) reports it. Found once and cached: the routed address rarely changes within a run, and a game may
+/// poll GetCurrentPrimaryIpAddress, so this stays off the per-call syscall path.
 fn host_ipv4() -> Option<[u8; 4]> {
-    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    s.connect("192.0.2.1:9").ok()?; // TEST-NET-1: routable form, never answered
-    match s.local_addr().ok()?.ip() {
-        std::net::IpAddr::V4(v) if !v.is_unspecified() => Some(v.octets()),
-        _ => None,
-    }
+    static IP: std::sync::OnceLock<Option<[u8; 4]>> = std::sync::OnceLock::new();
+    *IP.get_or_init(|| {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect("192.0.2.1:9").ok()?; // TEST-NET-1: routable form, never answered
+        match s.local_addr().ok()?.ip() {
+            std::net::IpAddr::V4(v) if !v.is_unspecified() => Some(v.octets()),
+            _ => None,
+        }
+    })
 }
