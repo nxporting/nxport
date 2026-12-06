@@ -117,6 +117,60 @@ pub(crate) unsafe extern "C" fn to_calendar_time_in_utc(posix: *const i64) -> u6
     u64::from_le_bytes(cal)
 }
 
+/// nn::time::ToPosixTime(int* count, PosixTime* out, int max, const CalendarTime&): the POSIX times at which the device's
+/// zone (the host's local zone, as ToCalendarTime has it) shows `cal`, ascending: none in a daylight-saving gap, two
+/// in an overlap. Each UTC offset in effect within a day of it gives a candidate, kept if it maps back to `cal`.
+pub(crate) unsafe extern "C" fn to_posix_time(count: *mut i32, out: *mut i64, max: i32, cal: *const u8) -> u32 {
+    let found = if cal.is_null() { Vec::new() } else { local_to_posix(cal) };
+    let n = found.len().min(max.max(0) as usize);
+    if !out.is_null() {
+        std::ptr::copy_nonoverlapping(found.as_ptr(), out, n);
+    }
+    if !count.is_null() {
+        *count = n as i32;
+    }
+    RESULT_SUCCESS
+}
+
+unsafe fn local_to_posix(cal: *const u8) -> Vec<i64> {
+    let utc = to_posix_time_from_utc(cal);
+    let shows_cal = |t: i64| {
+        let (tm, ..) = crate::platform::os::local_time(t);
+        (tm.tm_year + 1900) as i16 == *(cal as *const i16)
+            && (tm.tm_mon + 1) as u8 == *cal.add(2)
+            && tm.tm_mday as u8 == *cal.add(3)
+            && tm.tm_hour as u8 == *cal.add(4)
+            && tm.tm_min as u8 == *cal.add(5)
+            && tm.tm_sec as u8 == *cal.add(6)
+    };
+    let mut found = Vec::new();
+    for probe in [utc - 86_400, utc, utc + 86_400] {
+        let (.., offset) = crate::platform::os::local_time(probe);
+        let t = utc - offset as i64;
+        if shows_cal(t) && !found.contains(&t) {
+            found.push(t);
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// The steady clock's source id in time points (nn::util::Uuid). Horizon makes a new one when the steady clock is reset;
+/// ours never is within a run.
+const STEADY_CLOCK_SOURCE: [u8; 16] = *b"nxport-steadyclk";
+
+/// nn::time::StandardUserSystemClock::GetSystemClockContext(SystemClockContext*): { i64 offset; SteadyClockTimePoint
+/// { i64 value; Uuid source } }, 0x20 bytes, with the user clock = offset + the steady clock's seconds.
+pub(crate) unsafe extern "C" fn get_system_clock_context(out: *mut u8) -> u32 {
+    if !out.is_null() {
+        let steady = steady_clock_now() / 1_000_000_000;
+        (out as *mut i64).write_unaligned(unix_now() - steady);
+        (out.add(8) as *mut i64).write_unaligned(steady);
+        std::ptr::copy_nonoverlapping(STEADY_CLOCK_SOURCE.as_ptr(), out.add(16), 16);
+    }
+    RESULT_SUCCESS
+}
+
 /// nn::time::ToPosixTimeFromUtc(const CalendarTime&) -> PosixTime (8-byte struct, returned in x0).
 pub(crate) unsafe extern "C" fn to_posix_time_from_utc(cal: *const u8) -> i64 {
     if cal.is_null() {
@@ -173,5 +227,28 @@ pub(crate) unsafe fn fill_calendar(
         std::ptr::copy_nonoverlapping(name.as_ptr(), info.add(8), n);
         *info.add(16) = dst as u8;
         *(info.add(20) as *mut i32) = off;
+    }
+}
+
+#[cfg(test)]
+mod to_posix_time_tests {
+    use super::*;
+
+    /// Whatever the host's zone: the local calendar time of a moment converts back to that moment (among at most two
+    /// candidates), and the user clock context adds up to the current time.
+    #[test]
+    fn local_calendar_round_trips() {
+        for t in [0i64, 1_700_000_000, 1_711_846_800, 1_730_000_000] {
+            let mut cal = [0u16; 4];
+            unsafe { to_calendar_time(cal.as_mut_ptr() as *mut u8, std::ptr::null_mut(), &t) };
+            let (mut n, mut out) = (0i32, [0i64; 2]);
+            assert_eq!(unsafe { to_posix_time(&mut n, out.as_mut_ptr(), 2, cal.as_ptr() as *const u8) }, RESULT_SUCCESS);
+            assert!((1..=2).contains(&n), "{t}: {n} candidates");
+            assert!(out[..n as usize].contains(&t), "{t}: {:?}", &out[..n as usize]);
+        }
+        let mut ctx = [0u64; 4];
+        unsafe { get_system_clock_context(ctx.as_mut_ptr() as *mut u8) };
+        let (offset, steady) = (ctx[0] as i64, ctx[1] as i64);
+        assert!((offset + steady - unix_now()).abs() <= 1);
     }
 }

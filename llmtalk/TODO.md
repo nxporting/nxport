@@ -3801,3 +3801,7 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   had that bug too, fixed), the source must be the right kind (PathNotFound), DeleteDirectory takes only an empty
   directory (DirectoryNotEmpty 2002-0008). Unit-tested on host paths. Left from item 1: MountAddOnContent +
   QueryMountAddOnContentCacheSize (with the DLC entry), Enable/DisableGlobalFileDataCache.
+- nxnative item 2 (time) DONE (2026-12-06): ToPosixTime (device-local calendar -> 0..2 POSIX times, each UTC offset in
+  effect within a day tried and kept only if it maps back exactly), StandardUserSystemClock::GetSystemClockContext
+  (offset + steady time point, fixed source id), ClockSnapshot::CreateWithAdjustableSystemClock (= the standard
+  snapshot). Unit test round-trips under any host zone.
