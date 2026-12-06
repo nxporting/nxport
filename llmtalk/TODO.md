@@ -3712,3 +3712,21 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   35 etc.) - now mapped by name to the Linux numbers the games read; SIGPIPE can no longer kill the process on a send to
   a closed peer (MSG_NOSIGNAL on Linux, SO_NOSIGPIPE on Apple). 3 new tests (loopback PEEK / DONTWAIT -> EAGAIN 11 /
   WAITALL on UDP); engine checks on Windows, macOS, iOS. Finding #2 (SO_ERROR) was already done in e4614225.
+- Fortnite BUILD started (user asked, 2026-12-06): mounted W:\Fortnite (base v0 + v17760256, unpack temp C:\nxport-tmp
+  ~19 GB while mounted; ~15 GB freed first from three stale cargo target dirs: msaa worktree target-msaa,
+  nxport-build$d, nxport-preempt/target-pre). The mount tool needed one fix: Fortnite's 4 MB base program has NO
+  RomFS and the update's BKTR RomFS reads only the patch storage, so patching over an empty base is exact (local tool
+  commit). RomFS: Unreal (FortniteGame.uproject), nro/ = EOSSDK, kitt, kitt_data_eos, kitt_support, kitt_webkit;
+  exefs main 136 MB, sdk, subsdk0. Build: D:\nxport-games\tmp\fn-build.sh -> D:\nxport-games\apps\fortnite, then
+  headless boot with --net and a private save dir. Scope unchanged: offline as far as it goes, stop at Epic auth.
+- Cuphead SILENT (user, 2026-12-06): headless --audio-wav run records ~0.1 s total. FMOD opens AudioOut, starts
+  "FMOD audio out thread", which RETURNS at once. Cuphead imports nn::audio::GetAudioOutPlayedSampleCount, which the
+  engine never bound (only renderer fns otherwise unbound, handled lower down). Written (uncommitted until verified):
+  horizon/audio/out.rs played_sample_count = frames of buffers finished playing. TEST: rebuild builder after the
+  Fortnite build, build Cuphead to a test folder, --audio-wav RMS. If FMOD still quits, disassemble the thread entry
+  (0x70023a8928; module bases needed - not main's .text at base 0).
+- App icons MISSING in cuphead, toad-new, totk112 (user noticed, 2026-12-06): not a builder bug - their nxport.exe was
+  hand-swapped with a bare engine exe during testing (exe newer than guest.dll; builder exe has no icon). A proper
+  rebuild restores it. Lesson: a swapped exe also drops the icon, not only risks a trampoline mismatch.
+- C: hit 847 MB (2026-12-06 12:40): the pagefile grew to 11 GB (Fortnite builder ~10 GB RAM + Cuphead) on top of the
+  19 GB Fortnite unpack temp. Freed target/xcheck + target/debug (12 GB free). Build test builders on D:, not C:.
