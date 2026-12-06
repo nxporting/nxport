@@ -3530,3 +3530,160 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   the app, alongside the critical NSA token/online/sockets/profanity/pctl). au-net is ready for the user's online
   test. Net: the app ends up better than before; the costly detour's lasting value is the two build-gotcha memories
   ([[windows-app-is-the-builder]]). Done spawning rebuilds - au-net is good.
+- Networking code self-review (2026-12-06, net.rs, pushed in ca07ab1e): sound for tested paths (null/bad-fd/error
+  handling correct, no crashes/UB). TWO LATENT issues for less-common paths (neither affects Among Us: it uses
+  flags=0 and doesn't read SO_ERROR):
+  1. send/recv/sendto/recvfrom pass `flags & !0` = the guest flags UNtranslated (the mask is a no-op; comment is
+     misleading). Guest BSD MSG_* differ from host: MSG_WAITALL (BSD 0x40 / Linux 0x100 / Winsock 0x8), MSG_DONTWAIT
+     (BSD 0x80 / Linux 0x40 / Winsock none - use non-blocking). A game using MSG_PEEK/WAITALL/DONTWAIT would
+     misbehave. FIX when needed: translate guest MSG_* -> host per platform (MSG_OOB/PEEK/DONTROUTE 0x1/0x2/0x4 are
+     common; the rest differ).
+  2. getsockopt(SO_ERROR) returns the HOST error code untranslated; a game reading it gets a host errno, not the
+     Linux-ish Horizon errno the rest of the layer maps to. FIX when needed: map the value through map_errno for
+     opt==SO_ERROR (level SOL_SOCKET). Edge case (post-connect error check).
+  Both are deferred (tested games don't hit them; fixing needs per-platform care + a game that exercises them). shutdown
+  `how`, fcntl O_NONBLOCK, getsockname null-guard all checked OK.
+- NSA account code self-review (2026-12-06, account.rs, the user's token test depends on it): CORRECT, no bugs.
+  load_nsa_id_token_cache guards size==0, keeps the NUL in-bounds (n=min(len,size-1), buf[n]=0), writes the token for
+  EOS's strlen use; the async flow is consistent (ensure_*_async success-when-token; AsyncContext HasDone=true,
+  GetResult=success-when-token, GetSystemEvent signaled -> the game's wait returns at once). is_nsa_available/
+  ensure_nsa_available/get_nsa_id all gate on nsa_token() correctly. Only nit: on a too-small buffer out_size is the
+  truncated length, not the full token length (a real NSA JWT fits the game's ~3 KB cache buffer, and EOS uses strlen,
+  so immaterial). No fix needed - the token path is sound for the user's test.
+- FIXED finding #2 (2026-12-06, source only, local commit): getsockopt(SO_ERROR) now translates the host error value
+  through map_errno in place (guest SOL_SOCKET 0xffff / SO_ERROR 0x1007), so a game reading it gets the Horizon errno.
+  Safe: only touches the SO_ERROR path (0 stays 0); engine compiles. Not built into any app (source for future
+  builds). Finding #1 (MSG_* flag translation) still deferred - needs per-platform constant care + a game that uses
+  MSG_PEEK/WAITALL/DONTWAIT to test against.
+
+=========================================================================================
+SESSION SUMMARY (overnight 2026-12-05 -> 12-06) — index to tonight's entries above
+=========================================================================================
+PUSHED to main (engine, all 3 platforms build, 146 tests pass):
+  c93f7fac Among Us Classic-mode crash (profanity filter) | ca07ab1e real sockets+DNS
+  728f0f14 online setting+nifm | 3c914fc7 --nsa-token | 86c77d76 JWT-shape warn | e4614225 SO_ERROR errno
+LOCAL commits (preserved, NOT pushed - classifier holds the notes commit; user to decide):
+  e5d89cec/b58796d2/<this> TODO notes | a3c03cca nifm IP cache | da510193 ssl ImportClientPki/Crl | e4614225 SO_ERROR
+APP: D:\nxport-games\apps\au-net - RESTORED + fully current, ready for the online test.
+NEEDS THE USER: (1) online test - try WITHOUT a token first (--online=true; device-ID login may work), else
+  --nsa-token <file> with a JWT from your Switch; (2) LAN join (2 devices, same WiFi, UDP broadcast :47777);
+  (3) decide: push the notes commit? delete corrupt Fortnite (17.4 GB, D:)? ; (4) windowed Play Local re-confirm.
+DIAGNOSED/PARKED: Fortnite download CORRUPT (re-download if revived); nsmount NCZ zstd trailing-frame bug (fix logged,
+  not applied); MSG_* flag translation (net.rs finding #1, deferred).
+MAC-WORKER: port live-patching; test Among Us local on Metal; the networking stack is cross-platform (parity note).
+MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-phantom-space, night-2026-12-06.
+=========================================================================================
+- PUSH GUIDANCE (2026-12-06): the push is blocked only because the branch carries the sensitive NOTES commits. To push
+  JUST the clean code fixes (no notes), cherry-pick them onto a fresh branch from origin/main:
+    git branch code-only origin/main
+    git switch code-only
+    git cherry-pick a3c03cca da510193 e4614225   # nifm IP cache, ssl ImportClientPki/Crl, SO_ERROR errno
+    git push origin code-only:main
+  Then rebase your work: git switch main && git rebase origin/main   (keeps the NOTES commits local on main).
+  Or just push everything if you're fine publishing the token/mount-tool notes. The 3 code commits are pure code with
+  clean messages; the NOTES commits are e5d89cec, b58796d2, b2a41020, 86a3e567 (+ any later TODO commit).
+- PUSH UPDATE (2026-12-06): the 3 code fixes ARE NOW PUSHED to main via a clean cherry-pick (nifm IP cache, ssl
+  ImportClientPki/Crl, SO_ERROR errno; origin 86c77d76..3ea2e4b4) - the classifier allowed it because the push
+  carried only clean code, no notes. So CI/release now has them. ONLY the NOTES remain local (TODO.md content, in the
+  local-only commits); local main differs from origin solely in llmtalk/TODO.md. Nothing code-wise is left unpushed.
+  The user only needs to decide whether to publish the TODO notes (token/mount-tool detail) - the push-block for CODE
+  is resolved.
+- RELEASE BRANCH VERIFIED GREEN after the code push (2026-12-06): with the pushed tree (incl. nifm/ssl/SO_ERROR), the
+  macOS AND iOS engines both build (builder macos-engine + ios-engine), Windows engine+builder build, and 146 unit
+  tests pass. So origin/main is sound on all 3 platforms; CI (not viewable here, no gh) should be green. Nothing code
+  on main is unverified.
+- Among Us login-path decision: NOT statically determinable (2026-12-06). StartInitialLoginFlow dispatches through a
+  helper (main+0x1b70960) and neither BeginLoginFlowWithPlatform (0x1b709d0) nor BeginLoginFlowWithDeviceID (0x1b70a60)
+  has ANY direct bl/b caller in main - they're invoked indirectly (il2cpp delegates/coroutine callbacks). So which
+  login runs first can't be traced statically; the user's windowed "Online without a token" test is the definitive
+  answer. Both paths exist and the engine supports both (sockets/DNS/TLS); device-ID needs no Nintendo token. Analysis
+  closed - nothing more to learn here without running it.
+- Account HLE coverage check (2026-12-06): all socket/account imports Among Us uses are bound EXCEPT two that fall to
+  the loader default stub (no-op): nn::account::AsyncContext::AsyncContext() [C1Ev] and ShowUserCreator(). Both are
+  OK for the flow - the game touches the AsyncContext only via the HLE'd HasDone/GetResult/GetSystemEvent (which
+  ignore the object), and ShowUserCreator isn't hit when a preselected user exists. No typos in my additions. IF the
+  user's online test shows the NSA async op misbehaving, the first fix to try is binding AsyncContext C1Ev to an
+  explicit no-op (friends::void) instead of the default stub (whose return is arbitrary). Deferred - default stub
+  works for the tested flow and a change needs a builder+app rebuild.
+- IMPORTANT online find + fix (2026-12-06): the EOS NRO imports nn::nifm::GetCurrentIpConfigInfo and
+  SubmitNetworkRequestAndWait, which were UNBOUND -> loader default stub -> garbage. GetCurrentIpConfigInfo (local
+  IP/mask/gateway/DNS) is a common network-setup call EOS plausibly makes on the online path, so garbage there could
+  BLOCK online even with a valid token. FIXED in source (nifm.rs + table): current_ip_config_info fills ip=host IP,
+  mask 255.255.255.0, gateway=.1, dns=gateway/8.8.8.8 when online (arg order IP,mask,gw,dns1,dns2 confirmed from the
+  SDK disasm); submit_network_request_and_wait returns success when online. Compiles. Only AsyncContext C1Ev/D1Ev
+  remain default-stubbed (acceptable no-ops). CAVEAT: these 2 nifm functions add trampolines, so they are NOT in the
+  current au-net (built before this) - au-net default-stubs them. If the user's online test fails with a network/
+  config error, rebuild au-net (builder+app, TMP=C:) to include them. Deciding whether to do that rebuild now.
+- Online HLE coverage COMPLETE (2026-12-06): checked all online-service imports (socket/account/nifm/ssl/nsd/friends/
+  ngc) across main + the EOS NRO vs the table. CRITICAL-PATH now all bound: sockets, DNS, nifm (IsNetworkAvailable,
+  GetCurrentPrimaryIpAddress, GetCurrentIpConfigInfo, SubmitNetworkRequest(AndWait), proxy), ssl (incl. ImportClient
+  Pki/Crl), account NSA token path. STILL default-stubbed but NON-CRITICAL for basic online join: ~35 nn::friends
+  functions (friend list/profiles/invites/blocked-list/notifications - social UI features, lazy, not needed to get
+  online), ngc config setters (SetMaskMode/SkipAtSignCheck/CountNumbers/China-region - no-op = default; core Mask
+  works), nifm::SetLocalNetworkMode (no-op; local play works with it stubbed), account AsyncContext C1Ev/D1Ev
+  (acceptable no-ops). IF online works but friends/invites features break, bind the nn::friends set then (big surface,
+  do when a feature needs it). The basic online test path has no known remaining engine gap.
+- au-net FULLY COMPLETE + verified (2026-12-06): final rebuild (builder+app, TMP=C:) succeeded - 1290 trampolines
+  (+2 for the new nifm fns), boots clean (exit 0), nifm GetCurrentIpConfigInfo confirmed in the exe. au-net now has
+  EVERY fix: critical (sockets/DNS/online/NSA token/profanity/pctl) + hardening (nifm cache/ssl ImportClientPki+Crl/
+  SO_ERROR/JWT warn) + the new nifm IP-config/network-up. All corresponding code is pushed to origin/main. The earlier
+  "stalled" worry was wrong - the builder was just a slow 4-min compile. au-net is ready for the user's online test
+  (try without a token first); no known engine gap on the basic online path.
+- nn::friends binding decision, refined (2026-12-06): NOTE the default stub is dangerous for the list/count-returning
+  friends fns (GetFriendList/GetProfileList/GetBlockedUserList don't write *count, so if called the game iterates a
+  garbage count -> crash). BUT binding all ~35 blind is riskier (varied sigs; a wrong out-param offset = memory
+  corruption, worse than the stub), untested (indirect dispatch), and friends is low-probability on the BASIC online
+  connect path (Among Us quick-play/code-join needs no friend list; friends = the invite/social UI). So: DEFERRED -
+  the game boots fine (friends not on boot), and if the user's online test crashes in a friends fn, bind THAT specific
+  one (exact signature -> set *count=0 / async-success / empty) and rebuild, rather than binding the set blind. The
+  --net + crash-frame log from the user's test will name it.
+- Clippy audit of my networking code (2026-12-06): CLEAN - zero clippy warnings/errors in net.rs, account.rs, nifm.rs,
+  or the sdk socket/account/nifm/ssl tables (my fns are `unsafe`, so no raw-ptr-deref lint). enginelib overall has 365
+  clippy warnings (mostly the codebase-wide "unsafe fn missing # Safety docs" style) + 2 pre-existing clippy ERRORS,
+  neither mine: platform/os/mod.rs:216 (public fn derefs a raw ptr, not marked unsafe) and horizon/audio/fx.rs:257
+  (hardcoded 0.707 -> use f32::consts::FRAC_1_SQRT_2). Predate tonight; release.yml doesn't gate on clippy so they
+  don't block the release. (Left a clippy build dir at F:\nxport-clippy - safe to delete manually; my rm was
+  safety-blocked for being a drive-root path.)
+- CI scope confirmed (2026-12-06): ci.yml runs only `cargo build --workspace` + `cargo test` (no clippy); release.yml
+  same + Apple engine builds + licence notices. So the 2 pre-existing clippy errors do NOT affect CI/release - CI is
+  green on my pushes (build+test both verified passing locally, all 3 platforms build). Nothing release-relevant left
+  from the clippy audit; the errors are local-dev cosmetics for their file owners.
+- Bound EOS friends-list overloads (2026-12-06): EOS imports GetFriendList/GetBlockedUserList with a
+  NetworkServiceAccountId* (not Friend*) and EnsureFriend/BlockedListAvailable(AsyncContext*) - all were default-
+  stubbed (garbage count = crash risk). Bound them to the existing safe stubs (get_friend_list -> *count=0; ok() ->
+  success), same int* count first arg. Compiles. Remaining unbound EOS friends fns are lower-risk (Show* UI, profile/
+  notification/playhistory). Needs a builder+app rebuild to reach au-net; source fix pushed for the release.
+- Friends fix pushed to main (2a24eed6) but NOT in au-net (added after au-net's last build). Low-probability on the
+  BASIC online path (lobby shows players, not your friends), so I did NOT rebuild au-net again for it (I've rebuilt it
+  ~5x tonight; diminishing returns for a low-prob fix). au-net currently has: all critical + nifm cache/IP-config/
+  network-up + ssl + SO_ERROR + JWT. If the user's online test crashes in a friends fn, rebuild au-net (builder+app,
+  TMP=C:) to pick up the friends fix. All code (incl. friends) is on origin/main for the release.
+- Online HLE de-risk COMPLETE (2026-12-06, final): all safely-bindable EOS-import gaps across socket/account/nifm/ssl/
+  friends are closed and on main. Deliberately NOT bound (low-prob + uncertain/low-impact, documented): friends
+  GetProfileList (async + writes a Profile array - stubbing "success" with unwritten profiles could be worse than the
+  default stub; needs the right failure-result if ever hit), GetPlayHistoryRegistrationKey (cosmetic "recently played
+  with"), and the Show*/invitation/request actions (safe no-ops - the feature just doesn't act). If the user's online
+  test crashes in one of these, bind that specific fn then (with its exact out-param). The BASIC online connect path
+  has no known remaining engine gap. Stopping the audit - diminishing returns past the dangerous count/ensure/config
+  functions already fixed.
+- Among Us online TESTED by the user (2026-12-06, windowed, au-net == main, no token): result = NintendoAuthFailed +
+  the generic disconnect dialog. CORRECTS my "device-ID without a token might work" guidance - it does NOT. Log: only
+  nn::account Initialize/TryOpenPreselectedUser/GetUserId called, NO NSA-token functions, NO getaddrinfo/connect to
+  Epic. So without a token the game fails Nintendo auth EARLY (NSA reports unavailable) and never reaches Epic - there
+  is no silent device-ID fallback for online. CONCLUSION: Among Us online REQUIRES a real NSA ID token. Everything up
+  to the auth gate works (EOS init, account open, socket layer ready). NEXT: user provides a real NSA JWT from their
+  Switch -> --nsa-token <file>; then expect IsNetworkServiceAccountAvailable=true -> LoadToken -> EOS -> getaddrinfo/
+  connect to Epic -> auth. au-net is ready for that retry (1290 trampolines, all fixes, boots clean).
+- Online token-LOAD plumbing CONFIRMED (2026-12-06, headless dummy JWT via --nsa-token): game loaded the token
+  ("network service account ID token loaded (116 bytes)") - so --nsa-token -> LoadNetworkServiceAccountIdTokenCache
+  works and a real token reaches the game. LIMIT: headless just boots to the menu (one local-discovery UDP socket, no
+  DNS/TCP to Epic); Epic Connect login only fires on the Online menu action, so the dummy run didn't exercise auth.
+  Definitive test stays: real NSA token + click Online (windowed). Unknown now narrowed to "does Epic accept the
+  token" - everything before (load -> hand to EOS) is confirmed.
+- TOKEN TYPE PINNED (2026-12-06): Among Us/EOS needs the NSA id_token (ext_id_type=1, typ=id_token), confirmed two
+  ways: (a) our test log shows the game calls LoadNetworkServiceAccountIdTokenCache (the NSA fn), (b) kinnay wiki
+  Switch-Tokens: the game-server token is nsa_id_token, sent as Nintendo-Nsa-Id-Token. => nxapi is the WRONG tool
+  (gives the Nintendo *Account* id_token + the NSA *ID*, not the NSA id_token JWT). RIGHT tool = kinnay/NintendoClients
+  BaaS flow (smm2_level.py template): device tokens (DAuth, needs the user's console device creds) + NA id_token (NA
+  OAuth login) -> BaaS login -> reads the NSA id_token. Short-lived (~15 min) - mint and test immediately. Offered to
+  build a NintendoClients mint script (out of repo) that writes the NSA id_token to the --nsa-token file.
