@@ -351,6 +351,16 @@ pub fn lookup(name: &str) -> Option<usize> {
         "_ZN2nn5audio17SetAudioOutVolumeEPNS0_8AudioOutEf" => a!(set_volume(_, _)),
         "_ZN2nn5audio28GetAudioOutPlayedSampleCountEPKNS0_8AudioOutE" => a!(played_sample_count(_)),
         "_ZN2nn5audio17GetAudioOutVolumeEPKNS0_8AudioOutE" => a!(get_volume(_)),
+        "_ZN2nn5audio15GetAudioOutNameEPKNS0_8AudioOutE" => a!(audio_out_name(_)),
         _ => None,
+    }
+}
+
+/// nn::audio::GetAudioOutName(const AudioOut*): the name OpenDefaultAudioOut gave it ("DeviceOut").
+pub(crate) unsafe extern "C" fn audio_out_name(o: *const AudioOutHead) -> *const u8 {
+    if o.is_null() {
+        std::ptr::null()
+    } else {
+        (*o).name.as_ptr()
     }
 }

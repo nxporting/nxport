@@ -3811,3 +3811,16 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   too, it said true always), Get/SetNpadCommunicationMode (kept), six-axis fusion enable/params (stored and answered
   back; params start at 0 - OPEN: the console's defaults), IsFirmwareUpdateAvailableForSixAxisSensor (no),
   ShowControllerFirmwareUpdate (success), SetNpadJoyAssignmentModeSingle 3-arg (false: controllers stay one).
+- FORTNITE LIKELY NEXT WALL (from nxnative hle_vi.c, 2026-12-06): Unreal's Switch RHI tracks flips through
+  nn::vi::ListFrameHistory(FrameInfo*, int, const Layer*) + GetLatestFrameNumber(u64*, const Layer*): its viewport
+  thread waits each vsync, asks the count (null buffer -> 8), reads the entries and takes the first shown as the latest
+  flip, which completes the frame-end fences; with no history FlushRenderingCommands waits forever right after the
+  opening movie. FrameInfo = 40 bytes: status (2 shown with a present time, 1 queued), frame number (GetLatestFrameNumber's
+  numbering), queue tick, present tick x2; last 8, newest first. A frame the host dropped must still count as shown
+  (Switch compositor shows every frame). Needs our present queue (gpu/vulkan present) to record queue/present ticks per
+  frame. Fortnite imports both.
+- nxnative item 4 (partial) DONE (2026-12-06): oe Enable/DisableScreenShot, Enable/DisableCrashReport (no host
+  service), vi CloseDisplay/DestroyLayer/Finalize (the host window stays), nifm SetLocalNetworkMode (sockets serve
+  both), audio GetAudioOutName ("DeviceOut", the name Open gives). settings LanguageCode::Make / operator== need
+  nothing: they are SDK code calling the interposed detail::MakeLanguageCode. Left: vi ListFrameHistory /
+  GetLatestFrameNumber (the Fortnite entry above), oe ExecuteProgram, audio ExecuteAudioRendererRendering.

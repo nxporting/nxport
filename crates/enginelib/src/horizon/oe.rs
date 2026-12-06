@@ -250,3 +250,9 @@ pub(crate) fn is_handheld() -> bool {
 /// state once (MessageFocusStateChanged = 15; GetCurrentFocusState then says InFocus), as Ryujinx's applet state
 /// manager does. Kirby and the Forgotten Land (FocusHandlingMode_SuspendAndNotify) ignores all input without it.
 pub(crate) static OE_MESSAGES: Mutex<Option<VecDeque<u32>>> = Mutex::new(None);
+
+/// nn::oe::EnableScreenShot / DisableScreenShot: the Capture button's permission; the host has no system screenshot.
+pub(crate) unsafe extern "C" fn set_screenshot_permission() {}
+
+/// nn::oe::EnableCrashReport / DisableCrashReport: Horizon's crash-report service switch; no such service on the host.
+pub(crate) unsafe extern "C" fn set_crash_report() {}

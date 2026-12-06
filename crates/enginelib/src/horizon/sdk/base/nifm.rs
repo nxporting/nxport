@@ -4,6 +4,7 @@ use super::super::Entry;
 
 pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn4nifm10InitializeEv", func!(crate::guest::module_loader::nifm_initialize())),
+    Entry("_ZN2nn4nifm19SetLocalNetworkModeEb", func!(crate::horizon::nifm::set_local_network_mode(_))),
     Entry("_ZN2nn4nifm18IsNetworkAvailableEv", func!(crate::horizon::nifm::is_network_available())),
     // nn::nifm
     Entry("_ZN2nn4nifm20CancelNetworkRequestEv", func!(crate::horizon::nifm::cancel_network_request())),

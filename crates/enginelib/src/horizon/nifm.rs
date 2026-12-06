@@ -98,3 +98,6 @@ fn host_ipv4() -> Option<[u8; 4]> {
         }
     })
 }
+
+/// nn::nifm::SetLocalNetworkMode(bool): local (LDN-style) play rather than internet; the host's sockets serve both.
+pub(crate) unsafe extern "C" fn set_local_network_mode(_on: bool) {}

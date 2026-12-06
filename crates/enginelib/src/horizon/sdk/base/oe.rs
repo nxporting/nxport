@@ -4,6 +4,10 @@ use super::super::Entry;
 
 pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn2oe10InitializeEv", func!(crate::horizon::oe::initialize())),
+    Entry("_ZN2nn2oe16EnableScreenShotEv", func!(crate::horizon::oe::set_screenshot_permission())),
+    Entry("_ZN2nn2oe17DisableScreenShotEv", func!(crate::horizon::oe::set_screenshot_permission())),
+    Entry("_ZN2nn2oe17EnableCrashReportEv", func!(crate::horizon::oe::set_crash_report())),
+    Entry("_ZN2nn2oe18DisableCrashReportEv", func!(crate::horizon::oe::set_crash_report())),
     Entry("_ZN2nn2oe15SetCpuBoostModeENS0_12CpuBoostModeE", func!(crate::horizon::oe::set_cpu_boost_mode(_))),
     // oe
     Entry("_ZN2nn2oe16GetOperationModeEv", func!(crate::horizon::oe::get_operation_mode())),

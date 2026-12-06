@@ -158,3 +158,7 @@ pub(crate) fn present_paced_wait() {
         std::thread::sleep(std::time::Duration::from_micros(200));
     }
 }
+
+/// nn::vi::CloseDisplay(Display*) / DestroyLayer(Layer*) / Finalize(): the display and its layer are the host window,
+/// which stays for the run; nothing to release.
+pub(crate) unsafe extern "C" fn release_noop() {}
