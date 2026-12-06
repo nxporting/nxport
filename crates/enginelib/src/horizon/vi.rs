@@ -225,9 +225,15 @@ fn frames_shown_by_period(h: &mut FrameHistory, now: u64) {
 }
 
 /// nn::vi::GetLatestFrameNumber(u64*, const Layer*): the frames queued so far.
+/// Before the first frame was queued there is none: ResultNotReady (module 114, description 11).
 pub(crate) unsafe extern "C" fn get_latest_frame_number(out: *mut u64, _layer: *const ()) -> u32 {
+    const RESULT_NOT_READY: u32 = 114 | (11 << 9);
+    let latest = FRAMES.lock().unwrap().latest;
+    if latest == 0 {
+        return RESULT_NOT_READY;
+    }
     if !out.is_null() {
-        *out = FRAMES.lock().unwrap().latest;
+        *out = latest;
     }
     0
 }
