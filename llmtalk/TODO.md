@@ -3736,7 +3736,14 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   show and change nothing. Fix: call the resolved icalls through the lifted entry (the lifter has a guest-call path
   for HLE callbacks) or hide the submenu where tick() cannot apply. Asked the user whether Texture Size changed
   anything in their Windows Cuphead.
-- Cuphead silence ROOT CAUSE (2026-12-06, supersedes the PlayedSampleCount guess above): FMOD's "audio out thread"
+- Cuphead silence - event aliasing DISPROVED as the cause (tested 2026-12-06: with exact lookup the thread still
+  returns and the WAV is still 20 KB; an exact match always won in the old lookup too). The exact lookup stays as a
+  correct fix on its own. What is known: FMOD's init = OpenDefaultAudioOut(obj+0x1c0, event obj+0x3d0) via a wrapper,
+  append buffers, StartAudioOut, CreateSystemEvent(obj+0x400 quit, ManualClear); its close path (main+0x22a8850) =
+  SignalSystemEvent(quit), GetAudioOutState, Stop, Close, DestroySystemEvent x2. So the thread most likely ends
+  because Unity SHUTS FMOD's output down (a later init step failing -> no-sound fallback), not a stray signal.
+  Next: the test app logs [audout] Start/Stop/Close to confirm the teardown, then find what Unity does just before.
+  The original (wrong) analysis follows for the record: FMOD's "audio out thread"
   (main+0x22a8928) loops WaitSystemEvent(obj+0x3d0, AudioOut event) -> refill -> TryWaitSystemEvent(obj+0x400 = its
   QUIT event) and exits on true. hle_system_event_lookup matched any address within 0x40 AFTER a registered event, so
   the unregistered quit event (0x30 later) aliased the AudioOut event, read as signaled after the first released
@@ -3766,3 +3773,18 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
      prepo, web, err Show*.
   Each nxnative entry has a one-line behaviour note (HLE_FORCE second string): table in scratch (re-derivable: grep
   HLE_FORCE in nxnative dm/). Next: implement 1-2 first, each with the exact console behaviour (read the SDK), tests.
+- Cuphead SOUND FIXED (2026-12-06, verified): the real cause was TryWaitSystemEvent writing after_wait() (= the clear
+  mode) into the state unconditionally, so an UNSIGNALED ManualClear event read as signaled from its second poll on.
+  FMOD's quit event is ManualClear -> its "audio out thread" quit on the 2nd loop. Fix: a try-wait only consumes
+  (auto) or keeps (manual) a signal that is there. Test app: thread keeps running, 26 s WAV, steady -17..-24 dB music
+  (was 0.1 s). Also kept: exact SystemEvent lookup, GetAudioOutPlayedSampleCount (Cuphead imports it), [audout]
+  Start/Stop/Close log lines, [sysevent] Create/Signal/TryWait under --log-sysevent-waits. Every game with a
+  ManualClear SystemEvent it polls was affected; worth a recheck of games with odd audio/thread exits.
+- Unity settings by VERSION (2026-12-06, user's direction: no name-probing): profile/unity.rs reads the Unity version
+  from Data/globalgamemanagers' SerializedFile header (format <22: 20-byte header, >=22: 48) and picks names from APIS,
+  one entry per release where a name changed, newest first, sourced from Unity's per-release Scripting API reference
+  (globalTextureMipmapLimit from 2022.2; masterTextureLimit 5.6+). Cuphead 2017.4.9f1 -> masterTextureLimit, Among Us
+  2022.3.44f1 -> globalTextureMipmapLimit. Unknown/older versions grey the menu with the reason. Calls go through
+  guest::call (+ new guest::call_f32 for lodBias). WINDOWS STILL GREYED: calling Unity from inside an HLE wait on a
+  lifted host branched to 0x35 right after frame 1 (Cuphead) - nested guest calls from HLE code need work on lifted.
+  Also fixed: the Unity Frame Rate menu only handled 3 of 5 choices (120 fps / Unlimited did nothing).

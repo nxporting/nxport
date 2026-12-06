@@ -6,7 +6,12 @@
 // add x0; bl), and that function's first call is the lookup, which returns null for a name it does not have (the caller
 // throws). Calls run on the game's main thread (profile::main_thread_tick) once a frame was presented: Unity registers
 // its internal calls and loads its QualitySettings (from globalgamemanagers) before it starts its graphics, and calls
-// made earlier crash on an empty table or a null QualitySettings.
+// made earlier crash on an empty table or a null QualitySettings. They go through guest::call, so they reach the game's
+// code natively on Apple silicon and through its lifted code elsewhere.
+//
+// Which names to ask for follows the game's Unity version, read from its data (version), in a table with an entry per
+// release where a name changed (APIS), as horizon::sdk has a layer per SDK release: never a name tried to see if it
+// exists. A version with no entry greys the menu with the reason.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
@@ -21,6 +26,90 @@ fn resolver() -> Option<usize> {
 /// Whether the running game is Unity (IL2CPP).
 pub fn detected() -> bool {
     resolver().is_some()
+}
+
+/// The game's Unity version (major, minor, patch), from the header of its RomFS's Data/globalgamemanagers: a Unity
+/// SerializedFile, big-endian, whose metadata starts with the NUL-terminated version string ("2017.4.9f1"). The header
+/// is 20 bytes (metadata size, file size, format, data offset, endianness + 3 reserved); from format 22 on, 48 (then
+/// u32 metadata size, u64 file size, u64 data offset, u64 reserved).
+pub fn version() -> Option<(u32, u32, u32)> {
+    static V: OnceLock<Option<(u32, u32, u32)>> = OnceLock::new();
+    *V.get_or_init(|| {
+        let file = std::fs::read(crate::game::romfs().join("Data/globalgamemanagers")).ok()?;
+        let (s, v) = parse_version(&file)?;
+        println!("[+] Unity {s}");
+        Some(v)
+    })
+}
+
+/// A SerializedFile's version string and its (major, minor, patch) (see `version`).
+fn parse_version(file: &[u8]) -> Option<(&str, (u32, u32, u32))> {
+    let format = u32::from_be_bytes(file.get(8..12)?.try_into().ok()?);
+    let s = file.get(if format >= 22 { 48 } else { 20 }..)?;
+    let s = std::str::from_utf8(&s[..s.iter().position(|&c| c == 0)?]).ok()?;
+    // "2017.4.9f1": the release letter and its number follow the patch.
+    let mut n = s.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse::<u32>());
+    Some((s, (n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?)))
+}
+
+/// The names of the internal calls the menu's settings use, as one Unity release has them ((set, get) each). The
+/// generated code passes them with their signature; Unity's lookup also takes a name registered without one, as
+/// releases before 2018 register theirs.
+struct Api {
+    /// The first release these names hold for.
+    since: (u32, u32),
+    /// Texture size: mips of each texture's top not uploaded (0 full size .. 3 an eighth of each side).
+    texture_limit: (&'static str, &'static str),
+    /// Vblanks per frame (1: 60 fps, 2: 30 fps).
+    vsync_count: (&'static str, &'static str),
+    /// Distance factor for LOD switching (float).
+    lod_bias: (&'static str, &'static str),
+}
+
+/// Newest first; a game takes the newest at or below its version. Sources: Unity's Scripting API reference for each
+/// release (docs.unity3d.com/<release>/Documentation/ScriptReference/QualitySettings-<property>.html).
+const APIS: [Api; 2] = [
+    // 2022.2: masterTextureLimit became globalTextureMipmapLimit (its page first exists in the 2022.2 reference; the
+    // old property stays, obsolete).
+    Api {
+        since: (2022, 2),
+        texture_limit: (
+            "UnityEngine.QualitySettings::set_globalTextureMipmapLimit(System.Int32)",
+            "UnityEngine.QualitySettings::get_globalTextureMipmapLimit()",
+        ),
+        vsync_count: ("UnityEngine.QualitySettings::set_vSyncCount(System.Int32)", "UnityEngine.QualitySettings::get_vSyncCount()"),
+        lod_bias: ("UnityEngine.QualitySettings::set_lodBias(System.Single)", "UnityEngine.QualitySettings::get_lodBias()"),
+    },
+    // 5.6: the first release with Switch support.
+    Api {
+        since: (5, 6),
+        texture_limit: (
+            "UnityEngine.QualitySettings::set_masterTextureLimit(System.Int32)",
+            "UnityEngine.QualitySettings::get_masterTextureLimit()",
+        ),
+        vsync_count: ("UnityEngine.QualitySettings::set_vSyncCount(System.Int32)", "UnityEngine.QualitySettings::get_vSyncCount()"),
+        lod_bias: ("UnityEngine.QualitySettings::set_lodBias(System.Single)", "UnityEngine.QualitySettings::get_lodBias()"),
+    },
+];
+
+/// The running game's names, if its version is known and has them.
+fn api() -> Option<&'static Api> {
+    let (major, minor, _) = version()?;
+    APIS.iter().find(|a| (major, minor) >= a.since)
+}
+
+/// Why the Unity settings cannot apply to this game, if they cannot (the menu shows it).
+pub fn unavailable() -> Option<String> {
+    // Lifted hosts: Unity's code called from inside an HLE wait (main_thread_tick) branched to address 0x35 right
+    // after the first frame (Cuphead, 2026-12-06); nested guest calls from HLE code are not safe there yet.
+    if !cfg!(nx_native) {
+        return Some("not yet on this platform".into());
+    }
+    match version() {
+        None => Some("its Unity version is unknown".into()),
+        Some(v) if api().is_none() => Some(format!("Unity {}.{} predates Switch support", v.0, v.1)),
+        Some(_) => None,
+    }
 }
 
 unsafe fn find_resolver() -> Option<usize> {
@@ -122,9 +211,9 @@ fn lookup(name: &str) -> Option<usize> {
     if let Some(&f) = cache.get(name) {
         return f;
     }
-    let resolve: unsafe extern "C" fn(*const u8) -> usize = unsafe { std::mem::transmute(resolver()?) };
+    let resolve = resolver()?;
     let c = std::ffi::CString::new(name).ok()?;
-    let f = Some(unsafe { resolve(c.as_ptr() as *const u8) }).filter(|&f| f != 0);
+    let f = Some(unsafe { crate::guest::call(resolve, &[c.as_ptr() as u64]) } as usize).filter(|&f| f != 0);
     if f.is_none() {
         println!("[!] Unity: no internal call {name}");
     }
@@ -134,14 +223,14 @@ fn lookup(name: &str) -> Option<usize> {
 
 /// One of Unity's int settings: what was last set and the game's own value (i32::MIN: not set / not read yet).
 struct IntSetting {
-    set: &'static str,
-    get: &'static str,
+    /// Its (set, get) in a release's names.
+    names: fn(&Api) -> (&'static str, &'static str),
     applied: AtomicI32,
     game: AtomicI32,
 }
 impl IntSetting {
-    const fn new(set: &'static str, get: &'static str) -> Self {
-        IntSetting { set, get, applied: AtomicI32::new(i32::MIN), game: AtomicI32::new(i32::MIN) }
+    const fn new(names: fn(&Api) -> (&'static str, &'static str)) -> Self {
+        IntSetting { names, applied: AtomicI32::new(i32::MIN), game: AtomicI32::new(i32::MIN) }
     }
 
     /// Sets `want` (None: the game's own) when it changed. The game's own value is read before the first change, to go
@@ -156,30 +245,24 @@ impl IntSetting {
         if want == last || (own && last == i32::MIN) {
             return;
         }
+        let Some(api) = api() else { return };
+        let (set_name, get_name) = (self.names)(api);
+        let (Some(set), Some(get)) = (lookup(set_name), lookup(get_name)) else { return };
         if self.game.load(Relaxed) == i32::MIN {
-            let Some(get) = lookup(self.get) else { return };
-            let get: unsafe extern "C" fn() -> i32 = unsafe { std::mem::transmute(get) };
-            self.game.store(unsafe { get() }, Relaxed);
+            self.game.store(unsafe { crate::guest::call(get, &[]) } as i32, Relaxed);
         }
         self.applied.store(want, Relaxed);
         let value = if own { self.game.load(Relaxed) } else { want };
-        let Some(set) = lookup(self.set) else { return };
-        let set: unsafe extern "C" fn(i32) = unsafe { std::mem::transmute(set) };
-        unsafe { set(value) };
-        let what = self.set.split("::set_").nth(1).and_then(|s| s.split('(').next()).unwrap_or(self.set);
+        unsafe { crate::guest::call(set, &[value as u32 as u64]) };
+        let what = set_name.split("::set_").nth(1).and_then(|s| s.split('(').next()).unwrap_or(set_name);
         println!("[+] Unity: {what} = {value}{}", if own { " (the game's own)" } else { "" });
     }
 }
 
-/// Texture size: QualitySettings.globalTextureMipmapLimit (0 full size .. 3 an eighth of each side).
-static TEXTURE: IntSetting = IntSetting::new(
-    "UnityEngine.QualitySettings::set_globalTextureMipmapLimit(System.Int32)",
-    "UnityEngine.QualitySettings::get_globalTextureMipmapLimit()",
-);
-/// Frame rate: QualitySettings.vSyncCount, vblanks per frame (1: 60 fps, 2: 30 fps); above 60 the frame interval itself
-/// (frame_interval).
-static VSYNC_COUNT: IntSetting =
-    IntSetting::new("UnityEngine.QualitySettings::set_vSyncCount(System.Int32)", "UnityEngine.QualitySettings::get_vSyncCount()");
+/// Texture size (Api::texture_limit).
+static TEXTURE: IntSetting = IntSetting::new(|a| a.texture_limit);
+/// Frame rate: vSyncCount (Api::vsync_count); above 60 the frame interval itself (frame_interval).
+static VSYNC_COUNT: IntSetting = IntSetting::new(|a| a.vsync_count);
 /// The frame interval last written above 60 fps (f32 bits; u32::MAX: the game's).
 static INTERVAL_SET: AtomicU32 = AtomicU32::new(u32::MAX);
 /// LOD bias: what was last set (percent of the game's own; i32::MIN none) and the game's own (f32 bits; 0: not read).
@@ -195,8 +278,8 @@ pub fn real_time() -> bool {
 
 /// Applies the Unity settings that changed (main thread, from profile::main_thread_tick).
 pub fn tick() {
-    // A lifted game's code is not called directly; see the top of this file for the frame.
-    if !cfg!(nx_native) || resolver().is_none() || crate::gpu::try_backend().map_or(0, |b| b.presented_frames()) == 0 {
+    // Game code runs through guest::call; only natively (Apple silicon) for now: see unavailable().
+    if unavailable().is_some() || resolver().is_none() || api().is_none() || crate::gpu::try_backend().map_or(0, |b| b.presented_frames()) == 0 {
         return;
     }
     let s = crate::host::live::unity();
@@ -220,9 +303,8 @@ pub fn tick() {
                 println!("[+] Unity: frame interval = {v} s");
             }
         } else if INTERVAL_SET.swap(u32::MAX, Relaxed) != u32::MAX {
-            let get: Option<unsafe extern "C" fn() -> i32> =
-                lookup("UnityEngine.QualitySettings::get_vSyncCount()").map(|f| unsafe { std::mem::transmute(f) });
-            let n = get.map_or(1, |g| unsafe { g() }).max(1);
+            let get = api().and_then(|a| lookup(a.vsync_count.1));
+            let n = get.map_or(1, |g| unsafe { crate::guest::call(g, &[]) } as i32).max(1);
             unsafe { p.write_volatile(n as f32 / 60.0) };
             println!("[+] Unity: frame interval = {} s (the game's)", n as f32 / 60.0);
         }
@@ -238,14 +320,45 @@ pub fn tick() {
         return;
     }
     if GAME_LOD_BIAS.load(Relaxed) == 0 {
-        let Some(get) = lookup("UnityEngine.QualitySettings::get_lodBias()") else { return };
-        let get: unsafe extern "C" fn() -> f32 = unsafe { std::mem::transmute(get) };
-        GAME_LOD_BIAS.store(unsafe { get() }.to_bits(), Relaxed);
+        let Some(get) = api().and_then(|a| lookup(a.lod_bias.1)) else { return };
+        GAME_LOD_BIAS.store(unsafe { crate::guest::call_f32(get, None) }.to_bits(), Relaxed);
     }
     LOD_BIAS.store(percent, Relaxed);
-    let Some(set) = lookup("UnityEngine.QualitySettings::set_lodBias(System.Single)") else { return };
-    let set: unsafe extern "C" fn(f32) = unsafe { std::mem::transmute(set) };
+    let Some(set) = api().and_then(|a| lookup(a.lod_bias.0)) else { return };
     let v = f32::from_bits(GAME_LOD_BIAS.load(Relaxed)) * percent as f32 / 100.0;
-    unsafe { set(v) };
+    unsafe { crate::guest::call_f32(set, Some(v)) };
     println!("[+] Unity: lodBias = {v} ({percent}% of the game's)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header(format: u32, version: &str) -> Vec<u8> {
+        let mut f = vec![0u8; if format >= 22 { 48 } else { 20 }];
+        f[8..12].copy_from_slice(&format.to_be_bytes());
+        f.extend_from_slice(version.as_bytes());
+        f.push(0);
+        f
+    }
+
+    /// Both header layouts, as Cuphead (format 17, 2017.4.9f1) and Among Us (format 22, 2022.3.44f1) have them.
+    #[test]
+    fn version_from_both_header_layouts() {
+        assert_eq!(parse_version(&header(17, "2017.4.9f1")), Some(("2017.4.9f1", (2017, 4, 9))));
+        assert_eq!(parse_version(&header(22, "2022.3.44f1")), Some(("2022.3.44f1", (2022, 3, 44))));
+        assert_eq!(parse_version(&[0; 8]), None);
+    }
+
+    /// The newest entry at or below a version, and none before Switch support.
+    #[test]
+    fn api_entry_by_version() {
+        let pick = |v: (u32, u32)| APIS.iter().find(|a| v >= a.since).map(|a| a.texture_limit.0);
+        assert!(pick((2017, 4)).unwrap().contains("set_masterTextureLimit"));
+        assert!(pick((2022, 1)).unwrap().contains("set_masterTextureLimit"));
+        assert!(pick((2022, 2)).unwrap().contains("set_globalTextureMipmapLimit"));
+        assert!(pick((6000, 0)).unwrap().contains("set_globalTextureMipmapLimit"));
+        assert_eq!(pick((5, 5)), None);
+        assert!(APIS.windows(2).all(|w| w[0].since > w[1].since), "APIS must be newest first");
+    }
 }

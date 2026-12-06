@@ -62,3 +62,26 @@ pub unsafe fn call(addr: usize, args: &[u64]) -> u64 {
     }
     crate::guest::exec::lifted::library().call(cpu, addr as u64, args)
 }
+
+/// Calls the guest function at `addr` that takes one float or none (`arg`) and returns a float: AAPCS64 passes and
+/// returns it in s0, which `call` does not carry.
+/// # Safety
+/// As `call`.
+#[cfg(nx_native)]
+pub unsafe fn call_f32(addr: usize, arg: Option<f32>) -> f32 {
+    match arg {
+        Some(a) => std::mem::transmute::<usize, unsafe extern "C" fn(f32) -> f32>(addr)(a),
+        None => std::mem::transmute::<usize, unsafe extern "C" fn() -> f32>(addr)(),
+    }
+}
+
+/// `call_f32` on a lifted host: s0 is the low 32 bits of the CPU state's v0.
+#[cfg(all(nx_runtime, not(nx_native)))]
+pub unsafe fn call_f32(addr: usize, arg: Option<f32>) -> f32 {
+    let cpu = crate::guest::exec::lifted::thread_cpu();
+    if let Some(a) = arg {
+        cpu.v[0] = a.to_bits() as u128;
+    }
+    call(addr, &[]);
+    f32::from_bits(crate::guest::exec::lifted::thread_cpu().v[0] as u32)
+}

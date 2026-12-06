@@ -63,6 +63,8 @@ pub mod id {
     pub const UNITY_FRAME_RATE: u16 = 490;
     /// + the index in UNITY_LOD_BIASES.
     pub const UNITY_LOD_BIAS: u16 = 495;
+    /// Why the Unity settings cannot apply to this game (greyed).
+    pub const UNITY_UNAVAILABLE: u16 = 499;
     /// + the mod's index in the Mods list.
     pub const MOD: u16 = 5000;
     pub const SAVE_FOLDER: u16 = 61;
@@ -167,7 +169,9 @@ pub fn bar() -> Vec<Entry> {
         }
         title.push(Separator);
     }
-    if crate::profile::unity::detected() {
+    if let Some(why) = crate::profile::unity::detected().then(crate::profile::unity::unavailable).flatten() {
+        title.extend([item(&format!("Unity settings: unavailable ({why})"), id::UNITY_UNAVAILABLE), Separator]);
+    } else if crate::profile::unity::detected() {
         title.extend([
             sub(
                 "Texture Size",
@@ -499,11 +503,11 @@ pub fn checked(cmd: u16) -> Option<bool> {
         id::TOUCH => live::touch(),
         id::REAL_TIME => live::real_time_speed(),
         id::DYNAMIC_ASPECT => live::dynamic_aspect(),
-        c if (id::TEXTURE_SIZE..id::TEXTURE_SIZE + 5).contains(&c) => (c - id::TEXTURE_SIZE) as i32 - 1 == live::unity().texture_size,
-        c if (id::UNITY_FRAME_RATE..id::UNITY_FRAME_RATE + 3).contains(&c) => {
+        c if (id::TEXTURE_SIZE..id::TEXTURE_SIZE + TEXTURE_SIZES.len() as u16).contains(&c) => (c - id::TEXTURE_SIZE) as i32 - 1 == live::unity().texture_size,
+        c if (id::UNITY_FRAME_RATE..id::UNITY_FRAME_RATE + UNITY_FRAME_RATES.len() as u16).contains(&c) => {
             UNITY_FRAME_RATES[(c - id::UNITY_FRAME_RATE) as usize] == live::unity().frame_rate
         }
-        c if (id::UNITY_LOD_BIAS..id::UNITY_LOD_BIAS + 4).contains(&c) => {
+        c if (id::UNITY_LOD_BIAS..id::UNITY_LOD_BIAS + UNITY_LOD_BIASES.len() as u16).contains(&c) => {
             UNITY_LOD_BIASES[(c - id::UNITY_LOD_BIAS) as usize] == live::unity().lod_bias_percent
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
@@ -527,6 +531,7 @@ pub fn enabled(cmd: u16) -> bool {
         c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => live::rumble(),
         // Exact aim works through mouse look.
         id::EXACT_MOUSE_AIM => live::mouse_look(),
+        id::UNITY_UNAVAILABLE => false,
         _ => true,
     }
 }
@@ -648,11 +653,11 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         id::TOUCH => live::set_touch(!live::touch()),
         id::REAL_TIME => live::set_real_time_speed(!live::real_time_speed()),
         id::DYNAMIC_ASPECT => live::set_dynamic_aspect(!live::dynamic_aspect()),
-        c if (id::TEXTURE_SIZE..id::TEXTURE_SIZE + 5).contains(&c) => live::set_unity_texture_size((c - id::TEXTURE_SIZE) as i32 - 1),
-        c if (id::UNITY_FRAME_RATE..id::UNITY_FRAME_RATE + 3).contains(&c) => {
+        c if (id::TEXTURE_SIZE..id::TEXTURE_SIZE + TEXTURE_SIZES.len() as u16).contains(&c) => live::set_unity_texture_size((c - id::TEXTURE_SIZE) as i32 - 1),
+        c if (id::UNITY_FRAME_RATE..id::UNITY_FRAME_RATE + UNITY_FRAME_RATES.len() as u16).contains(&c) => {
             live::set_unity_frame_rate(UNITY_FRAME_RATES[(c - id::UNITY_FRAME_RATE) as usize])
         }
-        c if (id::UNITY_LOD_BIAS..id::UNITY_LOD_BIAS + 4).contains(&c) => {
+        c if (id::UNITY_LOD_BIAS..id::UNITY_LOD_BIAS + UNITY_LOD_BIASES.len() as u16).contains(&c) => {
             live::set_unity_lod_bias(UNITY_LOD_BIASES[(c - id::UNITY_LOD_BIAS) as usize])
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
@@ -707,16 +712,16 @@ mod tests {
             ("controls", id::CONTROLS, id::CONTROLS + 1),
             ("cheats", id::CHEAT, id::CHEAT + CHEATS),
             ("mods", id::MOD, id::MOD + MODS),
-            ("texture size", id::TEXTURE_SIZE, id::TEXTURE_SIZE + 5),
-            ("unity frame rate", id::UNITY_FRAME_RATE, id::UNITY_FRAME_RATE + 3),
-            ("unity lod bias", id::UNITY_LOD_BIAS, id::UNITY_LOD_BIAS + 4),
+            ("texture size", id::TEXTURE_SIZE, id::TEXTURE_SIZE + TEXTURE_SIZES.len() as u16),
+            ("unity frame rate", id::UNITY_FRAME_RATE, id::UNITY_FRAME_RATE + UNITY_FRAME_RATES.len() as u16),
+            ("unity lod bias", id::UNITY_LOD_BIAS, id::UNITY_LOD_BIAS + UNITY_LOD_BIASES.len() as u16),
             ("field of view", id::FIELD_OF_VIEW, id::FIELD_OF_VIEW + 151),
         ];
         for (i, a) in ranges.iter().enumerate() {
             for b in &ranges[i + 1..] {
                 assert!(a.2 <= b.1 || b.2 <= a.1, "{} and {} overlap", a.0, b.0);
             }
-            for single in [id::VSYNC, id::LOW_LATENCY, id::PERF_OVERLAY, id::SHADER_INDICATOR, id::TOUCH, id::MOUSE_LOOK, id::EXACT_MOUSE_AIM, id::VIBRATION, id::LOG, id::CAPTURE] {
+            for single in [id::VSYNC, id::LOW_LATENCY, id::PERF_OVERLAY, id::SHADER_INDICATOR, id::TOUCH, id::MOUSE_LOOK, id::EXACT_MOUSE_AIM, id::VIBRATION, id::LOG, id::CAPTURE, id::UNITY_UNAVAILABLE] {
                 assert!(!(a.1..a.2).contains(&single), "{} holds {single}", a.0);
             }
         }
