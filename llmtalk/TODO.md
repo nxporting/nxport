@@ -3687,3 +3687,17 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   BaaS flow (smm2_level.py template): device tokens (DAuth, needs the user's console device creds) + NA id_token (NA
   OAuth login) -> BaaS login -> reads the NSA id_token. Short-lived (~15 min) - mint and test immediately. Offered to
   build a NintendoClients mint script (out of repo) that writes the NSA id_token to the --nsa-token file.
+- Token minting PARKED by user (2026-12-06): "don't want to pursue token minting right now. Maybe when we get to
+  fortnite if it needs that." No mint script built. Prereqs the user lacks anyway: PRODINFO dump + 8000000000000010
+  device-account save (neither on E:\NX). Revisit only if Fortnite needs an NSA token.
+- Fortnite corruption investigation (2026-12-06): file D:\nxport-games\fortnite\fortnite_v17760256.nsz, 17,375,915,558
+  bytes, NOT truncated (PFS0 layout complete, size delta 0). Corruption = bad byte inside f04f45..ncz (17.37GB zstd).
+  Investigating transit-vs-source: (1) scanning for embedded HTTP-error-page signatures (smoking gun for transit).
+- Fortnite corruption ROOT CAUSE FOUND + REPAIR (2026-12-06): TRANSIT, caused by our downloader, not the NAS source.
+  dl2.sh ran curl WITHOUT -f, so each 502 reply from the NAS (a 6400-byte Cloudflare error page) was appended to its
+  part as data; the next resume asked for (start + have), so every page sits exactly in place of 6400 real bytes
+  (size stays exact - why the earlier size check passed). 99 pages in 5 runs (parts 1, 3, 7, 11, 12; first at
+  1,495,607,011 - the ExeFS/RomFS zstd failure). Proved in place: for every run the NAS bytes 64 before and 64 after
+  match the local file. Repair = ranged re-fetch of just those runs (~630 KB) written with dd conv=notrunc and read back;
+  no 17 GB re-download. dl2.sh now uses curl -f. NAS link: http://nas/nx/c15b75243a6e33a4. Lesson: any ranged/resumed
+  download must fail on HTTP errors (curl -f) and be decode-verified, not size-verified.
