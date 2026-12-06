@@ -3280,3 +3280,20 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   Checked the ngc ctor in another SDK: Captain Toad (SDK 8.2) ProfanityFilterC1Ev = field zeroing + vptr store, no
   calls, same as Among Us (18.3.1). Dropping the stub is safe across versions. The stub came from the first commit,
   no recorded reason.
+  FIXED + PUSHED c93f7fac (2026-12-05): headless script reaches the LOCAL LOBBY on The Skeld (host = the user's
+  crewmate, 1/8, ping 0 ms, "waiting for players") at frame 7200, no crash. Unit tests green. App rebuilt at
+  D:\nxport-games\apps\au-net. Next (user): a second device/instance joining the local lobby over the LAN.
+- Fortnite download RESUMED (2026-12-05 ~20:10) on D:\nxport-games\fortnite (moved from F:; D: had room after the
+  cleanup) with dl2.sh (D:\nxport-games\tmp\dl2.sh, resumes each part by appending; log dl.log there). 6.4 GB of
+  17.4 GB present (the old curls kept going a while after the 14:35 stop; all parts under their 1,085,994,723-byte
+  size, so contiguous prefixes), ~2 MB/s, ~1.5 h left. It joins the parts itself at the end ("DONE ..." in dl.log).
+  After: verify by mounting (NSZ hashes). Build needs a big temp dir: F: (~14 GB) or D: (~16 GB left after the
+  download) - likely tight; decide then.
+- Among Us ONLINE (user asked, 2026-12-06): CLOSED as out of scope. Added system.online (--online, default off): nifm
+  reports a connection, GetCurrentPrimaryIpAddress = the host's default-route IPv4 (both overloads), proxy = none
+  (the SDK copies 0xaa bytes; zeroed = disabled). With it on, Among Us still makes NO DNS lookups or connections:
+  its online path first needs a Nintendo Network Service Account ID token (imports IsNetworkServiceAccountAvailable,
+  EnsureNetworkServiceAccountIdTokenCacheAsync, LoadNetworkServiceAccountIdTokenCache), which nxport honestly
+  reports unavailable. A real token is Nintendo-signed for a real account and Epic verifies it: producing one would
+  mean forging credentials - not done. Local play is the supported mode. The online setting stays for games that
+  reach their own servers without Nintendo sign-in.

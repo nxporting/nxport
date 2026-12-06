@@ -877,9 +877,6 @@ fn mod_log_socket() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::settings::get().files.mod_log_socket)
 }
-pub unsafe extern "C" fn nifm_available() -> bool {
-    mod_log_socket()
-}
 pub unsafe extern "C" fn socket_socket(_domain: i32, _ty: i32, _proto: i32) -> i32 {
     if mod_log_socket() {
         3

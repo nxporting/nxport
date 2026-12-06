@@ -95,6 +95,8 @@ group! {
         fps: FpsMode = FpsMode::Unlocked,
         /// Handheld mode (720p) instead of docked (1080p)
         handheld: bool = false,
+        /// Online: games see an internet connection and may contact their servers
+        online: bool = false,
     }
 }
 
