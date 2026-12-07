@@ -19,6 +19,7 @@ pub mod thread_stats;
 // Dear ImGui: its Metal renderer on both (the overlays), its AppKit window on macOS.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod ui;
+pub mod editor;
 pub mod overlay;
 pub mod controller_prompt;
 pub mod live;
