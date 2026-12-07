@@ -161,22 +161,30 @@ pub(crate) fn banc_dump() {
         read_u32(mgr + 0x150),
         read_u64(mgr + 0x158),
     );
+    // The whole manager struct up to past the hash-index: shows every container pointer and nearby count in one view
+    // (candidates for the PreActor list: the grown 8-byte vector at +0x20, and +0x148 / count +0x140).
     println!("[banc] manager struct @ {mgr:#x}:");
-    dump_region(mgr, 0x60);
-    let count = read_u32(mgr + 0x140).unwrap_or(0);
-    if let Some(arr) = read_u64(mgr + 0x148) {
-        for i in 0..count.min(4) as u64 {
+    dump_region(mgr, 0x180);
+    // Deref each candidate container and dump its first entries, both as pointer-to-struct and inline, so one run
+    // reveals which holds PreActors and the runtime field layout (a Gyaml-name pointer anchors a real PreActor).
+    for &coff in &[0x20u64, 0x148] {
+        let Some(arr) = read_u64(mgr + coff) else { continue };
+        if arr < guest_base() || arr >= guest_end() {
+            continue;
+        }
+        println!("[banc] container +{coff:#x} -> array {arr:#x}:");
+        for i in 0..4u64 {
             let slot = arr + i * 8;
             let entry = read_u64(slot);
-            println!("[banc] entry[{i}] @ {slot:#x} -> {entry:#x?}");
+            println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
             if let Some(p) = entry {
                 if p >= guest_base() && p < guest_end() {
-                    dump_region(p, 0x80);
+                    dump_region(p, 0x90);
                 }
             }
         }
-        println!("[banc] array head (inline view) @ {arr:#x}:");
-        dump_region(arr, 0x80);
+        println!("[banc]  inline head @ {arr:#x}:");
+        dump_region(arr, 0x90);
     }
 }
 
