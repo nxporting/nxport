@@ -113,7 +113,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // the scene root is the next RE step (work/docs/EDITOR_PLAN.md).
     #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::modulesystem::editor::ModuleSystemEditor::new(
-        crate::profile::modulesystem::editor::Addrs { scene_holder: 0x462bc08 },
+        crate::profile::modulesystem::editor::Addrs { scene_holder: 0x462bc08, banc_holder: 0x462b028 },
     )));
 }
 
