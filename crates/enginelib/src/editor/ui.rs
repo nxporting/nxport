@@ -23,6 +23,7 @@ struct Keys {
     props: WindowKey,
     inspector: WindowKey,
     fileov: WindowKey,
+    memory: WindowKey,
 }
 
 fn keys() -> &'static Keys {
@@ -32,6 +33,7 @@ fn keys() -> &'static Keys {
         props: WindowKey::new("ed_props", "Properties").unwrap(),
         inspector: WindowKey::new("ed_inspector", "Inspector").unwrap(),
         fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
+        memory: WindowKey::new("ed_memory", "Memory (RE)").unwrap(),
     })
 }
 
@@ -40,6 +42,12 @@ struct State {
     show_props: bool,
     show_inspector: bool,
     show_fileov: bool,
+    show_memory: bool,
+    // Memory navigator (live RE).
+    mem_input: String,
+    mem_follow: String,
+    mem_base: u64,
+    mem_hist: Vec<u64>,
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
@@ -67,6 +75,11 @@ impl Default for State {
             show_props: true,
             show_inspector: false,
             show_fileov: false,
+            show_memory: false,
+            mem_input: "462b028".to_string(),
+            mem_follow: "0".to_string(),
+            mem_base: 0,
+            mem_hist: Vec::new(),
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
             actors: Vec::new(),
@@ -122,6 +135,9 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("File Override") {
                 st.show_fileov = !st.show_fileov;
             }
+            if ui.menu_item("Memory (RE)") {
+                st.show_memory = !st.show_memory;
+            }
         });
     });
 
@@ -155,6 +171,9 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
+    }
+    if st.show_memory {
+        ui.window(&k.memory).build(|| memory_panel(ui, st));
     }
 }
 
@@ -292,6 +311,100 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
     }
 }
 
+/// Guarded guest-memory navigator (live RE): dump memory as u64 + two f32s, follow pointers, step back. All reads are
+/// bounded to [main_base, guest_end) and never null — used to locate live objects (e.g. the banc PreActor manager and
+/// its runtime transform offsets) by following pointer chains from a known global and eyeballing floats.
+fn memory_panel(ui: &Ui, st: &mut State) {
+    let base = guest_base();
+    if base == 0 {
+        ui.text_disabled("guest not running yet");
+        return;
+    }
+    ui.text_disabled("read-only; bounded to the guest reservation. Follow pointers, read floats to find offsets.");
+    if ui.button("\u{2192} 0x462b028") {
+        st.mem_goto(base + 0x462b028);
+    }
+    ui.same_line();
+    if ui.button("\u{2192} scene 0x462bc08") {
+        st.mem_goto(base + 0x462bc08);
+    }
+    ui.separator();
+    ui.input_text("main+hex", &mut st.mem_input).hint("462b028").build();
+    ui.same_line();
+    if ui.button("Go") {
+        if let Some(off) = parse_hex(&st.mem_input) {
+            st.mem_goto(base + off);
+        }
+    }
+    ui.same_line();
+    if ui.button("Go abs") {
+        if let Some(a) = parse_hex(&st.mem_input) {
+            st.mem_goto(a);
+        }
+    }
+    ui.input_text("follow +hex", &mut st.mem_follow).hint("148").build();
+    ui.same_line();
+    if ui.button("Follow ptr") {
+        if let Some(off) = parse_hex(&st.mem_follow) {
+            match gread_u64(st.mem_base.wrapping_add(off)) {
+                Some(p) => st.mem_goto(p),
+                None => st.status = "pointer unreadable".to_string(),
+            }
+        }
+    }
+    ui.same_line();
+    if ui.button("Back") {
+        if let Some(prev) = st.mem_hist.pop() {
+            st.mem_base = prev;
+        }
+    }
+    ui.separator();
+    let b = st.mem_base;
+    if b >= base && b < guest_end() {
+        ui.text(format!("@ {b:#x}   (main+{:#x})", b - base));
+    } else {
+        ui.text(format!("@ {b:#x}", b = b));
+    }
+    // 0x100 bytes: each row is 8 bytes shown as a u64 (spot pointers) and as two f32s (spot Translate/Rotate/Scale).
+    for i in 0..32u64 {
+        let a = b.wrapping_add(i * 8);
+        match gread_u64(a) {
+            Some(v) => {
+                let f0 = f32::from_bits(v as u32);
+                let f1 = f32::from_bits((v >> 32) as u32);
+                ui.text(format!("+{:03x}  {:016x}  {:>13.4} {:>13.4}", i * 8, v, f0, f1));
+            }
+            None => ui.text_disabled(format!("+{:03x}  <unreadable>", i * 8)),
+        }
+    }
+    if !st.status.is_empty() {
+        ui.separator();
+        ui.text_wrapped(&st.status);
+    }
+}
+
+fn guest_base() -> u64 {
+    crate::guest::exec::crash_handler::get_guest_base() as u64
+}
+
+fn guest_end() -> u64 {
+    crate::guest::loader::guest_end() as u64
+}
+
+/// Read a u64 at a guest address, guarded to the reservation [main_base, guest_end); never null-page.
+fn gread_u64(addr: u64) -> Option<u64> {
+    let b = guest_base();
+    let e = guest_end();
+    if b == 0 || e == 0 || addr < b || addr.checked_add(8)? > e {
+        return None;
+    }
+    Some(unsafe { (addr as *const u64).read_unaligned() })
+}
+
+fn parse_hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok()
+}
+
 /// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
 fn byml_u64(b: &Byml) -> Option<u64> {
     match b {
@@ -375,6 +488,17 @@ impl State {
             }
             Err(e) => self.status = format!("load failed: {e}"),
         }
+    }
+
+    fn mem_goto(&mut self, addr: u64) {
+        if self.mem_base != 0 {
+            self.mem_hist.push(self.mem_base);
+            if self.mem_hist.len() > 64 {
+                self.mem_hist.remove(0);
+            }
+        }
+        self.mem_base = addr;
+        self.status.clear();
     }
 
     fn actor_ref(&self, sel: usize) -> Option<&Byml> {
