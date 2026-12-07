@@ -27,6 +27,9 @@ impl ModuleSystemEditor {
     /// mapped); the scene pointer it yields is not dereferenced here (that is the next RE step).
     fn scene(&self) -> u64 {
         let base = crate::guest::exec::crash_handler::get_guest_base();
+        if base == 0 {
+            return 0; // main is not loaded yet — nothing to read, and base+offset would be an unmapped address.
+        }
         unsafe { ((base + self.addrs.scene_holder) as *const u64).read() }
     }
 }
