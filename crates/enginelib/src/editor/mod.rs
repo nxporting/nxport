@@ -45,7 +45,8 @@ pub fn toggle() -> bool {
 /// An input event, in platform-neutral terms, queued by the game view for the editor's Dear ImGui context.
 #[derive(Clone, Copy)]
 pub enum InputEvent {
-    /// Mouse position in window points, top-left origin.
+    /// Mouse position as a fraction (0..1) of the rendered picture, top-left origin (the overlay scales it by the Dear
+    /// ImGui display size). Letterboxing- and backing-scale-independent.
     MousePos(f32, f32),
     /// Button 0 = left, 1 = right, 2 = middle/other; down or up.
     MouseButton(u8, bool),

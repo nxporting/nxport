@@ -52,7 +52,12 @@ fn default_modes() -> Vec<Box<dyn Mode>> {
 pub fn apply_input(io: &mut Io) {
     for ev in super::drain_input() {
         match ev {
-            InputEvent::MousePos(x, y) => io.add_mouse_pos_event([x, y]),
+            // MousePos is a 0..1 fraction of the rendered picture; scale by the display size (set to the overlay's
+            // render target just before this) so the cursor lands where the panels are drawn, at any window size / scale.
+            InputEvent::MousePos(x, y) => {
+                let [w, h] = io.display_size();
+                io.add_mouse_pos_event([x * w, y * h]);
+            }
             InputEvent::MouseButton(b, down) => {
                 let btn = match b {
                     0 => MouseButton::Left,

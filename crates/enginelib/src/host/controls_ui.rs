@@ -346,15 +346,12 @@ impl GameView {
         });
     }
 
-    /// Queue the mouse position (window points → picture pixels, top-left origin) for the editor.
+    /// Queue the mouse position for the editor as a fraction (0..1, top-left origin) of the rendered picture, the same
+    /// mapping the game's own mouse uses (game_position) so it is letterboxing- and backing-scale-independent. The
+    /// overlay scales it by the Dear ImGui display size, which matches the render target the overlay draws into.
     fn editor_mouse_pos(&self, event: &NSEvent) {
-        let p = self.convertPoint_fromView(event.locationInWindow(), None);
-        let b = self.bounds();
-        let scale = self.window().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
-        // The view is not flipped (y grows upwards); the overlay's display size is in pixels.
-        let x = (p.x * scale) as f32;
-        let y = ((b.size.height - p.y) * scale) as f32;
-        crate::editor::push_input(crate::editor::InputEvent::MousePos(x, y));
+        let (x, y) = self.game_position(event);
+        crate::editor::push_input(crate::editor::InputEvent::MousePos(x as f32, y as f32));
     }
 }
 
