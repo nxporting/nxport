@@ -20,25 +20,13 @@ impl ModuleSystemEditor {
         Self { addrs }
     }
 
-    /// Read a u64 at a guest address, guarded: only within the guest reservation [main_base, guest_end), never null.
-    /// (A main-image global is always in range and mapped; a heap pointer it yields is in range and, if the game set
-    /// it, mapped — the small residual risk of an unmapped in-range page is acceptable for a read-only probe.)
+    /// Read guest memory through the editor's mapped+readable-guarded readers (cover the heap arena, not just modules).
     fn read_u64(addr: u64) -> Option<u64> {
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-        let end = crate::guest::loader::guest_end() as u64;
-        if base == 0 || end == 0 || addr < base || addr.checked_add(8)? > end {
-            return None;
-        }
-        Some(unsafe { (addr as *const u64).read() })
+        crate::editor::read_u64(addr)
     }
 
     fn read_u32(addr: u64) -> Option<u32> {
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-        let end = crate::guest::loader::guest_end() as u64;
-        if base == 0 || end == 0 || addr < base || addr.checked_add(4)? > end {
-            return None;
-        }
-        Some(unsafe { (addr as *const u32).read() })
+        crate::editor::read_u32(addr)
     }
 
     fn holder(&self, offset: usize) -> u64 {

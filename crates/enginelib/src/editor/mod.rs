@@ -103,32 +103,38 @@ pub(crate) fn guest_end() -> u64 {
     crate::guest::loader::guest_end() as u64
 }
 
-/// Read a u64 at a guest address, guarded to [guest_base, guest_end); never the null page. Unaligned-safe.
-pub(crate) fn read_u64(addr: u64) -> Option<u64> {
-    let (b, e) = (guest_base(), guest_end());
-    if b == 0 || e == 0 || addr < b || addr.checked_add(8)? > e {
-        return None;
+/// Whether [addr, addr+len) is entirely in one mapped, readable VM region (so a raw read won't fault). Covers the game
+/// heap arena, not just the module range — live objects (e.g. the banc manager) live in the heap, far above guest_end.
+fn readable(addr: u64, len: u64) -> bool {
+    if addr < 0x10000 || len == 0 {
+        return false;
     }
-    Some(unsafe { (addr as *const u64).read_unaligned() })
+    let Some(end) = addr.checked_add(len) else { return false };
+    match unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) } {
+        // vm_region returns the containing region or the next one above, so require start <= addr; prot bit 0 = read.
+        Some((start, rend, prot)) => start as u64 <= addr && end <= rend as u64 && prot & 1 != 0,
+        None => false,
+    }
+}
+
+/// Read a u64 at a mapped guest address (any region); None if the page is unmapped/unreadable. Unaligned-safe.
+pub(crate) fn read_u64(addr: u64) -> Option<u64> {
+    readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
 }
 
 pub(crate) fn read_u32(addr: u64) -> Option<u32> {
-    let (b, e) = (guest_base(), guest_end());
-    if b == 0 || e == 0 || addr < b || addr.checked_add(4)? > e {
-        return None;
-    }
-    Some(unsafe { (addr as *const u32).read_unaligned() })
+    readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
 }
 
 /// Read a short NUL-terminated printable-ASCII string (e.g. a Gyaml name pointer). None if not printable ASCII.
 pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
-    let (b, e) = (guest_base(), guest_end());
-    if b == 0 || e == 0 || addr < b || addr >= e {
-        return None;
-    }
+    // Bound the scan to the mapped region so a name near a region edge does not fault.
+    let region_end = unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) }
+        .filter(|&(start, _, prot)| start as u64 <= addr && prot & 1 != 0)
+        .map(|(_, end, _)| end as u64)?;
     let mut s = String::new();
     for i in 0..max as u64 {
-        if addr + i >= e {
+        if addr + i >= region_end {
             break;
         }
         let c = unsafe { (addr as *const u8).add(i as usize).read() };
@@ -140,7 +146,7 @@ pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
         }
         s.push(c as char);
     }
-    Some(s)
+    (!s.is_empty()).then_some(s)
 }
 
 /// Headless RE dump of the live banc PreActor manager: its candidate count/array (and hash-index), the manager struct,
@@ -169,7 +175,7 @@ pub(crate) fn banc_dump() {
     // reveals which holds PreActors and the runtime field layout (a Gyaml-name pointer anchors a real PreActor).
     for &coff in &[0x20u64, 0x148] {
         let Some(arr) = read_u64(mgr + coff) else { continue };
-        if arr < guest_base() || arr >= guest_end() {
+        if !readable(arr, 8) {
             continue;
         }
         println!("[banc] container +{coff:#x} -> array {arr:#x}:");
@@ -178,7 +184,7 @@ pub(crate) fn banc_dump() {
             let entry = read_u64(slot);
             println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
             if let Some(p) = entry {
-                if p >= guest_base() && p < guest_end() {
+                if readable(p, 8) {
                     dump_region(p, 0x90);
                 }
             }
