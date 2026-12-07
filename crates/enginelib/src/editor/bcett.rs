@@ -7,7 +7,8 @@
 #![allow(dead_code)]
 
 use super::formats::byml::{self, Byml};
-use super::formats::zstd_dict;
+use super::formats::{restbl, zstd_dict};
+use super::output::ModBuilder;
 
 /// Decompress a dictionary-compressed BYML (e.g. a `*.bcett.byml.zs`) and parse it. `zsdic_pack` is the raw bytes of
 /// the game's ZsDic pack (Pack/ZsDic.pack.zs); `dict_name` selects the dictionary within it (e.g. "bcett.byml.zsdic").
@@ -26,6 +27,32 @@ pub fn save(doc: &Byml, zsdic_pack: &[u8], dict_name: &str) -> Result<(Vec<u8>, 
     let raw = byml::write(doc);
     let z = zstd_dict::compress_with_dict(&raw, dict, zstd_dict::LEVEL)?;
     Ok((z, raw.len()))
+}
+
+/// Assemble a complete, loadable mod for an edited bcett: the recompressed placement file plus an updated RESTBL (so
+/// the game allocates enough for the new decompressed size). Paths are RomFS-relative (no leading slash). `zs_name`/
+/// `restbl` identify the .zs resource names the game requests (without .zs) for the RESTBL CRC. Over-allocation is
+/// safe; the exact buffer overhead is uncertain, so a margin is added (validate in play).
+pub fn export_mod(
+    out: &mut ModBuilder,
+    doc: &Byml,
+    bcett_romfs_zs: &str,     // "Banc/MainField/A-1_Static.bcett.byml.zs"
+    bcett_resource: &str,     // "Banc/MainField/A-1_Static.bcett.byml" (RESTBL key)
+    zsdic_pack: &[u8],
+    restbl_romfs_zs: &str,    // "System/Resource/ResourceSizeTable.Product.121.rsizetable.zs"
+    current_restbl_zs: &[u8],
+) -> Result<(), String> {
+    let (zbytes, dec_size) = save(doc, zsdic_pack, "bcett.byml.zsdic")?;
+    out.set(format!("romfs/{bcett_romfs_zs}"), zbytes);
+
+    let zs_dict = zstd_dict::load_dictionaries(zsdic_pack)?
+        .get("zs.zsdic").cloned().ok_or("no zs dictionary")?;
+    let restbl_raw = zstd_dict::decompress_with_dict(current_restbl_zs, &zs_dict)?;
+    let mut tbl = restbl::Restbl::parse(&restbl_raw)?;
+    tbl.set(bcett_resource, dec_size as u32 + 0x1000); // decompressed size + a safe margin for runtime overhead
+    let new_zs = zstd_dict::compress_with_dict(&tbl.write(), &zs_dict, zstd_dict::LEVEL)?;
+    out.set(format!("romfs/{restbl_romfs_zs}"), new_zs);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -65,5 +92,50 @@ mod tests {
         assert_eq!(n0, n1);
         eprintln!("[bcett e2e] {n1} actors; moved actor 0 to (100,200,300); mod {} bytes (decompressed {})",
             zbytes.len(), decompressed_size);
+    }
+
+    /// Full "Save as a mod": edit, export_mod (bcett + updated RESTBL), write the mod folder to disk, then read both
+    /// files back and confirm the edit and the bumped RESTBL entry. Gated on NXPORT_TOTK_ROMFS.
+    #[test]
+    fn export_mod_writes_a_loadable_mod_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let pack = std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).expect("ZsDic");
+        let bcett_zs_path = "Banc/MainField/A-1_Static.bcett.byml.zs";
+        let bcett_res = "Banc/MainField/A-1_Static.bcett.byml";
+        let restbl_zs_path = "System/Resource/ResourceSizeTable.Product.112.rsizetable.zs";
+        let file = std::fs::read(format!("{romfs}/{bcett_zs_path}")).expect("bcett");
+        let restbl_zs = std::fs::read(format!("{romfs}/{restbl_zs_path}")).expect("restbl");
+
+        let mut doc = load(&file, &pack, "bcett.byml.zsdic").expect("load");
+        let moved = Byml::Array(vec![Byml::F32(10.0), Byml::F32(20.0), Byml::F32(30.0)]);
+        if let Byml::Dict(root) = &mut doc {
+            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
+                if let Byml::Dict(a0) = &mut actors[0] {
+                    a0.insert("Translate".to_string(), moved.clone());
+                }
+            }
+        }
+        let mut out = ModBuilder::default();
+        export_mod(&mut out, &doc, bcett_zs_path, bcett_res, &pack, restbl_zs_path, &restbl_zs).expect("export");
+        assert_eq!(out.len(), 2, "mod has the bcett + the RESTBL");
+
+        let dir = std::env::temp_dir().join(format!("nxport-editor-modtest-{}", std::process::id()));
+        out.write_to(&dir).expect("write mod");
+
+        // bcett round-trips from the written mod.
+        let got = std::fs::read(dir.join(format!("romfs/{bcett_zs_path}"))).expect("read bcett from mod");
+        let back = load(&got, &pack, "bcett.byml.zsdic").expect("reload");
+        assert_eq!(
+            back.get("Actors").and_then(Byml::as_array).unwrap()[0].get("Translate"),
+            Some(&moved)
+        );
+        // RESTBL entry bumped.
+        let rb = std::fs::read(dir.join(format!("romfs/{restbl_zs_path}"))).expect("read restbl from mod");
+        let zs_dict = zstd_dict::load_dictionaries(&pack).unwrap().get("zs.zsdic").cloned().unwrap();
+        let tbl = restbl::Restbl::parse(&zstd_dict::decompress_with_dict(&rb, &zs_dict).unwrap()).unwrap();
+        let sz = tbl.get(bcett_res).expect("restbl entry");
+        eprintln!("[export] mod at {}; RESTBL {bcett_res} => {sz}", dir.display());
+        assert!(sz > 100_000, "restbl size bumped to cover the edited file: {sz}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
