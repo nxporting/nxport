@@ -13,6 +13,7 @@
 // the `ui` submodule.
 
 pub mod backend;
+pub mod formats;
 pub mod output;
 
 // The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in
