@@ -46,3 +46,45 @@ pub fn decompress_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>, String>
     dec.read_to_end(&mut out).map_err(|e| format!("zstd (dict) read: {e}"))?;
     Ok(out)
 }
+
+/// Default compression level for editor output (the Save path). TotK's own files use a higher level; this trades a
+/// little size for speed. The game decompresses any level.
+pub const LEVEL: i32 = 16;
+
+/// Compress a blob with a dictionary (the inverse of decompress_with_dict), for writing e.g. a bcett.byml.zs mod file.
+pub fn compress_with_dict(data: &[u8], dict: &[u8], level: i32) -> Result<Vec<u8>, String> {
+    let mut c = zstd::bulk::Compressor::with_dictionary(level, dict)
+        .map_err(|e| format!("zstd (dict) compress: {e}"))?;
+    c.compress(data).map_err(|e| format!("zstd (dict) compress: {e}"))
+}
+
+/// Compress a blob without a dictionary.
+pub fn compress(data: &[u8], level: i32) -> Result<Vec<u8>, String> {
+    zstd::bulk::compress(data, level).map_err(|e| format!("zstd compress: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_round_trip() {
+        let data = b"the quick brown fox jumps over the lazy dog".repeat(50);
+        let z = compress(&data, LEVEL).expect("compress");
+        assert!(z.len() < data.len());
+        assert_eq!(decompress(&z).expect("decompress"), data);
+    }
+
+    /// With the game's bcett dictionary, round-trips a decompressed bcett (compress -> decompress -> equal). Gated on
+    /// NXPORT_ZSDIC (the raw bcett.byml.zsdic) + NXPORT_BYML_TEST (a decompressed bcett); skipped without game data.
+    #[test]
+    fn dict_round_trip_when_present() {
+        let (Ok(dic), Ok(byml)) = (std::env::var("NXPORT_ZSDIC"), std::env::var("NXPORT_BYML_TEST")) else {
+            return;
+        };
+        let dict = std::fs::read(dic).expect("dict");
+        let data = std::fs::read(byml).expect("byml");
+        let z = compress_with_dict(&data, &dict, LEVEL).expect("compress");
+        assert_eq!(decompress_with_dict(&z, &dict).expect("decompress"), data);
+    }
+}
