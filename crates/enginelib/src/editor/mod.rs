@@ -12,6 +12,7 @@
 // lives. Only neutral values cross the queue, so this module stays platform-independent; the Dear ImGui side is in
 // the `ui` submodule.
 
+pub mod backend;
 pub mod output;
 
 // The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in

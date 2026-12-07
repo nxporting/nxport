@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use dear_imgui_rs as imgui;
 use imgui::{Io, Key, MouseButton, Ui};
 
+use super::backend::{self, FieldValue};
 use super::output::ModBuilder;
 use super::InputEvent;
 
@@ -44,7 +45,7 @@ fn inner() -> &'static Mutex<Inner> {
 }
 
 fn default_modes() -> Vec<Box<dyn Mode>> {
-    vec![Box::new(FileOverride::default())]
+    vec![Box::new(Inspector::default()), Box::new(FileOverride::default())]
 }
 
 /// Apply the queued input events to the editor's Dear ImGui io, on the Presentation Thread before the frame begins.
@@ -152,6 +153,54 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
 // ---------------------------------------------------------------------------
 // Game-agnostic modes
 // ---------------------------------------------------------------------------
+
+/// A read-only view of the running game's live editable objects, through the active game's backend (the re-added
+/// editor's object tree). Enumeration grows as the backend's object RE lands.
+#[derive(Default)]
+struct Inspector {
+    objects: Vec<backend::EditorObject>,
+    selected: usize,
+}
+
+impl Mode for Inspector {
+    fn name(&self) -> &str {
+        "Inspector"
+    }
+
+    fn ui(&mut self, ui: &Ui, _cx: &mut EditorCx) {
+        if !backend::is_registered() {
+            ui.text_disabled("No editor backend is registered for this game yet.");
+            return;
+        }
+        if ui.button("Refresh") {
+            self.objects = backend::with(|b| b.objects()).unwrap_or_default();
+            self.selected = 0;
+        }
+        if self.objects.is_empty() {
+            let status = backend::with(|b| b.status()).unwrap_or_default();
+            ui.text_disabled(if status.is_empty() { "No objects. Press Refresh." } else { status.as_str() });
+            return;
+        }
+        if self.selected >= self.objects.len() {
+            self.selected = 0;
+        }
+        let labels: Vec<String> =
+            self.objects.iter().map(|o| format!("{} — {}", o.kind, o.label)).collect();
+        ui.combo_simple_string("Object", &mut self.selected, &labels);
+        ui.separator();
+        let id = self.objects[self.selected].id;
+        for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
+            match f.value {
+                FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
+                FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
+            }
+        }
+    }
+}
 
 /// Replace a file the game loads from RomFS with one from disk: a general drop-in file override, and the smallest
 /// end-to-end proof of the editor-to-mod round trip.

@@ -1,0 +1,73 @@
+// The host-free "game operations" layer: how the editor reaches the running game's editable objects. The active game
+// profile provides a GameEditorBackend; the editor UI (host side) talks only to this trait, and this trait talks only
+// to the game (guest memory / guest calls, via RE'd addresses) — never to imgui/host/std::fs. That boundary is what
+// keeps the editor convertible to a guest/exefs patch later (work/docs/EDITOR_PLAN.md "Portability boundary").
+//
+// The game shipped its editor reflection (sead::hostio genMessage / agl ObjectResource) mostly intact; a backend reads
+// the live objects those describe. See work/docs/EDITOR_PLAN.md "P1 RE findings".
+
+use std::sync::{Mutex, OnceLock};
+
+/// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
+pub struct EditorObject {
+    /// A stable handle the backend can resolve back to the live object (e.g. a guest address).
+    pub id: u64,
+    /// What kind of object it is ("ModelUnit", "ParameterObj", "Actor", …).
+    pub kind: &'static str,
+    /// A human-readable name (an actor's Gyaml, a node name, …).
+    pub label: String,
+}
+
+/// One editable field of an object. Read-only for now; writing comes with live-apply (P2).
+pub struct Field {
+    pub name: String,
+    pub value: FieldValue,
+}
+
+// Variants are filled in as object types gain editable fields (P1/P2); some are not constructed by a backend yet.
+#[allow(dead_code)]
+pub enum FieldValue {
+    Bool(bool),
+    Int(i64),
+    Float(f32),
+    Vec3([f32; 3]),
+    Text(String),
+    /// A type we can name but do not yet model.
+    Opaque(String),
+}
+
+/// The game-operations backend a profile implements. Host-free: no imgui, host, or std::fs in an impl of this.
+pub trait GameEditorBackend: Send {
+    /// A short line describing what this backend can currently reach (shown when there are no objects yet).
+    fn status(&self) -> String {
+        String::new()
+    }
+    /// Enumerate the live editable objects (read-only).
+    fn objects(&self) -> Vec<EditorObject>;
+    /// The fields of one object, by its id (read-only).
+    fn fields(&self, id: u64) -> Vec<Field>;
+}
+
+static BACKEND: OnceLock<Mutex<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();
+
+fn slot() -> &'static Mutex<Option<Box<dyn GameEditorBackend>>> {
+    BACKEND.get_or_init(|| Mutex::new(None))
+}
+
+/// The active game's profile registers its backend here (once, at startup).
+pub fn set(backend: Box<dyn GameEditorBackend>) {
+    if let Ok(mut g) = slot().lock() {
+        *g = Some(backend);
+    }
+}
+
+/// Whether a backend is registered for the running game.
+pub fn is_registered() -> bool {
+    slot().lock().map(|g| g.is_some()).unwrap_or(false)
+}
+
+/// Run `f` with the active backend, if one is registered.
+pub fn with<R>(f: impl FnOnce(&dyn GameEditorBackend) -> R) -> Option<R> {
+    let g = slot().lock().ok()?;
+    g.as_deref().map(f)
+}

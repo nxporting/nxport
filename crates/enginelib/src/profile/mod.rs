@@ -2,6 +2,10 @@
 // and matches the version via the main NSO module Build ID.
 
 pub mod botw;
+// Engine-family-shared code (ModuleSystem: TotK/Splatoon3/Wonder…), distinct from each game's own profile. Holds the
+// editor's game-reading backend; gated like the editor it serves.
+#[cfg(nx_native)]
+pub mod modulesystem;
 pub mod unity;
 pub mod silver_pines;
 pub mod frame_step;

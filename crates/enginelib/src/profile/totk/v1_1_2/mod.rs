@@ -108,6 +108,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     if crate::guest::exec::aot::native_rewrites() {
         install_native_hooks(base, mem_space);
     }
+    // Register the in-engine editor's game-reading backend. It reaches the live gsys scene through SCENE_HOLDER
+    // (model/render_list.rs, main+0x462bc08 — read every frame by the verified render RE). Object enumeration beyond
+    // the scene root is the next RE step (work/docs/EDITOR_PLAN.md).
+    #[cfg(nx_native)]
+    crate::editor::backend::set(Box::new(crate::profile::modulesystem::editor::ModuleSystemEditor::new(
+        crate::profile::modulesystem::editor::Addrs { scene_holder: 0x462bc08 },
+    )));
 }
 
 #[cfg(nx_native)]
