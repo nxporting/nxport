@@ -202,6 +202,23 @@ fn properties(ui: &Ui, st: &mut State) {
     if changed {
         st.write_srt(sel);
     }
+    // Identity + per-instance parameters (read-only for now).
+    if let Some(actor) = st.actor_ref(sel) {
+        if let Some(h) = actor.get("Hash").and_then(byml_u64) {
+            ui.text_disabled(format!("Hash {h:#018x}"));
+        }
+        if let Some(h) = actor.get("SRTHash").and_then(byml_u64) {
+            ui.same_line();
+            ui.text_disabled(format!("SRTHash {h:#010x}"));
+        }
+        if let Some(Byml::Dict(dynamic)) = actor.get("Dynamic") {
+            ui.separator();
+            ui.text_disabled(format!("Dynamic ({} params)", dynamic.len()));
+            for (key, v) in dynamic {
+                ui.bullet_text(format!("{key} = {}", fmt_scalar(v)));
+            }
+        }
+    }
     ui.separator();
     if ui.button("Stage edits as mod") {
         st.stage_map();
@@ -275,6 +292,35 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
     }
 }
 
+/// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
+fn byml_u64(b: &Byml) -> Option<u64> {
+    match b {
+        Byml::U64(v) => Some(*v),
+        Byml::U32(v) => Some(*v as u64),
+        Byml::I32(v) => Some(*v as u32 as u64),
+        _ => None,
+    }
+}
+
+/// A short one-line display of a scalar BYML value (for the read-only Dynamic param list).
+fn fmt_scalar(b: &Byml) -> String {
+    match b {
+        Byml::Null => "null".to_string(),
+        Byml::Bool(v) => v.to_string(),
+        Byml::I32(v) => v.to_string(),
+        Byml::U32(v) => v.to_string(),
+        Byml::I64(v) => v.to_string(),
+        Byml::U64(v) => format!("{v:#x}"),
+        Byml::F32(v) => format!("{v}"),
+        Byml::F64(v) => format!("{v}"),
+        Byml::String(s) => s.clone(),
+        Byml::Binary(b) => format!("<{} bytes>", b.len()),
+        Byml::Array(a) => format!("[{} items]", a.len()),
+        Byml::Dict(m) => format!("{{{} fields}}", m.len()),
+        Byml::HashArray(a) => format!("[{} hashed]", a.len()),
+    }
+}
+
 /// Three f32 inputs on one line with a label; returns whether any changed.
 fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
     let mut changed = false;
@@ -329,6 +375,10 @@ impl State {
             }
             Err(e) => self.status = format!("load failed: {e}"),
         }
+    }
+
+    fn actor_ref(&self, sel: usize) -> Option<&Byml> {
+        self.doc.as_ref()?.get("Actors")?.as_array()?.get(sel)
     }
 
     fn vec3_field(&self, sel: usize, key: &str) -> [f32; 3] {
