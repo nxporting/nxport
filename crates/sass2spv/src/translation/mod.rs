@@ -11,6 +11,7 @@ pub mod register_usage;
 pub mod resource_manager;
 pub mod ssa;
 pub mod transforms;
+pub mod vtg_compute;
 
 use crate::accessor::GpuAccessor;
 use crate::decoders::inst_decoders::InstConditional;
@@ -223,6 +224,32 @@ pub fn translate_to(mut d: Decoded, target: &crate::pipeline::Target) -> Result<
     if d.stage() == ShaderStage::Compute {
         let uses_shared_memory = d.program.used_features.has(FeatureFlags::SHARED_MEMORY);
         rm.set_current_shared_memory(d.tc.gpu.shared_memory_size, uses_shared_memory);
+    }
+    // A geometry stage has no Metal stage: lower it to a compute kernel (VtG-as-compute). Build the capture/output
+    // record layout and reserved bindings, switch the accessor to compact buffer numbering, and flag the transform
+    // (geometry_to_compute in transforms.rs). Done before emit_shader so the game's buffers are numbered past the
+    // reserved ones.
+    if d.stage() == ShaderStage::Geometry {
+        use crate::translation::definitions::{input_vertex_count_no_adjacency, IoUsage};
+        let uf = d.program.used_features;
+        let clip = d.program.clip_distances_written;
+        let in_attrs = d.program.attribute_usage.used_input_attributes;
+        let out_attrs = d.program.attribute_usage.used_output_attributes;
+        let max_in = input_vertex_count_no_adjacency(d.tc.definitions.input_topology());
+        rm.setup_vtg_compute(Some(IoUsage::new(uf, clip, in_attrs)), IoUsage::new(uf, clip, out_attrs), false, false, max_in);
+        d.program.used_features |= FeatureFlags::VTG_AS_COMPUTE;
+        d.tc.gpu.enable_vtg_as_compute(rm.reservations.as_ref().unwrap().reserved_buffers);
+    }
+    // VS-capture: a vertex stage feeding a geometry kernel writes its outputs to the VertexOutput storage buffer
+    // (vertex_to_capture in transforms.rs), keeping native vertex fetch. Enabled per draw by the engine (Host::vtg_capture).
+    if d.stage() == ShaderStage::Vertex && d.tc.gpu.host.vtg_capture {
+        use crate::translation::definitions::IoUsage;
+        let uf = d.program.used_features;
+        let clip = d.program.clip_distances_written;
+        let out_attrs = d.program.attribute_usage.used_output_attributes;
+        rm.setup_vtg_compute(None, IoUsage::new(uf, clip, out_attrs), false, false, 1);
+        d.program.used_features |= FeatureFlags::VTG_AS_COMPUTE;
+        d.tc.gpu.enable_vtg_as_compute(rm.reservations.as_ref().unwrap().reserved_buffers);
     }
     let code = d.emit_shader(&mut rm)?;
     let used_features = d.program.used_features;

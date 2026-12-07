@@ -855,7 +855,9 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
         }
     }
     c.has_stage_in = !in_members.is_empty();
-    c.has_stage_out = stage != ShaderStage::Compute && (!out_members.is_empty() || !out_builtins.is_empty());
+    // A geometry stage runs as a Metal compute kernel (VtG-as-compute): no stage-in/out struct, it reads the capture
+    // buffer and writes the output storage buffers.
+    c.has_stage_out = !matches!(stage, ShaderStage::Compute | ShaderStage::Geometry) && (!out_members.is_empty() || !out_builtins.is_empty());
     let e = c.entry.clone();
     if c.has_stage_out {
         let _ = write!(structs, "struct {e}_out\n{{\n");
@@ -1176,7 +1178,9 @@ fn emit_function(c: &mut Ctx, f: usize, io: &IoDecls) -> R<()> {
     let is_main = f == 0;
     if is_main {
         let kind = match c.stage {
-            ShaderStage::Vertex | ShaderStage::Geometry => "vertex",
+            ShaderStage::Vertex => "vertex",
+            // A geometry stage is lowered to a compute kernel (Metal has no geometry stage).
+            ShaderStage::Geometry => "kernel",
             ShaderStage::Fragment => "fragment",
             _ => "kernel",
         };

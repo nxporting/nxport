@@ -437,6 +437,8 @@ impl Dev {
                 bindless_textures: false,
                 // One set per stage, resources matched by binding (shader.rs build_stage): arrays take consecutive bindings.
                 array_sets: false,
+                // Geometry runs natively on Vulkan (SPIR-V EMIT_VERTEX); no VS-capture pairing needed.
+                vtg_capture: false,
             };
             // Stages that may be required to run 32 lanes wide (Module::stage): sass2spv writes subgroup operations for 32.
             let subgroup_32 = {

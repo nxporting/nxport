@@ -64,6 +64,9 @@ pub struct Host {
     /// they take `length` consecutive bindings like other textures (MSL: an array<> parameter over that many texture /
     /// sampler slots; Vulkan: one binding of descriptor count `length` in the stage's set).
     pub array_sets: bool,
+    /// This vertex stage is a VS-capture for VtG-as-compute: it writes its outputs to the VertexOutput storage buffer
+    /// (via native vertex fetch) instead of to the rasterizer, for a geometry kernel to read.
+    pub vtg_capture: bool,
 }
 
 /// Driver constant buffer bytes used with Host::texture_heap: GPU addresses (u64) of one texture heap per
@@ -92,6 +95,7 @@ impl Default for Host {
             texture_heap: false,
             bindless_textures: false,
             array_sets: true,
+            vtg_capture: false,
         }
     }
 }
@@ -193,6 +197,9 @@ pub struct GpuAccessor {
     next_texture: Cell<i32>,
     next_image: Cell<i32>,
     next_compute_buffer: Cell<i32>,
+    /// A geometry stage lowered to a Metal compute kernel: its constant and storage buffers use the compact compute
+    /// buffer numbering (past the reserved VtG-as-compute buffers), though the SASS is still decoded as graphics.
+    vtg_as_compute: Cell<bool>,
     pub local_size: [i32; 3],
     pub shared_memory_size: i32,
     pub local_memory_size: i32,
@@ -215,6 +222,7 @@ impl GpuAccessor {
             next_texture: Cell::new(0),
             next_image: Cell::new(0),
             next_compute_buffer: Cell::new(1),
+            vtg_as_compute: Cell::new(false),
             local_size: [1, 1, 1],
             shared_memory_size: 0,
             local_memory_size: 0,
@@ -251,8 +259,18 @@ impl GpuAccessor {
         self.host.stage_set.unwrap_or(set)
     }
 
+    /// Switch to the compact (compute-style) buffer numbering for a geometry stage run as a kernel; the stage's own
+    /// buffers are numbered from `reserved_buffers` (after the VtG-as-compute reserved buffers).
+    pub fn enable_vtg_as_compute(&self, reserved_buffers: i32) {
+        self.vtg_as_compute.set(true);
+        self.next_compute_buffer.set(reserved_buffers);
+    }
+    pub fn vtg_as_compute(&self) -> bool {
+        self.vtg_as_compute.get()
+    }
+
     pub fn create_constant_buffer_binding(&self, index: i32) -> SetBindingPair {
-        if self.is_compute {
+        if self.is_compute || self.vtg_as_compute.get() {
             SetBindingPair::new(self.set_for(0), Self::next(&self.next_compute_buffer, 1))
         } else {
             SetBindingPair::new(self.set_for(0), if index == 0 { DRIVER_CBUF_BINDING } else { index })
@@ -266,7 +284,7 @@ impl GpuAccessor {
     /// Compute kernels have no vertex buffers and may use up to 16 storage buffers: their constant and storage
     /// buffers are numbered compactly from 1 (0 is the support buffer) so they fit Metal's 31 buffer slots.
     pub fn create_storage_buffer_binding(&self, index: i32) -> SetBindingPair {
-        if self.is_compute {
+        if self.is_compute || self.vtg_as_compute.get() {
             SetBindingPair::new(self.set_for(2), Self::next(&self.next_compute_buffer, 1))
         } else {
             SetBindingPair::new(self.set_for(2), STORAGE_BUFFER_BASE + index)

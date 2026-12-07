@@ -445,6 +445,9 @@ impl ShaderDefinitions {
                 _ => self.max_output_vertices,
             }
     }
+    pub fn geometry_output_index_buffer_stride(&self) -> i32 {
+        self.geometry_output_index_buffer_stride_per_instance() * self.threads_per_input_primitive
+    }
 }
 
 pub fn input_vertex_count_no_adjacency(t: InputTopology) -> i32 {
