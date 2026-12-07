@@ -10,6 +10,10 @@ use std::cell::Cell;
 const TLS_BLOCK_SIZE: usize = 0x4000;
 /// Where the thread pointers start: the module's TLS segment must end before it.
 const THREAD_POINTERS: usize = 0x1f0;
+/// Where a module's TLS segment must end. Natively the block keeps copies of the thread pointers at +0x1f0; lifted hosts
+/// keep them only in the thread's own region (its Cpu's tpidrro), as Horizon does, so the segment may use the block up to
+/// the engine's slot at its end (Unreal's, Fortnite: 4209 bytes).
+pub(crate) const TLS_END: usize = if cfg!(nx_native) { THREAD_POINTERS } else { FAKE_TLR_SLOT };
 /// Offset in the guest TLS block of the pointer to the thread's fake Horizon thread-local region.
 pub const FAKE_TLR_SLOT: usize = 0x3ff8;
 
@@ -36,11 +40,11 @@ static TLS_TEMPLATE: std::sync::Mutex<(Vec<u8>, usize)> = std::sync::Mutex::new(
 /// pointers. A segment that does not is reported and left out (nothing in the block would be its own).
 pub fn set_module_tls_template(image: Vec<u8>, align: usize, size: usize) {
     let off = (16 + align.max(1) - 1) / align.max(1) * align.max(1);
-    let image = if off + size.max(image.len()) <= THREAD_POINTERS {
+    let image = if off + size.max(image.len()) <= TLS_END {
         image
     } else {
         println!(
-            "[!] the module's thread-local data ({size} bytes at +{off:#x}) does not fit below the thread pointers (+{THREAD_POINTERS:#x}): not supported, left out"
+            "[!] the module's thread-local data ({size} bytes at +{off:#x}) does not fit in the thread block (ends at +{TLS_END:#x}): not supported, left out"
         );
         Vec::new()
     };
@@ -54,7 +58,7 @@ pub fn set_module_tls_template(image: Vec<u8>, align: usize, size: usize) {
 }
 
 unsafe fn apply_template(block: usize, t: &(Vec<u8>, usize)) {
-    if !t.0.is_empty() && t.1 + t.0.len() <= THREAD_POINTERS {
+    if !t.0.is_empty() && t.1 + t.0.len() <= TLS_END {
         std::ptr::copy_nonoverlapping(t.0.as_ptr(), (block + t.1) as *mut u8, t.0.len());
     }
 }
@@ -69,7 +73,9 @@ pub fn thread_block() -> usize {
     unsafe {
         let layout = std::alloc::Layout::from_size_align(TLS_BLOCK_SIZE, 0x1000).unwrap();
         let ptr = std::alloc::alloc_zeroed(layout);
-        *(ptr.add(THREAD_POINTERS) as *mut usize) = ptr as usize;
+        if cfg!(nx_native) {
+            *(ptr.add(THREAD_POINTERS) as *mut usize) = ptr as usize;
+        }
         // A Horizon thread-local region (0x200 bytes, IPC message buffer at +0) for modules that read tpidrro_el0
         // themselves (exlaunch mods; see guest/module_loader.rs): on macOS tpidrro_el0 is Darwin's TSD, which must not be
         // written. Those reads are rewritten to load this pointer.

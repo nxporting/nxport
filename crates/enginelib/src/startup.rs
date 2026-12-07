@@ -569,6 +569,17 @@ fn guest_chain(
         horizon::thread_stack::run(stack_lo, stack_hi, nn_main_addr, 0);
     }
     println!("[+] SUCCESS: Native nnMain returned cleanly!");
+    // A game that quits at once (Fortnite's nnMain): where the main thread was when its code came back to the host. A
+    // real return leaves sp at the stack's top; anything else reached the host's return marker from inside.
+    #[cfg(not(nx_native))]
+    {
+        let c = crate::guest::exec::lifted::thread_cpu();
+        println!(
+            "[+] nnMain left with sp={:#x} x29={:#x} x30={:#x} x19={:#x} x20={:#x}; frames: {}",
+            c.sp, c.x[29], c.x[30], c.x[19], c.x[20],
+            horizon::call_log::guest_chain(c.x[29] as usize)
+        );
+    }
 
     // nnMain returning means the game exited; the caller shuts the process down.
     Ok(())

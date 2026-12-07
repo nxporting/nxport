@@ -12,7 +12,9 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn5prepo10PlayReport4SaveERK*", func!(crate::horizon::prepo::save_result(_))),
     Entry("_ZN2nn5prepo10PlayReport4SaveEv", func!(crate::horizon::prepo::save_result(_))),
     Entry("_ZN2nn5prepo10PlayReport5ClearEv", func!(crate::horizon::nn::noop_obj(_))),
-    Entry("_ZN2nn5prepo10PlayReport7GetSizeEv", func!(crate::horizon::prepo::get_size(_))),
+    Entry("_ZNK2nn5prepo10PlayReport7GetSizeEv", func!(crate::horizon::prepo::get_size(_))),
+    Entry("_ZN2nn5prepo10PlayReport14AddPlaceholderEPKca", func!(crate::horizon::prepo::save_result(_))),
+    Entry("_ZN2nn5prepo10PlayReport20SetOptInCheckEnabledEb", func!(crate::horizon::nn::noop_obj(_))),
     Entry("_ZN2nn5prepo10PlayReport9SetBuffer*", func!(crate::horizon::prepo::save_result(_))),
     // nn::prepo (play reports go nowhere)
     Entry("_ZN2nn5prepo10PlayReportC1Ev", func!(crate::horizon::nn::noop_obj(_))),

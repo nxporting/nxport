@@ -2,12 +2,19 @@
 
 use super::nn::*;
 
-pub(crate) unsafe extern "C" fn get_required_work_buffer_size(_is_unicode: bool) -> usize {
-    0x4000
+/// nn::swkbd::GetRequiredWorkBufferSize(bool useDictionary): 0x1000, or 0xD000 with room for a user dictionary (the
+/// SDK's SetUserWordList fills that much of it).
+pub(crate) unsafe extern "C" fn get_required_work_buffer_size(use_dictionary: bool) -> usize {
+    if use_dictionary {
+        0xD000
+    } else {
+        0x1000
+    }
 }
 
+/// nn::swkbd::GetRequiredStringBufferSize(): 2004 bytes.
 pub(crate) unsafe extern "C" fn get_required_string_buffer_size() -> usize {
-    0x2000
+    0x7D4
 }
 
 pub(crate) unsafe extern "C" fn make_preset(cfg: *mut u8, _preset: i32) {

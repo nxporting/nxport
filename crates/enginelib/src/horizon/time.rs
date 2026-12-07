@@ -21,7 +21,13 @@ pub(crate) unsafe extern "C" fn clock_get_current_time(out: *mut i64) -> u32 {
     RESULT_SUCCESS
 }
 
+/// nn::time::StandardSteadyClock::now(): the steady clock in whole seconds (an 8-byte TimePoint in x0).
 pub(crate) unsafe extern "C" fn steady_clock_now() -> i64 {
+    steady_ns() / 1_000_000_000
+}
+
+/// The steady clock in nanoseconds, for the engine's own snapshots.
+fn steady_ns() -> i64 {
     crate::platform::clock::now_ns() as i64
 }
 
@@ -36,7 +42,7 @@ pub(crate) unsafe extern "C" fn clock_snapshot_create(snap: *mut u8) {
     if !snap.is_null() {
         std::ptr::write_bytes(snap, 0, 208);
         *(snap as *mut i64) = unix_now();
-        *(snap.add(8) as *mut i64) = crate::horizon::time::steady_clock_now();
+        *(snap.add(8) as *mut i64) = steady_ns();
     }
 }
 
@@ -53,11 +59,10 @@ pub(crate) unsafe extern "C" fn calculate_span_between(
     true
 }
 
-pub(crate) unsafe extern "C" fn user_clock_difference(from: *const u8, to: *const u8) -> i64 {
-    if from.is_null() || to.is_null() {
-        return 0;
-    }
-    (*(to as *const i64) - *(from as *const i64)) * 1_000_000_000
+/// nn::time::CalculateStandardUserSystemClockDifferenceByUser(from, to) -> TimeSpan: how far the USER moved the clock
+/// between the snapshots (not the time that passed). The clock here is the host's and the game cannot set it: 0.
+pub(crate) unsafe extern "C" fn user_clock_difference(_from: *const u8, _to: *const u8) -> i64 {
+    0
 }
 
 pub(crate) unsafe extern "C" fn to_calendar_time(cal: *mut u8, info: *mut u8, posix: *const i64) -> u32 {
@@ -163,7 +168,7 @@ const STEADY_CLOCK_SOURCE: [u8; 16] = *b"nxport-steadyclk";
 /// { i64 value; Uuid source } }, 0x20 bytes, with the user clock = offset + the steady clock's seconds.
 pub(crate) unsafe extern "C" fn get_system_clock_context(out: *mut u8) -> u32 {
     if !out.is_null() {
-        let steady = steady_clock_now() / 1_000_000_000;
+        let steady = steady_clock_now();
         (out as *mut i64).write_unaligned(unix_now() - steady);
         (out.add(8) as *mut i64).write_unaligned(steady);
         std::ptr::copy_nonoverlapping(STEADY_CLOCK_SOURCE.as_ptr(), out.add(16), 16);
@@ -251,4 +256,40 @@ mod to_posix_time_tests {
         let (offset, steady) = (ctx[0] as i64, ctx[1] as i64);
         assert!((offset + steady - unix_now()).abs() <= 1);
     }
+}
+
+/// nn::time::Standard{User,Network}SystemClock::now() and the adjustable clocks' now(): POSIX seconds (an 8-byte
+/// PosixTime in x0). All system clocks are the host's clock here.
+pub(crate) unsafe extern "C" fn system_clock_now() -> i64 {
+    unix_now()
+}
+
+/// nn::time::StandardNetworkSystemClock::IsAccuracySufficient(): the host clock is taken as accurate.
+pub(crate) unsafe extern "C" fn is_accuracy_sufficient() -> bool {
+    true
+}
+
+/// nn::time::StandardSteadyClock::GetCurrentTimePoint(SteadyClockTimePoint*) -> Result: { i64 seconds; Uuid source }.
+pub(crate) unsafe extern "C" fn get_current_time_point(out: *mut u8) -> u32 {
+    if !out.is_null() {
+        (out as *mut i64).write_unaligned(steady_clock_now());
+        std::ptr::copy_nonoverlapping(STEADY_CLOCK_SOURCE.as_ptr(), out.add(8), 16);
+    }
+    RESULT_SUCCESS
+}
+
+/// nn::time::Adjustable{User,Network}SystemClock::Adjust(): corrects the clock from the network; the host's already is.
+pub(crate) unsafe extern "C" fn adjust_clock() {}
+
+/// nn::time::ToPosixTime(int*, PosixTime*, int, const CalendarTime&, const TimeZoneRule&): with the one rule
+/// LoadTimeZoneRule gives (UTC), exactly one time.
+pub(crate) unsafe extern "C" fn to_posix_time_with_rule(count: *mut i32, out: *mut i64, max: i32, cal: *const u8, _rule: *const u8) -> u32 {
+    let n = if cal.is_null() || max < 1 { 0 } else { 1 };
+    if n == 1 && !out.is_null() {
+        *out = to_posix_time_from_utc(cal);
+    }
+    if !count.is_null() {
+        *count = n;
+    }
+    RESULT_SUCCESS
 }

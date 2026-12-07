@@ -1,10 +1,11 @@
 // Unity games (IL2CPP): Unity's own quality settings, changed while the game runs as a game's options menu would change
 // them, through the engine functions Unity registers for its scripts ("internal calls", looked up by name).
 //
-// The lookup (il2cpp::vm::InternalCalls::Resolve) is found in main's code, not at a per-version address: IL2CPP's
-// generated code calls il2cpp_codegen_resolve_icall with x0 = "UnityEngine.<Class>::<method>(<signature>)" (adrp x0;
-// add x0; bl), and that function's first call is the lookup, which returns null for a name it does not have (the caller
-// throws). Calls run on the game's main thread (profile::main_thread_tick) once a frame was presented: Unity registers
+// The lookup is IL2CPP's own il2cpp_codegen_resolve_icall, found in main's code, not at a per-version address: the
+// generated code calls it with x0 = "UnityEngine.<Class>::<method>(<signature>)" (adrp x0; add x0; bl) at every
+// internal call, and it returns the function (it raises for a name the game did not register, so only registered names
+// are asked: registered). Its insides differ by release (2017 builds a std::string first), so only its contract is
+// used. Calls run on the game's main thread (profile::main_thread_tick) once a frame was presented: Unity registers
 // its internal calls and loads its QualitySettings (from globalgamemanagers) before it starts its graphics, and calls
 // made earlier crash on an empty table or a null QualitySettings. They go through guest::call, so they reach the game's
 // code natively on Apple silicon and through its lifted code elsewhere.
@@ -100,8 +101,9 @@ fn api() -> Option<&'static Api> {
 
 /// Why the Unity settings cannot apply to this game, if they cannot (the menu shows it).
 pub fn unavailable() -> Option<String> {
-    // Lifted hosts: Unity's code called from inside an HLE wait (main_thread_tick) branched to address 0x35 right
-    // after the first frame (Cuphead, 2026-12-06); nested guest calls from HLE code are not safe there yet.
+    // Lifted hosts: a call into the game's code from inside an HLE wait (main_thread_tick) crashes in the game's lifted
+    // code (Cuphead, 2026-12-06: even setting the texture limit to its own value; the resolver itself is right). Nested
+    // guest calls from HLE code are not safe there yet.
     if !cfg!(nx_native) {
         return Some("not yet on this platform".into());
     }
@@ -120,7 +122,8 @@ unsafe fn find_resolver() -> Option<usize> {
     }
     let text = std::slice::from_raw_parts(base as *const u32, len / 4);
     let sx = |v: u32, bits: u32| ((v << (32 - bits)) as i32 >> (32 - bits)) as i64;
-    let mut wrappers: HashMap<usize, u32> = HashMap::new();
+    // (instruction index, name string, target) of each site, in address order.
+    let mut sites: Vec<(usize, usize, usize)> = Vec::new();
     for i in 0..text.len().saturating_sub(2) {
         let (w, w2, w3) = (text[i], text[i + 1], text[i + 2]);
         // adrp x0, page; add x0, x0, #lo; bl target
@@ -134,22 +137,51 @@ unsafe fn find_resolver() -> Option<usize> {
             continue;
         }
         let target = (pc as i64 + 8 + sx(w3 & 0x03ff_ffff, 26) * 4) as usize;
-        *wrappers.entry(target).or_default() += 1;
+        sites.push((i, s, target));
     }
-    let (&wrapper, &n) = wrappers.iter().max_by_key(|(_, &n)| n)?;
-    if n < 3 {
+    // IL2CPP's generated code resolves each internal call with one function. Some releases (2017) test its result and,
+    // when null, pass the same name to a second function that raises MissingMethodException:
+    //     adrp x0, name; add x0, ..; bl resolver; mov xN, x0; cbnz xN, ..; adrp x0, name; add x0, ..; bl raise
+    // A site in that second place is the failure path; the resolver is the one target never in it.
+    let mut on_failure: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for w in sites.windows(2) {
+        let ((i0, s0, t0), (i1, s1, t1)) = (w[0], w[1]);
+        let tested = text[i1 - 2] & 0xffff_ffe0 == 0xaa00_03e0 && text[i1 - 1] & 0x7e00_0000 == 0x3400_0000;
+        if i1 == i0 + 5 && s0 == s1 && t0 != t1 && tested {
+            on_failure.insert(t1);
+        }
+    }
+    let mut resolvers: HashMap<usize, u32> = HashMap::new();
+    for &(_, _, t) in sites.iter().filter(|(_, _, t)| !on_failure.contains(t)) {
+        *resolvers.entry(t).or_default() += 1;
+    }
+    if resolvers.len() != 1 {
+        if !sites.is_empty() {
+            println!("[!] Unity: internal-call names go to {} different functions; not IL2CPP's pattern", resolvers.len());
+        }
         return None;
     }
-    // The wrapper's first call is the lookup.
-    let first = (wrapper..wrapper + 64).step_by(4).find(|&a| *(a as *const u32) & 0xfc00_0000 == 0x9400_0000)?;
-    let w = *(first as *const u32);
-    let lookup = (first as i64 + sx(w & 0x03ff_ffff, 26) * 4) as usize;
-    println!(
-        "[+] Unity: internal-call lookup at main+{:#x} (resolve_icall main+{:#x}, {n} call sites)",
-        lookup - base,
-        wrapper - base
-    );
-    Some(lookup)
+    let (&resolver, &n) = resolvers.iter().next()?;
+    println!("[+] Unity: internal-call resolver at main+{:#x} ({n} call sites)", resolver - base);
+    Some(resolver)
+}
+
+/// Whether the game's Unity registered internal call `name`: its registration string is in the image, with the
+/// signature (newer releases) or without it (2017: "UnityEngine.QualitySettings::set_masterTextureLimit"). The wrapper
+/// raises an exception for a name it does not have, so it is only asked for names registered here.
+fn registered(name: &str) -> bool {
+    let base = crate::guest::loader::main_base();
+    let (start, end) = (base + crate::guest::loader::main_text_size(), crate::guest::loader::guest_end());
+    if base == 0 || end <= start {
+        return false;
+    }
+    let image = unsafe { std::slice::from_raw_parts(start as *const u8, end - start) };
+    let bare = name.split('(').next().unwrap_or(name);
+    [name, bare].iter().any(|n| {
+        let mut want = n.as_bytes().to_vec();
+        want.push(0);
+        image.windows(want.len()).any(|w| w == want.as_slice())
+    })
 }
 
 /// Unity's frame interval in seconds (a float in main's data), if found. Its NVN device waits each frame, one vsync
@@ -212,8 +244,12 @@ fn lookup(name: &str) -> Option<usize> {
         return f;
     }
     let resolve = resolver()?;
-    let c = std::ffi::CString::new(name).ok()?;
-    let f = Some(unsafe { crate::guest::call(resolve, &[c.as_ptr() as u64]) } as usize).filter(|&f| f != 0);
+    let f = if registered(name) {
+        let c = std::ffi::CString::new(name).ok()?;
+        Some(unsafe { crate::guest::call(resolve, &[c.as_ptr() as u64]) } as usize).filter(|&f| f != 0)
+    } else {
+        None
+    };
     if f.is_none() {
         println!("[!] Unity: no internal call {name}");
     }

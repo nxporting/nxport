@@ -106,8 +106,8 @@ pub(crate) unsafe extern "C" fn hle_nnmusl_init_dso(
         16
     };
     let n = tdata_end.saturating_sub(tdata_start);
-    // The block holds at most 0x1f0 bytes of it (guest/exec/tls.rs reports a larger segment), so no more is read.
-    let template = if n > 0 && n <= 0x1f0 && tdata_start >= 0x10000 {
+    // The block holds at most guest::tls::TLS_END bytes of it (a larger segment is reported there), so no more is read.
+    let template = if n > 0 && n <= crate::guest::tls::TLS_END && tdata_start >= 0x10000 {
         std::slice::from_raw_parts(tdata_start as *const u8, n).to_vec()
     } else {
         Vec::new()

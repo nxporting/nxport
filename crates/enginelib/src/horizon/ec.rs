@@ -5,13 +5,19 @@ pub(crate) unsafe extern "C" fn initialize_for_shop_service_accessors(_work: *mu
     0
 }
 
-pub(crate) unsafe extern "C" fn finalize_for_shop_service_accessors() {}
+/// nn::ec::FinalizeForShopServiceAccessors() -> Result.
+pub(crate) unsafe extern "C" fn finalize_for_shop_service_accessors() -> u32 {
+    0
+}
 
 pub(crate) unsafe extern "C" fn accessor_initialize(_this: *mut u8, _service: *const u8) -> u32 {
     0
 }
 
-pub(crate) unsafe extern "C" fn accessor_finalize(_this: *mut u8) {}
+/// nn::ec::ShopServiceAccessor::Finalize() -> Result.
+pub(crate) unsafe extern "C" fn accessor_finalize(_this: *mut u8) -> u32 {
+    0
+}
 
 pub(crate) unsafe extern "C" fn accessor_request(
     _this: *mut u8,

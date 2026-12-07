@@ -124,13 +124,15 @@ pub(crate) unsafe fn setup_horizon_tpidrro(thread_ptr: *mut NnThreadType) {
             *(tpidr.add(0x1f0) as *mut usize) = thread_ptr as usize;
         }
     }
-    // Lifted: the same thread pointers in the thread's own region and TLS block, which its Cpu's tpidrro / tpidr hold.
+    // Lifted: the thread pointers in the thread's own region (its Cpu's tpidrro), as on Horizon. The TLS block (tpidr) is
+    // the module's thread-local data, which may be larger than 0x1f0 bytes (guest::tls::TLS_END).
     #[cfg(not(nx_native))]
     {
+        let _ = crate::guest::tls::thread_block();
         let tlr = crate::guest::tls::current_fake_tlr();
-        for p in [crate::guest::tls::thread_block(), tlr].into_iter().filter(|&p| p != 0) {
-            *((p + 0x1f8) as *mut usize) = thread_ptr as usize;
-            *((p + 0x1f0) as *mut usize) = thread_ptr as usize;
+        if tlr != 0 {
+            *((tlr + 0x1f8) as *mut usize) = thread_ptr as usize;
+            *((tlr + 0x1f0) as *mut usize) = thread_ptr as usize;
         }
     }
 }
@@ -388,6 +390,13 @@ pub(crate) unsafe extern "C" fn create_thread(
         // nn::os::CreateThread starts every thread on its own stack, not on a fiber.
         (*thread).current_fiber = std::ptr::null_mut();
         (*thread).initial_fiber = std::ptr::null_mut();
+        // Every created thread has a name until SetThreadName: "Thread_0x" and a hex number, in its own buffer, which the
+        // name pointer points at (the SDK's CreateThread writes it). GetThreadNamePointer is never null: Unreal reads it
+        // right after CreateThread (Fortnite's nnMain).
+        let tail = ThreadTail::of(thread);
+        let name = format!("Thread_0x{:016x}\0", thread as usize);
+        std::ptr::copy_nonoverlapping(name.as_ptr(), tail.name_buffer(), name.len());
+        *tail.name_pointer() = tail.name_buffer() as *const c_char;
     }
     LIVE_THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     0

@@ -126,12 +126,20 @@ pub(crate) unsafe extern "C" fn set_audio_device_output_volume(_name: *const u8,
     record_hle_call("audio::set_audio_device_output_volume");
 }
 
-pub(crate) unsafe extern "C" fn acquire_audio_device_notification_for_output(event: *mut ()) {
+/// nn::audio::AcquireAudioDeviceNotificationForOutput(SystemEvent*) -> Result: the first call initializes the event
+/// (auto-clear) and succeeds; later calls fail with ResultOperationFailed (153, 2) and leave their event alone. Signaled
+/// on output-device changes (headphones plugged in, ...); never fires here (TODO: the docked/handheld switch).
+pub(crate) unsafe extern "C" fn acquire_audio_device_notification_for_output(event: *mut ()) -> u32 {
     record_hle_call("audio::acquire_audio_device_notification_for_output");
-    // Signaled only on output-device changes (headphones plugged in, ...); never fires here.
+    const RESULT_OPERATION_FAILED: u32 = 153 | (2 << 9);
+    static ACQUIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if ACQUIRED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return RESULT_OPERATION_FAILED;
+    }
     if !event.is_null() {
         hle_system_event_register(event as usize);
     }
+    0
 }
 pub(crate) static NN_AUDIO_RENDERER_STATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 

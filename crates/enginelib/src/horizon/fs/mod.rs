@@ -319,6 +319,10 @@ pub unsafe extern "C" fn open_file(
 
     if is_save_path(&path_str) {
         // Save data is plain host files: no .zs fallback, writable when OpenMode_Write (2) is set.
+        // A directory is not a file (Unix would open it, Windows would not): PathNotFound either way.
+        if host_path.is_dir() {
+            return RESULT_PATH_NOT_FOUND;
+        }
         let f = match std::fs::OpenOptions::new().read(true).write(mode & 2 != 0).open(&host_path) {
             Ok(f) => f,
             Err(err) => {
@@ -351,7 +355,8 @@ pub unsafe extern "C" fn open_file(
     }
 
     match image_entry(&path_str) {
-        Some(ImageEntry::Dir) => return 0x00202602, // ResultTargetIsDirectory, as below
+        // A directory is not a file: PathNotFound, as below.
+        Some(ImageEntry::Dir) => return RESULT_PATH_NOT_FOUND,
         Some(ImageEntry::File(image, off, size, zs)) => return open_image_file(out_handle, &path_str, image, off, size, zs, mode),
         None => {}
     }
@@ -370,10 +375,10 @@ pub unsafe extern "C" fn open_file(
     // Checked before opening: Windows cannot open a directory as a file at all.
     if host_path.is_dir() {
         println!(
-            "[-] HLE: nn::fs::OpenFile rejected directory: '{}' -> ResultTargetIsDirectory (0x00202602)",
+            "[-] HLE: nn::fs::OpenFile rejected directory: '{}' -> PathNotFound",
             path_str
         );
-        return 0x00202602;
+        return RESULT_PATH_NOT_FOUND;
     }
 
     let mut opened = Err(std::io::ErrorKind::NotFound.into());

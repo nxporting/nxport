@@ -3856,3 +3856,52 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   os/diag/mem + hid/irsensor (running), then fs/ro/pl/settings/time/pdm, audio/codec, account/friends/oe/err/applets/
   pctl/prepo/ec/aoc/bcat/album, socket/ssl/nifm/ldn/nfp/nfc/mii/ngc/vi. NVN is separate (not in this pass).
   mac-worker: please hold edits to horizon/os, horizon/hid and the sdk tables until the fixes land.
+- HLE AUDIT results so far (2026-12-06): os/diag/mem (~206 bindings, 25 issues, 22 missing), hid/irsensor (125, 19,
+  ~95 missing), audio/codec (82, 17, ~12 groups missing). Biggest pattern: a Result-returning function bound to a
+  ()-returning Rust fn returns stale x0 (a pointer) as a failure Result. Fixed in the working tree (testing):
+  FreeAddressRegion/FreeMemoryPages return Results (InvalidParameter / Busy), allocation failures use os Results
+  (0x1803 / 0x1003 / 0xE03) and AllocateMemoryPages checks its range, GetDebugPadState writes 0x20 not 64 bytes,
+  ShowControllerSupport writes an 8-byte result not 0x40, MergeSingleJoyAsDualJoy returns 0 (detail name fixed),
+  six-axis fusion defaults on/0.03/0.4, FlushAudioOutBuffers bound under its real name (prefix 20),
+  AcquireAudioDeviceNotificationForOutput returns 0 once then OperationFailed, the two-word renderer handle from
+  SDK 15.3 (not only 20.5). NEXT from the lists: os TLS slots (reuse, 16+16, OutOfResource), TimedWaitAny + system
+  event / queue / semaphore / thread multi-wait holders, timer-event expiry, one tick rate on Windows; hid style set
+  honouring the game's supported styles + docked/handheld, neutral states for disabled styles, touch for every N,
+  detail:: Result returns; audio 4-arg OpenAudioRenderer, renderer state +0x14 on Start/Stop, ExecuteAudioRendererRendering
+  slot, multi-stream Opus struct, device names by mode, AudioOut volume. Full lists kept outside the repo.
+- HLE AUDIT batch 2 (2026-12-06, in the working tree, testing): fs/ro/time - ro UnregisterModuleInfo bound under the
+  non-const name too + RegisterModuleInfo(.., u32) + InitializeWithPortName; StandardSteadyClock::now returns SECONDS
+  (was ns, and it is interposed so SDK internals saw ns); user-moved-clock difference is 0; bound User/Network/
+  Adjustable clock now()/GetSystemClockContext/Adjust, network IsAccuracySufficient, steady GetCurrentTimePoint,
+  ToPosixTime with a rule; settings GetLanguageCode / GetAvailableLanguageCode(s|Count); OpenFile of a directory is
+  PathNotFound (was a data-corrupted code) incl. the save branch; deleting a mount root empties it and never removes
+  the host save folder. account/applets - ec Finalize x2 and friends NotificationQueue::Clear return Results;
+  NotificationQueue Pop (NotificationNotFound) / GetSystemEvent / Finalize / GetUid bound; FriendPresence::
+  GetAppValue returns "" not null; swkbd work buffer 0x1000 / 0xD000 (was 0x4000: the SDK's dictionary write
+  overflowed it), string buffer 2004; prepo GetSize under its const name, AddPlaceholder and SetOptInCheckEnabled
+  bound. Still open from the lists: ClockSnapshot real layout, fs routing of non-nxport mounts/handles, cache storage
+  per index, account LoadProfileImage (real JPEG), oe message flags / blocking Pop / perf configs, ec ShowShop*, web
+  pages, os TLS slots + multi-wait + timers + tick rate, hid style sets, audio renderer items.
+- Fortnite boot after the TLS + region + frame-history work (2026-12-06 17:24): the thread-local warning is gone
+  (4209-byte module TLS now fits on lifted hosts), the 62 GB region reserves fine, static ctors run - but nnMain STILL
+  returns at the same spot (CreateThread, then inside the helper main+0x55d66e8 after GetThreadPriority /
+  GetThreadNamePointer / GetFreeThreadCount; StartThread never reached). So TLS was a real bug but not this blocker.
+  Our "returned cleanly" means pc reached RETURN_TO_HOST (0): a ret with x30 = 0 or a branch to 0 somewhere in that
+  helper's path. NEXT: trace the helper - it takes a lock via import b35e050 then walks thread-manager tables; dump
+  x30 / sp around the return (run with a lifted-call trace or break on pc 0 with the guest chain).
+- Unity settings on Windows (2026-12-06): the resolver is now exact (Cuphead 2017: main+0x1615400 with the failure
+  path main+0x15e8cd0 told apart by its mov/cbnz test; Among Us 2022: one resolver) - the old "first call of the
+  wrapper" picked strlen on 2017 (the pc 0x35 crash = the name's length). But calling into the game from an HLE wait
+  still crashes on lifted hosts, even setting the texture limit to its own value: read past main's image in f_7001cf5e90
+  <- f_70017f7620 <- f_70019833d0 (the same chain as before). Windows stays greyed "not yet on this platform".
+  NEXT: why a nested guest::call from inside an HLE breaks the lifted caller (compare cpu state before/after the
+  nested call: nzcv, x18, v regs, rt_from_ra, the host stack the outer lifted frames use).
+- FORTNITE nnMain early return NARROWED (2026-12-06 evening): not the thread name (CreateThread now writes the
+  "Thread_0x.." default name + pointer like the SDK; no change), not TLS. At the return: sp page-aligned, x30 = 0,
+  x29 = 0x28080800820 (not on the stack) => nnMain's helper main+0x55d66e8 restored a CLOBBERED frame (x29/x30 from
+  [sp+0x10]) and its ret went to 0 = our return marker, so StartThread is never reached. Between its prologue and
+  epilogue the only deep call is Unreal's verbose thread-created log (global verbosity byte main+0x1062377c >= 5 ->
+  GetFreeThreadCount + variadic log fn main+0x3a83138 -> 0x3a87ae4 / 0x3a87614 / 0x3a840c4 / 0x3a9ff14). Suspect: a
+  formatting / string HLE of ours (wide TCHAR = char16 on Switch) writing past a stack buffer. NEXT: watch the helper
+  frame's x29/x30 slots for the first write (guard page or a write probe on that address) to name the writer.
+  Diagnostic kept: startup prints sp/x29/x30/frames when nnMain leaves on lifted hosts.

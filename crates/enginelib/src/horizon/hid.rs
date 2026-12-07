@@ -410,10 +410,19 @@ pub(crate) unsafe extern "C" fn initialize_debug_pad() {
     println!("[+] HLE: nn::hid::InitializeDebugPad called");
 }
 
-pub(crate) unsafe extern "C" fn get_debug_pad_state(state: *mut u8) {
+/// nn::hid::GetDebugPadState(DebugPadState*) (and detail::, which returns a Result): not connected. The state is 0x20 bytes
+/// (i64 sampling number, attributes 0, buttons 0, both sticks 0).
+pub(crate) unsafe extern "C" fn get_debug_pad_state(state: *mut u8) -> u32 {
     if !state.is_null() {
-        std::ptr::write_bytes(state, 0, 64);
+        std::ptr::write_bytes(state, 0, 0x20);
+        (state as *mut i64).write_unaligned(SAMPLING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
     }
+    0
+}
+
+/// nn::hid::MergeSingleJoyAsDualJoy(const NpadIdType&, const NpadIdType&) -> Result: controllers are one already.
+pub(crate) unsafe extern "C" fn merge_single_joy_as_dual_joy() -> u32 {
+    0
 }
 
 pub(crate) unsafe extern "C" fn controller_support_arg_set_default(arg: *mut u8) {
@@ -453,7 +462,8 @@ pub(crate) unsafe extern "C" fn show_controller_support(
         return RESULT_CONTROLLER_SUPPORT_CANCELED as i32;
     };
     if !result_info.is_null() {
-        std::ptr::write_bytes(result_info, 0, 0x40);
+        // ControllerSupportResultInfo is 8 bytes.
+        std::ptr::write_bytes(result_info, 0, 8);
         *(result_info as *mut i8) = players as i8;
         *(result_info.add(4) as *mut u32) = 0; // NpadId::No1
     }
@@ -749,6 +759,9 @@ pub(crate) unsafe extern "C" fn set_npad_communication_mode(mode: i32) {
 
 /// Six-axis sensor fusion settings per SixAxisSensorHandle (u32): (enabled, revisePower, reviseRange). Stored and
 /// answered back; the host has no fusion to apply them to.
+/// A sensor's fusion settings before the game changes them: on, revisePower 0.03, reviseRange 0.4 (Reset goes back to these).
+const FUSION_DEFAULT: (bool, f32, f32) = (true, 0.03, 0.4);
+
 fn fusion() -> &'static std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>> {
     static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>>> = std::sync::OnceLock::new();
     F.get_or_init(Default::default)
@@ -764,18 +777,17 @@ unsafe fn sensor(h: *const u32) -> u32 {
 
 /// nn::hid::EnableSixAxisSensorFusion(const SixAxisSensorHandle&, bool).
 pub(crate) unsafe extern "C" fn enable_six_axis_sensor_fusion(h: *const u32, on: bool) {
-    fusion().lock().unwrap().entry(sensor(h)).or_insert((false, 0.0, 0.0)).0 = on;
+    fusion().lock().unwrap().entry(sensor(h)).or_insert(FUSION_DEFAULT).0 = on;
 }
 
-/// nn::hid::IsSixAxisSensorFusionEnabled(const SixAxisSensorHandle&): as set (off until then).
+/// nn::hid::IsSixAxisSensorFusionEnabled(const SixAxisSensorHandle&): as set (on until then).
 pub(crate) unsafe extern "C" fn is_six_axis_sensor_fusion_enabled(h: *const u32) -> bool {
-    fusion().lock().unwrap().get(&sensor(h)).is_some_and(|f| f.0)
+    fusion().lock().unwrap().get(&sensor(h)).map_or(FUSION_DEFAULT.0, |f| f.0)
 }
 
-/// nn::hid::GetSixAxisSensorFusionParameters(float*, float*, const SixAxisSensorHandle&): as set; 0 before any
-/// SetSixAxisSensorFusionParameters (the console's defaults are not known here).
+/// nn::hid::GetSixAxisSensorFusionParameters(float*, float*, const SixAxisSensorHandle&): as set, else the defaults.
 pub(crate) unsafe extern "C" fn get_six_axis_sensor_fusion_parameters(power: *mut f32, range: *mut f32, h: *const u32) {
-    let (_, p, r) = fusion().lock().unwrap().get(&sensor(h)).copied().unwrap_or((false, 0.0, 0.0));
+    let (_, p, r) = fusion().lock().unwrap().get(&sensor(h)).copied().unwrap_or(FUSION_DEFAULT);
     if !power.is_null() {
         *power = p;
     }
@@ -787,14 +799,14 @@ pub(crate) unsafe extern "C" fn get_six_axis_sensor_fusion_parameters(power: *mu
 /// nn::hid::SetSixAxisSensorFusionParameters(const SixAxisSensorHandle&, float revisePower, float reviseRange).
 pub(crate) unsafe extern "C" fn set_six_axis_sensor_fusion_parameters(h: *const u32, power: f32, range: f32) {
     let mut f = fusion().lock().unwrap();
-    let e = f.entry(sensor(h)).or_insert((false, 0.0, 0.0));
+    let e = f.entry(sensor(h)).or_insert(FUSION_DEFAULT);
     (e.1, e.2) = (power, range);
 }
 
-/// nn::hid::ResetSixAxisSensorFusionParameters(const SixAxisSensorHandle&): back to the values before any Set.
+/// nn::hid::ResetSixAxisSensorFusionParameters(const SixAxisSensorHandle&): back to the defaults.
 pub(crate) unsafe extern "C" fn reset_six_axis_sensor_fusion_parameters(h: *const u32) {
     if let Some(e) = fusion().lock().unwrap().get_mut(&sensor(h)) {
-        (e.1, e.2) = (0.0, 0.0);
+        (e.1, e.2) = (FUSION_DEFAULT.1, FUSION_DEFAULT.2);
     }
 }
 
@@ -823,16 +835,16 @@ mod more_hid_tests {
     fn fusion_settings_and_debug_pad() {
         let h = 0x1234u32;
         unsafe {
-            assert!(!is_six_axis_sensor_fusion_enabled(&h));
-            enable_six_axis_sensor_fusion(&h, true);
             assert!(is_six_axis_sensor_fusion_enabled(&h));
+            enable_six_axis_sensor_fusion(&h, false);
+            assert!(!is_six_axis_sensor_fusion_enabled(&h));
             set_six_axis_sensor_fusion_parameters(&h, 0.5, 0.25);
             let (mut p, mut r) = (0f32, 0f32);
             get_six_axis_sensor_fusion_parameters(&mut p, &mut r, &h);
             assert_eq!((p, r), (0.5, 0.25));
             reset_six_axis_sensor_fusion_parameters(&h);
             get_six_axis_sensor_fusion_parameters(&mut p, &mut r, &h);
-            assert_eq!((p, r), (0.0, 0.0));
+            assert_eq!((p, r), (0.03, 0.4));
             let mut pads = [0xffu8; 64];
             assert_eq!(get_debug_pad_states(pads.as_mut_ptr(), 2), 2);
             let s0 = i64::from_ne_bytes(pads[..8].try_into().unwrap());

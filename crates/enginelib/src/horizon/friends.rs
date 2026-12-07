@@ -72,3 +72,27 @@ pub(crate) unsafe extern "C" fn get_friend_invitation_notification_event() -> us
     }
     addr
 }
+
+/// nn::friends::NotificationQueue::Pop(NotificationInfo*) -> Result: there are never notifications offline:
+/// ResultNotificationNotFound (121, 15).
+pub(crate) unsafe extern "C" fn notification_pop(_this: *mut u8, _out: *mut u8) -> u32 {
+    121 | (15 << 9)
+}
+
+/// The queue's nn::os::SystemEvent: registered, never signaled.
+static mut NOTIFICATION_EVENT: [u64; 8] = [0; 8];
+
+/// nn::friends::NotificationQueue::GetSystemEvent() -> os::SystemEvent*.
+pub(crate) unsafe extern "C" fn notification_event(_this: *mut u8) -> *mut u8 {
+    let ev = std::ptr::addr_of_mut!(NOTIFICATION_EVENT) as *mut u8;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        crate::horizon::os::objects::hle_system_event_register(ev as usize);
+    });
+    ev
+}
+
+/// nn::friends::NotificationQueue::GetUid() const -> const account::Uid&: the one user.
+pub(crate) unsafe extern "C" fn notification_uid(_this: *const u8) -> *const u64 {
+    crate::horizon::account::USER_UID.as_ptr()
+}

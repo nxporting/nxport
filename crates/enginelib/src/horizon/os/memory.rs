@@ -30,7 +30,8 @@ pub(crate) struct NnMemoryInfo {
 
 // nn::os::AllocateAddressRegion / AllocateMemoryPages / FreeAddressRegion / FreeMemoryPages: Horizon's
 // reserve-then-commit virtual memory, used directly (bypassing StandardAllocator) by the game's page allocators.
-// Regions are mapped read/write up front; AllocateMemoryPages zeroes the guest pages it commits. A side table
+// Regions are mapped read/write up front, except on Windows, where they are only reserved and AllocateMemoryPages
+// commits (see allocate_address_region); AllocateMemoryPages zeroes the guest pages it commits. A side table
 // tracks each region's size, since FreeAddressRegion takes only an address.
 pub(crate) static ADDRESS_REGIONS: OnceLock<StdMutex<rustc_hash::FxHashMap<usize, usize>>> = OnceLock::new();
 
@@ -278,15 +279,20 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
     size: usize,
 ) -> i32 {
     let aligned_size = (size + REGION_ALIGN - 1) & !(REGION_ALIGN - 1);
+    // As on Horizon, a region is address space only; AllocateMemoryPages backs the pages the game uses. Windows counts
+    // committed memory against RAM + page file, so committing up front fails for the big regions Unreal reserves
+    // (Fortnite: 62 GB): there the region stays reserved and AllocateMemoryPages commits. Elsewhere committed memory
+    // is backed on first touch, and the Apple arena is file-backed, so regions stay committed up front.
+    let up_front = !cfg!(windows);
     let aligned_addr = match region_arena_alloc(aligned_size) {
         Some(addr) => {
-            if region_arena_commit(addr, aligned_size).is_err() {
+            if up_front && region_arena_commit(addr, aligned_size).is_err() {
                 region_arena_free(addr, aligned_size);
                 println!(
                     "[!] HLE: nn::os::AllocateAddressRegion(size={}) FAILED",
                     size
                 );
-                return -1;
+                return RESULT_OUT_OF_VIRTUAL_ADDRESS_SPACE as i32;
             }
             addr
         }
@@ -299,6 +305,9 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
             );
             let region = crate::platform::os::reserve(crate::platform::os::At::Anywhere, aligned_size + REGION_ALIGN).and_then(|raw| {
                 let addr = (raw + REGION_ALIGN - 1) & !(REGION_ALIGN - 1);
+                if !up_front {
+                    return Ok(addr);
+                }
                 crate::platform::os::commit(addr, aligned_size, crate::platform::os::Prot::ReadWrite).map(|()| addr)
             });
             match region {
@@ -308,7 +317,7 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
                         "[!] HLE: nn::os::AllocateAddressRegion(size={}) FAILED",
                         size
                     );
-                    return -1;
+                    return RESULT_OUT_OF_VIRTUAL_ADDRESS_SPACE as i32;
                 }
             }
         }
@@ -328,18 +337,29 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
 }
 
 pub(crate) unsafe extern "C" fn allocate_memory_pages(address: usize, size: usize) -> i32 {
+    // Pages belong to an address region (InvalidParameter otherwise).
+    if !in_live_region(address, size) {
+        println!("[!] HLE: nn::os::AllocateMemoryPages(addr=0x{address:x}, size={size}): outside every region");
+        return RESULT_INVALID_PARAMETER as i32;
+    }
     let page_size = HOST_PAGE;
     let page_start = address & !(page_size - 1);
     let page_end = (address + size + page_size - 1) & !(page_size - 1);
     let page_len = page_end - page_start;
     // These pages are made writable and zeroed below without faulting: tell write tracking.
     crate::guest::dirty_track::before_host_write(page_start, page_len);
-    if let Err(err) = crate::platform::os::protect(page_start, page_len, crate::platform::os::Prot::ReadWrite) {
+    // Windows: regions are only reserved (allocate_address_region), so the pages are committed here; committing
+    // pages already committed leaves their contents.
+    #[cfg(windows)]
+    let backed = crate::platform::os::commit(page_start, page_len, crate::platform::os::Prot::ReadWrite);
+    #[cfg(not(windows))]
+    let backed = crate::platform::os::protect(page_start, page_len, crate::platform::os::Prot::ReadWrite);
+    if let Err(err) = backed {
         println!(
             "[!] HLE: nn::os::AllocateMemoryPages(addr=0x{:x}, size={}) FAILED: {}",
             address, size, err
         );
-        return -1;
+        return RESULT_OUT_OF_MEMORY as i32;
     }
     // Horizon maps fresh, zeroed pages. Guest pages are 4KB but host pages 16KB, so zero exactly the newly
     // mapped 4KB pages and never touch neighbours that are still in use.
@@ -377,14 +397,44 @@ pub(crate) unsafe extern "C" fn set_memory_permission(address: usize, size: usiz
     });
 }
 
-pub(crate) unsafe extern "C" fn free_address_region(address: usize) {
-    let size = address_regions().lock().unwrap().remove(&address);
-    if let Some(size) = size {
-        let mut mapped = mapped_guest_pages().lock().unwrap();
-        for page in (address / GUEST_PAGE)..((address + size) / GUEST_PAGE) {
-            mapped.remove(&page);
+/// nn::os Results (module 3).
+const RESULT_INVALID_PARAMETER: u32 = 3 | (7 << 9);
+const RESULT_BUSY: u32 = 3 | (4 << 9);
+const RESULT_OUT_OF_MEMORY: u32 = 3 | (8 << 9);
+const RESULT_OUT_OF_VIRTUAL_ADDRESS_SPACE: u32 = 3 | (12 << 9);
+
+/// Whether [address, address + size) lies inside one live address region.
+fn in_live_region(address: usize, size: usize) -> bool {
+    address_regions()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(&start, &len)| address >= start && address.saturating_add(size) <= start + len)
+}
+
+/// nn::os::FreeAddressRegion(uintptr_t) -> Result: InvalidParameter for an address that does not start a live region,
+/// Busy (the region stays) while it still has pages assigned by AllocateMemoryPages.
+pub(crate) unsafe extern "C" fn free_address_region(address: usize) -> u32 {
+    let Some(size) = address_regions().lock().unwrap().get(&address).copied() else {
+        println!("[!] HLE: nn::os::FreeAddressRegion(addr=0x{address:x}): not a region");
+        return RESULT_INVALID_PARAMETER;
+    };
+    let assigned = {
+        let mapped = mapped_guest_pages().lock().unwrap();
+        let pages = address / GUEST_PAGE..(address + size) / GUEST_PAGE;
+        // Whichever is smaller: Unreal's regions run to tens of GB, with few pages assigned.
+        if pages.len() > mapped.len() {
+            mapped.iter().any(|p| pages.contains(p))
+        } else {
+            pages.into_iter().any(|p| mapped.contains(&p))
         }
-        drop(mapped);
+    };
+    if assigned {
+        println!("[!] HLE: nn::os::FreeAddressRegion(addr=0x{address:x}): pages still assigned (Busy)");
+        return RESULT_BUSY;
+    }
+    address_regions().lock().unwrap().remove(&address);
+    {
         // GPU work recorded before this free may still read the memory through zero-copy Metal buffers; unmapping it
         // now would leave those buffers pointing at nothing (GPU fault). Release it a few frames later instead.
         crate::nvn::api::guest_memory_released(address, size);
@@ -395,9 +445,16 @@ pub(crate) unsafe extern "C" fn free_address_region(address: usize) {
         ));
     }
     println!("[+] HLE: nn::os::FreeAddressRegion(addr=0x{:x})", address);
+    0
 }
 
-pub(crate) unsafe extern "C" fn free_memory_pages(address: usize, size: usize) {
+/// nn::os::FreeMemoryPages(uintptr_t, size_t) -> Result: InvalidParameter for a range outside every live region;
+/// pages in the range that were not assigned are left alone.
+pub(crate) unsafe extern "C" fn free_memory_pages(address: usize, size: usize) -> u32 {
+    if !in_live_region(address, size) {
+        println!("[!] HLE: nn::os::FreeMemoryPages(addr=0x{address:x}, size={size}): outside every region");
+        return RESULT_INVALID_PARAMETER;
+    }
     // Guest pages are 4KB, host pages 16KB: only hand a host page back to the kernel once all four guest
     // pages in it are free. Discarding a partially freed host page would zero live neighbouring data.
     let mut mapped = mapped_guest_pages().lock().unwrap();
@@ -427,6 +484,7 @@ pub(crate) unsafe extern "C" fn free_memory_pages(address: usize, size: usize) {
         "[+] HLE: nn::os::FreeMemoryPages(addr=0x{:x}, size={} bytes, {} host pages released)",
         address, size, released
     );
+    0
 }
 
 pub(crate) unsafe extern "C" fn get_current_stack_info(

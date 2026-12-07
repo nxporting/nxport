@@ -347,7 +347,7 @@ pub fn lookup(name: &str) -> Option<usize> {
             a!(contains(_, _))
         }
         "_ZN2nn5audio22GetAudioOutBufferCountEPKNS0_8AudioOutE" => a!(buffer_count(_)),
-        "_ZN2nn5audio21FlushAudioOutBuffersEPNS0_8AudioOutE" => a!(flush(_)),
+        "_ZN2nn5audio20FlushAudioOutBuffersEPNS0_8AudioOutE" => a!(flush(_)),
         "_ZN2nn5audio17SetAudioOutVolumeEPNS0_8AudioOutEf" => a!(set_volume(_, _)),
         "_ZN2nn5audio28GetAudioOutPlayedSampleCountEPKNS0_8AudioOutE" => a!(played_sample_count(_)),
         "_ZN2nn5audio17GetAudioOutVolumeEPKNS0_8AudioOutE" => a!(get_volume(_)),

@@ -4,6 +4,20 @@ use super::super::Entry;
 
 pub(super) static TABLE: &[Entry] = &[
     // nn::time
+    Entry("_ZN2nn4time23StandardUserSystemClock3nowEv", func!(crate::horizon::time::system_clock_now())),
+    Entry("_ZN2nn4time26StandardNetworkSystemClock3nowEv", func!(crate::horizon::time::system_clock_now())),
+    Entry("_ZN2nn4time26StandardNetworkSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE", func!(crate::horizon::time::get_system_clock_context(_))),
+    Entry("_ZN2nn4time26StandardNetworkSystemClock20IsAccuracySufficientEv", func!(crate::horizon::time::is_accuracy_sufficient())),
+    Entry("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE", func!(crate::horizon::time::get_current_time_point(_))),
+    Entry("_ZN2nn4time25AdjustableUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", func!(crate::horizon::time::clock_get_current_time(_))),
+    Entry("_ZN2nn4time25AdjustableUserSystemClock3nowEv", func!(crate::horizon::time::system_clock_now())),
+    Entry("_ZN2nn4time25AdjustableUserSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE", func!(crate::horizon::time::get_system_clock_context(_))),
+    Entry("_ZN2nn4time25AdjustableUserSystemClock6AdjustEv", func!(crate::horizon::time::adjust_clock())),
+    Entry("_ZN2nn4time28AdjustableNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", func!(crate::horizon::time::clock_get_current_time(_))),
+    Entry("_ZN2nn4time28AdjustableNetworkSystemClock3nowEv", func!(crate::horizon::time::system_clock_now())),
+    Entry("_ZN2nn4time28AdjustableNetworkSystemClock21GetSystemClockContextEPNS0_18SystemClockContextE", func!(crate::horizon::time::get_system_clock_context(_))),
+    Entry("_ZN2nn4time28AdjustableNetworkSystemClock6AdjustEv", func!(crate::horizon::time::adjust_clock())),
+    Entry("_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeERKNS0_12TimeZoneRuleE", func!(crate::horizon::time::to_posix_time_with_rule(_, _, _, _, _))),
     Entry("_ZN2nn4time10InitializeEv", func!(crate::horizon::time::initialize())),
     Entry("_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_", func!(crate::horizon::time::clock_snapshot_create(_))),
     // The adjustable clock is the user clock here, as the standard one: the same snapshot.

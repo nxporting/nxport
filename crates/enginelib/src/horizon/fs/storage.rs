@@ -253,6 +253,11 @@ pub unsafe extern "C" fn delete_directory_recursively(path: *const c_char) -> i3
     let Some((guest, host)) = save_host_path(path) else {
         return RESULT_PATH_NOT_FOUND;
     };
+    // A mount's root always exists on the console: deleting it leaves it empty. Here it is the host save folder,
+    // which must never go.
+    if is_mount_root(&guest) {
+        return clean_directory_recursively(path);
+    }
     match std::fs::remove_dir_all(&host) {
         Ok(_) => {
             println!("[+] HLE: nn::fs::DeleteDirectoryRecursively '{}'", guest);
@@ -260,6 +265,11 @@ pub unsafe extern "C" fn delete_directory_recursively(path: *const c_char) -> i3
         }
         Err(e) => errno_to_result(&e),
     }
+}
+
+/// Whether a guest path names its mount's root ("save:/", "save:").
+fn is_mount_root(guest: &str) -> bool {
+    guest.split_once(':').is_some_and(|(_, rest)| rest.trim_matches('/').is_empty())
 }
 
 /// nn::fs::CleanDirectoryRecursively: deletes everything inside the directory and keeps the directory itself.
@@ -422,6 +432,19 @@ pub unsafe extern "C" fn delete_directory(path: *const c_char) -> i32 {
     let Some((guest, host)) = save_host_path(path) else {
         return RESULT_PATH_NOT_FOUND;
     };
+    // The root stays (see delete_directory_recursively): an empty one is as good as deleted, a full one is not empty.
+    if is_mount_root(&guest) {
+        return match std::fs::read_dir(&host) {
+            Ok(mut d) => {
+                if d.next().is_none() {
+                    0
+                } else {
+                    RESULT_DIRECTORY_NOT_EMPTY
+                }
+            }
+            Err(e) => errno_to_result(&e),
+        };
+    }
     let r = delete_directory_host(&host);
     if r == 0 {
         println!("[+] HLE: nn::fs::DeleteDirectory '{}'", guest);
@@ -469,4 +492,14 @@ mod rename_delete_tests {
 
 pub(crate) unsafe extern "C" fn fs_is_save_data_existing(_uid: *const u8) -> bool {
     true // saves live in the save directory (horizon/fs); EnsureSaveData / MountSaveData create it
+}
+
+#[cfg(test)]
+mod mount_root_tests {
+    #[test]
+    fn roots_are_recognised() {
+        for (p, root) in [("save:/", true), ("save:", true), ("save://", true), ("save:/a", false), ("save:/a/", false)] {
+            assert_eq!(super::is_mount_root(p), root, "{p}");
+        }
+    }
 }
