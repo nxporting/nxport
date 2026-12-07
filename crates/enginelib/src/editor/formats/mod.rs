@@ -8,5 +8,6 @@
 #![allow(dead_code)]
 
 pub mod byml;
+pub mod restbl;
 pub mod sarc;
 pub mod zstd_dict;
