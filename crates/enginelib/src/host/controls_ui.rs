@@ -88,13 +88,18 @@ define_class!(
             let repeat = event.isARepeat();
             // F7: toggle the in-engine editor. When it takes focus, free the mouse so its panels can be clicked.
             if code == KEY_F7 {
-                if !repeat && crate::host::editor::toggle() {
-                    hold_mouse(false);
+                if !repeat {
+                    let on = crate::editor::toggle();
+                    // Drop any held game keys so none is stuck across the handover (editor::toggle is host-free).
+                    input::clear_keys();
+                    if on {
+                        hold_mouse(false);
+                    }
                 }
                 return;
             }
             // While the editor has focus, the keyboard goes to it, not the game.
-            if crate::host::editor::is_active() {
+            if crate::editor::is_active() {
                 self.editor_key(event, true);
                 return;
             }
@@ -135,7 +140,7 @@ define_class!(
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
-            if crate::host::editor::is_active() {
+            if crate::editor::is_active() {
                 self.editor_key(event, false);
                 return;
             }
@@ -147,7 +152,7 @@ define_class!(
 
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, event: &NSEvent) {
-            if crate::host::editor::is_active() {
+            if crate::editor::is_active() {
                 self.editor_mods(event);
                 return;
             }
@@ -212,9 +217,9 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            if crate::host::editor::is_active() {
+            if crate::editor::is_active() {
                 let k = if event.hasPreciseScrollingDeltas() { 1.0 / 40.0 } else { 1.0 };
-                crate::host::editor::push_input(crate::host::editor::InputEvent::MouseWheel(
+                crate::editor::push_input(crate::editor::InputEvent::MouseWheel(
                     (event.scrollingDeltaX() * k) as f32,
                     (event.scrollingDeltaY() * k) as f32,
                 ));
@@ -269,7 +274,7 @@ impl GameView {
     /// Movement: the game's own mouse (direct access), mouse look while held, else the touch screen while the left
     /// button drags.
     fn motion(&self, event: &NSEvent, left: bool) {
-        if crate::host::editor::is_active() {
+        if crate::editor::is_active() {
             self.editor_mouse_pos(event);
             return;
         }
@@ -287,14 +292,14 @@ impl GameView {
     /// A button: the game's own mouse (direct access), a bindable key while held (input::MOUSE_KEYS), else the left
     /// button is the touch screen.
     fn button(&self, event: &NSEvent, down: bool) {
-        if crate::host::editor::is_active() {
+        if crate::editor::is_active() {
             self.editor_mouse_pos(event);
             let b = match event.buttonNumber() {
                 0 => 0u8,
                 1 => 1,
                 _ => 2,
             };
-            crate::host::editor::push_input(crate::host::editor::InputEvent::MouseButton(b, down));
+            crate::editor::push_input(crate::editor::InputEvent::MouseButton(b, down));
             return;
         }
         let Some(bit) = mouse_bit(event.buttonNumber()) else { return };
@@ -316,7 +321,7 @@ impl GameView {
 
     /// Queue a key (and any typed character) for the editor's Dear ImGui context.
     fn editor_key(&self, event: &NSEvent, down: bool) {
-        use crate::host::editor::{push_input, InputEvent};
+        use crate::editor::{push_input, InputEvent};
         push_input(InputEvent::Key(event.keyCode(), down));
         if down && !event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Command) {
             if let Some(chars) = event.characters() {
@@ -333,7 +338,7 @@ impl GameView {
     fn editor_mods(&self, event: &NSEvent) {
         use objc2_app_kit::NSEventModifierFlags as M;
         let f = event.modifierFlags();
-        crate::host::editor::push_input(crate::host::editor::InputEvent::Mods {
+        crate::editor::push_input(crate::editor::InputEvent::Mods {
             shift: f.contains(M::Shift),
             ctrl: f.contains(M::Control),
             alt: f.contains(M::Option),
@@ -349,7 +354,7 @@ impl GameView {
         // The view is not flipped (y grows upwards); the overlay's display size is in pixels.
         let x = (p.x * scale) as f32;
         let y = ((b.size.height - p.y) * scale) as f32;
-        crate::host::editor::push_input(crate::host::editor::InputEvent::MousePos(x, y));
+        crate::editor::push_input(crate::editor::InputEvent::MousePos(x, y));
     }
 }
 

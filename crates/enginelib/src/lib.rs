@@ -33,6 +33,11 @@ mod host;
 #[cfg(all(nx_runtime, not(nx_native)))]
 #[path = "host/headless.rs"]
 mod host;
+// The in-engine editor: a cross-cutting subsystem (its own top-level module, not under host/). Its core is host-free
+// (editor/{backend,output,formats}) so it can convert to a guest/exefs patch later; only editor/ui is host-coupled.
+// Driven by host/overlay + host/controls_ui, so gated to the native runtime like host.
+#[cfg(nx_native)]
+mod editor;
 #[cfg(target_os = "macos")]
 pub use host::ui;
 #[cfg(nx_native)]

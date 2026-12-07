@@ -1,7 +1,8 @@
-// In-engine editor: an overlay (the one Dear ImGui context, host/overlay.rs) that turns the running game into an
-// editor. This is the game-agnostic core — a registry of editor modes, input routed from the game view, and a writer
-// that turns the edits into a standard mod folder (horizon::fs::mods). Game-specific modes layer on under
-// profile/<game>/editor. Plan and progress: work/docs/EDITOR_PLAN.md.
+// In-engine editor: a top-level subsystem (not under host/) that turns the running game into an editor, drawn as a
+// panel on the overlay's one Dear ImGui context (host/overlay.rs). This is the game-agnostic core — the focus state,
+// the neutral input queue, the game-operations seam (backend.rs), and the mod-output writer (output.rs). Game-specific
+// object access lives in profile/<game>/editor; the host-coupled panels are the `ui` submodule. Plan and progress:
+// work/docs/EDITOR_PLAN.md.
 //
 // Focus: the editor is off until toggled (F7 on macOS). While it has focus its panels are shown and it receives the
 // keyboard and mouse instead of the game (host/controls_ui.rs routes input here and suppresses the game's).
@@ -9,14 +10,17 @@
 // Threading: the game view queues input events on the main thread (push_input); the overlay drains them into the Dear
 // ImGui io and draws the panels on the Presentation Thread (drain_input, render), where the single Dear ImGui context
 // lives. Only neutral values cross the queue, so this module stays platform-independent; the Dear ImGui side is in
-// imgui_ui.rs.
+// the `ui` submodule.
 
 pub mod output;
 
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod imgui_ui;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-pub use imgui_ui::{apply_input, render};
+// The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in
+// this module is host-free (no imgui/host/std::fs beyond ModBuilder's writes) so it can convert to a guest/exefs patch
+// later — see work/docs/EDITOR_PLAN.md "Portability boundary".
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod ui;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use ui::{apply_input, render};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -28,12 +32,11 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Toggle editor focus; returns the new state. Drops any held keys so the game does not see a key stuck down across
-/// the handover.
+/// Toggle editor focus; returns the new state. Host-free: the caller (the game view) drops any held game keys so the
+/// game does not see one stuck across the handover.
 pub fn toggle() -> bool {
     let next = !is_active();
     ACTIVE.store(next, Ordering::Relaxed);
-    crate::host::input::clear_keys();
     drain_input();
     next
 }

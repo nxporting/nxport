@@ -124,7 +124,7 @@ mod render_impl {
         let perf = is_overlay_enabled();
         let progress = progress.filter(|p| p.is_none() || is_shader_indicator());
         let prompt = crate::host::controller_prompt::active().is_some();
-        let editor = crate::host::editor::is_active();
+        let editor = crate::editor::is_active();
         if !perf && !prompt && !matches!(progress, Some(Some(_))) && !editor {
             return;
         }
@@ -168,7 +168,7 @@ mod render_impl {
             io.set_display_framebuffer_scale([1.0, 1.0]);
             io.set_delta_time(0.016);
             if editor {
-                crate::host::editor::apply_input(state.ctx.io_mut());
+                crate::editor::apply_input(state.ctx.io_mut());
             }
 
             let frame = state.ctx.begin_frame();
@@ -182,7 +182,7 @@ mod render_impl {
                 }
                 crate::host::controller_prompt::draw(ui, w, h);
                 if editor {
-                    crate::host::editor::render(ui, w, h);
+                    crate::editor::render(ui, w, h);
                 }
             }
 
