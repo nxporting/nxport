@@ -9,9 +9,6 @@ use crate::editor::backend::{EditorObject, Field, FieldValue, GameEditorBackend}
 pub struct Addrs {
     /// Global holding the live gsys scene pointer (SCENE_HOLDER; verified by the render RE).
     pub scene_holder: usize,
-    /// Global holding the live banc PreActor manager pointer (candidate; validate in a session). The manager has a
-    /// PreActor array at +0x148 (count +0x140) and a hash-index at +0x158 (count +0x150).
-    pub banc_holder: usize,
 }
 
 pub struct ModuleSystemEditor {
@@ -57,7 +54,8 @@ impl ModuleSystemEditor {
     }
 
     fn banc_manager(&self) -> u64 {
-        self.holder(self.addrs.banc_holder)
+        // The real manager pointer captured at its init by the profile hook (0 until gameplay); no global guess.
+        crate::editor::banc_manager()
     }
 }
 

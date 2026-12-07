@@ -537,6 +537,11 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         tex_mem_report(g, pn);
         tex_backing_frame(g, pn);
         frame_history(g, pn, &src);
+        // --editor-banc-dump=N: dump the live banc PreActor manager (captured at init) at present frame N (live-plane RE).
+        #[cfg(nx_native)]
+        if crate::settings::get().totk.diagnostics.editor_banc_dump == Some(pn) {
+            crate::editor::banc_dump();
+        }
         // --dump-frame=N or N,M,... writes the presented frame as /tmp/nxport_frame_N.ppm (nxport-builder ppm2png converts);
         // with --exit-on-dump the process exits after the last listed frame.
         let dump_frames: &[u64] = &crate::settings::get().dump.dump_frame;

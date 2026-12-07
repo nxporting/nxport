@@ -3330,7 +3330,7 @@ unsafe fn hook_float(
     println!("[+] {what} hook installed at main+{site_off:#x}");
 }
 
-unsafe fn hook(
+pub(crate) unsafe fn hook(
     base: usize,
     mem_space: &mut crate::guest::loader::GuestMemorySpace,
     site_off: usize,
