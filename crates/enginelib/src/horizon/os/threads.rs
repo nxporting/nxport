@@ -270,13 +270,6 @@ pub(crate) unsafe extern "C" fn is_mutex_locked_by_current_thread(mutex: *const 
     }
 }
 
-pub(crate) unsafe extern "C" fn set_memory_allocator_for_thread_local(
-    _alloc: *const (),
-    _free: *const (),
-) {
-    println!("[+] HLE: nn::os::SetMemoryAllocatorForThreadLocal called");
-}
-
 /// Each TLS slot's destructor (guest code; 0: none), run for a thread's non-null values when it exits.
 static TLS_DESTRUCTORS: [std::sync::atomic::AtomicUsize; 64] = [const { std::sync::atomic::AtomicUsize::new(0) }; 64];
 

@@ -163,7 +163,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn2os27TryReceiveLightMessageQueueEPmPNS0_21LightMessageQueueTypeE", func!(crate::horizon::os::try_receive_light_message_queue(_, _))),
     Entry("_ZN2nn2os28IsMutexLockedByCurrentThreadEPKNS0_9MutexTypeE", func!(crate::horizon::os::is_mutex_locked_by_current_thread(_))),
     Entry("_ZN2nn2os30IsWriteLockHeldByCurrentThreadEPKNS0_20ReaderWriterLockTypeE", func!(crate::horizon::os::is_write_lock_held_by_current_thread(_))),
-    Entry("_ZN2nn2os32SetMemoryAllocatorForThreadLocalEPFPvmmEPFvS1_mE", func!(crate::horizon::os::set_memory_allocator_for_thread_local(_, _))),
     Entry("_ZN2nn2os6detail36InternalCriticalSectionImplByHorizon5EnterEv", func!(crate::horizon::sync::cs_enter(_))),
     Entry("_ZN2nn2os6detail36InternalCriticalSectionImplByHorizon5LeaveEv", func!(crate::horizon::sync::cs_leave(_))),
     Entry("_ZN2nn2os6detail36InternalCriticalSectionImplByHorizon8TryEnterEv", func!(crate::horizon::sync::cs_try_enter(_))),

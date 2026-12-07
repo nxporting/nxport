@@ -3905,3 +3905,12 @@ MEMORIES ADDED: emulation-legitimacy-and-pace, windows-app-is-the-builder, no-ph
   formatting / string HLE of ours (wide TCHAR = char16 on Switch) writing past a stack buffer. NEXT: watch the helper
   frame's x29/x30 slots for the first write (guard page or a write probe on that address) to name the writer.
   Diagnostic kept: startup prints sp/x29/x30/frames when nnMain leaves on lifted hosts.
+- FORTNITE nnMain early return: ROOT CAUSE FOUND (2026-12-06 night). Not a clobbered frame (a hardware write
+  watchpoint on the helper's saved x30 saw only legit writes). The guest branched to address 0, which our runtime
+  takes as "return to host": x30 = sdk+0x96884 -> the call is in the SDK's __cxa_thread_atexit helper (registering a
+  thread_local destructor) -> nnosAllocateMemoryForThreadLocal (sdk+0x13a520) -> calls the allocator stored by
+  nn::os::SetMemoryAllocatorForThreadLocal (sdk+0x13a4c0). We REPLACED that setter with a no-op (since the 11-16
+  reorganization, no reason recorded), so the stored allocator stayed null. Fix: unbind it; the SDK's own setter
+  stores the pointers. Cuphead/TotK call the setter too but never reached the allocate path. Lesson worth keeping:
+  a guest call through a null pointer looks like a clean nnMain return here (pc 0 = RETURN_TO_HOST) - the nnMain exit
+  diagnostics now print sp / x29 / pc / x30 at the exit for this. Verifying: Fortnite rebuild + boot, TotK, Cuphead.

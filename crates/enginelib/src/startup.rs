@@ -573,12 +573,16 @@ fn guest_chain(
     // real return leaves sp at the stack's top; anything else reached the host's return marker from inside.
     #[cfg(not(nx_native))]
     {
-        let c = crate::guest::exec::lifted::thread_cpu();
+        let (sp, fp, pc) = horizon::thread_stack::LAST_EXIT.with(|e| e.get());
         println!(
-            "[+] nnMain left with sp={:#x} x29={:#x} x30={:#x} x19={:#x} x20={:#x}; frames: {}",
-            c.sp, c.x[29], c.x[30], c.x[19], c.x[20],
-            horizon::call_log::guest_chain(c.x[29] as usize)
+            "[+] nnMain left with sp={sp:#x} (stack top {:#x}) x29={fp:#x} pc={pc:#x}; frames: {}",
+            stack_hi & !15,
+            horizon::call_log::guest_chain(fp as usize)
         );
+        if fp >= 0x10000 {
+            let rec = fp as *const u64;
+            println!("[+] nnMain exit frame record: [x29]={:#x} [x29+8]={:#x}; x30 then: {:#x}", unsafe { *rec }, unsafe { *rec.add(1) }, crate::guest::exec::lifted::LAST_CALL_X30.with(|x| x.get()));
+        }
     }
 
     // nnMain returning means the game exited; the caller shuts the process down.

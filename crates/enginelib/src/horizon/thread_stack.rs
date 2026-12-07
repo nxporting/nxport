@@ -79,6 +79,14 @@ pub unsafe fn run(lo: usize, hi: usize, entry: usize, arg: usize) {
     super::cores::run_guest(|| {
         crate::guest::exec::lifted::library().call(cpu, entry as u64, &[arg as u64]);
     });
+    // Where the guest code was when it came back (diagnostics: a real return leaves sp at the top).
+    LAST_EXIT.with(|e| e.set((cpu.sp, cpu.x[29], cpu.pc)));
     cpu.sp = saved_sp;
     BOUNDS.with(|b| b.set((0, 0)));
+}
+
+#[cfg(not(nx_native))]
+thread_local! {
+    /// sp, x29 and pc of this thread's guest code when its last run() came back.
+    pub static LAST_EXIT: std::cell::Cell<(u64, u64, u64)> = const { std::cell::Cell::new((0, 0, 0)) };
 }

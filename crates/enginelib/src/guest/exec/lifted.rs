@@ -390,6 +390,7 @@ impl GuestLibrary {
         cpu.x[30] = nxport_lifterlib::abi::RETURN_TO_HOST;
         cpu.pc = addr;
         crate::horizon::cores::guest_call(|| self.enter(cpu));
+        LAST_CALL_X30.with(|x| x.set(cpu.x[30]));
         cpu.x[30] = saved_lr;
         cpu.x[0]
     }
@@ -437,4 +438,10 @@ pub fn thread_cpu() -> &'static mut Cpu {
         THREAD_CPU.with(|t| t.set(c));
     }
     unsafe { &mut *c }
+}
+
+thread_local! {
+    /// x30 when the last GuestLibrary::call came back, before it is restored (diagnostics: after a branch to address 0,
+    /// the call site + 4 of a call through a null pointer).
+    pub static LAST_CALL_X30: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
