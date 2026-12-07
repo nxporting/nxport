@@ -138,6 +138,10 @@ mod render_impl {
                 let mut ctx = imgui::Context::create();
                 let _ = ctx.set_ini_filename(None::<String>);
                 ctx.io_mut().set_config_macosx_behaviors(true);
+                // The editor uses a docking workspace (editor/ui.rs). Docking must be enabled before the first frame
+                // and kept stable for the context's lifetime; it's inert for the non-docked overlays (perf, prompt).
+                let flags = ctx.io().config_flags() | imgui::ConfigFlags::DOCKING_ENABLE;
+                ctx.io_mut().set_config_flags(flags);
 
                 // Load system font or fall back
                 let font_paths = [

@@ -1,10 +1,15 @@
-// The editor's Dear ImGui side: the panels (drawn into the overlay's context on the Presentation Thread), the queued
-// input applied to that context, and the game-agnostic modes. See mod.rs for the portable core.
+// The editor's Dear ImGui side: a docking workspace drawn into the overlay's context on the Presentation Thread (so
+// panels dock around the game, which shows through the dockspace's passthrough central node), the queued input applied
+// to that context, and the panels themselves. See mod.rs for the portable core; work/docs/EDITOR_PLAN.md for the plan.
+//
+// Layout: a menu bar (File / View), then a dockspace over the viewport with a default split — Outliner on the left,
+// Properties on the right, the game in the centre. The Map panels edit a stage's placement (bcett) through the
+// File-plane pipeline (editor::bcett); Inspector (live objects via the backend) and File Override are extra panels.
 
 use std::sync::{Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
-use imgui::{Io, Key, MouseButton, Ui};
+use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
 
 use super::backend::{self, FieldValue};
 use super::bcett;
@@ -12,244 +17,286 @@ use super::formats::byml::Byml;
 use super::output::ModBuilder;
 use super::InputEvent;
 
-/// One editor mode: a way of editing the game. Its ui() draws into the editor window and stages edits into the shared
-/// output mod. Game-agnostic modes live here; game-specific ones layer on under profile/<game>/editor.
-pub trait Mode: Send {
-    fn name(&self) -> &str;
-    fn ui(&mut self, ui: &Ui, cx: &mut EditorCx);
+/// The docking window keys (stable ids), created once.
+struct Keys {
+    outliner: WindowKey,
+    props: WindowKey,
+    inspector: WindowKey,
+    fileov: WindowKey,
 }
 
-/// What a mode's ui() is given: the output mod it stages edits into, and a status line it can set.
-pub struct EditorCx<'a> {
-    pub out: &'a mut ModBuilder,
-    pub status: &'a mut String,
-}
-
-struct Inner {
-    modes: Vec<Box<dyn Mode>>,
-    active: usize,
-    out: ModBuilder,
-    status: String,
-    mod_name: String,
-}
-
-fn inner() -> &'static Mutex<Inner> {
-    static INNER: OnceLock<Mutex<Inner>> = OnceLock::new();
-    INNER.get_or_init(|| {
-        Mutex::new(Inner {
-            modes: default_modes(),
-            active: 0,
-            out: ModBuilder::default(),
-            status: String::new(),
-            mod_name: "nxport-editor".to_string(),
-        })
+fn keys() -> &'static Keys {
+    static K: OnceLock<Keys> = OnceLock::new();
+    K.get_or_init(|| Keys {
+        outliner: WindowKey::new("ed_outliner", "Outliner").unwrap(),
+        props: WindowKey::new("ed_props", "Properties").unwrap(),
+        inspector: WindowKey::new("ed_inspector", "Inspector").unwrap(),
+        fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
     })
 }
 
-fn default_modes() -> Vec<Box<dyn Mode>> {
-    vec![
-        Box::new(Inspector::default()),
-        Box::new(BancEdit {
-            path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
-            ..Default::default()
-        }),
-        Box::new(FileOverride::default()),
-    ]
-}
-
-/// Read a RomFS file's raw bytes (the base game file), by its RomFS-relative path.
-fn read_romfs(rel: &str) -> Option<Vec<u8>> {
-    std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok()
-}
-
-/// The game's RESTBL resource path (its version varies by game build), relative to RomFS, if present.
-fn find_restbl() -> Option<String> {
-    let dir = crate::game::romfs().join("System/Resource");
-    for e in std::fs::read_dir(&dir).ok()?.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".rsizetable.zs") {
-            return Some(format!("System/Resource/{name}"));
-        }
-    }
-    None
-}
-
-/// Apply the queued input events to the editor's Dear ImGui io, on the Presentation Thread before the frame begins.
-pub fn apply_input(io: &mut Io) {
-    for ev in super::drain_input() {
-        match ev {
-            // MousePos is a 0..1 fraction of the rendered picture; scale by the display size (set to the overlay's
-            // render target just before this) so the cursor lands where the panels are drawn, at any window size / scale.
-            InputEvent::MousePos(x, y) => {
-                let [w, h] = io.display_size();
-                io.add_mouse_pos_event([x * w, y * h]);
-            }
-            InputEvent::MouseButton(b, down) => {
-                let btn = match b {
-                    0 => MouseButton::Left,
-                    1 => MouseButton::Right,
-                    _ => MouseButton::Middle,
-                };
-                io.add_mouse_button_event(btn, down);
-            }
-            InputEvent::MouseWheel(x, y) => io.add_mouse_wheel_event([x, y]),
-            InputEvent::Key(code, down) => {
-                if let Some(k) = key_for(code) {
-                    io.add_key_event(k, down);
-                }
-            }
-            InputEvent::Char(c) => {
-                if let Some(c) = char::from_u32(c) {
-                    io.add_input_character(c);
-                }
-            }
-            InputEvent::Mods { shift, ctrl, alt, sup } => {
-                io.add_key_event(Key::ModShift, shift);
-                io.add_key_event(Key::ModCtrl, ctrl);
-                io.add_key_event(Key::ModAlt, alt);
-                io.add_key_event(Key::ModSuper, sup);
-            }
-        }
-    }
-}
-
-/// Draw the editor window. Called from the overlay while the editor has focus.
-pub fn render(ui: &Ui, _w: f32, _h: f32) {
-    let mut guard = inner().lock().unwrap();
-    let st = &mut *guard;
-
-    unsafe {
-        imgui::sys::igSetNextWindowPos(
-            imgui::sys::ImVec2 { x: 24.0, y: 24.0 },
-            imgui::Condition::FirstUseEver as i32,
-            imgui::sys::ImVec2 { x: 0.0, y: 0.0 },
-        );
-        imgui::sys::igSetNextWindowSize(
-            imgui::sys::ImVec2 { x: 400.0, y: 480.0 },
-            imgui::Condition::FirstUseEver as i32,
-        );
-    }
-
-    ui.window("Editor##nxport")
-        .flags(imgui::WindowFlags::NO_SAVED_SETTINGS)
-        .build(|| {
-            if st.modes.is_empty() {
-                ui.text_disabled("No editor modes available.");
-                return;
-            }
-            if st.active >= st.modes.len() {
-                st.active = 0;
-            }
-
-            let names: Vec<&str> = st.modes.iter().map(|m| m.name()).collect();
-            ui.combo_simple_string("Mode", &mut st.active, &names);
-            ui.separator();
-
-            {
-                let mut cx = EditorCx { out: &mut st.out, status: &mut st.status };
-                st.modes[st.active].ui(ui, &mut cx);
-            }
-
-            ui.separator();
-            ui.text_disabled(format!("Output mod — {} file(s) staged", st.out.len()));
-            for path in st.out.paths() {
-                ui.bullet_text(path);
-            }
-            ui.input_text("Name", &mut st.mod_name).build();
-            let can_write = !st.out.is_empty();
-            if can_write {
-                if ui.button("Write mod") {
-                    let name = st.mod_name.clone();
-                    st.status = match st.out.write(&name) {
-                        Ok(dir) => format!("Wrote {} — loads on the next launch", dir.display()),
-                        Err(e) => format!("Write failed: {e}"),
-                    };
-                }
-                ui.same_line();
-                if ui.button("Clear staged") {
-                    st.out.clear();
-                    st.status = "Cleared staged files".to_string();
-                }
-            } else {
-                ui.text_disabled("Stage an edit above to write a mod.");
-            }
-
-            if !st.status.is_empty() {
-                ui.separator();
-                ui.text_wrapped(&st.status);
-            }
-        });
-}
-
-// ---------------------------------------------------------------------------
-// Game-agnostic modes
-// ---------------------------------------------------------------------------
-
-/// A read-only view of the running game's live editable objects, through the active game's backend (the re-added
-/// editor's object tree). Enumeration grows as the backend's object RE lands.
-#[derive(Default)]
-struct Inspector {
-    objects: Vec<backend::EditorObject>,
-    selected: usize,
-}
-
-impl Mode for Inspector {
-    fn name(&self) -> &str {
-        "Inspector"
-    }
-
-    fn ui(&mut self, ui: &Ui, _cx: &mut EditorCx) {
-        if !backend::is_registered() {
-            ui.text_disabled("No editor backend is registered for this game yet.");
-            return;
-        }
-        if ui.button("Refresh") {
-            self.objects = backend::with(|b| b.objects()).unwrap_or_default();
-            self.selected = 0;
-        }
-        if self.objects.is_empty() {
-            let status = backend::with(|b| b.status()).unwrap_or_default();
-            ui.text_disabled(if status.is_empty() { "No objects. Press Refresh." } else { status.as_str() });
-            return;
-        }
-        if self.selected >= self.objects.len() {
-            self.selected = 0;
-        }
-        let labels: Vec<String> =
-            self.objects.iter().map(|o| format!("{} — {}", o.kind, o.label)).collect();
-        ui.combo_simple_string("Object", &mut self.selected, &labels);
-        ui.separator();
-        let id = self.objects[self.selected].id;
-        for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
-            match f.value {
-                FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
-                FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
-            }
-        }
-    }
-}
-
-/// Edit a stage's placement (bcett) and stage a loadable romfs mod: load a Banc/*.bcett.byml.zs, pick an actor, edit
-/// its position, and stage the recompressed bcett + an updated RESTBL into the output mod (then Write mod).
-#[derive(Default)]
-struct BancEdit {
+struct State {
+    show_outliner: bool,
+    show_props: bool,
+    show_inspector: bool,
+    show_fileov: bool,
+    // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
-    names: Vec<String>,
-    selected: usize,
-    translate: [f32; 3],
+    actors: Vec<String>, // Gyaml names, index-aligned with the Actors array
+    filter: String,
+    selected: Option<usize>,
     loaded_sel: Option<usize>,
+    srt: [[f32; 3]; 3], // translate, rotate, scale of the selected actor
+    // Output mod.
+    out: ModBuilder,
+    mod_name: String,
     status: String,
+    // Inspector (live objects).
+    insp: Vec<backend::EditorObject>,
+    insp_sel: usize,
+    // File Override.
+    fo_target: String,
+    fo_source: String,
 }
 
-impl BancEdit {
+impl Default for State {
+    fn default() -> Self {
+        State {
+            show_outliner: true,
+            show_props: true,
+            show_inspector: false,
+            show_fileov: false,
+            path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
+            doc: None,
+            actors: Vec::new(),
+            filter: String::new(),
+            selected: None,
+            loaded_sel: None,
+            srt: [[0.0; 3]; 3],
+            out: ModBuilder::default(),
+            mod_name: "nxport-editor".to_string(),
+            status: String::new(),
+            insp: Vec::new(),
+            insp_sel: 0,
+            fo_target: String::new(),
+            fo_source: String::new(),
+        }
+    }
+}
+
+fn state() -> &'static Mutex<State> {
+    static S: OnceLock<Mutex<State>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(State::default()))
+}
+
+/// Draw the editor workspace. Called from the overlay while the editor has focus.
+pub fn render(ui: &Ui, _w: f32, _h: f32) {
+    let k = keys();
+    let mut guard = state().lock().unwrap();
+    let st = &mut *guard;
+
+    ui.main_menu_bar(|| {
+        ui.menu("File", || {
+            if ui.menu_item("Stage map edits as a mod") {
+                st.stage_map();
+            }
+            if ui.menu_item("Write mod folder") {
+                st.write_mod();
+            }
+            if ui.menu_item("Clear staged edits") {
+                st.out.clear();
+                st.status = "cleared staged edits".to_string();
+            }
+        });
+        ui.menu("View", || {
+            if ui.menu_item("Outliner") {
+                st.show_outliner = !st.show_outliner;
+            }
+            if ui.menu_item("Properties") {
+                st.show_props = !st.show_props;
+            }
+            if ui.menu_item("Inspector (live)") {
+                st.show_inspector = !st.show_inspector;
+            }
+            if ui.menu_item("File Override") {
+                st.show_fileov = !st.show_fileov;
+            }
+        });
+    });
+
+    // Dockspace over the viewport; the game shows through the empty central node. Default split applied only when a
+    // layout doesn't already exist (so the user's own docking sticks within the session).
+    let layout = DockLayout::split(
+        DockSplit::Left,
+        0.22,
+        DockLayout::tabs([&k.outliner]),
+        DockLayout::split(
+            DockSplit::Right,
+            0.30,
+            DockLayout::tabs([&k.props]),
+            DockLayout::Tabs(Vec::new()), // empty central node (passthrough: the game shows here)
+        ),
+    );
+    let _ = ui
+        .dockspace()
+        .flags(DockNodeFlags::PASSTHRU_CENTRAL_NODE)
+        .layout(&layout, DockLayoutApply::IfMissing)
+        .build();
+
+    if st.show_outliner {
+        ui.window(&k.outliner).build(|| outliner(ui, st));
+    }
+    if st.show_props {
+        ui.window(&k.props).build(|| properties(ui, st));
+    }
+    if st.show_inspector {
+        ui.window(&k.inspector).build(|| inspector_panel(ui, st));
+    }
+    if st.show_fileov {
+        ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Panels
+// ---------------------------------------------------------------------------
+
+fn outliner(ui: &Ui, st: &mut State) {
+    ui.input_text("Stage", &mut st.path).build();
+    if ui.button("Load") {
+        st.load();
+    }
+    ui.same_line();
+    if st.doc.is_some() {
+        ui.text_disabled(format!("{} actors", st.actors.len()));
+    }
+    ui.separator();
+    ui.input_text("Filter", &mut st.filter).hint("name…").build();
+    let needle = st.filter.to_ascii_lowercase();
+    for (i, name) in st.actors.iter().enumerate() {
+        if !needle.is_empty() && !name.to_ascii_lowercase().contains(&needle) {
+            continue;
+        }
+        if ui.selectable_config(format!("{name}##{i}")).selected(st.selected == Some(i)).build() {
+            st.selected = Some(i);
+        }
+    }
+}
+
+fn properties(ui: &Ui, st: &mut State) {
+    let Some(sel) = st.selected else {
+        ui.text_disabled("Select an actor in the Outliner.");
+        return;
+    };
+    if st.loaded_sel != Some(sel) {
+        st.read_srt(sel);
+    }
+    let name = st.actors.get(sel).cloned().unwrap_or_default();
+    ui.text(name);
+    ui.separator();
+    let mut changed = false;
+    changed |= vec3(ui, "Translate", &mut st.srt[0]);
+    changed |= vec3(ui, "Rotate", &mut st.srt[1]);
+    changed |= vec3(ui, "Scale", &mut st.srt[2]);
+    if changed {
+        st.write_srt(sel);
+    }
+    ui.separator();
+    if ui.button("Stage edits as mod") {
+        st.stage_map();
+    }
+    if !st.status.is_empty() {
+        ui.text_wrapped(&st.status);
+    }
+}
+
+fn inspector_panel(ui: &Ui, st: &mut State) {
+    if !backend::is_registered() {
+        ui.text_disabled("No live backend for this game yet.");
+        return;
+    }
+    if ui.button("Refresh") {
+        st.insp = backend::with(|b| b.objects()).unwrap_or_default();
+        st.insp_sel = 0;
+    }
+    if st.insp.is_empty() {
+        let s = backend::with(|b| b.status()).unwrap_or_default();
+        ui.text_disabled(if s.is_empty() { "No objects. Refresh." } else { s.as_str() });
+        return;
+    }
+    if st.insp_sel >= st.insp.len() {
+        st.insp_sel = 0;
+    }
+    let labels: Vec<String> = st.insp.iter().map(|o| format!("{} — {}", o.kind, o.label)).collect();
+    ui.combo_simple_string("Object", &mut st.insp_sel, &labels);
+    ui.separator();
+    let id = st.insp[st.insp_sel].id;
+    for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
+        match f.value {
+            FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
+            FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
+            FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
+            FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
+            FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
+            FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
+        }
+    }
+}
+
+fn fileoverride_panel(ui: &Ui, st: &mut State) {
+    ui.text_disabled("Replace a RomFS file with one from disk.");
+    ui.input_text("RomFS path", &mut st.fo_target).hint("Pack/Actor/…").build();
+    ui.input_text("Source file", &mut st.fo_source).hint("/absolute/path").build();
+    if ui.button("Stage override") {
+        let target = st.fo_target.trim().trim_start_matches('/').to_string();
+        if target.is_empty() {
+            st.status = "enter a RomFS path".to_string();
+            return;
+        }
+        match std::fs::read(st.fo_source.trim()) {
+            Ok(bytes) => {
+                let rel = format!("romfs/{target}");
+                let n = bytes.len();
+                st.out.set(rel.clone(), bytes);
+                st.status = format!("staged {rel} ({n} bytes)");
+            }
+            Err(e) => st.status = format!("could not read '{}': {e}", st.fo_source.trim()),
+        }
+    }
+    ui.separator();
+    ui.text_disabled(format!("Output: {} file(s) staged", st.out.len()));
+    ui.input_text("Mod name", &mut st.mod_name).build();
+    if ui.button("Write mod folder") {
+        st.write_mod();
+    }
+    if !st.status.is_empty() {
+        ui.text_wrapped(&st.status);
+    }
+}
+
+/// Three f32 inputs on one line with a label; returns whether any changed.
+fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
+    let mut changed = false;
+    changed |= ui.input_scalar(format!("{label}##x"), &mut v[0]).build();
+    ui.same_line();
+    changed |= ui.input_scalar(format!("##{label}y"), &mut v[1]).build();
+    ui.same_line();
+    changed |= ui.input_scalar(format!("##{label}z"), &mut v[2]).build();
+    ui.same_line();
+    ui.text(label);
+    changed
+}
+
+// ---------------------------------------------------------------------------
+// Map (bcett) state logic — drives the validated File-plane pipeline (editor::bcett).
+// ---------------------------------------------------------------------------
+
+impl State {
     fn load(&mut self) {
         self.doc = None;
-        self.names.clear();
+        self.actors.clear();
+        self.selected = None;
         self.loaded_sel = None;
         let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
             self.status = "Pack/ZsDic.pack.zs not found".to_string();
@@ -261,7 +308,7 @@ impl BancEdit {
         };
         match bcett::load(&file, &pack, "bcett.byml.zsdic") {
             Ok(doc) => {
-                self.names = doc
+                self.actors = doc
                     .get("Actors")
                     .and_then(Byml::as_array)
                     .map(|a| {
@@ -276,41 +323,46 @@ impl BancEdit {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.status = format!("loaded {} actors", self.names.len());
+                self.status = format!("loaded {} actors", self.actors.len());
                 self.doc = Some(doc);
-                self.selected = 0;
-                self.read_translate();
+                self.selected = (!self.actors.is_empty()).then_some(0);
             }
             Err(e) => self.status = format!("load failed: {e}"),
         }
     }
 
-    fn actor_translate(&self, i: usize) -> Option<[f32; 3]> {
-        let a = self.doc.as_ref()?.get("Actors")?.as_array()?.get(i)?.get("Translate")?.as_array()?;
-        Some([a.first()?.as_f32()?, a.get(1)?.as_f32()?, a.get(2)?.as_f32()?])
+    fn vec3_field(&self, sel: usize, key: &str) -> [f32; 3] {
+        let get = || -> Option<[f32; 3]> {
+            let a = self.doc.as_ref()?.get("Actors")?.as_array()?.get(sel)?.get(key)?.as_array()?;
+            Some([a.first()?.as_f32()?, a.get(1)?.as_f32()?, a.get(2)?.as_f32()?])
+        };
+        get().unwrap_or([0.0; 3])
     }
 
-    fn read_translate(&mut self) {
-        self.translate = self.actor_translate(self.selected).unwrap_or([0.0; 3]);
-        self.loaded_sel = Some(self.selected);
+    fn read_srt(&mut self, sel: usize) {
+        self.srt = [
+            self.vec3_field(sel, "Translate"),
+            self.vec3_field(sel, "Rotate"),
+            self.vec3_field(sel, "Scale"),
+        ];
+        self.loaded_sel = Some(sel);
     }
 
-    fn write_translate(&mut self) {
-        let (sel, t) = (self.selected, self.translate);
-        if let Some(Byml::Dict(root)) = self.doc.as_mut() {
-            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
-                if let Some(Byml::Dict(a)) = actors.get_mut(sel) {
-                    a.insert(
-                        "Translate".to_string(),
-                        Byml::Array(vec![Byml::F32(t[0]), Byml::F32(t[1]), Byml::F32(t[2])]),
-                    );
-                }
-            }
+    fn write_srt(&mut self, sel: usize) {
+        let srt = self.srt;
+        let Some(Byml::Dict(root)) = self.doc.as_mut() else { return };
+        let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return };
+        let Some(Byml::Dict(a)) = actors.get_mut(sel) else { return };
+        for (key, v) in [("Translate", srt[0]), ("Rotate", srt[1]), ("Scale", srt[2])] {
+            a.insert(key.to_string(), Byml::Array(vec![Byml::F32(v[0]), Byml::F32(v[1]), Byml::F32(v[2])]));
         }
     }
 
-    fn export(&mut self, out: &mut ModBuilder) {
-        let Some(doc) = self.doc.as_ref() else { return };
+    fn stage_map(&mut self) {
+        let Some(doc) = self.doc.as_ref() else {
+            self.status = "load a stage first".to_string();
+            return;
+        };
         let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
             self.status = "ZsDic missing".to_string();
             return;
@@ -324,87 +376,76 @@ impl BancEdit {
             return;
         };
         let resource = self.path.strip_suffix(".zs").unwrap_or(&self.path).to_string();
-        match bcett::export_mod(out, doc, &self.path, &resource, &pack, &restbl_rel, &restbl_zs) {
-            Ok(()) => self.status = format!("staged {} + RESTBL — press Write mod below", self.path),
-            Err(e) => self.status = format!("export failed: {e}"),
+        match bcett::export_mod(&mut self.out, doc, &self.path, &resource, &pack, &restbl_rel, &restbl_zs) {
+            Ok(()) => self.status = "staged bcett + RESTBL — File ▸ Write mod folder".to_string(),
+            Err(e) => self.status = format!("stage failed: {e}"),
         }
+    }
+
+    fn write_mod(&mut self) {
+        if self.out.is_empty() {
+            self.status = "nothing staged yet".to_string();
+            return;
+        }
+        let name = self.mod_name.clone();
+        self.status = match self.out.write(&name) {
+            Ok(dir) => format!("wrote {} — loads on relaunch", dir.display()),
+            Err(e) => format!("write failed: {e}"),
+        };
     }
 }
 
-impl Mode for BancEdit {
-    fn name(&self) -> &str {
-        "Map (bcett)"
-    }
-
-    fn ui(&mut self, ui: &Ui, cx: &mut EditorCx) {
-        ui.text_disabled("Edit a stage's placement and stage a romfs mod.");
-        ui.input_text("RomFS path", &mut self.path).build();
-        if ui.button("Load") {
-            self.load();
-        }
-        if self.doc.is_some() && !self.names.is_empty() {
-            ui.separator();
-            if self.selected >= self.names.len() {
-                self.selected = 0;
-            }
-            ui.combo_simple_string("Actor", &mut self.selected, &self.names);
-            if self.loaded_sel != Some(self.selected) {
-                self.read_translate();
-            }
-            let mut changed = false;
-            changed |= ui.input_scalar("X", &mut self.translate[0]).build();
-            changed |= ui.input_scalar("Y", &mut self.translate[1]).build();
-            changed |= ui.input_scalar("Z", &mut self.translate[2]).build();
-            if changed {
-                self.write_translate();
-            }
-            ui.separator();
-            if ui.button("Stage mod (bcett + RESTBL)") {
-                self.export(cx.out);
-            }
-        }
-        if !self.status.is_empty() {
-            ui.separator();
-            ui.text_wrapped(&self.status);
-        }
-    }
+/// Read a RomFS file's raw bytes (the base game file), by its RomFS-relative path.
+fn read_romfs(rel: &str) -> Option<Vec<u8>> {
+    std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok()
 }
 
-/// Replace a file the game loads from RomFS with one from disk: a general drop-in file override, and the smallest
-/// end-to-end proof of the editor-to-mod round trip.
-#[derive(Default)]
-struct FileOverride {
-    target: String,
-    source: String,
+/// The game's RESTBL resource path (its version varies by build), relative to RomFS, if present.
+fn find_restbl() -> Option<String> {
+    for e in std::fs::read_dir(crate::game::romfs().join("System/Resource")).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".rsizetable.zs") {
+            return Some(format!("System/Resource/{name}"));
+        }
+    }
+    None
 }
 
-impl Mode for FileOverride {
-    fn name(&self) -> &str {
-        "File Override"
-    }
+// ---------------------------------------------------------------------------
+// Input: queued events applied to the overlay's Dear ImGui io (Presentation Thread, before the frame).
+// ---------------------------------------------------------------------------
 
-    fn ui(&mut self, ui: &Ui, cx: &mut EditorCx) {
-        ui.text_disabled("Replace a file the game loads from RomFS with one from disk.");
-        ui.input_text("RomFS path", &mut self.target)
-            .hint("Pack/Actor/...")
-            .build();
-        ui.input_text("Source file", &mut self.source)
-            .hint("/absolute/path/to/replacement")
-            .build();
-        if ui.button("Stage override") {
-            let target = self.target.trim().trim_start_matches('/');
-            if target.is_empty() {
-                *cx.status = "Enter a RomFS path".to_string();
-                return;
+pub fn apply_input(io: &mut Io) {
+    for ev in super::drain_input() {
+        match ev {
+            InputEvent::MousePos(x, y) => {
+                let [w, h] = io.display_size();
+                io.add_mouse_pos_event([x * w, y * h]);
             }
-            match std::fs::read(self.source.trim()) {
-                Ok(bytes) => {
-                    let rel = format!("romfs/{target}");
-                    let n = bytes.len();
-                    cx.out.set(rel.clone(), bytes);
-                    *cx.status = format!("Staged {rel} ({n} bytes)");
+            InputEvent::MouseButton(b, down) => {
+                let btn = match b {
+                    0 => MouseButton::Left,
+                    1 => MouseButton::Right,
+                    _ => MouseButton::Middle,
+                };
+                io.add_mouse_button_event(btn, down);
+            }
+            InputEvent::MouseWheel(x, y) => io.add_mouse_wheel_event([x, y]),
+            InputEvent::Key(code, down) => {
+                if let Some(key) = key_for(code) {
+                    io.add_key_event(key, down);
                 }
-                Err(e) => *cx.status = format!("Could not read '{}': {e}", self.source.trim()),
+            }
+            InputEvent::Char(c) => {
+                if let Some(c) = char::from_u32(c) {
+                    io.add_input_character(c);
+                }
+            }
+            InputEvent::Mods { shift, ctrl, alt, sup } => {
+                io.add_key_event(Key::ModShift, shift);
+                io.add_key_event(Key::ModCtrl, ctrl);
+                io.add_key_event(Key::ModAlt, alt);
+                io.add_key_event(Key::ModSuper, sup);
             }
         }
     }
