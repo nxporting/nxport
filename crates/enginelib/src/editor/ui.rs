@@ -7,6 +7,8 @@ use dear_imgui_rs as imgui;
 use imgui::{Io, Key, MouseButton, Ui};
 
 use super::backend::{self, FieldValue};
+use super::bcett;
+use super::formats::byml::Byml;
 use super::output::ModBuilder;
 use super::InputEvent;
 
@@ -45,7 +47,31 @@ fn inner() -> &'static Mutex<Inner> {
 }
 
 fn default_modes() -> Vec<Box<dyn Mode>> {
-    vec![Box::new(Inspector::default()), Box::new(FileOverride::default())]
+    vec![
+        Box::new(Inspector::default()),
+        Box::new(BancEdit {
+            path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
+            ..Default::default()
+        }),
+        Box::new(FileOverride::default()),
+    ]
+}
+
+/// Read a RomFS file's raw bytes (the base game file), by its RomFS-relative path.
+fn read_romfs(rel: &str) -> Option<Vec<u8>> {
+    std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok()
+}
+
+/// The game's RESTBL resource path (its version varies by game build), relative to RomFS, if present.
+fn find_restbl() -> Option<String> {
+    let dir = crate::game::romfs().join("System/Resource");
+    for e in std::fs::read_dir(&dir).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".rsizetable.zs") {
+            return Some(format!("System/Resource/{name}"));
+        }
+    }
+    None
 }
 
 /// Apply the queued input events to the editor's Dear ImGui io, on the Presentation Thread before the frame begins.
@@ -203,6 +229,143 @@ impl Mode for Inspector {
                 FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
                 FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
             }
+        }
+    }
+}
+
+/// Edit a stage's placement (bcett) and stage a loadable romfs mod: load a Banc/*.bcett.byml.zs, pick an actor, edit
+/// its position, and stage the recompressed bcett + an updated RESTBL into the output mod (then Write mod).
+#[derive(Default)]
+struct BancEdit {
+    path: String,
+    doc: Option<Byml>,
+    names: Vec<String>,
+    selected: usize,
+    translate: [f32; 3],
+    loaded_sel: Option<usize>,
+    status: String,
+}
+
+impl BancEdit {
+    fn load(&mut self) {
+        self.doc = None;
+        self.names.clear();
+        self.loaded_sel = None;
+        let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
+            self.status = "Pack/ZsDic.pack.zs not found".to_string();
+            return;
+        };
+        let Some(file) = read_romfs(&self.path) else {
+            self.status = format!("not found in RomFS: {}", self.path);
+            return;
+        };
+        match bcett::load(&file, &pack, "bcett.byml.zsdic") {
+            Ok(doc) => {
+                self.names = doc
+                    .get("Actors")
+                    .and_then(Byml::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .enumerate()
+                            .map(|(i, x)| {
+                                x.get("Gyaml")
+                                    .and_then(Byml::as_str)
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| format!("actor {i}"))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.status = format!("loaded {} actors", self.names.len());
+                self.doc = Some(doc);
+                self.selected = 0;
+                self.read_translate();
+            }
+            Err(e) => self.status = format!("load failed: {e}"),
+        }
+    }
+
+    fn actor_translate(&self, i: usize) -> Option<[f32; 3]> {
+        let a = self.doc.as_ref()?.get("Actors")?.as_array()?.get(i)?.get("Translate")?.as_array()?;
+        Some([a.first()?.as_f32()?, a.get(1)?.as_f32()?, a.get(2)?.as_f32()?])
+    }
+
+    fn read_translate(&mut self) {
+        self.translate = self.actor_translate(self.selected).unwrap_or([0.0; 3]);
+        self.loaded_sel = Some(self.selected);
+    }
+
+    fn write_translate(&mut self) {
+        let (sel, t) = (self.selected, self.translate);
+        if let Some(Byml::Dict(root)) = self.doc.as_mut() {
+            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
+                if let Some(Byml::Dict(a)) = actors.get_mut(sel) {
+                    a.insert(
+                        "Translate".to_string(),
+                        Byml::Array(vec![Byml::F32(t[0]), Byml::F32(t[1]), Byml::F32(t[2])]),
+                    );
+                }
+            }
+        }
+    }
+
+    fn export(&mut self, out: &mut ModBuilder) {
+        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
+            self.status = "ZsDic missing".to_string();
+            return;
+        };
+        let Some(restbl_rel) = find_restbl() else {
+            self.status = "RESTBL not found".to_string();
+            return;
+        };
+        let Some(restbl_zs) = read_romfs(&restbl_rel) else {
+            self.status = "RESTBL read failed".to_string();
+            return;
+        };
+        let resource = self.path.strip_suffix(".zs").unwrap_or(&self.path).to_string();
+        match bcett::export_mod(out, doc, &self.path, &resource, &pack, &restbl_rel, &restbl_zs) {
+            Ok(()) => self.status = format!("staged {} + RESTBL — press Write mod below", self.path),
+            Err(e) => self.status = format!("export failed: {e}"),
+        }
+    }
+}
+
+impl Mode for BancEdit {
+    fn name(&self) -> &str {
+        "Map (bcett)"
+    }
+
+    fn ui(&mut self, ui: &Ui, cx: &mut EditorCx) {
+        ui.text_disabled("Edit a stage's placement and stage a romfs mod.");
+        ui.input_text("RomFS path", &mut self.path).build();
+        if ui.button("Load") {
+            self.load();
+        }
+        if self.doc.is_some() && !self.names.is_empty() {
+            ui.separator();
+            if self.selected >= self.names.len() {
+                self.selected = 0;
+            }
+            ui.combo_simple_string("Actor", &mut self.selected, &self.names);
+            if self.loaded_sel != Some(self.selected) {
+                self.read_translate();
+            }
+            let mut changed = false;
+            changed |= ui.input_scalar("X", &mut self.translate[0]).build();
+            changed |= ui.input_scalar("Y", &mut self.translate[1]).build();
+            changed |= ui.input_scalar("Z", &mut self.translate[2]).build();
+            if changed {
+                self.write_translate();
+            }
+            ui.separator();
+            if ui.button("Stage mod (bcett + RESTBL)") {
+                self.export(cx.out);
+            }
+        }
+        if !self.status.is_empty() {
+            ui.separator();
+            ui.text_wrapped(&self.status);
         }
     }
 }
