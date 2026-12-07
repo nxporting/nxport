@@ -13,6 +13,7 @@
 // the `ui` submodule.
 
 pub mod backend;
+pub mod bcett;
 pub mod formats;
 pub mod output;
 
