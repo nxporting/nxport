@@ -139,6 +139,23 @@ pub(crate) fn read_f32(addr: u64) -> Option<f32> {
     read_u32(addr).map(f32::from_bits)
 }
 
+/// Write a u32 to a mapped, writable guest address (prot bit 1 = write); returns false without writing if the page is
+/// not writable or not mapped. Used only for live edits the user triggers (e.g. moving an actor by its Translate).
+pub(crate) fn write_u32(addr: u64, val: u32) -> bool {
+    let ok = matches!(
+        unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) },
+        Some((start, end, prot)) if start as u64 <= addr && addr + 4 <= end as u64 && prot & 2 != 0
+    );
+    if ok {
+        unsafe { (addr as *mut u32).write_unaligned(val) };
+    }
+    ok
+}
+
+pub(crate) fn write_f32(addr: u64, val: f32) -> bool {
+    write_u32(addr, val.to_bits())
+}
+
 /// A finite float that could be a world coordinate: rejects NaN/inf and the huge values a pointer's low 32 bits float to.
 fn coordish(f: f32) -> bool {
     f.is_finite() && (f == 0.0 || (f.abs() >= 1e-3 && f.abs() < 1.0e6))

@@ -48,6 +48,7 @@ struct State {
     mem_follow: String,
     mem_base: u64,
     mem_hist: Vec<u64>,
+    mem_edit: [f32; 3],
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
@@ -80,6 +81,7 @@ impl Default for State {
             mem_follow: "0".to_string(),
             mem_base: 0,
             mem_hist: Vec::new(),
+            mem_edit: [0.0; 3],
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
             actors: Vec::new(),
@@ -415,6 +417,23 @@ fn memory_panel(ui: &Ui, st: &mut State) {
             }
             None => ui.text_disabled(format!("+{:03x}  <unreadable>", i * 8)),
         }
+    }
+    // Live edit: write three f32 at the current address (e.g. a banc actor's Translate at actor+0x00). Reads on "Load",
+    // writes only on "Apply" (guarded; a non-writable page is reported). Navigate to actor+0 first.
+    ui.separator();
+    if ui.button("Load xyz") {
+        st.mem_edit = [
+            super::read_f32(b).unwrap_or(0.0),
+            super::read_f32(b + 4).unwrap_or(0.0),
+            super::read_f32(b + 8).unwrap_or(0.0),
+        ];
+    }
+    ui.same_line();
+    ui.text_disabled("edit 3 f32 here (Translate):");
+    vec3(ui, "xyz", &mut st.mem_edit);
+    if ui.button("Apply (write 3 f32)") {
+        let ok = super::write_f32(b, st.mem_edit[0]) && super::write_f32(b + 4, st.mem_edit[1]) && super::write_f32(b + 8, st.mem_edit[2]);
+        st.status = if ok { format!("wrote ({:.3}, {:.3}, {:.3}) @ {b:#x}", st.mem_edit[0], st.mem_edit[1], st.mem_edit[2]) } else { format!("write failed @ {b:#x} (page not writable?)") };
     }
     if !st.status.is_empty() {
         ui.separator();
