@@ -37,7 +37,6 @@ const CAP_MAX: usize = 16; // u64 slots captured (128 bytes)
 static CAP_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
 static CAP_OFF: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 static CAP_LEN: AtomicUsize = AtomicUsize::new(0);
-static CAP_BUF: [[AtomicU64; CAP_MAX]; POOL_BPS] = [const { [const { AtomicU64::new(0) }; CAP_MAX] }; POOL_BPS];
 
 /// Configure deref-capture from a "reg:off:len" string (reg 0-7, off/len hex or decimal, off may be negative). This is
 /// a headless convenience; in a windowed session the captured registers are explored in the Memory navigator instead.
@@ -272,6 +271,10 @@ static HITS: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
 static FIRST_REGS: [[AtomicU64; 8]; POOL_BPS] = [const { [const { AtomicU64::new(0) }; 8] }; POOL_BPS];
 static CAPTURED: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
 static PRINTED: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
+// The deref-capture target address recorded at the first hit; drain() reads from it on the present thread. Recording
+// the address (not the bytes) lets drain see a struct the callee FILLS after entry (e.g. a parser's out pointer), and
+// keeps the read off the hooked worker thread. 0 = none captured.
+static CAP_ADDR: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
 
 /// The shared handler: record the hit and (once) the eight argument registers. Lock-free and I/O-free on purpose — see
 /// the note above. It does NOT dereference the registers (one could be a device/GPU pointer that SIGBUSes on CPU read);
@@ -286,17 +289,12 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
         for (k, slot) in FIRST_REGS[id].iter().enumerate() {
             slot.store(r[k], Ordering::Relaxed);
         }
-        // Optional deref-capture of a struct the breakpoint's args point at (guarded reads; stack/heap only).
+        // Optional deref-capture: record the target address now; drain() reads the struct later on the present thread
+        // (so it sees fields the callee fills after entry, and keeps the read off this hooked worker thread).
         let reg = CAP_REG.load(Ordering::Relaxed);
-        let len = CAP_LEN.load(Ordering::Relaxed);
-        if reg < 8 && len > 0 {
+        if reg < 8 && CAP_LEN.load(Ordering::Relaxed) > 0 {
             let base = (r[reg] as i64).wrapping_add(CAP_OFF.load(Ordering::Relaxed)) as u64;
-            for (k, slot) in CAP_BUF[id].iter().enumerate().take(len.div_ceil(8)) {
-                match super::read_u64(base + (k as u64) * 8) {
-                    Some(v) => slot.store(v, Ordering::Relaxed),
-                    None => break,
-                }
-            }
+            CAP_ADDR[id].store(base, Ordering::Relaxed);
         }
     }
 }
@@ -340,12 +338,20 @@ pub fn drain() {
                 r.join(", "),
                 HITS[id].load(Ordering::Relaxed)
             );
+            // Deref-capture: read the recorded struct address now (present thread, guarded). It reflects any fields the
+            // callee filled after entry — e.g. a parser's out pointer shows the parsed Translate/Rotate/Scale.
             let len = CAP_LEN.load(Ordering::Relaxed);
-            if CAP_REG.load(Ordering::Relaxed) < 8 && len > 0 {
-                for (k, slot) in CAP_BUF[id].iter().enumerate().take(len.div_ceil(8)) {
-                    let v = slot.load(Ordering::Relaxed);
-                    let (f0, f1) = (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32));
-                    println!("[bp]   cap +{:#05x}  {v:016x}  {f0:>13.4} {f1:>13.4}", k * 8);
+            let addr = CAP_ADDR[id].load(Ordering::Relaxed);
+            if len > 0 && addr != 0 {
+                println!("[bp]   cap @ {addr:#x}:");
+                for k in 0..len.div_ceil(8) as u64 {
+                    match super::read_u64(addr + k * 8) {
+                        Some(v) => {
+                            let (f0, f1) = (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32));
+                            println!("[bp]   cap +{:#05x}  {v:016x}  {f0:>13.4} {f1:>13.4}", k * 8);
+                        }
+                        None => break,
+                    }
                 }
             }
         }
