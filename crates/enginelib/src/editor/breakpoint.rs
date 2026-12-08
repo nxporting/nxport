@@ -44,6 +44,20 @@ static CAP_CHAIN: [std::sync::atomic::AtomicI64; CHAIN_MAX] =
     [const { std::sync::atomic::AtomicI64::new(0) }; CHAIN_MAX];
 static CAP_CHAIN_N: AtomicUsize = AtomicUsize::new(0);
 
+// Scan mode: on the first hit, record x<SCAN_REG>; at drain, walk its object graph (editor::explore) looking for a
+// coordinate-like vec3 / strings — auto-finds where a world transform sits in a struct whose layout we don't know yet.
+static SCAN_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SCAN_ADDR: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
+static SCAN_DONE: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
+
+/// Configure scan mode: the register (0-7) whose pointee graph to scan for coordinate vec3s on the first hit.
+pub fn set_scan(reg: usize) {
+    if reg < 8 {
+        SCAN_REG.store(reg, Ordering::SeqCst);
+        println!("[bp] scan x{reg}'s object graph for a coordinate vec3 on first hit");
+    }
+}
+
 /// Configure deref-capture from "reg:chain:len": reg 0-7; chain is one or more '/'-separated offsets (hex/decimal,
 /// may be negative) — each but the last is a pointer to follow; len bytes are read at the end. "0:0:0x48" reads
 /// [x0] (one offset); "0:8/0:0x40" follows *(x0+8) then reads +0, i.e. the struct x0+8 points at.
@@ -323,6 +337,10 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
             }
             CAP_ADDR[id].store(if ok { addr } else { 0 }, Ordering::Relaxed);
         }
+        let sreg = SCAN_REG.load(Ordering::Relaxed);
+        if sreg < 8 {
+            SCAN_ADDR[id].store(r[sreg], Ordering::Relaxed);
+        }
     }
 }
 
@@ -381,6 +399,12 @@ pub fn drain() {
                     }
                 }
             }
+        }
+        // Scan mode: walk the recorded register's object graph for a coordinate vec3 / strings (auto-find a transform).
+        let saddr = SCAN_ADDR[id].load(Ordering::Relaxed);
+        if saddr != 0 && !SCAN_DONE[id].swap(true, Ordering::AcqRel) {
+            println!("[bp] scan [{id}] from {saddr:#x}:");
+            super::explore(&format!("bp{id}"), saddr, 3);
         }
     }
 }

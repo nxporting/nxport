@@ -269,7 +269,7 @@ pub(crate) fn banc_dump() {
 
 /// Walk a live object: dump it, scan for a coordinate-like vec3 and strings (a Gyaml name + Translate anchor an actor),
 /// and recurse `depth` levels through its pointer fields. The headless way to find the actor registry's live layout.
-fn explore(label: &str, addr: u64, depth: u32) {
+pub(crate) fn explore(label: &str, addr: u64, depth: u32) {
     if depth == 0 || !readable(addr, 0x40) {
         return;
     }
