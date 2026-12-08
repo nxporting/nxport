@@ -21,6 +21,8 @@ pub const POOL_WORDS: usize = BP_WORDS * POOL_BPS;
 struct Bp {
     addr: usize,
     label: String,
+    orig: u32,
+    active: bool,
 }
 
 static BPS: Mutex<Vec<Bp>> = Mutex::new(Vec::new());
@@ -166,7 +168,7 @@ pub unsafe fn install(target: usize, label: &str) -> bool {
     }
     {
         let g = BPS.lock().unwrap();
-        if let Some(b) = g.iter().find(|b| b.addr == addr) {
+        if let Some(b) = g.iter().find(|b| b.addr == addr && b.active) {
             println!("[bp] already set: {} @ {addr:#x}", b.label);
             return true;
         }
@@ -185,7 +187,7 @@ pub unsafe fn install(target: usize, label: &str) -> bool {
     let id = {
         let mut g = BPS.lock().unwrap();
         let id = g.len();
-        g.push(Bp { addr, label: label.to_string() });
+        g.push(Bp { addr, label: label.to_string(), orig, active: true });
         id
     };
     let (Some(bl_handler), Some(back), Some(disp)) = (
@@ -228,6 +230,40 @@ pub unsafe fn install(target: usize, label: &str) -> bool {
     true
 }
 
+/// Remove a breakpoint: restore the original instruction at the site. `target` is a main+offset or absolute address,
+/// as for install. The wrapper slot is not reclaimed (bounded pool; a dev session sets far fewer than the cap).
+pub unsafe fn uninstall(target: usize) -> bool {
+    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let addr = if base != 0 && target < base { base + target } else { target };
+    let orig = {
+        let mut g = BPS.lock().unwrap();
+        match g.iter_mut().find(|b| b.addr == addr && b.active) {
+            Some(b) => {
+                b.active = false;
+                b.orig
+            }
+            None => {
+                println!("[bp] no active breakpoint at {addr:#x}");
+                return false;
+            }
+        }
+    };
+    if write_code(addr, &[orig]) {
+        println!("[bp] cleared @ {addr:#x}");
+        true
+    } else {
+        false
+    }
+}
+
+/// Remove every active breakpoint (restore all sites).
+pub unsafe fn clear_all() {
+    let addrs: Vec<usize> = BPS.lock().unwrap().iter().filter(|b| b.active).map(|b| b.addr).collect();
+    for a in addrs {
+        uninstall(a);
+    }
+}
+
 // Per-breakpoint hit count and a one-shot capture of the first hit's eight argument registers. The handler only writes
 // these atomics — no lock, no allocation, no stdout — because it runs on whatever (often worker) guest thread hit the
 // site, nested inside the HLE trampoline; doing I/O there SIGBUSes (printing / allocating from that context is unsafe).
@@ -265,14 +301,29 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
     }
 }
 
-/// Snapshot of each breakpoint that has been hit: (id, label, site, first-hit x0..x7). The Memory navigator turns these
-/// registers into navigable roots, so following a captured pointer is the navigator's general job, not the handler's.
-pub fn hits_snapshot() -> Vec<(usize, String, usize, [u64; 8])> {
+/// One breakpoint for the Memory navigator: its site, label, whether it is still armed, how many times it has been hit,
+/// and the first hit's x0..x7 (so the navigator can turn each register into a navigable root).
+pub struct BpView {
+    pub addr: usize,
+    pub label: String,
+    pub active: bool,
+    pub hits: u64,
+    pub regs: [u64; 8],
+}
+
+/// Snapshot of all breakpoints (armed or cleared) for the navigator. Following a captured pointer is the navigator's
+/// general job, not the handler's.
+pub fn hits_snapshot() -> Vec<BpView> {
     let g = BPS.lock().unwrap();
     g.iter()
         .enumerate()
-        .filter(|(id, _)| CAPTURED[*id].load(Ordering::Acquire))
-        .map(|(id, bp)| (id, bp.label.clone(), bp.addr, std::array::from_fn(|k| FIRST_REGS[id][k].load(Ordering::Relaxed))))
+        .map(|(id, bp)| BpView {
+            addr: bp.addr,
+            label: bp.label.clone(),
+            active: bp.active,
+            hits: HITS[id].load(Ordering::Relaxed),
+            regs: std::array::from_fn(|k| FIRST_REGS[id][k].load(Ordering::Relaxed)),
+        })
         .collect()
 }
 

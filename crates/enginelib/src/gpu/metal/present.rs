@@ -563,6 +563,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     }
                 }
             }
+            if dbg.breakpoint_clear_at == Some(pn) {
+                unsafe { crate::editor::breakpoint::clear_all() };
+            }
             // Print breakpoint captures here (stdout is unsafe on the arbitrary guest thread that hit the site).
             crate::editor::breakpoint::drain();
         }

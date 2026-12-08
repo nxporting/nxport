@@ -329,15 +329,35 @@ fn memory_panel(ui: &Ui, st: &mut State) {
     if ui.button("\u{2192} scene 0x462bc08") {
         st.mem_goto(base + 0x462bc08);
     }
-    // Breakpoint captures as navigable roots: click a register to follow it here (general exploration, not baked into
-    // the breakpoint handler). Set breakpoints with --breakpoint=0x..; each hit's first-call x0..x7 appear below.
+    // Software breakpoints, set and cleared at runtime (no restart). "Set BP here" patches the address shown below;
+    // each hit's first-call x0..x7 become navigable roots (click to follow) — exploration is the navigator's job, not
+    // the breakpoint handler's.
+    ui.separator();
+    if ui.button("Set BP here") {
+        unsafe { super::breakpoint::install(st.mem_base as usize, "ui") };
+    }
+    ui.same_line();
+    if ui.button("Clear all BPs") {
+        unsafe { super::breakpoint::clear_all() };
+    }
     let hits = super::breakpoint::hits_snapshot();
     if !hits.is_empty() {
-        ui.separator();
-        ui.text_disabled("breakpoint hits (click a register to follow):");
-        for (id, label, addr, regs) in hits {
-            ui.text(format!("bp[{id}] {label} @ {addr:#x}"));
-            for (k, &v) in regs.iter().enumerate() {
+        ui.text_disabled("breakpoints (click a register to follow it):");
+        for (id, bp) in hits.iter().enumerate() {
+            ui.text(format!(
+                "[{id}]{} {} @ {:#x}  x{}",
+                if bp.active { "" } else { " (cleared)" },
+                bp.label,
+                bp.addr,
+                bp.hits
+            ));
+            if bp.active {
+                ui.same_line();
+                if ui.button(format!("clear##bpc{id}")) {
+                    unsafe { super::breakpoint::uninstall(bp.addr) };
+                }
+            }
+            for (k, &v) in bp.regs.iter().enumerate() {
                 if v != 0 {
                     ui.same_line();
                     if ui.button(format!("x{k}##bp{id}_{k}")) {
