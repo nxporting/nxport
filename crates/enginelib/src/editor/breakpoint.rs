@@ -30,36 +30,49 @@ static POOL_BASE: AtomicUsize = AtomicUsize::new(0);
 static POOL_CURSOR: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: AtomicUsize = AtomicUsize::new(0);
 
-/// Optional deref-capture: on a breakpoint's first hit also record CAP_LEN bytes at [x<CAP_REG> + CAP_OFF], so a
+/// Optional deref-capture: on a breakpoint's first hit follow the CAP_CHAIN from x<CAP_REG> and record CAP_LEN bytes, so a
 /// breakpoint on a function that takes a struct pointer (e.g. the banc visitor's &parsedActor) surfaces that struct's
 /// fields (a Translate vec3). CAP_REG = usize::MAX means off. The target should be stack/heap, not device memory.
 const CAP_MAX: usize = 16; // u64 slots captured (128 bytes)
+const CHAIN_MAX: usize = 6; // pointer-chain offsets
 static CAP_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
-static CAP_OFF: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 static CAP_LEN: AtomicUsize = AtomicUsize::new(0);
+// The pointer chain: start at x<CAP_REG>, then for each offset add it and, for all but the last, dereference; read
+// CAP_LEN bytes at the final address. One offset = a plain [reg+off]; more = follow pointers. General headless
+// pointer-following (the navigator's job in a windowed session; this is the headless equivalent, not a per-case hack).
+static CAP_CHAIN: [std::sync::atomic::AtomicI64; CHAIN_MAX] =
+    [const { std::sync::atomic::AtomicI64::new(0) }; CHAIN_MAX];
+static CAP_CHAIN_N: AtomicUsize = AtomicUsize::new(0);
 
-/// Configure deref-capture from a "reg:off:len" string (reg 0-7, off/len hex or decimal, off may be negative). This is
-/// a headless convenience; in a windowed session the captured registers are explored in the Memory navigator instead.
+/// Configure deref-capture from "reg:chain:len": reg 0-7; chain is one or more '/'-separated offsets (hex/decimal,
+/// may be negative) — each but the last is a pointer to follow; len bytes are read at the end. "0:0:0x48" reads
+/// [x0] (one offset); "0:8/0:0x40" follows *(x0+8) then reads +0, i.e. the struct x0+8 points at.
 pub fn set_capture(spec: &str) {
-    let parts: Vec<&str> = spec.split(':').collect();
     let num = |s: &str| -> Option<i64> {
         let s = s.trim();
         let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
         let v = s.strip_prefix("0x").map_or_else(|| s.parse::<i64>().ok(), |h| i64::from_str_radix(h, 16).ok())?;
         Some(if neg { -v } else { v })
     };
-    if let (Some(Some(reg)), Some(Some(off)), Some(Some(len))) =
-        (parts.first().map(|s| num(s)), parts.get(1).map(|s| num(s)), parts.get(2).map(|s| num(s)))
+    let parts: Vec<&str> = spec.split(':').collect();
+    if let (Some(Some(reg)), Some(chain), Some(Some(len))) =
+        (parts.first().map(|s| num(s)), parts.get(1), parts.get(2).map(|s| num(s)))
     {
-        if (0..8).contains(&reg) {
-            CAP_REG.store(reg as usize, Ordering::SeqCst);
-            CAP_OFF.store(off, Ordering::SeqCst);
-            CAP_LEN.store((len as usize).min(CAP_MAX * 8), Ordering::SeqCst);
-            println!("[bp] capture [x{reg} + {off:#x}] {len} bytes on first hit");
-            return;
+        let offs: Option<Vec<i64>> = chain.split('/').map(num).collect();
+        if let Some(offs) = offs {
+            if (0..8).contains(&reg) && (1..=CHAIN_MAX).contains(&offs.len()) {
+                CAP_REG.store(reg as usize, Ordering::SeqCst);
+                CAP_LEN.store((len as usize).min(CAP_MAX * 8), Ordering::SeqCst);
+                for (i, slot) in CAP_CHAIN.iter().enumerate() {
+                    slot.store(*offs.get(i).unwrap_or(&0), Ordering::SeqCst);
+                }
+                CAP_CHAIN_N.store(offs.len(), Ordering::SeqCst);
+                println!("[bp] capture x{reg} chain {offs:#x?} {len} bytes on first hit");
+                return;
+            }
         }
     }
-    println!("[bp] bad --breakpoint-capture {spec:?} (want reg:off:len, e.g. 1:0:0x30)");
+    println!("[bp] bad --breakpoint-capture {spec:?} (want reg:chain:len, e.g. 0:8/0:0x40)");
 }
 
 /// Called once at startup: record the shared handler trampoline (make_hle_trampoline of bp_hit) and map a dedicated
@@ -289,12 +302,26 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
         for (k, slot) in FIRST_REGS[id].iter().enumerate() {
             slot.store(r[k], Ordering::Relaxed);
         }
-        // Optional deref-capture: record the target address now; drain() reads the struct later on the present thread
-        // (so it sees fields the callee fills after entry, and keeps the read off this hooked worker thread).
+        // Optional deref-capture: follow the pointer chain now and record the final address; drain() reads the struct
+        // later on the present thread (so it sees fields the callee fills after entry, off this hooked worker thread).
         let reg = CAP_REG.load(Ordering::Relaxed);
-        if reg < 8 && CAP_LEN.load(Ordering::Relaxed) > 0 {
-            let base = (r[reg] as i64).wrapping_add(CAP_OFF.load(Ordering::Relaxed)) as u64;
-            CAP_ADDR[id].store(base, Ordering::Relaxed);
+        let n = CAP_CHAIN_N.load(Ordering::Relaxed);
+        if reg < 8 && n > 0 && CAP_LEN.load(Ordering::Relaxed) > 0 {
+            let mut addr = r[reg];
+            let mut ok = true;
+            for i in 0..n {
+                addr = (addr as i64).wrapping_add(CAP_CHAIN[i].load(Ordering::Relaxed)) as u64;
+                if i + 1 < n {
+                    match super::read_u64(addr) {
+                        Some(p) => addr = p,
+                        None => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            CAP_ADDR[id].store(if ok { addr } else { 0 }, Ordering::Relaxed);
         }
     }
 }
