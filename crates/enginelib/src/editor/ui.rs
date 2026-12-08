@@ -329,6 +329,24 @@ fn memory_panel(ui: &Ui, st: &mut State) {
     if ui.button("\u{2192} scene 0x462bc08") {
         st.mem_goto(base + 0x462bc08);
     }
+    // Breakpoint captures as navigable roots: click a register to follow it here (general exploration, not baked into
+    // the breakpoint handler). Set breakpoints with --breakpoint=0x..; each hit's first-call x0..x7 appear below.
+    let hits = super::breakpoint::hits_snapshot();
+    if !hits.is_empty() {
+        ui.separator();
+        ui.text_disabled("breakpoint hits (click a register to follow):");
+        for (id, label, addr, regs) in hits {
+            ui.text(format!("bp[{id}] {label} @ {addr:#x}"));
+            for (k, &v) in regs.iter().enumerate() {
+                if v != 0 {
+                    ui.same_line();
+                    if ui.button(format!("x{k}##bp{id}_{k}")) {
+                        st.mem_goto(v);
+                    }
+                }
+            }
+        }
+    }
     ui.separator();
     ui.input_text("main+hex", &mut st.mem_input).hint("462b028").build();
     ui.same_line();

@@ -37,7 +37,8 @@ static CAP_OFF: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new
 static CAP_LEN: AtomicUsize = AtomicUsize::new(0);
 static CAP_BUF: [[AtomicU64; CAP_MAX]; POOL_BPS] = [const { [const { AtomicU64::new(0) }; CAP_MAX] }; POOL_BPS];
 
-/// Configure deref-capture from a "reg:off:len" string (reg 0-7, off and len hex or decimal, off may be negative).
+/// Configure deref-capture from a "reg:off:len" string (reg 0-7, off/len hex or decimal, off may be negative). This is
+/// a headless convenience; in a windowed session the captured registers are explored in the Memory navigator instead.
 pub fn set_capture(spec: &str) {
     let parts: Vec<&str> = spec.split(':').collect();
     let num = |s: &str| -> Option<i64> {
@@ -262,6 +263,17 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
             }
         }
     }
+}
+
+/// Snapshot of each breakpoint that has been hit: (id, label, site, first-hit x0..x7). The Memory navigator turns these
+/// registers into navigable roots, so following a captured pointer is the navigator's general job, not the handler's.
+pub fn hits_snapshot() -> Vec<(usize, String, usize, [u64; 8])> {
+    let g = BPS.lock().unwrap();
+    g.iter()
+        .enumerate()
+        .filter(|(id, _)| CAPTURED[*id].load(Ordering::Acquire))
+        .map(|(id, bp)| (id, bp.label.clone(), bp.addr, std::array::from_fn(|k| FIRST_REGS[id][k].load(Ordering::Relaxed))))
+        .collect()
 }
 
 /// Print any newly-captured breakpoint hits. Called on the Presentation Thread (present), where stdout is safe.
