@@ -594,6 +594,8 @@ group! {
         breakpoint: Vec<String> = Vec::new(),
         /// Present frame at which to install --breakpoint sites (default: as soon as the first frame is presented)
         breakpoint_at: Option<u64> = None,
+        /// On a breakpoint's first hit, also dump a struct the args point at: "reg:off:len" (e.g. 1:0:0x30 = [x1] 48 bytes)
+        breakpoint_capture: Option<String> = None,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,

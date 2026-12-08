@@ -5,8 +5,9 @@
 //
 // Mechanics mirror model::hook: a wrapper saves x0-x7, calls a shared make_hle_trampoline handler (so it runs on a host
 // stack and is in branch range) with (ptr to the saved regs, breakpoint id), restores the args, runs the displaced
-// first instruction (relocated), and branches back. Installing at runtime flips the wrapper and the site pages RWX
-// around the write (keeping execute for other threads) and flushes the icache. macOS/dev tool.
+// first instruction (relocated), and branches back. Installing at runtime flips the wrapper and the site pages
+// read-write around the write, then back to read-execute (macOS forbids write+execute together), and flushes the
+// icache. macOS/dev tool.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -26,6 +27,38 @@ static BPS: Mutex<Vec<Bp>> = Mutex::new(Vec::new());
 static POOL_BASE: AtomicUsize = AtomicUsize::new(0);
 static POOL_CURSOR: AtomicUsize = AtomicUsize::new(0);
 static HANDLER: AtomicUsize = AtomicUsize::new(0);
+
+/// Optional deref-capture: on a breakpoint's first hit also record CAP_LEN bytes at [x<CAP_REG> + CAP_OFF], so a
+/// breakpoint on a function that takes a struct pointer (e.g. the banc visitor's &parsedActor) surfaces that struct's
+/// fields (a Translate vec3). CAP_REG = usize::MAX means off. The target should be stack/heap, not device memory.
+const CAP_MAX: usize = 16; // u64 slots captured (128 bytes)
+static CAP_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
+static CAP_OFF: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static CAP_LEN: AtomicUsize = AtomicUsize::new(0);
+static CAP_BUF: [[AtomicU64; CAP_MAX]; POOL_BPS] = [const { [const { AtomicU64::new(0) }; CAP_MAX] }; POOL_BPS];
+
+/// Configure deref-capture from a "reg:off:len" string (reg 0-7, off and len hex or decimal, off may be negative).
+pub fn set_capture(spec: &str) {
+    let parts: Vec<&str> = spec.split(':').collect();
+    let num = |s: &str| -> Option<i64> {
+        let s = s.trim();
+        let (neg, s) = s.strip_prefix('-').map_or((false, s), |r| (true, r));
+        let v = s.strip_prefix("0x").map_or_else(|| s.parse::<i64>().ok(), |h| i64::from_str_radix(h, 16).ok())?;
+        Some(if neg { -v } else { v })
+    };
+    if let (Some(Some(reg)), Some(Some(off)), Some(Some(len))) =
+        (parts.first().map(|s| num(s)), parts.get(1).map(|s| num(s)), parts.get(2).map(|s| num(s)))
+    {
+        if (0..8).contains(&reg) {
+            CAP_REG.store(reg as usize, Ordering::SeqCst);
+            CAP_OFF.store(off, Ordering::SeqCst);
+            CAP_LEN.store((len as usize).min(CAP_MAX * 8), Ordering::SeqCst);
+            println!("[bp] capture [x{reg} + {off:#x}] {len} bytes on first hit");
+            return;
+        }
+    }
+    println!("[bp] bad --breakpoint-capture {spec:?} (want reg:off:len, e.g. 1:0:0x30)");
+}
 
 /// Called once at startup: record the shared handler trampoline (make_hle_trampoline of bp_hit) and map a dedicated
 /// pool for wrappers. The HLE trampoline pool is read-execute after finalize and cannot be made writable again, so
@@ -216,6 +249,18 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
         for (k, slot) in FIRST_REGS[id].iter().enumerate() {
             slot.store(r[k], Ordering::Relaxed);
         }
+        // Optional deref-capture of a struct the breakpoint's args point at (guarded reads; stack/heap only).
+        let reg = CAP_REG.load(Ordering::Relaxed);
+        let len = CAP_LEN.load(Ordering::Relaxed);
+        if reg < 8 && len > 0 {
+            let base = (r[reg] as i64).wrapping_add(CAP_OFF.load(Ordering::Relaxed)) as u64;
+            for (k, slot) in CAP_BUF[id].iter().enumerate().take(len.div_ceil(8)) {
+                match super::read_u64(base + (k as u64) * 8) {
+                    Some(v) => slot.store(v, Ordering::Relaxed),
+                    None => break,
+                }
+            }
+        }
     }
 }
 
@@ -232,6 +277,14 @@ pub fn drain() {
                 r.join(", "),
                 HITS[id].load(Ordering::Relaxed)
             );
+            let len = CAP_LEN.load(Ordering::Relaxed);
+            if CAP_REG.load(Ordering::Relaxed) < 8 && len > 0 {
+                for (k, slot) in CAP_BUF[id].iter().enumerate().take(len.div_ceil(8)) {
+                    let v = slot.load(Ordering::Relaxed);
+                    let (f0, f1) = (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32));
+                    println!("[bp]   cap +{:#05x}  {v:016x}  {f0:>13.4} {f1:>13.4}", k * 8);
+                }
+            }
         }
     }
 }

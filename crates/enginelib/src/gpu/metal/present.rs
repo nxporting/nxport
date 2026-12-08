@@ -553,6 +553,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 |f| f == pn,
             );
             if now && !dbg.breakpoint.is_empty() {
+                if let Some(spec) = &dbg.breakpoint_capture {
+                    crate::editor::breakpoint::set_capture(spec);
+                }
                 for a in &dbg.breakpoint {
                     match usize::from_str_radix(a.trim().trim_start_matches("0x"), 16) {
                         Ok(addr) => unsafe { crate::editor::breakpoint::install(addr, "cli"); }
