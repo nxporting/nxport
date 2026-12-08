@@ -14,6 +14,7 @@
 
 pub mod backend;
 pub mod bcett;
+pub mod breakpoint;
 pub mod formats;
 pub mod output;
 
@@ -117,6 +118,14 @@ fn readable(addr: u64, len: u64) -> bool {
     }
 }
 
+/// Whether `addr` is in a mapped, executable region (prot bit 2 = execute) — a valid place for a breakpoint.
+pub(crate) fn readable_exec(addr: usize) -> bool {
+    matches!(
+        unsafe { crate::guest::exec::crash_handler::vm_region(addr) },
+        Some((start, end, prot)) if start <= addr && addr + 4 <= end && prot & 4 != 0
+    )
+}
+
 /// Read a u64 at a mapped guest address (any region); None if the page is unmapped/unreadable. Unaligned-safe.
 pub(crate) fn read_u64(addr: u64) -> Option<u64> {
     readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
@@ -212,56 +221,51 @@ pub(crate) fn banc_dump() {
         read_u32(mgr + 0x150),
         read_u64(mgr + 0x158),
     );
-    // The whole manager struct up to past the hash-index: shows every container pointer and nearby count in one view
-    // (candidates for the PreActor list: the grown 8-byte vector at +0x20, and +0x148 / count +0x140).
+    // The whole manager struct up to past the hash-index and the visitor/ctx the worker (FUN_00b77d70) feeds to the
+    // actor parser (sub_b78cbc): +0x148 is an array of 0x2e0-byte map-unit records (resources), not a pointer array;
+    // the real actor registry is reached through the visitor at +0x1b8 (its vtable[0] stores each parsed actor).
     println!("[banc] manager struct @ {mgr:#x}:");
-    dump_region(mgr, 0x180);
-    // Deref each candidate container and dump its first entries, both as pointer-to-struct and inline, so one run
-    // reveals which holds PreActors and the runtime field layout (a Gyaml-name pointer anchors a real PreActor).
-    for &coff in &[0x20u64, 0x148] {
-        let Some(arr) = read_u64(mgr + coff) else { continue };
-        if !readable(arr, 8) {
-            continue;
-        }
-        println!("[banc] container +{coff:#x} -> array {arr:#x}:");
-        for i in 0..4u64 {
-            let slot = arr + i * 8;
-            let entry = read_u64(slot);
-            println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
-            if let Some(p) = entry {
-                if readable(p, 8) {
-                    dump_region(p, 0x100);
-                    // Hunt the transform: it is not inline, so scan the PreActor and everything one/two pointer-hops
-                    // away for a coordinate-like vec3 and report where it sits (the first readable entries only).
-                    if coff == 0x148 && i < 2 {
-                        scan_vec3(&format!("[{i}]"), p, 0x120);
-                        scan_strings(&format!("[{i}]"), p, 0x100);
-                        let mut o = 0u64;
-                        while o < 0x100 {
-                            if let Some(q) = read_u64(p + o) {
-                                if q != p && readable(q, 0x40) {
-                                    scan_vec3(&format!("[{i}]+{o:#x}->"), q, 0x80);
-                                    scan_strings(&format!("[{i}]+{o:#x}->"), q, 0x80);
-                                    let mut o2 = 0u64;
-                                    while o2 < 0x60 {
-                                        if let Some(r) = read_u64(q + o2) {
-                                            if r != q && r != p && readable(r, 0x40) {
-                                                scan_vec3(&format!("[{i}]+{o:#x}+{o2:#x}->"), r, 0x60);
-                                                scan_strings(&format!("[{i}]+{o:#x}+{o2:#x}->"), r, 0x60);
-                                            }
-                                        }
-                                        o2 += 8;
-                                    }
-                                }
-                            }
-                            o += 8;
-                        }
-                    }
-                }
+    dump_region(mgr, 0x230);
+    // The worker's visitor (+0x1b8) and ctx (+0x1d8): print each sub-object's vtable[0..4] function addresses (the
+    // registration fn to hook next) and scan them + their pointees for the actor array (Gyaml name + Translate vec3).
+    for (name, coff) in [("visitor", 0x1b8u64), ("ctx", 0x1d8)] {
+        let obj = mgr + coff;
+        println!("[banc] {name} @ {obj:#x}:");
+        dump_region(obj, 0x40);
+        if let Some(vt) = read_u64(obj) {
+            if readable(vt, 0x28) {
+                let fns: Vec<String> = (0..5).map(|k| format!("{:#x}", read_u64(vt + k * 8).unwrap_or(0))).collect();
+                println!("[banc]   {name} vtable {vt:#x} fns[0..5] = [{}]", fns.join(", "));
             }
         }
-        println!("[banc]  inline head @ {arr:#x}:");
-        dump_region(arr, 0x90);
+        explore(name, obj, 2);
+    }
+    // One map-unit record at the real 0x2e0 stride, for context (resources + the unit's bcett path, not actors).
+    if let Some(arr) = read_u64(mgr + 0x148) {
+        if readable(arr, 0x40) {
+            println!("[banc] unit[0] @ {arr:#x} (0x2e0 stride):");
+            dump_region(arr, 0x40);
+            scan_strings("unit[0]", arr, 0x2e0);
+        }
+    }
+}
+
+/// Walk a live object: dump it, scan for a coordinate-like vec3 and strings (a Gyaml name + Translate anchor an actor),
+/// and recurse `depth` levels through its pointer fields. The headless way to find the actor registry's live layout.
+fn explore(label: &str, addr: u64, depth: u32) {
+    if depth == 0 || !readable(addr, 0x40) {
+        return;
+    }
+    scan_vec3(label, addr, 0x80);
+    scan_strings(label, addr, 0x80);
+    let mut o = 0u64;
+    while o < 0x60 {
+        if let Some(q) = read_u64(addr + o) {
+            if q != addr && readable(q, 0x40) {
+                explore(&format!("{label}+{o:#x}->"), q, depth - 1);
+            }
+        }
+        o += 8;
     }
 }
 

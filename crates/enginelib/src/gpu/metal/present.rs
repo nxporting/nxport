@@ -542,6 +542,27 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         if crate::settings::get().totk.diagnostics.editor_banc_dump == Some(pn) {
             crate::editor::banc_dump();
         }
+        // --breakpoint=0x..,.. (any game): patch each site with a logging wrapper at --breakpoint-at=N, or once at the
+        // first presented frame if no frame is given (live RE; the UI sets these interactively instead).
+        #[cfg(nx_native)]
+        {
+            static BP_INSTALLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let dbg = &crate::settings::get().debug;
+            let now = dbg.breakpoint_at.map_or_else(
+                || !BP_INSTALLED.swap(true, std::sync::atomic::Ordering::Relaxed),
+                |f| f == pn,
+            );
+            if now && !dbg.breakpoint.is_empty() {
+                for a in &dbg.breakpoint {
+                    match usize::from_str_radix(a.trim().trim_start_matches("0x"), 16) {
+                        Ok(addr) => unsafe { crate::editor::breakpoint::install(addr, "cli"); }
+                        Err(_) => println!("[bp] bad --breakpoint address {a:?}"),
+                    }
+                }
+            }
+            // Print breakpoint captures here (stdout is unsafe on the arbitrary guest thread that hit the site).
+            crate::editor::breakpoint::drain();
+        }
         // --dump-frame=N or N,M,... writes the presented frame as /tmp/nxport_frame_N.ppm (nxport-builder ppm2png converts);
         // with --exit-on-dump the process exits after the last listed frame.
         let dump_frames: &[u64] = &crate::settings::get().dump.dump_frame;

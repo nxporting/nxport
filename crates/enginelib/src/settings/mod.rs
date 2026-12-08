@@ -589,6 +589,11 @@ group! {
         /// Metal shader validation (invalid GPU memory accesses are reported instead of faulting); the Vulkan backend's
         /// validation layer
         validate: bool = false,
+        /// Runtime breakpoints: guest addresses (hex, module+offset or absolute) to patch with a logging wrapper that
+        /// prints the argument registers on each hit (game-agnostic live RE; see editor::breakpoint)
+        breakpoint: Vec<String> = Vec::new(),
+        /// Present frame at which to install --breakpoint sites (default: as soon as the first frame is presented)
+        breakpoint_at: Option<u64> = None,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,

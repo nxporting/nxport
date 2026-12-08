@@ -1,0 +1,237 @@
+// Runtime-settable breakpoints on guest code: patch an instruction to branch into a generic logging wrapper, without a
+// rebuild (and, from the Memory navigator, without a restart). The engine's own "software breakpoint" — a branch into a
+// Rust handler that sees the guest arguments — used for live RE (e.g. the banc visitor that registers each actor). It
+// avoids lldb's problems (signal stealing, clobbered TPIDR/x18) because it is just a branch into our code.
+//
+// Mechanics mirror model::hook: a wrapper saves x0-x7, calls a shared make_hle_trampoline handler (so it runs on a host
+// stack and is in branch range) with (ptr to the saved regs, breakpoint id), restores the args, runs the displaced
+// first instruction (relocated), and branches back. Installing at runtime flips the wrapper and the site pages RWX
+// around the write (keeping execute for other threads) and flushes the icache. macOS/dev tool.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// Words per wrapper (15 used + pad). make_code_block rounds up to its entry size.
+const BP_WORDS: usize = 16;
+/// Reserved wrappers.
+pub const POOL_BPS: usize = 32;
+pub const POOL_WORDS: usize = BP_WORDS * POOL_BPS;
+
+struct Bp {
+    addr: usize,
+    label: String,
+}
+
+static BPS: Mutex<Vec<Bp>> = Mutex::new(Vec::new());
+static POOL_BASE: AtomicUsize = AtomicUsize::new(0);
+static POOL_CURSOR: AtomicUsize = AtomicUsize::new(0);
+static HANDLER: AtomicUsize = AtomicUsize::new(0);
+
+/// Called once at startup: record the shared handler trampoline (make_hle_trampoline of bp_hit) and map a dedicated
+/// pool for wrappers. The HLE trampoline pool is read-execute after finalize and cannot be made writable again, so
+/// wrappers need their own mapping; it is placed next to the handler so a wrapper's branches to the handler and back
+/// to a patched site stay within ±128 MiB. It is left read-execute and flipped read-write only around each write
+/// (macOS forbids a page being writable and executable at once).
+pub fn reserve(handler_tramp: usize) {
+    HANDLER.store(handler_tramp, Ordering::SeqCst);
+    let bytes = {
+        let p = crate::platform::os::page_size();
+        (POOL_WORDS * 4 + p - 1) & !(p - 1)
+    };
+    unsafe {
+        match crate::platform::os::reserve(crate::platform::os::At::Near(handler_tramp), bytes) {
+            // PROT_NONE now; write_code flips RW to write, then RX. (max_prot of an anonymous reservation allows both.)
+            Ok(base) => POOL_BASE.store(base, Ordering::SeqCst),
+            Err(e) => println!("[bp] wrapper pool reserve failed: {e}"),
+        }
+    }
+}
+
+fn alloc_wrapper() -> Option<usize> {
+    let base = POOL_BASE.load(Ordering::SeqCst);
+    if base == 0 {
+        return None;
+    }
+    let cur = POOL_CURSOR.fetch_add(BP_WORDS, Ordering::SeqCst);
+    if cur + BP_WORDS > POOL_WORDS {
+        return None;
+    }
+    Some(base + cur * 4)
+}
+
+fn branch(from: usize, to: usize, link: bool) -> Option<u32> {
+    let d = to as i64 - from as i64;
+    (d.abs() < 1 << 27).then(|| (if link { 0x9400_0000 } else { 0x1400_0000 }) | ((d >> 2) as u32 & 0x03ff_ffff))
+}
+
+/// ADRP (relocated below) is fine; refuse the other PC-relative first instructions the relocator can't fix.
+fn pc_relative_unhandled(w: u32) -> bool {
+    if w & 0x9f00_0000 == 0x9000_0000 {
+        return false; // ADRP
+    }
+    (w & 0x9f00_0000 == 0x1000_0000)   // ADR
+        || (w & 0xfc00_0000 == 0x1400_0000) // B
+        || (w & 0xfc00_0000 == 0x9400_0000) // BL
+        || (w & 0xff00_0010 == 0x5400_0000) // B.cond
+        || (w & 0x7e00_0000 == 0x3400_0000) // CBZ/CBNZ
+        || (w & 0x7e00_0000 == 0x3600_0000) // TBZ/TBNZ
+        || (w & 0x3b00_0000 == 0x1800_0000) // LDR/LDRSW/PRFM (literal)
+}
+
+/// Relocate an ADRP so it computes the same page from the wrapper (other instructions are position-independent).
+fn relocate(instruction: u32, from: usize, to: usize) -> Option<u32> {
+    if instruction & 0x9f00_0000 != 0x9000_0000 {
+        return Some(instruction);
+    }
+    let imm = (((instruction >> 5) & 0x7ffff) << 2 | (instruction >> 29) & 3) as i64;
+    let imm = (imm << 43) >> 43;
+    let page = ((from & !0xfff) as i64).wrapping_add(imm << 12);
+    let delta = (page - (to & !0xfff) as i64) >> 12;
+    if delta.abs() >= 1 << 20 {
+        return None;
+    }
+    let d = delta as u32;
+    Some((instruction & 0x9f00_001f) | (d & 3) << 29 | ((d >> 2) & 0x7ffff) << 5)
+}
+
+unsafe fn write_code(dst: usize, words: &[u32]) -> bool {
+    use crate::platform::os::{page_size, protect, Prot};
+    // mprotect needs page-aligned bounds, and macOS arm64 pages are 16 KiB (a 4 KiB mask fails with EINVAL). Flip the
+    // page(s) read-write to write, then back to read-execute: macOS rejects write+execute together (EACCES), so never
+    // ask for both at once. Report failure so install backs out instead of patching a half.
+    let page = page_size();
+    let start = dst & !(page - 1);
+    let end = (dst + words.len() * 4 + page - 1) & !(page - 1);
+    if let Err(e) = protect(start, end - start, Prot::ReadWrite) {
+        println!("[bp] protect RW failed for {start:#x}..{end:#x}: {e}");
+        return false;
+    }
+    for (k, w) in words.iter().enumerate() {
+        std::ptr::write((dst as *mut u32).add(k), *w);
+    }
+    if let Err(e) = protect(start, end - start, Prot::ReadExec) {
+        println!("[bp] protect RX failed for {start:#x}..{end:#x}: {e}");
+        return false;
+    }
+    crate::platform::os::flush_icache(dst, words.len() * 4);
+    true
+}
+
+/// Set a breakpoint. `target` is a main+offset (small) or an absolute guest address (>= guest base). Returns false with
+/// a logged reason if it cannot be placed (pool full, out of range, or a PC-relative first instruction — try +4).
+pub unsafe fn install(target: usize, label: &str) -> bool {
+    let base = crate::guest::exec::crash_handler::get_guest_base();
+    if base == 0 {
+        println!("[bp] no guest base yet");
+        return false;
+    }
+    let addr = if target < base { base + target } else { target };
+    if !super::readable_exec(addr) {
+        println!("[bp] {addr:#x} is not in mapped executable memory");
+        return false;
+    }
+    {
+        let g = BPS.lock().unwrap();
+        if let Some(b) = g.iter().find(|b| b.addr == addr) {
+            println!("[bp] already set: {} @ {addr:#x}", b.label);
+            return true;
+        }
+    }
+    let site = addr as *mut u32;
+    let orig = std::ptr::read(site);
+    if pc_relative_unhandled(orig) {
+        println!("[bp] cannot break at {addr:#x}: first insn {orig:#010x} is PC-relative; try the next instruction (+4)");
+        return false;
+    }
+    let Some(wrap) = alloc_wrapper() else {
+        println!("[bp] pool exhausted ({POOL_BPS} max)");
+        return false;
+    };
+    let handler = HANDLER.load(Ordering::SeqCst);
+    let id = {
+        let mut g = BPS.lock().unwrap();
+        let id = g.len();
+        g.push(Bp { addr, label: label.to_string() });
+        id
+    };
+    let (Some(bl_handler), Some(back), Some(disp)) = (
+        branch(wrap + 7 * 4, handler, true),
+        branch(wrap + 14 * 4, addr + 4, false),
+        relocate(orig, addr, wrap + 13 * 4),
+    ) else {
+        println!("[bp] cannot place wrapper for {addr:#x} (out of branch range)");
+        return false;
+    };
+    let code: [u32; 16] = [
+        0xa9ba7bfd,                               // stp x29, x30, [sp, #-0x60]!
+        0xa90107e0,                               // stp x0, x1, [sp, #0x10]
+        0xa9020fe2,                               // stp x2, x3, [sp, #0x20]
+        0xa90317e4,                               // stp x4, x5, [sp, #0x30]
+        0xa9041fe6,                               // stp x6, x7, [sp, #0x40]
+        0x910043e0,                               // add x0, sp, #0x10  (ptr to saved x0..x7)
+        0xd2800001 | (((id as u32) & 0xffff) << 5), // movz x1, #id
+        bl_handler,                               // bl handler
+        0xa94107e0,                               // ldp x0, x1, [sp, #0x10]
+        0xa9420fe2,                               // ldp x2, x3, [sp, #0x20]
+        0xa94317e4,                               // ldp x4, x5, [sp, #0x30]
+        0xa9441fe6,                               // ldp x6, x7, [sp, #0x40]
+        0xa8c67bfd,                               // ldp x29, x30, [sp], #0x60
+        disp,                                     // the displaced first instruction
+        back,                                     // b addr+4
+        0xd4200000,                               // brk #0 (pad)
+    ];
+    if !write_code(wrap, &code) {
+        return false;
+    }
+    let Some(to_wrap) = branch(addr, wrap, false) else {
+        println!("[bp] site out of range to wrapper for {addr:#x}");
+        return false;
+    };
+    if !write_code(addr, &[to_wrap]) {
+        return false;
+    }
+    println!("[bp] set [{id}] {label} @ {addr:#x} (orig {orig:#010x}, wrapper {wrap:#x})");
+    true
+}
+
+// Per-breakpoint hit count and a one-shot capture of the first hit's eight argument registers. The handler only writes
+// these atomics — no lock, no allocation, no stdout — because it runs on whatever (often worker) guest thread hit the
+// site, nested inside the HLE trampoline; doing I/O there SIGBUSes (printing / allocating from that context is unsafe).
+// drain() on the Presentation Thread prints captures.
+static HITS: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
+static FIRST_REGS: [[AtomicU64; 8]; POOL_BPS] = [const { [const { AtomicU64::new(0) }; 8] }; POOL_BPS];
+static CAPTURED: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
+static PRINTED: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
+
+/// The shared handler: record the hit and (once) the eight argument registers. Lock-free and I/O-free on purpose — see
+/// the note above. It does NOT dereference the registers (one could be a device/GPU pointer that SIGBUSes on CPU read);
+/// follow pointers afterwards with the guarded Memory navigator.
+pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
+    if id >= POOL_BPS {
+        return;
+    }
+    HITS[id].fetch_add(1, Ordering::Relaxed);
+    if !CAPTURED[id].swap(true, Ordering::AcqRel) {
+        let r = std::slice::from_raw_parts(regs as *const u64, 8);
+        for (k, slot) in FIRST_REGS[id].iter().enumerate() {
+            slot.store(r[k], Ordering::Relaxed);
+        }
+    }
+}
+
+/// Print any newly-captured breakpoint hits. Called on the Presentation Thread (present), where stdout is safe.
+pub fn drain() {
+    let g = BPS.lock().unwrap();
+    for (id, bp) in g.iter().enumerate() {
+        if CAPTURED[id].load(Ordering::Acquire) && !PRINTED[id].swap(true, Ordering::AcqRel) {
+            let r: Vec<String> = FIRST_REGS[id].iter().map(|s| format!("{:#x}", s.load(Ordering::Relaxed))).collect();
+            println!(
+                "[bp] hit [{id}] {} @ {:#x}  x0..x7 = [{}]  (total so far {})",
+                bp.label,
+                bp.addr,
+                r.join(", "),
+                HITS[id].load(Ordering::Relaxed)
+            );
+        }
+    }
+}
