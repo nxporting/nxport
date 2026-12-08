@@ -126,6 +126,51 @@ pub(crate) fn read_u32(addr: u64) -> Option<u32> {
     readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
 }
 
+pub(crate) fn read_f32(addr: u64) -> Option<f32> {
+    read_u32(addr).map(f32::from_bits)
+}
+
+/// A finite float that could be a world coordinate: rejects NaN/inf and the huge values a pointer's low 32 bits float to.
+fn coordish(f: f32) -> bool {
+    f.is_finite() && (f == 0.0 || (f.abs() >= 1e-3 && f.abs() < 1.0e6))
+}
+
+/// Scan [addr, addr+len) at 4-byte stride for 3 consecutive f32 that look like a transform component (a Translate's big
+/// xz anchors it); print each hit's offset so one run pins where the live transform sits relative to the PreActor.
+fn scan_vec3(label: &str, addr: u64, len: u64) {
+    let mut o = 0u64;
+    while o + 12 <= len {
+        if let (Some(a), Some(b), Some(c)) = (read_f32(addr + o), read_f32(addr + o + 4), read_f32(addr + o + 8)) {
+            let big = [a, b, c].iter().filter(|v| v.abs() >= 1.0).count();
+            if coordish(a) && coordish(b) && coordish(c) && big >= 1 {
+                println!("[banc]   {label}+{o:#x}: vec3({a:.3}, {b:.3}, {c:.3})");
+            }
+        }
+        o += 4;
+    }
+}
+
+/// Scan [addr, addr+len) for qwords that are string pointers, and the inline bytes themselves, printing any readable
+/// ASCII string with its offset — the Gyaml actor name anchors a real PreActor, naming the live layout's name field.
+fn scan_strings(label: &str, addr: u64, len: u64) {
+    let mut o = 0u64;
+    while o < len {
+        if let Some(v) = read_u64(addr + o) {
+            if let Some(s) = read_cstr(v, 48) {
+                if s.len() >= 3 {
+                    println!("[banc]   {label}+{o:#x} ->str \"{s}\"");
+                }
+            }
+        }
+        if let Some(s) = read_cstr(addr + o, 48) {
+            if s.len() >= 3 {
+                println!("[banc]   {label}+{o:#x} =str \"{s}\"");
+            }
+        }
+        o += 8;
+    }
+}
+
 /// Read a short NUL-terminated printable-ASCII string (e.g. a Gyaml name pointer). None if not printable ASCII.
 pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
     // Bound the scan to the mapped region so a name near a region edge does not fault.
@@ -185,7 +230,33 @@ pub(crate) fn banc_dump() {
             println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
             if let Some(p) = entry {
                 if readable(p, 8) {
-                    dump_region(p, 0x90);
+                    dump_region(p, 0x100);
+                    // Hunt the transform: it is not inline, so scan the PreActor and everything one/two pointer-hops
+                    // away for a coordinate-like vec3 and report where it sits (the first readable entries only).
+                    if coff == 0x148 && i < 2 {
+                        scan_vec3(&format!("[{i}]"), p, 0x120);
+                        scan_strings(&format!("[{i}]"), p, 0x100);
+                        let mut o = 0u64;
+                        while o < 0x100 {
+                            if let Some(q) = read_u64(p + o) {
+                                if q != p && readable(q, 0x40) {
+                                    scan_vec3(&format!("[{i}]+{o:#x}->"), q, 0x80);
+                                    scan_strings(&format!("[{i}]+{o:#x}->"), q, 0x80);
+                                    let mut o2 = 0u64;
+                                    while o2 < 0x60 {
+                                        if let Some(r) = read_u64(q + o2) {
+                                            if r != q && r != p && readable(r, 0x40) {
+                                                scan_vec3(&format!("[{i}]+{o:#x}+{o2:#x}->"), r, 0x60);
+                                                scan_strings(&format!("[{i}]+{o:#x}+{o2:#x}->"), r, 0x60);
+                                            }
+                                        }
+                                        o2 += 8;
+                                    }
+                                }
+                            }
+                            o += 8;
+                        }
+                    }
                 }
             }
         }
