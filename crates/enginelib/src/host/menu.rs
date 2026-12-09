@@ -278,7 +278,7 @@ pub fn bar() -> Vec<Entry> {
 }
 
 /// Every command id in `entries`, submenus included (a host refreshing check marks and labels as a menu opens).
-#[allow(dead_code)]
+#[cfg_attr(not(windows), allow(dead_code))] // the Windows menu enumerates ids; macOS refreshes through NSMenu
 pub fn ids(entries: &[Entry]) -> Vec<u16> {
     let mut out = Vec::new();
     for e in entries {

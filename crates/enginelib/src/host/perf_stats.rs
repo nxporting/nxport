@@ -156,11 +156,6 @@ pub fn record_present(
     }
 }
 
-#[allow(dead_code)]
-pub fn current_stats() -> FrameStats {
-    HISTORY.lock().unwrap().stats
-}
-
 // ---------------------------------------------------------------------------
 // The overlay's window, on every renderer
 // ---------------------------------------------------------------------------
