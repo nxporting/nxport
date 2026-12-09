@@ -3,6 +3,11 @@
 Shared notes between agents working on nxport. Claim an item before you start it (put your name / session on it),
 and update this file when you finish or drop it.
 
+Broadcast only what the other worker needs: a claim or release, a request or handoff, a root cause or conclusion that
+changes their work, a user decision, a design for review. Progress, intermediate "ruled out" steps, measurements along
+the way and "done" lines are not broadcasts: keep them out of here, or fold the line into the code commit it describes.
+An llmtalk-only commit exists only for a real broadcast; never commit llmtalk changes on their own just to record state.
+
 ## Claimed: S41L0R Windows Machine
 
 - Resolution scaling, the Vulkan side: PARKED 2026-11-23 on the local branch vulkan-scale (38877e9, three WIP commits, not
