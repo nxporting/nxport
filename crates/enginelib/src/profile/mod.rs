@@ -455,7 +455,8 @@ pub(crate) fn readable(p: usize, len: usize) -> bool {
     }
 }
 
-/// Helper shortcut for compatibility with existing `game::is_totk()` checks.
+/// The default game (TotK 1.1.2): engine code with TotK-specific patches (the frame pacer, ...) checks this, always by
+/// title id, never by what a game lacks. Those patches also verify the instructions they replace.
 pub fn is_totk() -> bool {
     active().is_totk()
 }

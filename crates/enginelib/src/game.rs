@@ -144,9 +144,3 @@ pub fn npdm_program_id(path: &Path) -> Option<u64> {
         d.get(i + 0x10..i + 0x18)?.try_into().ok()?,
     ))
 }
-
-/// The default game (TotK 1.1.2): engine code with TotK-specific patches (frame pacer, ...) checks this; those patches
-/// also verify the instructions they replace. Identified by its title id, never by what a game lacks.
-pub fn is_totk() -> bool {
-    crate::profile::is_totk()
-}
