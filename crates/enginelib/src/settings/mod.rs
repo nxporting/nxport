@@ -600,6 +600,8 @@ group! {
         breakpoint_clear_at: Option<u64> = None,
         /// On a breakpoint's first hit, scan this register's (0-7) object graph for a coordinate vec3 (auto-find a transform)
         breakpoint_scan: Option<u64> = None,
+        /// Every hit, add "dx,dy,dz" to the 3 f32 at the --breakpoint-capture chain target (test a transform is editable)
+        breakpoint_poke: Option<String> = None,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,

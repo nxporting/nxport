@@ -50,6 +50,42 @@ static SCAN_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SCAN_ADDR: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
 static SCAN_DONE: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
 
+// Poke mode: every hit, add (dx,dy,dz) to the three f32 at the capture chain's target. Tests whether a found transform
+// is the live editable one (displace it and see the scene move). Writes are guarded (data pages only).
+static POKE_ON: AtomicBool = AtomicBool::new(false);
+static POKE: [std::sync::atomic::AtomicU32; 3] = [const { std::sync::atomic::AtomicU32::new(0) }; 3];
+
+/// Configure poke from "dx,dy,dz" (floats): added to the capture chain's 3 f32 on every hit.
+pub fn set_poke(spec: &str) {
+    let v: Vec<f32> = spec.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect();
+    if v.len() == 3 {
+        for (i, slot) in POKE.iter().enumerate() {
+            slot.store(v[i].to_bits(), Ordering::SeqCst);
+        }
+        POKE_ON.store(true, Ordering::SeqCst);
+        println!("[bp] poke +({}, {}, {}) at the capture chain target every hit", v[0], v[1], v[2]);
+    } else {
+        println!("[bp] bad --breakpoint-poke {spec:?} (want dx,dy,dz)");
+    }
+}
+
+/// Resolve the capture pointer chain from the saved registers to its final address (None if a hop is unreadable).
+unsafe fn resolve_chain(r: &[u64]) -> Option<u64> {
+    let reg = CAP_REG.load(Ordering::Relaxed);
+    let n = CAP_CHAIN_N.load(Ordering::Relaxed);
+    if reg >= 8 || n == 0 {
+        return None;
+    }
+    let mut addr = r[reg];
+    for i in 0..n {
+        addr = (addr as i64).wrapping_add(CAP_CHAIN[i].load(Ordering::Relaxed)) as u64;
+        if i + 1 < n {
+            addr = super::read_u64(addr)?;
+        }
+    }
+    Some(addr)
+}
+
 /// Configure scan mode: the register (0-7) whose pointee graph to scan for coordinate vec3s on the first hit.
 pub fn set_scan(reg: usize) {
     if reg < 8 {
@@ -311,31 +347,29 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
         return;
     }
     HITS[id].fetch_add(1, Ordering::Relaxed);
+    let r = std::slice::from_raw_parts(regs as *const u64, 8);
+    // Poke: every hit, add (dx,dy,dz) to the 3 f32 at the capture chain target (guarded write; data pages only). Tests
+    // whether a found transform is the live editable one.
+    if POKE_ON.load(Ordering::Relaxed) && CAP_LEN.load(Ordering::Relaxed) > 0 {
+        if let Some(addr) = resolve_chain(r) {
+            for (i, slot) in POKE.iter().enumerate() {
+                let d = f32::from_bits(slot.load(Ordering::Relaxed));
+                if d != 0.0 {
+                    if let Some(cur) = super::read_f32(addr + i as u64 * 4) {
+                        super::write_f32(addr + i as u64 * 4, cur + d);
+                    }
+                }
+            }
+        }
+    }
     if !CAPTURED[id].swap(true, Ordering::AcqRel) {
-        let r = std::slice::from_raw_parts(regs as *const u64, 8);
         for (k, slot) in FIRST_REGS[id].iter().enumerate() {
             slot.store(r[k], Ordering::Relaxed);
         }
         // Optional deref-capture: follow the pointer chain now and record the final address; drain() reads the struct
         // later on the present thread (so it sees fields the callee fills after entry, off this hooked worker thread).
-        let reg = CAP_REG.load(Ordering::Relaxed);
-        let n = CAP_CHAIN_N.load(Ordering::Relaxed);
-        if reg < 8 && n > 0 && CAP_LEN.load(Ordering::Relaxed) > 0 {
-            let mut addr = r[reg];
-            let mut ok = true;
-            for i in 0..n {
-                addr = (addr as i64).wrapping_add(CAP_CHAIN[i].load(Ordering::Relaxed)) as u64;
-                if i + 1 < n {
-                    match super::read_u64(addr) {
-                        Some(p) => addr = p,
-                        None => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
-            CAP_ADDR[id].store(if ok { addr } else { 0 }, Ordering::Relaxed);
+        if CAP_LEN.load(Ordering::Relaxed) > 0 {
+            CAP_ADDR[id].store(resolve_chain(r).unwrap_or(0), Ordering::Relaxed);
         }
         let sreg = SCAN_REG.load(Ordering::Relaxed);
         if sreg < 8 {
