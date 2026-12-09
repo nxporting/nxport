@@ -248,50 +248,85 @@ pub fn obj_params(obj: u64) -> Vec<u64> {
     walk_list(head, count.min(512) as usize)
 }
 
-/// agl::env::EnvObjMgr, as its initialize() lays it out: the number of EnvObj types, a {u16 start, u16 count} range
-/// per type into one EnvObj pointer array, and that array's capacity.
-const ENV_TYPE_COUNT: u64 = 0x18;
-const ENV_TYPE_RANGES: u64 = 0x20;
-const ENV_OBJ_CAPACITY: u64 = 0x28;
-const ENV_OBJS: u64 = 0x30;
-/// Stride of the game's static EnvObj type-info table (type name pointer at +0).
-const ENV_TYPE_INFO_STRIDE: u64 = 0x28;
+/// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
+const OBJ_NEXT: u64 = 0x20;
+const OBJ_NAME: u64 = 0x28;
+/// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
+const LIST_OBJ_HEAD: u64 = 0x08;
+const LIST_LIST_HEAD: u64 = 0x18;
+const LIST_NEXT: u64 = 0x30;
+const LIST_NAME: u64 = 0x40;
+/// Bound on list walks, so a corrupt link cannot loop forever.
+const LIST_MAX: usize = 4096;
 
-/// One agl::env::EnvObj: the game names it type name + index ("DirectionalLight0"); `obj` is its IParameterObj.
-pub struct EnvObj {
-    pub type_name: String,
-    pub index: u32,
-    pub obj: u64,
-}
-
-/// Every EnvObj an EnvObjMgr holds, by type in the manager's own order. `type_info` is the address of the game's
-/// static EnvObj type-info table.
-pub fn env_objects(mgr: u64, type_info: u64) -> Vec<EnvObj> {
+fn chain(head: u64, next: u64) -> Vec<u64> {
     let mut out = Vec::new();
-    let (Some(types), Some(ranges), Some(cap), Some(objs)) = (
-        read_u32(mgr + ENV_TYPE_COUNT),
-        read_u64(mgr + ENV_TYPE_RANGES),
-        read_u32(mgr + ENV_OBJ_CAPACITY),
-        read_u64(mgr + ENV_OBJS),
-    ) else {
-        return out;
-    };
-    for t in 0..types.min(256) as u64 {
-        let Some(range) = read_u32(ranges + t * 4) else { break };
-        let (start, count) = (range & 0xffff, range >> 16);
-        if start + count > cap {
-            break;
-        }
-        let type_name = read_u64(type_info + t * ENV_TYPE_INFO_STRIDE)
-            .and_then(|p| crate::editor::read_cstr(p, 64))
-            .unwrap_or_default();
-        for index in 0..count {
-            if let Some(obj) = read_u64(objs + (start + index) as u64 * 8).filter(|&o| o != 0) {
-                out.push(EnvObj { type_name: type_name.clone(), index, obj });
-            }
-        }
+    let mut cur = head;
+    while cur != 0 && out.len() < LIST_MAX {
+        out.push(cur);
+        cur = read_u64(cur + next).unwrap_or(0);
     }
     out
+}
+
+/// The child lists of an IParameterList, in the game's order.
+pub fn child_lists(list: u64) -> Vec<u64> {
+    chain(read_u64(list + LIST_LIST_HEAD).unwrap_or(0), LIST_NEXT)
+}
+
+/// The child objects of an IParameterList, in the game's order.
+pub fn child_objs(list: u64) -> Vec<u64> {
+    chain(read_u64(list + LIST_OBJ_HEAD).unwrap_or(0), OBJ_NEXT)
+}
+
+pub fn list_name(list: u64) -> Option<String> {
+    read_u64(list + LIST_NAME).and_then(|p| crate::editor::read_cstr(p, 128))
+}
+
+pub fn obj_name(obj: u64) -> Option<String> {
+    read_u64(obj + OBJ_NAME).and_then(|p| crate::editor::read_cstr(p, 128))
+}
+
+/// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
+/// children: the tree the game's editor showed), and the type index each type list keeps.
+const ENV_MGR_LIST: u64 = 0x90;
+const ENV_TYPE_LIST_INDEX: u64 = 0x48;
+/// The game's EnvObj type-info table: stride, type name pointer, index into the editor's icon-name table.
+const ENV_TYPE_INFO_STRIDE: u64 = 0x28;
+const ENV_TYPE_INFO_ICON: u64 = 0x18;
+/// The icon EnvObjMgr::initialize gives every type list.
+pub const ENV_TYPE_LIST_ICON: &str = "FOLDER_BLUE";
+
+/// One type folder of an EnvObjMgr: its name, the icon of its objects and its EnvObjs (each an IParameterObj) with
+/// their names.
+pub struct EnvFolder {
+    pub name: String,
+    pub obj_icon: Option<String>,
+    pub objs: Vec<(String, u64)>,
+}
+
+/// The EnvObjMgr's tree. Names are the game's own where it set them; otherwise the type name from the game's
+/// type-info table (`type_info`) and, for objects, type name + index, which is how the game names them ("%s%d").
+/// Object icons are the type's entry of the editor's icon-name table (`icon_names`).
+pub fn env_tree(mgr: u64, type_info: u64, icon_names: u64) -> Vec<EnvFolder> {
+    child_lists(mgr + ENV_MGR_LIST)
+        .into_iter()
+        .map(|list| {
+            let info = read_u32(list + ENV_TYPE_LIST_INDEX).map(|t| type_info + t as u64 * ENV_TYPE_INFO_STRIDE);
+            let type_name =
+                info.and_then(read_u64).and_then(|p| crate::editor::read_cstr(p, 64)).unwrap_or_default();
+            let obj_icon = info
+                .and_then(|i| read_u32(i + ENV_TYPE_INFO_ICON))
+                .and_then(|k| read_u64(icon_names + k as u64 * 8))
+                .and_then(|p| crate::editor::read_cstr(p, 32));
+            let objs = child_objs(list)
+                .into_iter()
+                .enumerate()
+                .map(|(i, o)| (obj_name(o).unwrap_or_else(|| format!("{type_name}{i}")), o))
+                .collect();
+            EnvFolder { name: list_name(list).unwrap_or(type_name), obj_icon, objs }
+        })
+        .collect()
 }
 
 #[cfg(test)]

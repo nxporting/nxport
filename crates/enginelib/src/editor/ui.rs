@@ -268,8 +268,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if st.insp_sel >= st.insp.len() {
         st.insp_sel = 0;
     }
-    let labels: Vec<String> = st.insp.iter().map(|o| format!("{} — {}", o.kind, o.label)).collect();
-    ui.combo_simple_string("Object", &mut st.insp_sel, &labels);
+    ui.child_window("insp_tree").size([0.0, 260.0]).build(ui, || object_tree(ui, &st.insp, 0, 0, &mut st.insp_sel));
     ui.separator();
     let id = st.insp[st.insp_sel].id;
     for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
@@ -281,6 +280,66 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
             FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
             FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
         }
+    }
+}
+
+/// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders, `first` the
+/// index of its first object in the full list (the selection is an index into that list).
+fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, first: usize, sel: &mut usize) {
+    let mut i = 0;
+    while i < objs.len() {
+        let Some(folder) = objs[i].path.get(depth) else {
+            let o = &objs[i];
+            let at = ui.cursor_screen_pos();
+            let label = format!("{}{}##{}", icon_pad(ui, &o.icon), o.label, first + i);
+            if ui.selectable_config(label).selected(*sel == first + i).build() {
+                *sel = first + i;
+            }
+            draw_icon(ui, &o.icon, at);
+            i += 1;
+            continue;
+        };
+        let end = i + objs[i..].iter().take_while(|o| o.path.get(depth) == Some(folder)).count();
+        let at = ui.cursor_screen_pos();
+        let node = ui.tree_node(format!("{}{} ({})##{depth}_{}", icon_pad(ui, &folder.icon), folder.name, end - i, first + i));
+        draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
+        if let Some(_node) = node {
+            object_tree(ui, &objs[i..end], depth + 1, first + i, sel);
+        }
+        i = end;
+    }
+}
+
+/// Label space left for an icon drawn in front of the text: spaces covering the icon (one line height) and a gap.
+fn icon_pad(ui: &Ui, icon: &Option<String>) -> String {
+    if icon.is_none() {
+        return String::new();
+    }
+    let space = ui.calc_text_size(" ")[0].max(1.0);
+    " ".repeat((ui.text_line_height() * 1.4 / space).ceil() as usize)
+}
+
+/// Draw one of the game editor's icons (by the game's icon name) at the start of a text line at `at`.
+fn draw_icon(ui: &Ui, icon: &Option<String>, at: [f32; 2]) {
+    let Some(icon) = icon else { return };
+    let h = ui.text_line_height();
+    let color = |name: &str| -> Option<[f32; 4]> {
+        Some(match name {
+            "RED" => [0.90, 0.25, 0.25, 1.0],
+            "ORENGE" | "ORANGE" => [0.95, 0.55, 0.15, 1.0],
+            "YELLOW" => [0.95, 0.85, 0.20, 1.0],
+            "PURPLE" => [0.65, 0.35, 0.85, 1.0],
+            "BLUE" => [0.30, 0.55, 0.95, 1.0],
+            "GREEN" => [0.30, 0.80, 0.40, 1.0],
+            _ => return None,
+        })
+    };
+    let dl = ui.get_window_draw_list();
+    if let Some(c) = icon.strip_prefix("CIRCLE_").and_then(color) {
+        dl.add_circle([at[0] + h * 0.5, at[1] + h * 0.5], h * 0.32, c).filled(true).build();
+    } else if let Some(c) = icon.strip_prefix("FOLDER_").and_then(color) {
+        dl.add_rect([at[0] + h * 0.1, at[1] + h * 0.3], [at[0] + h * 0.5, at[1] + h * 0.45], c).filled(true).build();
+        dl.add_rect([at[0] + h * 0.1, at[1] + h * 0.4], [at[0] + h * 0.95, at[1] + h * 0.85], c).filled(true).build();
     }
 }
 

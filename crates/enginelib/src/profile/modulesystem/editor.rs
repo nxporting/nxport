@@ -5,7 +5,7 @@
 // game's scene slots and each scene's EnvObjMgr.
 
 use super::agl::{self, ParamValue};
-use crate::editor::backend::{EditorObject, Field, FieldValue, GameEditorBackend};
+use crate::editor::backend::{EditorObject, Field, FieldValue, Folder, GameEditorBackend};
 use crate::editor::{read_u32, read_u64};
 
 /// Per-game, per-version addresses (all main+offset) the shared backend needs.
@@ -13,8 +13,10 @@ pub struct Addrs {
     /// Static pointer to the object owning the game's model-scene slots (slot table at +0x48, slot count at +0x40,
     /// 0x60 bytes per slot, the slot's gsys::ModelScene at +0).
     pub scene_slots: usize,
-    /// The game's static agl::env EnvObj type-info table.
+    /// The game's agl::env EnvObj type-info table.
     pub env_type_info: usize,
+    /// The editor's icon-name table the EnvObj types index.
+    pub env_icon_names: usize,
 }
 
 /// Scene slot table of the slot owner.
@@ -66,14 +68,21 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn objects(&self) -> Vec<EditorObject> {
         let type_info = Self::base() + self.addrs.env_type_info as u64;
+        let icon_names = Self::base() + self.addrs.env_icon_names as u64;
         let mut out = Vec::new();
         for (slot, scene) in self.scenes() {
-            for e in agl::env_objects(scene + SCENE_ENV_OBJ_MGR, type_info) {
-                out.push(EditorObject {
-                    id: e.obj,
-                    kind: "EnvObj",
-                    label: format!("scene {slot}: {}{}", e.type_name, e.index),
-                });
+            let scene_folder = Folder { name: format!("scene {slot}"), icon: None };
+            for folder in agl::env_tree(scene + SCENE_ENV_OBJ_MGR, type_info, icon_names) {
+                let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()) };
+                for (label, id) in folder.objs {
+                    out.push(EditorObject {
+                        id,
+                        kind: "EnvObj",
+                        label,
+                        path: vec![scene_folder.clone(), type_folder.clone()],
+                        icon: folder.obj_icon.clone(),
+                    });
+                }
             }
         }
         out

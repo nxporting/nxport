@@ -16,6 +16,17 @@ pub struct EditorObject {
     pub kind: &'static str,
     /// A human-readable name (an actor's Gyaml, a node name, …).
     pub label: String,
+    /// The folders the object sits in, outermost first (the game's own grouping, where it has one).
+    pub path: Vec<Folder>,
+    /// The icon the game's editor showed for the object, by the game's icon name ("CIRCLE_RED", …).
+    pub icon: Option<String>,
+}
+
+/// A folder of the object tree, with the icon the game's editor showed for it ("FOLDER_BLUE", …).
+#[derive(Clone, PartialEq)]
+pub struct Folder {
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 /// One editable field of an object. Read-only for now; writing comes with live-apply (P2).
