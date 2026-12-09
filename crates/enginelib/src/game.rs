@@ -23,6 +23,17 @@ pub fn exefs_file(name: &str) -> PathBuf {
     exefs().join(name)
 }
 
+/// The ExeFS directory of the dump at `dir` (dumps name it "ExeFS" or lowercase "exefs").
+fn exefs_of(dir: &Path) -> PathBuf {
+    let e = dir.join("ExeFS");
+    if e.is_dir() { e } else { dir.join("exefs") }
+}
+
+/// main.npdm of the dump at `dir`, if it is readable and starts with its META header.
+fn main_npdm(dir: &Path) -> Option<Vec<u8>> {
+    std::fs::read(exefs_of(dir).join("main.npdm")).ok().filter(|d| d.starts_with(b"META"))
+}
+
 pub fn romfs() -> &'static Path {
     static R: OnceLock<PathBuf> = OnceLock::new();
     R.get_or_init(|| dir().join("RomFS"))
@@ -45,9 +56,7 @@ pub fn title_id() -> Option<u64> {
 
 /// The program id of the dump at `dir`.
 pub fn title_id_of(dir: &Path) -> Option<u64> {
-    let exefs = dir.join("ExeFS");
-    let exefs = if exefs.is_dir() { exefs } else { dir.join("exefs") };
-    npdm_program_id(&exefs.join("main.npdm"))
+    npdm_program_id(&exefs_of(dir).join("main.npdm"))
 }
 
 /// A game's control data (control.nacp): its title and display version.
@@ -109,22 +118,15 @@ pub fn system_resource_size() -> u64 {
     })
 }
 
-/// main.npdm of the game's ExeFS, if it is readable and starts with its META header.
+/// main.npdm of the running game's dump (from --game-dir).
 fn npdm_meta() -> Option<Vec<u8>> {
-    let dir = crate::settings::try_get()?.files.game_dir.as_deref()?;
-    let exefs = dir.join("ExeFS");
-    let exefs = if exefs.is_dir() { exefs } else { dir.join("exefs") };
-    std::fs::read(exefs.join("main.npdm")).ok().filter(|d| d.starts_with(b"META"))
+    main_npdm(crate::settings::try_get()?.files.game_dir.as_deref()?)
 }
 
 /// Whether the dump at `dir` is a 32-bit (AArch32) program (main.npdm META flags bit 0 clear). Apple CPUs cannot run
 /// 32-bit ARM code, so these games do not run.
 pub fn is_32bit_of(dir: &Path) -> bool {
-    let exefs = dir.join("ExeFS");
-    let exefs = if exefs.is_dir() { exefs } else { dir.join("exefs") };
-    std::fs::read(exefs.join("main.npdm"))
-        .ok()
-        .filter(|d| d.starts_with(b"META"))
+    main_npdm(dir)
         .and_then(|d| d.get(0xc).copied())
         .is_some_and(|flags| flags & 1 == 0)
 }
