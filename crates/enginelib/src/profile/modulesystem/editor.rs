@@ -78,7 +78,10 @@ impl GameEditorBackend for ModuleSystemEditor {
             .take_while(|&n| agl::shape(n).is_some())
             .filter_map(|n| {
                 let v = agl::read_value(n)?;
-                let name = agl::name_hash(n).map(|h| format!("{h:#010x}")).unwrap_or_else(|| "?".into());
+                // Prefer the real name (CRC32-resolved from the game's own rodata strings), else the raw hash.
+                let name = agl::name_hash(n)
+                    .map(|h| agl::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}")))
+                    .unwrap_or_else(|| "?".into());
                 let value = match v {
                     ParamValue::F32(f) => FieldValue::Float(f),
                     ParamValue::Int(i) => FieldValue::Int(i as i64),

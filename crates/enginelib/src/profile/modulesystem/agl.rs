@@ -112,9 +112,51 @@ pub fn shape(node: u64) -> Option<ParamShape> {
     Some(ParamShape { ty: ParamType::from_enum(ty_e), value_off, size })
 }
 
-/// The crc32 name hash of a parameter (its string name, resolved against a dictionary elsewhere).
+/// The crc32 name hash of a parameter (its string name).
 pub fn name_hash(node: u64) -> Option<u32> {
     read_u64(node + NAME_HASH).map(|v| v as u32)
+}
+
+/// agl parameter names are CRC32 of the name string, and the game keeps those strings as literals in its own rodata.
+/// Build a hash -> name map once by scanning main's rodata for identifier tokens and hashing them (standard CRC32, the
+/// same as RESTBL paths). Lets the editor show "DiffuseColor" instead of a hash, read from the game's own data -- no
+/// external dictionary, version-robust. Verified: DiffuseColor/SpecularColor/Intensity/Direction resolve on TotK 1.1.2.
+fn name_dict() -> &'static std::collections::HashMap<u32, String> {
+    use std::sync::OnceLock;
+    static DICT: OnceLock<std::collections::HashMap<u32, String>> = OnceLock::new();
+    DICT.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+        let (off, size) = crate::guest::loader::main_rodata();
+        if base == 0 || size == 0 {
+            return m;
+        }
+        // rodata is a mapped, readable segment of the loaded image for its whole life.
+        let bytes = unsafe { std::slice::from_raw_parts((base + off as u64) as *const u8, size) };
+        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if ident(bytes[i]) {
+                let start = i;
+                while i < bytes.len() && ident(bytes[i]) {
+                    i += 1;
+                }
+                let tok = &bytes[start..i];
+                if (2..=63).contains(&tok.len()) {
+                    m.entry(crate::editor::formats::restbl::crc32(tok))
+                        .or_insert_with(|| String::from_utf8_lossy(tok).into_owned());
+                }
+            } else {
+                i += 1;
+            }
+        }
+        m
+    })
+}
+
+/// Resolve a parameter name hash to its string, if the game's rodata holds the name.
+pub fn resolve_name(hash: u32) -> Option<String> {
+    name_dict().get(&hash).cloned()
 }
 
 /// Read a parameter's value as a typed, display-ready value. Reads at node + ptr()-offset, interpreting per getType().

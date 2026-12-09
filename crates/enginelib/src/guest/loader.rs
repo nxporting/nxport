@@ -77,6 +77,16 @@ static MAIN_TEXT_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 pub fn main_text_size() -> usize {
     MAIN_TEXT_SIZE.load(std::sync::atomic::Ordering::Relaxed)
 }
+static MAIN_RODATA_OFF: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static MAIN_RODATA_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// main's .rodata as (image offset, size), both 0 before main is loaded. Used to read the game's own string literals
+/// (e.g. the editor resolving agl parameter name hashes against them).
+pub fn main_rodata() -> (usize, usize) {
+    (
+        MAIN_RODATA_OFF.load(std::sync::atomic::Ordering::Relaxed),
+        MAIN_RODATA_SIZE.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
 pub fn mod_gap() -> (usize, usize) {
     (
         MOD_GAP.load(std::sync::atomic::Ordering::Relaxed),
@@ -132,6 +142,8 @@ impl GuestMemorySpace {
             nso.data.mem_off, nso.data.data.len(), nso.bss_off(), nso.bss_size, dynamic);
         let total_size = nso.image_size();
         MAIN_TEXT_SIZE.store(nso.text.data.len(), std::sync::atomic::Ordering::Relaxed);
+        MAIN_RODATA_OFF.store(nso.ro.mem_off, std::sync::atomic::Ordering::Relaxed);
+        MAIN_RODATA_SIZE.store(nso.ro.data.len(), std::sync::atomic::Ordering::Relaxed);
         // One contiguous reservation: rtld slot | main | island slot | gap for subsdk modules (released below) | SDK slot.
         // Slots start on host (16 KiB) pages: main's size is not a multiple of one, and mprotect needs page alignment.
         let main_end = (total_size + 0x3fff) & !0x3fff;
