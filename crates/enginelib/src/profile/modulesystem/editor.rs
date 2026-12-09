@@ -68,12 +68,13 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn params_at(&self, addr: u64) -> Vec<Field> {
         use super::agl::{self, ParamValue};
-        // Only treat `addr` as a parameter if it presents the agl ParameterBase accessor shape; then walk the game's
-        // own intrusive ParameterList (next = +0x10), reading each node through its own getType/ptr/size accessors.
-        if agl::shape(addr).is_none() {
+        // Accept either a Parameter node or an object that embeds one (so the user can point at an agl env/config
+        // object, not only a raw parameter); then walk the game's own intrusive ParameterList (next = +0x10), reading
+        // each node through its own getType/ptr/size accessors.
+        let Some(head) = agl::params_head_in(addr) else {
             return Vec::new();
-        }
-        agl::walk_list(addr, 512)
+        };
+        agl::walk_list(head, 512)
             .into_iter()
             .take_while(|&n| agl::shape(n).is_some())
             .filter_map(|n| {
