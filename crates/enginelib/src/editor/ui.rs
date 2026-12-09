@@ -221,7 +221,7 @@ fn properties(ui: &Ui, st: &mut State) {
     if changed {
         st.write_srt(sel);
     }
-    // Identity + per-instance parameters (read-only for now).
+    // Identity (read-only).
     if let Some(actor) = st.actor_ref(sel) {
         if let Some(h) = actor.get("Hash").and_then(byml_u64) {
             ui.text_disabled(format!("Hash {h:#018x}"));
@@ -230,11 +230,15 @@ fn properties(ui: &Ui, st: &mut State) {
             ui.same_line();
             ui.text_disabled(format!("SRTHash {h:#010x}"));
         }
-        if let Some(Byml::Dict(dynamic)) = actor.get("Dynamic") {
-            ui.separator();
-            ui.text_disabled(format!("Dynamic ({} params)", dynamic.len()));
-            for (key, v) in dynamic {
-                ui.bullet_text(format!("{key} = {}", fmt_scalar(v)));
+    }
+    // Per-instance parameters (Dynamic): editable by type. Nested values (dict/array/binary) stay read-only for now.
+    let params = st.dynamic_params(sel);
+    if !params.is_empty() {
+        ui.separator();
+        ui.text_disabled(format!("Dynamic ({} params)", params.len()));
+        for (key, val) in &params {
+            if let Some(new) = dynamic_widget(ui, key, val) {
+                st.set_dynamic(sel, key, new);
             }
         }
     }
@@ -424,6 +428,57 @@ fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
     changed
 }
 
+/// An editable widget for one Dynamic parameter, by its BYML type; returns the new value iff the user changed it.
+/// Scalars namespace their widget id with `##dyn` (so the visible label stays the key); nested values are read-only.
+fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
+    let id = |k: &str| format!("{k}##dyn");
+    match val {
+        Byml::Bool(b) => {
+            let mut v = *b;
+            ui.checkbox(id(key), &mut v).then(|| Byml::Bool(v))
+        }
+        Byml::F32(f) => {
+            let mut v = *f;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::F32(v))
+        }
+        Byml::F64(f) => {
+            let mut v = *f;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::F64(v))
+        }
+        Byml::I32(n) => {
+            let mut v = *n;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::I32(v))
+        }
+        Byml::U32(n) => {
+            let mut v = *n;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::U32(v))
+        }
+        Byml::I64(n) => {
+            let mut v = *n;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::I64(v))
+        }
+        Byml::U64(n) => {
+            let mut v = *n;
+            ui.input_scalar(id(key), &mut v).build().then(|| Byml::U64(v))
+        }
+        Byml::String(s) => {
+            let mut v = s.clone();
+            ui.input_text(id(key), &mut v).build().then(|| Byml::String(v))
+        }
+        // A 3-float array (an offset / colour / euler triple): a vec3 input. vec3 shows the label verbatim, so pass the
+        // bare key (collisions with the SRT inputs above would need a Dynamic param literally named Translate/Rotate/Scale).
+        Byml::Array(a) if a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_))) => {
+            let mut v = [a[0].as_f32()?, a[1].as_f32()?, a[2].as_f32()?];
+            vec3(ui, key, &mut v)
+                .then(|| Byml::Array(vec![Byml::F32(v[0]), Byml::F32(v[1]), Byml::F32(v[2])]))
+        }
+        other => {
+            ui.bullet_text(format!("{key} = {}", fmt_scalar(other)));
+            None
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Map (bcett) state logic — drives the validated File-plane pipeline (editor::bcett).
 // ---------------------------------------------------------------------------
@@ -507,6 +562,25 @@ impl State {
         for (key, v) in [("Translate", srt[0]), ("Rotate", srt[1]), ("Scale", srt[2])] {
             a.insert(key.to_string(), Byml::Array(vec![Byml::F32(v[0]), Byml::F32(v[1]), Byml::F32(v[2])]));
         }
+    }
+
+    /// The selected actor's Dynamic parameters (key, value), cloned for the UI to edit against. Empty if the actor has
+    /// no Dynamic dict. BTreeMap order (sorted by key) matches how they are written back.
+    fn dynamic_params(&self, sel: usize) -> Vec<(String, Byml)> {
+        self.actor_ref(sel)
+            .and_then(|a| a.get("Dynamic"))
+            .and_then(Byml::as_dict)
+            .map(|d| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
+    }
+
+    /// Write one edited Dynamic parameter back into the document (updates an existing key in place).
+    fn set_dynamic(&mut self, sel: usize, key: &str, value: Byml) {
+        let Some(Byml::Dict(root)) = self.doc.as_mut() else { return };
+        let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return };
+        let Some(Byml::Dict(a)) = actors.get_mut(sel) else { return };
+        let Some(Byml::Dict(dynamic)) = a.get_mut("Dynamic") else { return };
+        dynamic.insert(key.to_string(), value);
     }
 
     fn stage_map(&mut self) {

@@ -94,6 +94,62 @@ mod tests {
             zbytes.len(), decompressed_size);
     }
 
+    /// A nested per-instance (Dynamic) parameter edit — what the File-plane property editor does via set_dynamic —
+    /// survives the BYML+zstd round trip, and the actor's other Dynamic params are left intact. Gated on game data.
+    #[test]
+    fn edit_dynamic_param_round_trip_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let pack = std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).expect("ZsDic");
+        let file = std::fs::read(format!("{romfs}/Banc/MainField/A-1_Static.bcett.byml.zs")).expect("bcett");
+        let mut doc = load(&file, &pack, "bcett.byml.zsdic").expect("load");
+
+        // Find the first actor with a non-empty Dynamic dict, pick one scalar param, and flip it the way the editor
+        // would (a bool is negated, a number is bumped), leaving the rest of Dynamic alone.
+        let actors = doc.get("Actors").and_then(Byml::as_array).expect("Actors");
+        let (idx, key, before, after, others) = actors
+            .iter()
+            .enumerate()
+            .find_map(|(i, a)| {
+                let d = a.get("Dynamic").and_then(Byml::as_dict)?;
+                let (k, v) = d.iter().find(|(_, v)| {
+                    matches!(v, Byml::Bool(_) | Byml::I32(_) | Byml::U32(_) | Byml::F32(_))
+                })?;
+                let new = match v {
+                    Byml::Bool(b) => Byml::Bool(!b),
+                    Byml::I32(n) => Byml::I32(n + 1),
+                    Byml::U32(n) => Byml::U32(n + 1),
+                    Byml::F32(f) => Byml::F32(f + 1.0),
+                    _ => unreachable!(),
+                };
+                // The other params, to confirm they survive untouched.
+                let others: Vec<(String, Byml)> =
+                    d.iter().filter(|(ok, _)| *ok != k).map(|(ok, ov)| (ok.clone(), ov.clone())).collect();
+                Some((i, k.clone(), v.clone(), new, others))
+            })
+            .expect("an actor with an editable Dynamic scalar");
+        assert_ne!(before, after);
+
+        if let Byml::Dict(root) = &mut doc {
+            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
+                if let Some(Byml::Dict(a)) = actors.get_mut(idx) {
+                    if let Some(Byml::Dict(dynamic)) = a.get_mut("Dynamic") {
+                        dynamic.insert(key.clone(), after.clone());
+                    }
+                }
+            }
+        }
+
+        let (zbytes, _) = save(&doc, &pack, "bcett.byml.zsdic").expect("save");
+        let back = load(&zbytes, &pack, "bcett.byml.zsdic").expect("reload");
+        let d = back.get("Actors").and_then(Byml::as_array).unwrap()[idx]
+            .get("Dynamic").and_then(Byml::as_dict).expect("Dynamic back");
+        assert_eq!(d.get(&key), Some(&after), "the edited Dynamic param persisted");
+        for (ok, ov) in &others {
+            assert_eq!(d.get(ok), Some(ov), "another Dynamic param ({ok}) was left intact");
+        }
+        eprintln!("[dynamic e2e] actor {idx}: {key} {before:?} -> {after:?}; {} other params intact", others.len());
+    }
+
     /// Full "Save as a mod": edit, export_mod (bcett + updated RESTBL), write the mod folder to disk, then read both
     /// files back and confirm the edit and the bumped RESTBL entry. Gated on NXPORT_TOTK_ROMFS.
     #[test]
