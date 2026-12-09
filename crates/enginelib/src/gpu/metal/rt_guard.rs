@@ -239,6 +239,19 @@ fn held(page: usize) -> bool {
     (0..n).any(|i| covers(i, page))
 }
 
+/// Signal-safe summary of rt_guard's view of `addr`, for the crash report (atomics only). Distinguishes a page this
+/// guard still holds, one whose hold just ended (recently-opened), and one it never covered.
+pub(super) fn describe(addr: usize) -> String {
+    let page = addr & !(PAGE - 1);
+    format!(
+        "held {} (live slots {}, holds-on-page {}, recently-opened {})",
+        held(page),
+        LIVE.load(Ordering::Relaxed),
+        page_holds(page).load(Ordering::Relaxed),
+        recently_opened(page),
+    )
+}
+
 /// The protection of a page no hold covers any more.
 fn open_prot(page: usize) -> i32 {
     if super::fence_guard::holds(page) || crate::guest::dirty_track::tracking(page) {
