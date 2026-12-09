@@ -858,9 +858,6 @@ pub unsafe extern "C" fn socket_initialize_pool(
 pub unsafe extern "C" fn socket_finalize() -> u32 {
     0
 }
-pub unsafe extern "C" fn socket_close(_fd: i32) -> i32 {
-    0
-}
 pub unsafe extern "C" fn socket_fail() -> i32 {
     -1
 }
@@ -871,49 +868,6 @@ pub unsafe extern "C" fn socket_inet_aton(_s: *const libc::c_char, _out: *mut u3
     0
 }
 
-/// --mod-log-socket: mods see a network and a socket that connects, and what they send is printed ("[mod-net]").
-/// UltraCam reports its heap increases and resolution checks to the NX Optimizer app this way.
-fn mod_log_socket() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::settings::get().files.mod_log_socket)
-}
-pub unsafe extern "C" fn socket_socket(_domain: i32, _ty: i32, _proto: i32) -> i32 {
-    if mod_log_socket() {
-        3
-    } else {
-        -1
-    }
-}
-pub unsafe extern "C" fn socket_connect(_fd: i32, _addr: *const u8, _len: u32) -> i32 {
-    if mod_log_socket() {
-        0
-    } else {
-        -1
-    }
-}
-pub unsafe extern "C" fn socket_send(_fd: i32, buf: *const u8, len: usize, _flags: i32) -> isize {
-    if !mod_log_socket() || buf.is_null() {
-        return -1;
-    }
-    let bytes = std::slice::from_raw_parts(buf, len);
-    println!("[mod-net] {}", String::from_utf8_lossy(bytes).trim_end());
-    len as isize
-}
-pub unsafe extern "C" fn socket_recv(_fd: i32, _buf: *mut u8, _len: usize, flags: i32) -> isize {
-    const MSG_DONTWAIT: i32 = 0x80;
-    const EAGAIN: i32 = 11;
-    // Nothing ever arrives: a non-blocking receive says so at once. UltraCam polls its command socket this way on the
-    // game's worker threads several times per frame.
-    if mod_log_socket() && flags & MSG_DONTWAIT != 0 {
-        crate::horizon::socket::set_socket_errno(EAGAIN);
-        return -1;
-    }
-    crate::horizon::socket::set_socket_errno(100); // ENETDOWN
-    if mod_log_socket() {
-        std::thread::sleep(std::time::Duration::from_millis(100)); // nothing ever arrives; don't let a reader spin
-    }
-    -1
-}
 pub unsafe extern "C" fn socket_inet_htons(v: u16) -> u16 {
     v.swap_bytes()
 }
