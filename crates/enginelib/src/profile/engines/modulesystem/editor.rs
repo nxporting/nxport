@@ -110,9 +110,9 @@ impl GameEditorBackend for ModuleSystemEditor {
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
 fn param_field(n: u64) -> Option<Field> {
     let v = agl::read_value(n)?;
-    let name = agl::name_hash(n)
-        .map(|h| agl::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}")))
-        .unwrap_or_else(|| "?".into());
+    let hash = agl::name_hash(n);
+    let name = hash.map(|h| agl::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
+    let text = hash.map(crate::profile::libs::agl_labels::lookup).unwrap_or_default();
     let value = match v {
         ParamValue::Bool(b) => FieldValue::Bool(b),
         ParamValue::F32(f) => FieldValue::Float(f),
@@ -122,5 +122,6 @@ fn param_field(n: u64) -> Option<Field> {
         ParamValue::Text(s) => FieldValue::Text(s),
         ParamValue::Other(e) => FieldValue::Opaque(format!("type {e:#x}")),
     };
-    Some(Field { name, value })
+    let range = text.min.zip(text.max);
+    Some(Field { name, label: text.label, range, value })
 }

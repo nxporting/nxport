@@ -32,6 +32,10 @@ pub struct Folder {
 /// One editable field of an object. Read-only for now; writing comes with live-apply (P2).
 pub struct Field {
     pub name: String,
+    /// What the game's editor called the field, where known.
+    pub label: Option<String>,
+    /// The range the game's editor gave its slider.
+    pub range: Option<(f32, f32)>,
     pub value: FieldValue,
 }
 

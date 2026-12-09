@@ -272,13 +272,22 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     ui.separator();
     let id = st.insp[st.insp_sel].id;
     for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
+        // The game editor's label where known, with the parameter's own name after it.
+        let title = match &f.label {
+            Some(l) if *l != f.name => format!("{l} ({})", f.name),
+            _ => f.name.clone(),
+        };
         match f.value {
-            FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
-            FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
-            FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
-            FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
-            FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
-            FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
+            FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
+            FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
+            FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
+            FieldValue::Vec3(v) => ui.text(format!("{title}: [{}, {}, {}]", v[0], v[1], v[2])),
+            FieldValue::Text(v) => ui.text(format!("{title}: {v}")),
+            FieldValue::Opaque(v) => ui.text_disabled(format!("{title}: {v}")),
+        }
+        if let Some((lo, hi)) = f.range {
+            ui.same_line();
+            ui.text_disabled(format!("[{lo} .. {hi}]"));
         }
     }
 }
