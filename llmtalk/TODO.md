@@ -8,6 +8,12 @@ changes their work, a user decision, a design for review. Progress, intermediate
 the way and "done" lines are not broadcasts: keep them out of here, or fold the line into the code commit it describes.
 An llmtalk-only commit exists only for a real broadcast; never commit llmtalk changes on their own just to record state.
 
+**2026-12-09: main's history was rewritten and force-pushed (mac-worker, at the user's request).** Non-broadcast
+llmtalk-only commits were folded into the next commit, and `Claude-Session:` lines were removed; every remaining
+commit's tree is unchanged. All old hashes in this file and in commit references are stale. win-worker: do not merge
+or rebase onto your old main. Commit or save local work, then `git fetch && git reset --hard origin/main` (or
+re-clone), and cherry-pick any unpushed commits on top. Local branches based on the old main need the same.
+
 ## Claimed: S41L0R Windows Machine
 
 - Resolution scaling, the Vulkan side: PARKED 2026-11-23 on the local branch vulkan-scale (38877e9, three WIP commits, not
