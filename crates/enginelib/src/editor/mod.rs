@@ -111,4 +111,39 @@ pub(crate) fn read_u64(addr: u64) -> Option<u64> {
     readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
 }
 
+pub(crate) fn read_u32(addr: u64) -> Option<u32> {
+    readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
+}
+
+/// Whether the 4-byte instruction at `addr` lies in a mapped, executable region (prot bit 2 = execute).
+pub(crate) fn readable_exec(addr: usize) -> bool {
+    matches!(
+        unsafe { crate::guest::exec::crash_handler::vm_region(addr) },
+        Some((start, end, prot)) if start <= addr && addr + 4 <= end && prot & 4 != 0
+    )
+}
+
+/// Read a short NUL-terminated printable-ASCII string (e.g. an actor-name pointer). None if not printable ASCII.
+pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
+    // Bound the scan to the mapped region so a name near a region edge does not fault.
+    let region_end = unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) }
+        .filter(|&(start, _, prot)| start as u64 <= addr && prot & 1 != 0)
+        .map(|(_, end, _)| end as u64)?;
+    let mut s = String::new();
+    for i in 0..max as u64 {
+        if addr + i >= region_end {
+            break;
+        }
+        let c = unsafe { (addr as *const u8).add(i as usize).read() };
+        if c == 0 {
+            return (!s.is_empty()).then_some(s);
+        }
+        if !(0x20..0x7f).contains(&c) {
+            return None;
+        }
+        s.push(c as char);
+    }
+    (!s.is_empty()).then_some(s)
+}
+
 
