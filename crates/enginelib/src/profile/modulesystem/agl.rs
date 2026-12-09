@@ -26,6 +26,7 @@ const NAME_HASH: u64 = 0x08;
 /// rest (curves, large string buffers) are carried as Other(enum) until modelled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParamType {
+    Bool,
     F32,
     Int,
     Vec2,
@@ -40,6 +41,7 @@ pub enum ParamType {
 impl ParamType {
     fn from_enum(e: u8) -> ParamType {
         match e {
+            0 => ParamType::Bool,
             1 => ParamType::F32,
             2 => ParamType::Int,
             3 => ParamType::Vec2,
@@ -64,6 +66,8 @@ fn decode_add_x0_imm(word: u32) -> Option<u64> {
 }
 
 const INSN_NOP: u32 = 0xD503_201F;
+/// `mov w0, wzr`: how a getType() returning 0 (Bool) is compiled.
+const INSN_MOV_W0_WZR: u32 = 0x2A1F_03E0;
 
 /// Decode a leaf accessor whose body is `movz w0, #imm; ret` (optionally with leading nops) and return the immediate.
 /// None if the first real instruction is not that shape (so we never trust a non-trivial or faulting slot).
@@ -75,6 +79,9 @@ fn const_return_imm(fn_addr: u64) -> Option<u32> {
         let w = read_u32(fn_addr + i * 4)?;
         if w == INSN_NOP {
             continue;
+        }
+        if w == INSN_MOV_W0_WZR {
+            return Some(0);
         }
         return decode_movz_w0(w); // first real insn must be the const load
     }
@@ -164,16 +171,16 @@ pub fn read_value(node: u64) -> Option<ParamValue> {
     let s = shape(node)?;
     let a = node + s.value_off;
     Some(match s.ty {
+        ParamType::Bool => ParamValue::Bool(read_u32(a)? & 0xff != 0),
         ParamType::F32 => ParamValue::F32(f32::from_bits(read_u32(a)?)),
         ParamType::Int => ParamValue::Int(read_u32(a)? as i32),
         ParamType::Vec2 => ParamValue::Vec(vec_n(a, 2)?),
         ParamType::Vec3 => ParamValue::Vec(vec_n(a, 3)?),
         ParamType::Vec4 | ParamType::Color => ParamValue::Vec(vec_n(a, 4)?),
         ParamType::String32 | ParamType::String64 => {
-            // The inline sead string buffer layout is not yet confirmed; show the text if it reads as a C-string,
-            // else a placeholder so the parameter still appears (honest about the unresolved layout).
-            let cap = if s.ty == ParamType::String32 { 32 } else { 64 };
-            ParamValue::Text(crate::editor::read_cstr(a, cap).unwrap_or_else(|| "<string: layout TBD>".into()))
+            // sead::FixedSafeString<N>: the string's start pointer, then its u32 buffer size, then the inline buffer.
+            let cap = (read_u32(a + 8)? as usize).min(if s.ty == ParamType::String32 { 32 } else { 64 });
+            ParamValue::Text(crate::editor::read_cstr(read_u64(a)?, cap).unwrap_or_default())
         }
         ParamType::Other(e) => ParamValue::Other(e),
     })
@@ -184,7 +191,9 @@ fn vec_n(a: u64, n: usize) -> Option<Vec<f32>> {
 }
 
 /// A read parameter value.
+#[derive(Debug, Clone)]
 pub enum ParamValue {
+    Bool(bool),
     F32(f32),
     Int(i32),
     Vec(Vec<f32>),
@@ -227,6 +236,64 @@ pub fn walk_list(head: u64, max: usize) -> Vec<u64> {
     out
 }
 
+/// agl::utl::IParameterObj: its ParameterList head (+8) and the list's size (+0x18).
+const OBJ_PARAM_HEAD: u64 = 0x08;
+const OBJ_PARAM_COUNT: u64 = 0x18;
+
+/// The Parameter nodes of an IParameterObj, walked from its list head and bounded by the object's own count.
+pub fn obj_params(obj: u64) -> Vec<u64> {
+    let (Some(head), Some(count)) = (read_u64(obj + OBJ_PARAM_HEAD), read_u32(obj + OBJ_PARAM_COUNT)) else {
+        return Vec::new();
+    };
+    walk_list(head, count.min(512) as usize)
+}
+
+/// agl::env::EnvObjMgr, as its initialize() lays it out: the number of EnvObj types, a {u16 start, u16 count} range
+/// per type into one EnvObj pointer array, and that array's capacity.
+const ENV_TYPE_COUNT: u64 = 0x18;
+const ENV_TYPE_RANGES: u64 = 0x20;
+const ENV_OBJ_CAPACITY: u64 = 0x28;
+const ENV_OBJS: u64 = 0x30;
+/// Stride of the game's static EnvObj type-info table (type name pointer at +0).
+const ENV_TYPE_INFO_STRIDE: u64 = 0x28;
+
+/// One agl::env::EnvObj: the game names it type name + index ("DirectionalLight0"); `obj` is its IParameterObj.
+pub struct EnvObj {
+    pub type_name: String,
+    pub index: u32,
+    pub obj: u64,
+}
+
+/// Every EnvObj an EnvObjMgr holds, by type in the manager's own order. `type_info` is the address of the game's
+/// static EnvObj type-info table.
+pub fn env_objects(mgr: u64, type_info: u64) -> Vec<EnvObj> {
+    let mut out = Vec::new();
+    let (Some(types), Some(ranges), Some(cap), Some(objs)) = (
+        read_u32(mgr + ENV_TYPE_COUNT),
+        read_u64(mgr + ENV_TYPE_RANGES),
+        read_u32(mgr + ENV_OBJ_CAPACITY),
+        read_u64(mgr + ENV_OBJS),
+    ) else {
+        return out;
+    };
+    for t in 0..types.min(256) as u64 {
+        let Some(range) = read_u32(ranges + t * 4) else { break };
+        let (start, count) = (range & 0xffff, range >> 16);
+        if start + count > cap {
+            break;
+        }
+        let type_name = read_u64(type_info + t * ENV_TYPE_INFO_STRIDE)
+            .and_then(|p| crate::editor::read_cstr(p, 64))
+            .unwrap_or_default();
+        for index in 0..count {
+            if let Some(obj) = read_u64(objs + (start + index) as u64 * 8).filter(|&o| o != 0) {
+                out.push(EnvObj { type_name: type_name.clone(), index, obj });
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +323,7 @@ mod tests {
 
     #[test]
     fn param_type_from_enum_matches_abi() {
+        assert_eq!(ParamType::from_enum(0), ParamType::Bool);
         assert_eq!(ParamType::from_enum(1), ParamType::F32);
         assert_eq!(ParamType::from_enum(4), ParamType::Vec3);
         assert_eq!(ParamType::from_enum(7), ParamType::String32);
