@@ -174,6 +174,66 @@ pub fn find_memory_pool(addr: usize) -> Option<(usize, usize)> {
     pool_info(addr).map(|(b, s, _)| (b, s))
 }
 
+/// Pool lifecycle ring for the crash report: each pool initialize / finalize as its memory range, an op tag, the
+/// guest return address and a sequence number for recency. The report surfaces the most recent entry covering the fault
+/// address, to show a pool released or recreated at that memory just before the fault. Signal-safe to read: BASE is
+/// stored last, so a reader sees an entry only once its range is complete.
+const POOL_LOG: usize = 128;
+const POOL_INIT: u8 = 1;
+const POOL_FINI: u8 = 2;
+static POOL_LOG_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static POOL_LOG_BASE: [std::sync::atomic::AtomicUsize; POOL_LOG] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; POOL_LOG];
+static POOL_LOG_END: [std::sync::atomic::AtomicUsize; POOL_LOG] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; POOL_LOG];
+static POOL_LOG_LR: [std::sync::atomic::AtomicUsize; POOL_LOG] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; POOL_LOG];
+static POOL_LOG_OP: [std::sync::atomic::AtomicU8; POOL_LOG] =
+    [const { std::sync::atomic::AtomicU8::new(0) }; POOL_LOG];
+static POOL_LOG_AT: [std::sync::atomic::AtomicU64; POOL_LOG] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; POOL_LOG];
+
+fn record_pool(base: usize, size: usize, op: u8, lr: usize) {
+    use std::sync::atomic::Ordering;
+    let seq = POOL_LOG_SEQ.fetch_add(1, Ordering::Relaxed);
+    let k = (seq as usize) % POOL_LOG;
+    POOL_LOG_BASE[k].store(0, Ordering::Release);
+    POOL_LOG_END[k].store(base + size, Ordering::Release);
+    POOL_LOG_LR[k].store(lr, Ordering::Release);
+    POOL_LOG_OP[k].store(op, Ordering::Release);
+    POOL_LOG_AT[k].store(seq, Ordering::Release);
+    POOL_LOG_BASE[k].store(base, Ordering::Release);
+}
+
+/// The most recent pool initialize / finalize whose memory range covered `addr` (signal-safe; atomics only).
+pub fn pool_lifecycle_for_crash(addr: usize) -> Option<String> {
+    use std::sync::atomic::Ordering;
+    let (mut at, mut base, mut end, mut op, mut lr) = (0u64, 0usize, 0usize, 0u8, 0usize);
+    for k in 0..POOL_LOG {
+        let b = POOL_LOG_BASE[k].load(Ordering::Acquire);
+        let e = POOL_LOG_END[k].load(Ordering::Acquire);
+        let a = POOL_LOG_AT[k].load(Ordering::Acquire);
+        if b != 0 && addr >= b && addr < e && a > at && POOL_LOG_BASE[k].load(Ordering::Acquire) == b {
+            at = a;
+            base = b;
+            end = e;
+            op = POOL_LOG_OP[k].load(Ordering::Acquire);
+            lr = POOL_LOG_LR[k].load(Ordering::Acquire);
+        }
+    }
+    if at == 0 {
+        return None;
+    }
+    Some(format!(
+        "{} {base:#x}..{end:#x} lr {lr:#x} (seq {at})",
+        match op {
+            POOL_INIT => "initialized",
+            POOL_FINI => "finalized",
+            _ => "?",
+        },
+    ))
+}
+
 /// A one-line classification of `addr` against the live NVN pools, for the crash report: the nearest pool at or below
 /// it (inside it, or how far past its end in the gap before the next pool). Uses try_lock so it is safe to call from a
 /// signal handler -- if a thread holds the lock, it just reports nothing rather than deadlocking.
@@ -353,6 +413,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
         flags.insert(memory, (*builder).flags as i32);
         bump_pools_gen();
     }
+    record_pool(memory, size, POOL_INIT, lr);
     println!(
         "[+] NVN: MemoryPool initialized: memory={:#x} size={} flags={:#x} (host-allocated={})",
         memory,
@@ -389,11 +450,13 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
+    let lr = crate::guest_reg!(x30);
     record_hle_call("hle_nvnMemoryPoolFinalize");
     if pool.is_null() {
         return;
     }
     let base = (*pool).memory;
+    record_pool(base, (*pool).size, POOL_FINI, lr);
     guest_memory_released(base, (*pool).size);
     POOL_OBJECTS.lock().unwrap().remove(&(pool as usize));
     MEMORY_POOLS.lock().unwrap().remove(&base);

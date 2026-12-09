@@ -180,6 +180,30 @@ static RELEASE_LR: [AtomicUsize; RELEASE_LOG] = [const { AtomicUsize::new(0) }; 
 static RELEASE_ADDR: [AtomicUsize; RELEASE_LOG] = [const { AtomicUsize::new(0) }; RELEASE_LOG];
 static RELEASE_NAME: [[AtomicU64; 2]; RELEASE_LOG] = [const { [const { AtomicU64::new(0) }; 2] }; RELEASE_LOG];
 
+/// Alias lifecycle ring for the crash report: each second-mapping created (make_alias) or deallocated, as the guest
+/// range [start, end) it mapped, an op tag and a sequence number for recency. The report surfaces the most recent entry
+/// covering the fault page, to show whether that page's alias backing was torn down or recreated just before the fault.
+const ALIAS_LOG: usize = 64;
+const ALIAS_MAKE: u8 = 1;
+const ALIAS_FREE: u8 = 2;
+static ALIAS_LOG_SEQ: AtomicU64 = AtomicU64::new(1);
+static ALIAS_LOG_START: [AtomicUsize; ALIAS_LOG] = [const { AtomicUsize::new(0) }; ALIAS_LOG];
+static ALIAS_LOG_END: [AtomicUsize; ALIAS_LOG] = [const { AtomicUsize::new(0) }; ALIAS_LOG];
+static ALIAS_LOG_OP: [AtomicU8; ALIAS_LOG] = [const { AtomicU8::new(0) }; ALIAS_LOG];
+static ALIAS_LOG_AT: [AtomicU64; ALIAS_LOG] = [const { AtomicU64::new(0) }; ALIAS_LOG];
+
+/// Records an alias create / free over guest range [start, end) (hot-path cost: one atomic increment and a few stores;
+/// signal-safe to read because START is stored last, so a reader sees an entry only once its range is complete).
+fn record_alias(start: usize, end: usize, op: u8) {
+    let seq = ALIAS_LOG_SEQ.fetch_add(1, Ordering::Relaxed);
+    let k = (seq as usize) % ALIAS_LOG;
+    ALIAS_LOG_START[k].store(0, Ordering::Release);
+    ALIAS_LOG_END[k].store(end, Ordering::Release);
+    ALIAS_LOG_OP[k].store(op, Ordering::Release);
+    ALIAS_LOG_AT[k].store(seq, Ordering::Release);
+    ALIAS_LOG_START[k].store(start, Ordering::Release);
+}
+
 extern "C" {
     static mach_task_self_: u32;
     fn mach_vm_remap(
@@ -243,13 +267,54 @@ fn held(page: usize) -> bool {
 /// guard still holds, one whose hold just ended (recently-opened), and one it never covered.
 pub(super) fn describe(addr: usize) -> String {
     let page = addr & !(PAGE - 1);
-    format!(
+    let mut s = format!(
         "held {} (live slots {}, holds-on-page {}, recently-opened {})",
         held(page),
         LIVE.load(Ordering::Relaxed),
         page_holds(page).load(Ordering::Relaxed),
         recently_opened(page),
-    )
+    );
+    // A recent engine-thread (non-guest) access to this page: a write ended the holds on it, a read opened it read-only.
+    let nrel = (HOST_RELEASES.load(Ordering::Relaxed) as usize).min(RELEASE_LOG);
+    for k in 0..nrel {
+        if RELEASE_ADDR[k].load(Ordering::Relaxed) & !(PAGE - 1) == page {
+            let mut name = [0u8; 16];
+            name[..8].copy_from_slice(&RELEASE_NAME[k][0].load(Ordering::Relaxed).to_le_bytes());
+            name[8..].copy_from_slice(&RELEASE_NAME[k][1].load(Ordering::Relaxed).to_le_bytes());
+            let end = name.iter().position(|&c| c == 0).unwrap_or(16);
+            s.push_str(&format!(
+                "; engine access by '{}' pc {:#x} lr {:#x}",
+                String::from_utf8_lossy(&name[..end]),
+                RELEASE_PC[k].load(Ordering::Relaxed),
+                RELEASE_LR[k].load(Ordering::Relaxed),
+            ));
+        }
+    }
+    // The most recent alias create / free whose guest range covered this page (a reader accepts an entry only once its
+    // START is stored, matching record_alias's store order).
+    let (mut at, mut start, mut end, mut op) = (0u64, 0usize, 0usize, 0u8);
+    for k in 0..ALIAS_LOG {
+        let st = ALIAS_LOG_START[k].load(Ordering::Acquire);
+        let en = ALIAS_LOG_END[k].load(Ordering::Acquire);
+        let a = ALIAS_LOG_AT[k].load(Ordering::Acquire);
+        if st != 0 && page >= st && page < en && a > at && ALIAS_LOG_START[k].load(Ordering::Acquire) == st {
+            (at, start, end, op) = (a, st, en, ALIAS_LOG_OP[k].load(Ordering::Acquire));
+        }
+    }
+    if at != 0 {
+        s.push_str(&format!(
+            "; alias {} {:#x}..{:#x} (seq {})",
+            match op {
+                ALIAS_MAKE => "created",
+                ALIAS_FREE => "freed",
+                _ => "?",
+            },
+            start,
+            end,
+            at,
+        ));
+    }
+    s
 }
 
 /// The protection of a page no hold covers any more.
@@ -412,16 +477,15 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
             };
             let old = ALIAS[i].swap(0, Ordering::AcqRel);
             if old != 0 {
-                mach_vm_deallocate(
-                    mach_task_self_,
-                    old as u64,
-                    (END[i].load(Ordering::Acquire) - START[i].load(Ordering::Acquire)) as u64,
-                );
+                let (os, oe) = (START[i].load(Ordering::Acquire), END[i].load(Ordering::Acquire));
+                record_alias(os, oe, ALIAS_FREE);
+                mach_vm_deallocate(mach_task_self_, old as u64, (oe - os) as u64);
             }
             let alias = make_alias(start, end);
             if alias == 0 {
                 return;
             }
+            record_alias(start, end, ALIAS_MAKE);
             ALIAS[i].store(alias, Ordering::Release);
             START[i].store(start, Ordering::Release);
             END[i].store(end, Ordering::Release);

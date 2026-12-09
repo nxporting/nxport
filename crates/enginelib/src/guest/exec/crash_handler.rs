@@ -822,6 +822,9 @@ unsafe extern "C" fn handle_signal(
             if let Some(cls) = crate::nvn::api::classify_for_crash(fault_addr) {
                 eprintln!("    NVN pool             : {}", cls);
             }
+            if let Some(lc) = crate::nvn::api::pool_lifecycle_for_crash(fault_addr) {
+                eprintln!("    NVN pool lifecycle   : {}", lc);
+            }
             // Accurate per-page state (not coalesced like the region line above): pages_resident == 0 on a mapped page
             // = no backing (the prot-3-but-SIGBUS cause); share_mode / user_tag name how and from where it is mapped.
             if let Some((sm, tag, resident, dirtied)) = vm_region_recurse(fault_addr) {

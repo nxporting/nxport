@@ -303,11 +303,12 @@ pub(super) fn describe_fault_page(addr: usize) -> String {
         format!("region query {}", kr)
     };
     format!(
-        "{}; report guard: {}; texture backing: {}; write guard holds {}; rt guard: {}",
+        "{}; report guard: {}; texture backing: {}; write guard holds {}; dirty-track {}; rt guard: {}",
         prot,
         report_guard::describe(addr),
         tex_backing::describe(addr),
         fence_guard::holds(addr & !0x3fff),
+        crate::guest::dirty_track::tracking(addr),
         rt_guard::describe(addr)
     )
 }
