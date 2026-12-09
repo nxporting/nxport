@@ -50,6 +50,25 @@ static SCAN_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SCAN_ADDR: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
 static SCAN_DONE: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
 
+// Conditional breakpoint: act only when the first f32 at the capture chain target is in [COND_MIN, COND_MAX] — targets a
+// specific object among many (e.g. the model at the player's X). usize::MAX in COND_MIN bits = off.
+static COND_ON: AtomicBool = AtomicBool::new(false);
+static COND_MIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static COND_MAX: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Configure the condition from "min,max" (floats): capture/scan/poke/watch act only when the capture chain's first f32
+/// is in that range.
+pub fn set_cond(spec: &str) {
+    let v: Vec<f32> = spec.split(',').filter_map(|s| s.trim().parse::<f32>().ok()).collect();
+    if v.len() == 2 {
+        COND_MIN.store(v[0].to_bits(), Ordering::SeqCst);
+        COND_MAX.store(v[1].to_bits(), Ordering::SeqCst);
+        COND_ON.store(true, Ordering::SeqCst);
+        println!("[bp] condition: act only when the chain's first f32 is in [{}, {}]", v[0], v[1]);
+    } else {
+        println!("[bp] bad --breakpoint-cond {spec:?} (want min,max)");
+    }
+}
+
 // Watch mode: on the first hit, arm a write-watchpoint on the capture chain's target so the next writer (e.g. the
 // per-frame matrix setter upstream of the draw) is reported with its PC/LR by the crash handler ([WATCH] lines).
 static WATCH_ARM: AtomicBool = AtomicBool::new(false);
@@ -354,8 +373,17 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
     if id >= POOL_BPS {
         return;
     }
-    HITS[id].fetch_add(1, Ordering::Relaxed);
     let r = std::slice::from_raw_parts(regs as *const u64, 8);
+    // Conditional: act only when the capture chain's first f32 is in range (targets a specific object among many).
+    if COND_ON.load(Ordering::Relaxed) {
+        let lo = f32::from_bits(COND_MIN.load(Ordering::Relaxed));
+        let hi = f32::from_bits(COND_MAX.load(Ordering::Relaxed));
+        match resolve_chain(r).and_then(|a| super::read_f32(a)) {
+            Some(v) if v >= lo && v <= hi => {}
+            _ => return,
+        }
+    }
+    HITS[id].fetch_add(1, Ordering::Relaxed);
     // Poke: every hit, add (dx,dy,dz) to the 3 f32 at the capture chain target (guarded write; data pages only). Tests
     // whether a found transform is the live editable one.
     if POKE_ON.load(Ordering::Relaxed) && CAP_LEN.load(Ordering::Relaxed) > 0 {

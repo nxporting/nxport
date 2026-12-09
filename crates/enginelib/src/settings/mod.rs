@@ -604,6 +604,8 @@ group! {
         breakpoint_poke: Option<String> = None,
         /// On first hit, arm a write-watchpoint on the --breakpoint-capture chain target (find who writes it, e.g. a setter)
         breakpoint_watch: bool = false,
+        /// Act only when the --breakpoint-capture chain's first f32 is in "min,max" (target one object, e.g. the player's X)
+        breakpoint_cond: Option<String> = None,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,
