@@ -214,6 +214,9 @@ fn properties(ui: &Ui, st: &mut State) {
     let name = st.actors.get(sel).cloned().unwrap_or_default();
     ui.text(name);
     ui.separator();
+    // One item width for every field so Translate/Rotate/Scale and the Dynamic params share a column; a negative
+    // width reserves label space on the right and tracks the panel width.
+    let _iw = ui.push_item_width(-160.0);
     let mut changed = false;
     changed |= vec3(ui, "Translate", &mut st.srt[0]);
     changed |= vec3(ui, "Rotate", &mut st.srt[1]);
@@ -231,7 +234,7 @@ fn properties(ui: &Ui, st: &mut State) {
             ui.text_disabled(format!("SRTHash {h:#010x}"));
         }
     }
-    // Per-instance parameters (Dynamic): editable by type. Nested values (dict/array/binary) stay read-only for now.
+    // Per-instance parameters (Dynamic), editable by type; nested values (dict/array/binary) are read-only.
     let params = st.dynamic_params(sel);
     if !params.is_empty() {
         ui.separator();
@@ -242,11 +245,8 @@ fn properties(ui: &Ui, st: &mut State) {
             }
         }
     }
-    ui.separator();
-    if ui.button("Stage edits as mod") {
-        st.stage_map();
-    }
     if !st.status.is_empty() {
+        ui.separator();
         ui.text_wrapped(&st.status);
     }
 }
@@ -434,15 +434,7 @@ fn fmt_scalar(b: &Byml) -> String {
 
 /// Three f32 inputs on one line with a label; returns whether any changed.
 fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
-    let mut changed = false;
-    changed |= ui.input_scalar(format!("{label}##x"), &mut v[0]).build();
-    ui.same_line();
-    changed |= ui.input_scalar(format!("##{label}y"), &mut v[1]).build();
-    ui.same_line();
-    changed |= ui.input_scalar(format!("##{label}z"), &mut v[2]).build();
-    ui.same_line();
-    ui.text(label);
-    changed
+    ui.drag_float3(label, v)
 }
 
 /// An editable widget for one Dynamic parameter, by its BYML type; returns the new value iff the user changed it.
@@ -531,7 +523,7 @@ impl State {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.status = format!("loaded {} actors", self.actors.len());
+                self.status.clear();
                 self.doc = Some(doc);
                 self.selected = (!self.actors.is_empty()).then_some(0);
             }
