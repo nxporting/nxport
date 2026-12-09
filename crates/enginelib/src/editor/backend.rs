@@ -26,6 +26,7 @@ pub struct Field {
 
 // Variants are filled in as object types gain editable fields (P1/P2); some are not constructed by a backend yet.
 #[allow(dead_code)]
+#[derive(Debug)]
 pub enum FieldValue {
     Bool(bool),
     Int(i64),
@@ -46,6 +47,12 @@ pub trait GameEditorBackend: Send {
     fn objects(&self) -> Vec<EditorObject>;
     /// The fields of one object, by its id (read-only).
     fn fields(&self, id: u64) -> Vec<Field>;
+    /// If `addr` begins a run of the game's own reflected parameters (e.g. an agl ParameterList the user navigated to),
+    /// the parameters there as read-only fields; empty otherwise. Lets the Memory navigator surface typed, named
+    /// parameters at a selected object without the generic editor knowing the game's parameter ABI.
+    fn params_at(&self, _addr: u64) -> Vec<Field> {
+        Vec::new()
+    }
 }
 
 static BACKEND: OnceLock<Mutex<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();

@@ -1,0 +1,163 @@
+// agl::utl::Parameter access for the restored editor (shared by the sead/agl games: TotK, BotW, Splatoon, ...).
+//
+// agl parameters are the game's own typed, named values. The game reads one through its ParameterBase virtuals, as
+// agl::utl::ParameterBase::genMessageParameter does: getType() [vtable+0x38] selects the type, ptr() [vtable+0x58]
+// returns &value, size() [vtable+0x60] returns the byte size; parameters are chained in an intrusive ParameterList
+// whose link is ParameterBase+0x10 (next). This module reads those three accessors' definitions straight from the
+// live vtable (they are leaf const/addr returns) and reads/writes the value at the address ptr() yields -- i.e. the
+// game-defined field, at the game-defined type. Nothing here is a hardcoded layout guess: the type, the value offset
+// and the size all come from the object's own vtable. ABI recovered and validated on TotK (work/re/hostio_findings.md).
+//
+// This is the game-operations layer: no imgui/host/std::fs. It expresses reads/writes as guest-memory operations, so
+// it ports to a hardware subsdk unchanged (work/docs/EDITOR_PLAN.md "Portability boundary").
+
+use crate::editor::{read_u32, read_u64, readable_exec};
+
+/// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
+const SLOT_GET_TYPE: u64 = 0x38;
+const SLOT_PTR: u64 = 0x58;
+const SLOT_SIZE: u64 = 0x60;
+/// ParameterBase intrusive-list link (next parameter), confirmed by walking a live list.
+const NEXT: u64 = 0x10;
+/// ParameterBase name hash (crc32) field.
+const NAME_HASH: u64 = 0x08;
+
+/// agl::utl::ParameterType, as returned by getType(). Only the value-bearing types the editor models are named; the
+/// rest (curves, large string buffers) are carried as Other(enum) until modelled.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamType {
+    F32,
+    Int,
+    Vec2,
+    Vec3,
+    Vec4,
+    Color,
+    String32,
+    String64,
+    Other(u8),
+}
+
+impl ParamType {
+    fn from_enum(e: u8) -> ParamType {
+        match e {
+            1 => ParamType::F32,
+            2 => ParamType::Int,
+            3 => ParamType::Vec2,
+            4 => ParamType::Vec3,
+            5 => ParamType::Vec4,
+            6 => ParamType::Color,
+            7 => ParamType::String32,
+            8 => ParamType::String64,
+            x => ParamType::Other(x),
+        }
+    }
+}
+
+/// Decode a leaf accessor whose body is `movz w0, #imm; ret` (optionally with leading nops) and return the immediate.
+/// None if the first real instruction is not that shape (so we never trust a non-trivial or faulting slot).
+fn const_return_imm(fn_addr: u64) -> Option<u32> {
+    if !readable_exec(fn_addr as usize) {
+        return None;
+    }
+    for i in 0..6u64 {
+        let w = read_u32(fn_addr + i * 4)?;
+        if w == 0xD503201F {
+            continue; // nop
+        }
+        // movz w0, #imm16 (hw=0, Rd=0): 0x52800000 | (imm16<<5)
+        if w & 0xFFE0_001F == 0x5280_0000 {
+            return Some((w >> 5) & 0xFFFF);
+        }
+        return None;
+    }
+    None
+}
+
+/// Decode a leaf `add x0, x0, #imm12; ret` (ptr()) and return the value offset. None if not that shape.
+fn add_imm_offset(fn_addr: u64) -> Option<u64> {
+    if !readable_exec(fn_addr as usize) {
+        return None;
+    }
+    let w = read_u32(fn_addr)?;
+    // add x0, x0, #imm12 (64-bit, shift 0, Rd=Rn=0): 0x91000000 | (imm12<<10)
+    if w & 0xFFC0_03FF == 0x9100_0000 {
+        return Some(((w >> 10) & 0xFFF) as u64);
+    }
+    None
+}
+
+/// Read vtable slot `slot` (a function pointer) from an object's vtable.
+fn vfn(vtable: u64, slot: u64) -> Option<u64> {
+    read_u64(vtable + slot)
+}
+
+/// What one Parameter node is: its type, the byte offset of its value, and the value size. All taken from the node's
+/// own vtable accessors. None if the node does not present the ParameterBase accessor shape (so a stray pointer is
+/// rejected, not misread).
+pub struct ParamShape {
+    pub ty: ParamType,
+    pub value_off: u64,
+    pub size: u32,
+}
+
+pub fn shape(node: u64) -> Option<ParamShape> {
+    let vtable = read_u64(node)?;
+    let ty_e = const_return_imm(vfn(vtable, SLOT_GET_TYPE)?)? as u8;
+    let value_off = add_imm_offset(vfn(vtable, SLOT_PTR)?)?;
+    // size() may be a plain const; if it is not the simple shape, fall back to the type's natural size.
+    let size = const_return_imm(vfn(vtable, SLOT_SIZE)?).unwrap_or(0);
+    Some(ParamShape { ty: ParamType::from_enum(ty_e), value_off, size })
+}
+
+/// The crc32 name hash of a parameter (its string name, resolved against a dictionary elsewhere).
+pub fn name_hash(node: u64) -> Option<u32> {
+    read_u64(node + NAME_HASH).map(|v| v as u32)
+}
+
+/// Read a parameter's value as a typed, display-ready value. Reads at node + ptr()-offset, interpreting per getType().
+pub fn read_value(node: u64) -> Option<ParamValue> {
+    let s = shape(node)?;
+    let a = node + s.value_off;
+    Some(match s.ty {
+        ParamType::F32 => ParamValue::F32(f32::from_bits(read_u32(a)?)),
+        ParamType::Int => ParamValue::Int(read_u32(a)? as i32),
+        ParamType::Vec2 => ParamValue::Vec(vec_n(a, 2)?),
+        ParamType::Vec3 => ParamValue::Vec(vec_n(a, 3)?),
+        ParamType::Vec4 | ParamType::Color => ParamValue::Vec(vec_n(a, 4)?),
+        ParamType::String32 | ParamType::String64 => {
+            // The inline sead string buffer layout is not yet confirmed; show the text if it reads as a C-string,
+            // else a placeholder so the parameter still appears (honest about the unresolved layout).
+            let cap = if s.ty == ParamType::String32 { 32 } else { 64 };
+            ParamValue::Text(crate::editor::read_cstr(a, cap).unwrap_or_else(|| "<string: layout TBD>".into()))
+        }
+        ParamType::Other(e) => ParamValue::Other(e),
+    })
+}
+
+fn vec_n(a: u64, n: usize) -> Option<Vec<f32>> {
+    (0..n as u64).map(|i| read_u32(a + i * 4).map(f32::from_bits)).collect()
+}
+
+/// A read parameter value.
+pub enum ParamValue {
+    F32(f32),
+    Int(i32),
+    Vec(Vec<f32>),
+    Text(String),
+    Other(u8),
+}
+
+/// Walk an intrusive ParameterList from its head node, yielding each ParameterBase address. Bounded so a corrupt link
+/// cannot loop forever. This is the game's own enumeration (next = +0x10).
+pub fn walk_list(head: u64, max: usize) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut cur = head;
+    while cur != 0 && out.len() < max {
+        if read_u64(cur).is_none() {
+            break; // not a readable node
+        }
+        out.push(cur);
+        cur = read_u64(cur + NEXT).unwrap_or(0);
+    }
+    out
+}

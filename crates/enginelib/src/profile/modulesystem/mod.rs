@@ -7,4 +7,6 @@
 // shared code that already has more than one future consumer.)
 
 #[cfg(nx_native)]
+pub mod agl;
+#[cfg(nx_native)]
 pub mod editor;

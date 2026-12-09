@@ -376,6 +376,23 @@ fn memory_panel(ui: &Ui, st: &mut State) {
             None => ui.text_disabled(format!("+{:03x}  <unreadable>", i * 8)),
         }
     }
+    // If this address begins a run of the game's own reflected parameters (e.g. an agl ParameterList), show them typed
+    // and named — the backend walks the game's own list and accessors; the generic navigator stays game-agnostic.
+    let params = backend::with(|bk| bk.params_at(b)).unwrap_or_default();
+    if !params.is_empty() {
+        ui.separator();
+        ui.text_disabled(format!("{} parameter(s) here (name-hash : value):", params.len()));
+        for f in &params {
+            match &f.value {
+                FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
+                FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
+                FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
+            }
+        }
+    }
     if !st.status.is_empty() {
         ui.separator();
         ui.text_wrapped(&st.status);

@@ -65,4 +65,32 @@ impl GameEditorBackend for ModuleSystemEditor {
             },
         ]
     }
+
+    fn params_at(&self, addr: u64) -> Vec<Field> {
+        use super::agl::{self, ParamValue};
+        // Only treat `addr` as a parameter if it presents the agl ParameterBase accessor shape; then walk the game's
+        // own intrusive ParameterList (next = +0x10), reading each node through its own getType/ptr/size accessors.
+        if agl::shape(addr).is_none() {
+            return Vec::new();
+        }
+        agl::walk_list(addr, 512)
+            .into_iter()
+            .take_while(|&n| agl::shape(n).is_some())
+            .filter_map(|n| {
+                let v = agl::read_value(n)?;
+                let name = agl::name_hash(n).map(|h| format!("{h:#010x}")).unwrap_or_else(|| "?".into());
+                let value = match v {
+                    ParamValue::F32(f) => FieldValue::Float(f),
+                    ParamValue::Int(i) => FieldValue::Int(i as i64),
+                    ParamValue::Vec(c) if c.len() == 3 => FieldValue::Vec3([c[0], c[1], c[2]]),
+                    ParamValue::Vec(c) => {
+                        FieldValue::Text(c.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(", "))
+                    }
+                    ParamValue::Text(s) => FieldValue::Text(s),
+                    ParamValue::Other(e) => FieldValue::Opaque(format!("type {e:#x}")),
+                };
+                Some(Field { name, value })
+            })
+            .collect()
+    }
 }
