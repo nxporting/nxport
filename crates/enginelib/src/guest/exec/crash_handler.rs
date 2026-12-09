@@ -15,7 +15,7 @@ static WATCH_HIT_TOTAL: AtomicUsize = AtomicUsize::new(0);
 // Page waiting to be re-protected after the single-step instruction completes.
 static PENDING_REPROTECT: AtomicUsize = AtomicUsize::new(0);
 // Maximum write-hits per page before the watchpoint is permanently removed.
-const MAX_WATCH_HITS: usize = 400;
+const MAX_WATCH_HITS: usize = 60;
 
 /// Install a persistent mprotect watchpoint on the 4 KiB page containing `addr`.
 /// The page is re-protected after each write via ARM64 software single-step.
@@ -26,26 +26,7 @@ pub fn watch_focus() -> usize {
     *F.get_or_init(|| crate::settings::get().trace.watch_addr.map_or(0, |a| a.0))
 }
 
-/// macOS does not reliably deliver the SIGTRAP after the software-step, so PENDING_REPROTECT can be left set and the
-/// watched page stays writable (only the first write is caught). A helper thread re-protects any pending page after a
-/// short delay — by then the faulting instruction (retried on handler return) has completed — so later writes keep
-/// faulting and get caught. Lets a watchpoint find a SPECIFIC write (e.g. a per-frame matrix setter), not just the first.
-fn ensure_rearm_thread() {
-    static STARTED: AtomicUsize = AtomicUsize::new(0);
-    if STARTED.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        return;
-    }
-    std::thread::spawn(|| loop {
-        std::thread::sleep(std::time::Duration::from_micros(300));
-        let p = PENDING_REPROTECT.swap(0, Ordering::SeqCst);
-        if p != 0 {
-            let _ = unsafe { crate::platform::os::protect(p, 0x4000, crate::platform::os::Prot::Read) };
-        }
-    });
-}
-
 pub fn add_watchpoint(addr: usize) -> bool {
-    ensure_rearm_thread();
     let page = addr & !0x3fff;
     for slot in &WATCH_PAGES {
         if slot

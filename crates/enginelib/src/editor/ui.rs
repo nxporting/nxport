@@ -48,7 +48,6 @@ struct State {
     mem_follow: String,
     mem_base: u64,
     mem_hist: Vec<u64>,
-    mem_edit: [f32; 3],
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
@@ -81,7 +80,6 @@ impl Default for State {
             mem_follow: "0".to_string(),
             mem_base: 0,
             mem_hist: Vec::new(),
-            mem_edit: [0.0; 3],
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
             actors: Vec::new(),
@@ -331,44 +329,6 @@ fn memory_panel(ui: &Ui, st: &mut State) {
     if ui.button("\u{2192} scene 0x462bc08") {
         st.mem_goto(base + 0x462bc08);
     }
-    // Software breakpoints, set and cleared at runtime (no restart). "Set BP here" patches the address shown below;
-    // each hit's first-call x0..x7 become navigable roots (click to follow) — exploration is the navigator's job, not
-    // the breakpoint handler's.
-    ui.separator();
-    if ui.button("Set BP here") {
-        unsafe { super::breakpoint::install(st.mem_base as usize, "ui") };
-    }
-    ui.same_line();
-    if ui.button("Clear all BPs") {
-        unsafe { super::breakpoint::clear_all() };
-    }
-    let hits = super::breakpoint::hits_snapshot();
-    if !hits.is_empty() {
-        ui.text_disabled("breakpoints (click a register to follow it):");
-        for (id, bp) in hits.iter().enumerate() {
-            ui.text(format!(
-                "[{id}]{} {} @ {:#x}  x{}",
-                if bp.active { "" } else { " (cleared)" },
-                bp.label,
-                bp.addr,
-                bp.hits
-            ));
-            if bp.active {
-                ui.same_line();
-                if ui.button(format!("clear##bpc{id}")) {
-                    unsafe { super::breakpoint::uninstall(bp.addr) };
-                }
-            }
-            for (k, &v) in bp.regs.iter().enumerate() {
-                if v != 0 {
-                    ui.same_line();
-                    if ui.button(format!("x{k}##bp{id}_{k}")) {
-                        st.mem_goto(v);
-                    }
-                }
-            }
-        }
-    }
     ui.separator();
     ui.input_text("main+hex", &mut st.mem_input).hint("462b028").build();
     ui.same_line();
@@ -417,23 +377,6 @@ fn memory_panel(ui: &Ui, st: &mut State) {
             }
             None => ui.text_disabled(format!("+{:03x}  <unreadable>", i * 8)),
         }
-    }
-    // Live edit: write three f32 at the current address (e.g. a banc actor's Translate at actor+0x00). Reads on "Load",
-    // writes only on "Apply" (guarded; a non-writable page is reported). Navigate to actor+0 first.
-    ui.separator();
-    if ui.button("Load xyz") {
-        st.mem_edit = [
-            super::read_f32(b).unwrap_or(0.0),
-            super::read_f32(b + 4).unwrap_or(0.0),
-            super::read_f32(b + 8).unwrap_or(0.0),
-        ];
-    }
-    ui.same_line();
-    ui.text_disabled("edit 3 f32 here (Translate):");
-    vec3(ui, "xyz", &mut st.mem_edit);
-    if ui.button("Apply (write 3 f32)") {
-        let ok = super::write_f32(b, st.mem_edit[0]) && super::write_f32(b + 4, st.mem_edit[1]) && super::write_f32(b + 8, st.mem_edit[2]);
-        st.status = if ok { format!("wrote ({:.3}, {:.3}, {:.3}) @ {b:#x}", st.mem_edit[0], st.mem_edit[1], st.mem_edit[2]) } else { format!("write failed @ {b:#x} (page not writable?)") };
     }
     if !st.status.is_empty() {
         ui.separator();

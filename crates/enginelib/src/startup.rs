@@ -987,14 +987,6 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
         let mut syms = module_symbols(&mut mem_space, sdk.as_ref(), main_base);
         let svc_entry =
             mem_space.make_hle_trampoline(crate::hle!(horizon::svc::svc_dispatch(_, _))) as usize;
-        // Runtime breakpoints (any game): reserve a wrapper pool and the shared logging handler (make_hle_trampoline, so
-        // a hit runs on a host stack and is in branch range). editor::breakpoint::install patches sites at runtime.
-        #[cfg(nx_native)]
-        {
-            let bp_handler =
-                mem_space.make_hle_trampoline(crate::hle!(crate::editor::breakpoint::bp_hit(_, _))) as usize;
-            crate::editor::breakpoint::reserve(bp_handler);
-        }
         let unresolved = mem_space
             .make_hle_trampoline(crate::hle!(guest::module_loader::unresolved_import()))
             as usize;

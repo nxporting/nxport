@@ -14,7 +14,6 @@
 
 pub mod backend;
 pub mod bcett;
-pub mod breakpoint;
 pub mod formats;
 pub mod output;
 
@@ -118,14 +117,6 @@ fn readable(addr: u64, len: u64) -> bool {
     }
 }
 
-/// Whether `addr` is in a mapped, executable region (prot bit 2 = execute) — a valid place for a breakpoint.
-pub(crate) fn readable_exec(addr: usize) -> bool {
-    matches!(
-        unsafe { crate::guest::exec::crash_handler::vm_region(addr) },
-        Some((start, end, prot)) if start <= addr && addr + 4 <= end && prot & 4 != 0
-    )
-}
-
 /// Read a u64 at a mapped guest address (any region); None if the page is unmapped/unreadable. Unaligned-safe.
 pub(crate) fn read_u64(addr: u64) -> Option<u64> {
     readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
@@ -133,68 +124,6 @@ pub(crate) fn read_u64(addr: u64) -> Option<u64> {
 
 pub(crate) fn read_u32(addr: u64) -> Option<u32> {
     readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
-}
-
-pub(crate) fn read_f32(addr: u64) -> Option<f32> {
-    read_u32(addr).map(f32::from_bits)
-}
-
-/// Write a u32 to a mapped, writable guest address (prot bit 1 = write); returns false without writing if the page is
-/// not writable or not mapped. Used only for live edits the user triggers (e.g. moving an actor by its Translate).
-pub(crate) fn write_u32(addr: u64, val: u32) -> bool {
-    let ok = matches!(
-        unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) },
-        Some((start, end, prot)) if start as u64 <= addr && addr + 4 <= end as u64 && prot & 2 != 0
-    );
-    if ok {
-        unsafe { (addr as *mut u32).write_unaligned(val) };
-    }
-    ok
-}
-
-pub(crate) fn write_f32(addr: u64, val: f32) -> bool {
-    write_u32(addr, val.to_bits())
-}
-
-/// A finite float that could be a world coordinate: rejects NaN/inf and the huge values a pointer's low 32 bits float to.
-fn coordish(f: f32) -> bool {
-    f.is_finite() && (f == 0.0 || (f.abs() >= 1e-3 && f.abs() < 1.0e6))
-}
-
-/// Scan [addr, addr+len) at 4-byte stride for 3 consecutive f32 that look like a transform component (a Translate's big
-/// xz anchors it); print each hit's offset so one run pins where the live transform sits relative to the PreActor.
-fn scan_vec3(label: &str, addr: u64, len: u64) {
-    let mut o = 0u64;
-    while o + 12 <= len {
-        if let (Some(a), Some(b), Some(c)) = (read_f32(addr + o), read_f32(addr + o + 4), read_f32(addr + o + 8)) {
-            let big = [a, b, c].iter().filter(|v| v.abs() >= 1.0).count();
-            if coordish(a) && coordish(b) && coordish(c) && big >= 1 {
-                println!("[banc]   {label}+{o:#x}: vec3({a:.3}, {b:.3}, {c:.3})");
-            }
-        }
-        o += 4;
-    }
-}
-
-/// Scan [addr, addr+len) for qwords that are string pointers, and the inline bytes themselves, printing any readable
-/// ASCII string with its offset — the Gyaml actor name anchors a real PreActor, naming the live layout's name field.
-fn scan_strings(label: &str, addr: u64, len: u64) {
-    let mut o = 0u64;
-    while o < len {
-        if let Some(v) = read_u64(addr + o) {
-            if let Some(s) = read_cstr(v, 48) {
-                if s.len() >= 3 {
-                    println!("[banc]   {label}+{o:#x} ->str \"{s}\"");
-                }
-            }
-        }
-        if let Some(s) = read_cstr(addr + o, 48) {
-            if s.len() >= 3 {
-                println!("[banc]   {label}+{o:#x} =str \"{s}\"");
-            }
-        }
-        o += 8;
-    }
 }
 
 /// Read a short NUL-terminated printable-ASCII string (e.g. a Gyaml name pointer). None if not printable ASCII.
@@ -238,51 +167,30 @@ pub(crate) fn banc_dump() {
         read_u32(mgr + 0x150),
         read_u64(mgr + 0x158),
     );
-    // The whole manager struct up to past the hash-index and the visitor/ctx the worker (FUN_00b77d70) feeds to the
-    // actor parser (sub_b78cbc): +0x148 is an array of 0x2e0-byte map-unit records (resources), not a pointer array;
-    // the real actor registry is reached through the visitor at +0x1b8 (its vtable[0] stores each parsed actor).
+    // The whole manager struct up to past the hash-index: shows every container pointer and nearby count in one view
+    // (candidates for the PreActor list: the grown 8-byte vector at +0x20, and +0x148 / count +0x140).
     println!("[banc] manager struct @ {mgr:#x}:");
-    dump_region(mgr, 0x230);
-    // The worker's visitor (+0x1b8) and ctx (+0x1d8): print each sub-object's vtable[0..4] function addresses (the
-    // registration fn to hook next) and scan them + their pointees for the actor array (Gyaml name + Translate vec3).
-    for (name, coff) in [("visitor", 0x1b8u64), ("ctx", 0x1d8)] {
-        let obj = mgr + coff;
-        println!("[banc] {name} @ {obj:#x}:");
-        dump_region(obj, 0x40);
-        if let Some(vt) = read_u64(obj) {
-            if readable(vt, 0x28) {
-                let fns: Vec<String> = (0..5).map(|k| format!("{:#x}", read_u64(vt + k * 8).unwrap_or(0))).collect();
-                println!("[banc]   {name} vtable {vt:#x} fns[0..5] = [{}]", fns.join(", "));
+    dump_region(mgr, 0x180);
+    // Deref each candidate container and dump its first entries, both as pointer-to-struct and inline, so one run
+    // reveals which holds PreActors and the runtime field layout (a Gyaml-name pointer anchors a real PreActor).
+    for &coff in &[0x20u64, 0x148] {
+        let Some(arr) = read_u64(mgr + coff) else { continue };
+        if !readable(arr, 8) {
+            continue;
+        }
+        println!("[banc] container +{coff:#x} -> array {arr:#x}:");
+        for i in 0..4u64 {
+            let slot = arr + i * 8;
+            let entry = read_u64(slot);
+            println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
+            if let Some(p) = entry {
+                if readable(p, 8) {
+                    dump_region(p, 0x90);
+                }
             }
         }
-        explore(name, obj, 2);
-    }
-    // One map-unit record at the real 0x2e0 stride, for context (resources + the unit's bcett path, not actors).
-    if let Some(arr) = read_u64(mgr + 0x148) {
-        if readable(arr, 0x40) {
-            println!("[banc] unit[0] @ {arr:#x} (0x2e0 stride):");
-            dump_region(arr, 0x40);
-            scan_strings("unit[0]", arr, 0x2e0);
-        }
-    }
-}
-
-/// Walk a live object: dump it, scan for a coordinate-like vec3 and strings (a Gyaml name + Translate anchor an actor),
-/// and recurse `depth` levels through its pointer fields. The headless way to find the actor registry's live layout.
-pub(crate) fn explore(label: &str, addr: u64, depth: u32) {
-    if depth == 0 || !readable(addr, 0x40) {
-        return;
-    }
-    scan_vec3(label, addr, 0x80);
-    scan_strings(label, addr, 0x80);
-    let mut o = 0u64;
-    while o < 0x60 {
-        if let Some(q) = read_u64(addr + o) {
-            if q != addr && readable(q, 0x40) {
-                explore(&format!("{label}+{o:#x}->"), q, depth - 1);
-            }
-        }
-        o += 8;
+        println!("[banc]  inline head @ {arr:#x}:");
+        dump_region(arr, 0x90);
     }
 }
 

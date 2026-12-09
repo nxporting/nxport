@@ -589,23 +589,6 @@ group! {
         /// Metal shader validation (invalid GPU memory accesses are reported instead of faulting); the Vulkan backend's
         /// validation layer
         validate: bool = false,
-        /// Runtime breakpoints: guest addresses (hex, module+offset or absolute) to patch with a logging wrapper that
-        /// prints the argument registers on each hit (game-agnostic live RE; see editor::breakpoint)
-        breakpoint: Vec<String> = Vec::new(),
-        /// Present frame at which to install --breakpoint sites (default: as soon as the first frame is presented)
-        breakpoint_at: Option<u64> = None,
-        /// On a breakpoint's first hit, also dump a struct the args point at: "reg:off:len" (e.g. 1:0:0x30 = [x1] 48 bytes)
-        breakpoint_capture: Option<String> = None,
-        /// Present frame at which to clear all --breakpoint sites (restore original instructions, full speed)
-        breakpoint_clear_at: Option<u64> = None,
-        /// On a breakpoint's first hit, scan this register's (0-7) object graph for a coordinate vec3 (auto-find a transform)
-        breakpoint_scan: Option<u64> = None,
-        /// Every hit, add "dx,dy,dz" to the 3 f32 at the --breakpoint-capture chain target (test a transform is editable)
-        breakpoint_poke: Option<String> = None,
-        /// On first hit, arm a write-watchpoint on the --breakpoint-capture chain target (find who writes it, e.g. a setter)
-        breakpoint_watch: bool = false,
-        /// Act only when the --breakpoint-capture chain's first f32 is in "min,max" (target one object, e.g. the player's X)
-        breakpoint_cond: Option<String> = None,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,
