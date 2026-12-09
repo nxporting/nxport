@@ -602,6 +602,8 @@ group! {
         breakpoint_scan: Option<u64> = None,
         /// Every hit, add "dx,dy,dz" to the 3 f32 at the --breakpoint-capture chain target (test a transform is editable)
         breakpoint_poke: Option<String> = None,
+        /// On first hit, arm a write-watchpoint on the --breakpoint-capture chain target (find who writes it, e.g. a setter)
+        breakpoint_watch: bool = false,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running
         gpu_checkpoints: bool = true,

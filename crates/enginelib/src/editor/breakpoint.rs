@@ -50,6 +50,14 @@ static SCAN_REG: AtomicUsize = AtomicUsize::new(usize::MAX);
 static SCAN_ADDR: [AtomicU64; POOL_BPS] = [const { AtomicU64::new(0) }; POOL_BPS];
 static SCAN_DONE: [AtomicBool; POOL_BPS] = [const { AtomicBool::new(false) }; POOL_BPS];
 
+// Watch mode: on the first hit, arm a write-watchpoint on the capture chain's target so the next writer (e.g. the
+// per-frame matrix setter upstream of the draw) is reported with its PC/LR by the crash handler ([WATCH] lines).
+static WATCH_ARM: AtomicBool = AtomicBool::new(false);
+pub fn set_watch() {
+    WATCH_ARM.store(true, Ordering::SeqCst);
+    println!("[bp] arm a write-watchpoint on the capture chain target at first hit");
+}
+
 // Poke mode: every hit, add (dx,dy,dz) to the three f32 at the capture chain's target. Tests whether a found transform
 // is the live editable one (displace it and see the scene move). Writes are guarded (data pages only).
 static POKE_ON: AtomicBool = AtomicBool::new(false);
@@ -369,7 +377,11 @@ pub unsafe extern "C" fn bp_hit(regs: usize, id: usize) {
         // Optional deref-capture: follow the pointer chain now and record the final address; drain() reads the struct
         // later on the present thread (so it sees fields the callee fills after entry, off this hooked worker thread).
         if CAP_LEN.load(Ordering::Relaxed) > 0 {
-            CAP_ADDR[id].store(resolve_chain(r).unwrap_or(0), Ordering::Relaxed);
+            let a = resolve_chain(r).unwrap_or(0);
+            CAP_ADDR[id].store(a, Ordering::Relaxed);
+            if a != 0 && WATCH_ARM.swap(false, Ordering::AcqRel) {
+                crate::guest::exec::crash_handler::add_watchpoint(a as usize);
+            }
         }
         let sreg = SCAN_REG.load(Ordering::Relaxed);
         if sreg < 8 {

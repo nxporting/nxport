@@ -562,6 +562,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 if let Some(spec) = &dbg.breakpoint_poke {
                     crate::editor::breakpoint::set_poke(spec);
                 }
+                if dbg.breakpoint_watch {
+                    crate::editor::breakpoint::set_watch();
+                }
                 for a in &dbg.breakpoint {
                     match usize::from_str_radix(a.trim().trim_start_matches("0x"), 16) {
                         Ok(addr) => unsafe { crate::editor::breakpoint::install(addr, "cli"); }
