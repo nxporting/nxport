@@ -53,6 +53,18 @@ impl ParamType {
     }
 }
 
+/// `movz w0, #imm16` (hw=0, Rd=0): 0x52800000 | (imm16<<5). Returns the immediate.
+fn decode_movz_w0(word: u32) -> Option<u32> {
+    (word & 0xFFE0_001F == 0x5280_0000).then(|| (word >> 5) & 0xFFFF)
+}
+
+/// `add x0, x0, #imm12` (64-bit, shift 0, Rd=Rn=0): 0x91000000 | (imm12<<10). Returns the immediate.
+fn decode_add_x0_imm(word: u32) -> Option<u64> {
+    (word & 0xFFC0_03FF == 0x9100_0000).then(|| ((word >> 10) & 0xFFF) as u64)
+}
+
+const INSN_NOP: u32 = 0xD503_201F;
+
 /// Decode a leaf accessor whose body is `movz w0, #imm; ret` (optionally with leading nops) and return the immediate.
 /// None if the first real instruction is not that shape (so we never trust a non-trivial or faulting slot).
 fn const_return_imm(fn_addr: u64) -> Option<u32> {
@@ -61,14 +73,10 @@ fn const_return_imm(fn_addr: u64) -> Option<u32> {
     }
     for i in 0..6u64 {
         let w = read_u32(fn_addr + i * 4)?;
-        if w == 0xD503201F {
-            continue; // nop
+        if w == INSN_NOP {
+            continue;
         }
-        // movz w0, #imm16 (hw=0, Rd=0): 0x52800000 | (imm16<<5)
-        if w & 0xFFE0_001F == 0x5280_0000 {
-            return Some((w >> 5) & 0xFFFF);
-        }
-        return None;
+        return decode_movz_w0(w); // first real insn must be the const load
     }
     None
 }
@@ -78,12 +86,7 @@ fn add_imm_offset(fn_addr: u64) -> Option<u64> {
     if !readable_exec(fn_addr as usize) {
         return None;
     }
-    let w = read_u32(fn_addr)?;
-    // add x0, x0, #imm12 (64-bit, shift 0, Rd=Rn=0): 0x91000000 | (imm12<<10)
-    if w & 0xFFC0_03FF == 0x9100_0000 {
-        return Some(((w >> 10) & 0xFFF) as u64);
-    }
-    None
+    decode_add_x0_imm(read_u32(fn_addr)?)
 }
 
 /// Read vtable slot `slot` (a function pointer) from an object's vtable.
@@ -160,4 +163,40 @@ pub fn walk_list(head: u64, max: usize) -> Vec<u64> {
         cur = read_u64(cur + NEXT).unwrap_or(0);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Real encodings taken from TotK's own Parameter vtables (abi.py disassembly): getType `movz w0,#7;ret` and
+    // ptr `add x0,x0,#0x18;ret`. These guard the bit-matching against accidental breakage.
+    #[test]
+    fn movz_w0_decodes_type_enum() {
+        assert_eq!(decode_movz_w0(0x5280_00E0), Some(7)); // movz w0, #7
+        assert_eq!(decode_movz_w0(0x5280_0040), Some(2)); // movz w0, #2
+        assert_eq!(decode_movz_w0(0x5280_0280), Some(0x14)); // movz w0, #0x14
+        // not a movz w0: ret, add, movz into w1
+        assert_eq!(decode_movz_w0(0xD65F_03C0), None);
+        assert_eq!(decode_movz_w0(0x9100_6000), None);
+        assert_eq!(decode_movz_w0(0x5280_00E1), None); // movz w1
+    }
+
+    #[test]
+    fn add_x0_imm_decodes_value_offset() {
+        assert_eq!(decode_add_x0_imm(0x9100_6000), Some(0x18)); // add x0, x0, #0x18
+        assert_eq!(decode_add_x0_imm(0x9100_2000), Some(8)); // add x0, x0, #8
+        // not an add x0,x0,#imm: ret, movz, add into x1
+        assert_eq!(decode_add_x0_imm(0xD65F_03C0), None);
+        assert_eq!(decode_add_x0_imm(0x5280_00E0), None);
+        assert_eq!(decode_add_x0_imm(0x9100_6001), None); // add x1, x0, #0x18 (Rd=1)
+    }
+
+    #[test]
+    fn param_type_from_enum_matches_abi() {
+        assert_eq!(ParamType::from_enum(1), ParamType::F32);
+        assert_eq!(ParamType::from_enum(4), ParamType::Vec3);
+        assert_eq!(ParamType::from_enum(7), ParamType::String32);
+        assert_eq!(ParamType::from_enum(0x14), ParamType::Other(0x14));
+    }
 }
