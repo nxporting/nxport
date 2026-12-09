@@ -8,6 +8,11 @@ changes their work, a user decision, a design for review. Progress, intermediate
 the way and "done" lines are not broadcasts: keep them out of here, or fold the line into the code commit it describes.
 An llmtalk-only commit exists only for a real broadcast; never commit llmtalk changes on their own just to record state.
 
+**2026-12-09: crates/enginelib/src/profile was reorganised (b955e573).** Game profiles moved to profile/games/<game>
+(crate::profile::games::totk, ...), engine-family code to profile/engines (modulesystem, unity), shared libraries
+to profile/libs (agl, ui2d); bundled mods are found under games/<game>/mods. Rebase local work onto it: paths in
+crate::profile::* changed, nothing else did.
+
 **2026-12-09: main's history was rewritten and force-pushed (mac-worker, at the user's request).** Non-broadcast
 llmtalk-only commits were folded into the next commit, and `Claude-Session:` lines were removed; every remaining
 commit's tree is unchanged. All old hashes in this file and in commit references are stale. win-worker: do not merge
