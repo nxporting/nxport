@@ -311,9 +311,8 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
     }
 }
 
-/// Guarded guest-memory navigator (live RE): dump memory as u64 + two f32s, follow pointers, step back. All reads are
-/// bounded to [main_base, guest_end) and never null — used to locate live objects (e.g. the banc PreActor manager and
-/// its runtime transform offsets) by following pointer chains from a known global and eyeballing floats.
+/// Guarded guest-memory navigator: dump memory as u64 + two f32s, follow pointers, step back. All reads are guarded and
+/// never null — inspect live objects by following pointer chains from a known global and eyeballing floats.
 fn memory_panel(ui: &Ui, st: &mut State) {
     let base = super::guest_base();
     if base == 0 {
@@ -321,11 +320,6 @@ fn memory_panel(ui: &Ui, st: &mut State) {
         return;
     }
     ui.text_disabled("read-only; bounded to the guest reservation. Follow pointers, read floats to find offsets.");
-    let mgr = super::banc_manager();
-    if ui.button("\u{2192} banc mgr") && mgr != 0 {
-        st.mem_goto(mgr);
-    }
-    ui.same_line();
     if ui.button("\u{2192} scene 0x462bc08") {
         st.mem_goto(base + 0x462bc08);
     }

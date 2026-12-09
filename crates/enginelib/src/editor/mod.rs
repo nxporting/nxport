@@ -25,7 +25,7 @@ pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use ui::{apply_input, render};
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Whether the editor has focus.
@@ -80,20 +80,9 @@ pub(crate) fn drain_input() -> Vec<InputEvent> {
 }
 
 // ---------------------------------------------------------------------------
-// Live-memory access: reading the running game's object graph (RE of the live plane). Guarded to the guest
-// reservation so a bad address returns None instead of faulting. Headless-safe (no UI). See EDITOR_PLAN.md.
+// Live-memory access: guarded reads of the running game's memory for the Memory navigator. A bad address returns None
+// instead of faulting. Headless-safe (no UI).
 // ---------------------------------------------------------------------------
-
-/// The live banc PreActor manager pointer, captured at its init by a profile hook (0 until captured).
-static LIVE_BANC_MANAGER: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn set_banc_manager(ptr: u64) {
-    LIVE_BANC_MANAGER.store(ptr, Ordering::Relaxed);
-}
-
-pub(crate) fn banc_manager() -> u64 {
-    LIVE_BANC_MANAGER.load(Ordering::Relaxed)
-}
 
 pub(crate) fn guest_base() -> u64 {
     crate::guest::exec::crash_handler::get_guest_base() as u64
@@ -104,7 +93,7 @@ pub(crate) fn guest_end() -> u64 {
 }
 
 /// Whether [addr, addr+len) is entirely in one mapped, readable VM region (so a raw read won't fault). Covers the game
-/// heap arena, not just the module range — live objects (e.g. the banc manager) live in the heap, far above guest_end.
+/// heap arena, not just the module range — live objects live in the heap, far above guest_end.
 fn readable(addr: u64, len: u64) -> bool {
     if addr < 0x10000 || len == 0 {
         return false;
@@ -122,91 +111,4 @@ pub(crate) fn read_u64(addr: u64) -> Option<u64> {
     readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
 }
 
-pub(crate) fn read_u32(addr: u64) -> Option<u32> {
-    readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
-}
 
-/// Read a short NUL-terminated printable-ASCII string (e.g. a Gyaml name pointer). None if not printable ASCII.
-pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
-    // Bound the scan to the mapped region so a name near a region edge does not fault.
-    let region_end = unsafe { crate::guest::exec::crash_handler::vm_region(addr as usize) }
-        .filter(|&(start, _, prot)| start as u64 <= addr && prot & 1 != 0)
-        .map(|(_, end, _)| end as u64)?;
-    let mut s = String::new();
-    for i in 0..max as u64 {
-        if addr + i >= region_end {
-            break;
-        }
-        let c = unsafe { (addr as *const u8).add(i as usize).read() };
-        if c == 0 {
-            return (!s.is_empty()).then_some(s);
-        }
-        if !(0x20..0x7f).contains(&c) {
-            return None;
-        }
-        s.push(c as char);
-    }
-    (!s.is_empty()).then_some(s)
-}
-
-/// Headless RE dump of the live banc PreActor manager: its candidate count/array (and hash-index), the manager struct,
-/// and the first few array entries (both as pointers-to-structs and inline) as u64/f32 with any ASCII noted — to find
-/// the runtime Gyaml-name and transform offsets. Triggered by --editor-banc-dump=<frame>. Remove once the layout is
-/// pinned (an investigation probe).
-pub(crate) fn banc_dump() {
-    let mgr = banc_manager();
-    println!("[banc] manager = {mgr:#x}  (guest_base {:#x}, end {:#x})", guest_base(), guest_end());
-    if mgr == 0 {
-        println!("[banc] manager not captured (the init hook did not fire)");
-        return;
-    }
-    println!(
-        "[banc] +0x140 count={:?}  +0x148 array={:#x?}  +0x150 hcount={:?}  +0x158 hidx={:#x?}",
-        read_u32(mgr + 0x140),
-        read_u64(mgr + 0x148),
-        read_u32(mgr + 0x150),
-        read_u64(mgr + 0x158),
-    );
-    // The whole manager struct up to past the hash-index: shows every container pointer and nearby count in one view
-    // (candidates for the PreActor list: the grown 8-byte vector at +0x20, and +0x148 / count +0x140).
-    println!("[banc] manager struct @ {mgr:#x}:");
-    dump_region(mgr, 0x180);
-    // Deref each candidate container and dump its first entries, both as pointer-to-struct and inline, so one run
-    // reveals which holds PreActors and the runtime field layout (a Gyaml-name pointer anchors a real PreActor).
-    for &coff in &[0x20u64, 0x148] {
-        let Some(arr) = read_u64(mgr + coff) else { continue };
-        if !readable(arr, 8) {
-            continue;
-        }
-        println!("[banc] container +{coff:#x} -> array {arr:#x}:");
-        for i in 0..4u64 {
-            let slot = arr + i * 8;
-            let entry = read_u64(slot);
-            println!("[banc]  [{i}] @ {slot:#x} = {entry:#x?}");
-            if let Some(p) = entry {
-                if readable(p, 8) {
-                    dump_region(p, 0x90);
-                }
-            }
-        }
-        println!("[banc]  inline head @ {arr:#x}:");
-        dump_region(arr, 0x90);
-    }
-}
-
-/// Log `len` bytes at `addr` as rows of u64 hex + two f32, noting any slot that points to readable ASCII.
-fn dump_region(addr: u64, len: u64) {
-    let mut off = 0u64;
-    while off < len {
-        match read_u64(addr + off) {
-            Some(v) => {
-                let f0 = f32::from_bits(v as u32);
-                let f1 = f32::from_bits((v >> 32) as u32);
-                let note = read_cstr(v, 32).map(|s| format!("  \"{s}\"")).unwrap_or_default();
-                println!("[banc]   +{off:03x}  {v:016x}  {f0:>13.4} {f1:>13.4}{note}");
-            }
-            None => println!("[banc]   +{off:03x}  <unreadable>"),
-        }
-        off += 8;
-    }
-}

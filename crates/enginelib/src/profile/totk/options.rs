@@ -48,8 +48,6 @@ crate::settings::group! {
         native_render_lists: bool = false,
         /// Port hooks not installed: main+ offsets in hex (the game's own function then runs)
         no_port_hook: Vec<String> = Vec::new(),
-        /// Capture the banc PreActor manager at its init and dump it at this present frame (live-plane RE)
-        editor_banc_dump: Option<u64> = None,
         /// Apply mode: this port (its summary name) and the game take turns; both command lists are printed ([compare])
         compare_port: Option<String> = None,
     }

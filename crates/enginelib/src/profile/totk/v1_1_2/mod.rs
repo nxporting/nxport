@@ -112,28 +112,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // (model/render_list.rs, main+0x462bc08 — read every frame by the verified render RE). Object enumeration beyond
     // the scene root is the next RE step (work/docs/EDITOR_PLAN.md).
     #[cfg(nx_native)]
-    {
-        crate::editor::backend::set(Box::new(crate::profile::modulesystem::editor::ModuleSystemEditor::new(
-            crate::profile::modulesystem::editor::Addrs { scene_holder: 0x462bc08 },
-        )));
-        // Capture the banc PreActor manager pointer at its init (main+0x12ce65c, the manager in x0), so the editor
-        // reaches the live placement graph without guessing a global. A pre-hook that stores x0 and returns 0 (not
-        // handled) — the init then runs unchanged. See work/docs/EDITOR_PLAN.md "Live plane".
-        let pre = mem_space.make_hle_trampoline(crate::hle!(on_banc_init(_))) as usize;
-        let post = mem_space.make_hle_trampoline(crate::hle!(on_banc_init_end())) as usize;
-        model::hook(base, mem_space, 0x12ce65c, 0xd10403ff, pre, post, "Banc manager init");
-    }
+    crate::editor::backend::set(Box::new(crate::profile::modulesystem::editor::ModuleSystemEditor::new(
+        crate::profile::modulesystem::editor::Addrs { scene_holder: 0x462bc08 },
+    )));
 }
-
-#[cfg(nx_native)]
-pub unsafe extern "C" fn on_banc_init(manager: usize) -> u32 {
-    crate::editor::set_banc_manager(manager as u64);
-    println!("[banc] manager init captured: {manager:#x}");
-    0 // not handled: the game's init runs
-}
-
-#[cfg(nx_native)]
-pub unsafe extern "C" fn on_banc_init_end() {}
 
 #[cfg(nx_native)]
 unsafe fn install_native_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {

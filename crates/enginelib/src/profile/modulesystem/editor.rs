@@ -25,10 +25,6 @@ impl ModuleSystemEditor {
         crate::editor::read_u64(addr)
     }
 
-    fn read_u32(addr: u64) -> Option<u32> {
-        crate::editor::read_u32(addr)
-    }
-
     fn holder(&self, offset: usize) -> u64 {
         let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
         if base == 0 {
@@ -40,19 +36,14 @@ impl ModuleSystemEditor {
     fn scene(&self) -> u64 {
         self.holder(self.addrs.scene_holder)
     }
-
-    fn banc_manager(&self) -> u64 {
-        // The real manager pointer captured at its init by the profile hook (0 until gameplay); no global guess.
-        crate::editor::banc_manager()
-    }
 }
 
 impl GameEditorBackend for ModuleSystemEditor {
     fn status(&self) -> String {
-        if self.scene() == 0 && self.banc_manager() == 0 {
+        if self.scene() == 0 {
             "ModuleSystem: nothing live yet (enter gameplay)".to_string()
         } else {
-            "ModuleSystem: live objects reached (read-only; validating live-actor layout next)".to_string()
+            "ModuleSystem: live gsys scene reached (read-only)".to_string()
         }
     }
 
@@ -62,39 +53,10 @@ impl GameEditorBackend for ModuleSystemEditor {
         if scene != 0 {
             out.push(EditorObject { id: scene, kind: "Scene", label: "gsys scene".to_string() });
         }
-        let banc = self.banc_manager();
-        if banc != 0 {
-            out.push(EditorObject {
-                id: banc,
-                kind: "BancManager",
-                label: "banc PreActor manager (candidate)".to_string(),
-            });
-        }
         out
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
-        // Banc manager: show its candidate PreActor-array fields for a session to sanity-check (count vs the stage's
-        // actor count). These offsets are hypotheses from the RE (FUN_00b77d70), not yet confirmed.
-        if id == self.banc_manager() && id != 0 {
-            let count = Self::read_u32(id + 0x140);
-            let array = Self::read_u64(id + 0x148);
-            return vec![
-                Field { name: "address".to_string(), value: FieldValue::Int(id as i64) },
-                Field {
-                    name: "preactor_count (+0x140?)".to_string(),
-                    value: count.map(|c| FieldValue::Int(c as i64)).unwrap_or(FieldValue::Text("?".into())),
-                },
-                Field {
-                    name: "preactor_array (+0x148?)".to_string(),
-                    value: array.map(|a| FieldValue::Int(a as i64)).unwrap_or(FieldValue::Text("?".into())),
-                },
-                Field {
-                    name: "note".to_string(),
-                    value: FieldValue::Text("candidate offsets — confirm count vs stage actor count in a session".into()),
-                },
-            ];
-        }
         vec![
             Field { name: "address".to_string(), value: FieldValue::Int(id as i64) },
             Field {
