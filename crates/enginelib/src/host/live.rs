@@ -196,7 +196,7 @@ pub fn set_fps_in_title(on: bool) {
     crate::config::remember(|p| p.display.fps_in_title = Some(on));
 }
 
-/// TotK: game time from real time (profile/totk/frame_time.rs); off, the stock step from the present interval.
+/// TotK: game time from real time (profile/games/totk/frame_time.rs); off, the stock step from the present interval.
 pub fn real_time_speed() -> bool {
     LIVE.real_time_speed.load(Relaxed)
 }
@@ -226,7 +226,7 @@ pub fn set_real_time_speed(on: bool) {
     crate::config::remember(|p| p.totk.enhancements.dynamic_fps = Some(on));
 }
 
-/// TotK: the game renders at the window's shape and follows it (profile/totk/aspect.rs); off, its own 16:9 picture,
+/// TotK: the game renders at the window's shape and follows it (profile/games/totk/aspect.rs); off, its own 16:9 picture,
 /// letterboxed.
 /// Unity games' settings as the menu has them now (settings unity.*).
 pub struct UnityLive {

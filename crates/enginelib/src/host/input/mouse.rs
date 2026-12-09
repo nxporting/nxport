@@ -67,7 +67,7 @@ pub fn mouse_look_moved(dx: f32, dy: f32) {
 
 // ---- Exact mouse look -------------------------------------------------------------------------------------------------
 //
-// Where a game profile owns the camera's angles (profile/totk/camera_angles.rs), mouse movement is added to them
+// Where a game profile owns the camera's angles (profile/games/totk/camera_angles.rs), mouse movement is added to them
 // directly: MOUSE_DEG_PER_PX degrees per pixel times mouse-look-speed, nothing else, and the mouse does not move the
 // stick on that axis. The game's own rules decide what the angles do (a mode that does not take them ignores them, as it
 // would the stick). Every pixel is added once, the next time the game takes the angles; movement made while the game's

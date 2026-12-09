@@ -1,6 +1,6 @@
 // Profile definition for The Legend of Zelda: Breath of the Wild.
 
-use super::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
+use crate::profile::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
 
 pub mod aspect;
 pub mod frame_time;

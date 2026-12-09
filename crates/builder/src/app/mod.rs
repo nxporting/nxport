@@ -1334,12 +1334,12 @@ mod tests {
             name: "Kirby and the Forgotten Land".to_string(),
             version: Some("1.0.0".to_string()),
             title_id: nxport_enginelib::profile::KIRBY_TITLE_ID,
-            profile: Some(&nxport_enginelib::profile::kirby::PROFILE),
+            profile: Some(&nxport_enginelib::profile::games::kirby::PROFILE),
             is_32bit: false,
         });
         b.settings.totk.enhancements.dynamic_aspect_ratio = false;
         let edits = b.edits();
-        assert_eq!(edits.totk, nxport_enginelib::profile::totk::OptionsPatch::default());
+        assert_eq!(edits.totk, nxport_enginelib::profile::games::totk::OptionsPatch::default());
     }
 
     #[test]

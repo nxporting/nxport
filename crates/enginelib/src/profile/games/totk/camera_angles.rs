@@ -211,7 +211,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     install_aim(base, text, mem_space, native);
     crate::host::input::set_angle_sink(pitch);
     let what = if pitch { "the camera's yaw and pitch" } else { "the camera's yaw" };
-    println!("[+] TotK: mouse movement turns {what} directly (main+{at:#x}, profile/totk/camera_angles.rs)");
+    println!("[+] TotK: mouse movement turns {what} directly (main+{at:#x}, profile/games/totk/camera_angles.rs)");
 }
 
 /// Rewrites the camera-input test to ask `camera_input`: bl to it, then cbnz w0 to the test's own target.

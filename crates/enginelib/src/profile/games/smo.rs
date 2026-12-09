@@ -1,6 +1,6 @@
 // Profile definition for Super Mario Odyssey.
 
-use super::{GameKind, GameProfile, VersionProfile, SMO_TITLE_ID};
+use crate::profile::{GameKind, GameProfile, VersionProfile, SMO_TITLE_ID};
 
 pub static V1_4_1: VersionProfile = VersionProfile {
     version_string: "1.4.1",

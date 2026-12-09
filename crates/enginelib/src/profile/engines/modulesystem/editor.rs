@@ -4,7 +4,7 @@
 // Objects: the agl::env EnvObjs (lights, fog, projectors, lens flares) of each model scene, reached through the
 // game's scene slots and each scene's EnvObjMgr.
 
-use super::agl::{self, ParamValue};
+use crate::profile::libs::agl::{self, ParamValue};
 use crate::editor::backend::{EditorObject, Field, FieldValue, Folder, GameEditorBackend};
 use crate::editor::{read_u32, read_u64};
 

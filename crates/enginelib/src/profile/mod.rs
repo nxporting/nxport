@@ -1,21 +1,15 @@
 // Multi-game and multi-version registry. Identifies the running game title via ExeFS/main.npdm
 // and matches the version via the main NSO module Build ID.
 
-pub mod botw;
-// Engine-family-shared code (ModuleSystem: TotK/Splatoon3/Wonder…), distinct from each game's own profile. Holds the
-// editor's game-reading backend; gated like the editor it serves.
-#[cfg(nx_native)]
-pub mod modulesystem;
-pub mod unity;
-pub mod silver_pines;
+// games/: one profile per game (and per version below it); engines/: what games of one engine family share;
+// libs/: libraries games link across engines; frame_step: the real-time step games' frame-time hooks share.
+pub mod engines;
 pub mod frame_step;
-pub mod jamboree;
-pub mod kirby;
-pub mod smo;
-pub mod totk;
-pub mod ui2d;
-pub mod wonder;
+pub mod games;
+pub mod libs;
 
+use engines::unity;
+use games::{botw, jamboree, kirby, silver_pines, smo, totk, wonder};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -427,7 +421,7 @@ pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
 /// shape).
 pub fn renders_screen_shape() -> bool {
     match active().kind {
-        // BotW follows TotK's setting (profile/botw/aspect.rs), as its game time follows TotK's variable frame rate.
+        // BotW follows TotK's setting (profile/games/botw/aspect.rs), as its game time follows TotK's variable frame rate.
         GameKind::TotK | GameKind::BotW => crate::settings::get().totk.enhancements.dynamic_aspect_ratio,
         _ => false,
     }

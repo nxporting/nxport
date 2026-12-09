@@ -1,6 +1,6 @@
 // Profile definition for Silver Pines (Unity 6000.3, IL2CPP).
 
-use super::{GameKind, GameProfile, VersionProfile, SILVER_PINES_TITLE_ID};
+use crate::profile::{GameKind, GameProfile, VersionProfile, SILVER_PINES_TITLE_ID};
 
 pub static V1_0_0: VersionProfile = VersionProfile {
     version_string: "1.0.0",
@@ -25,7 +25,7 @@ pub static PROFILE: GameProfile = GameProfile {
     presets: &[],
     module_patches: &[],
     main_thread_tick: None,
-    mods: super::bundled::SILVER_PINES,
+    mods: crate::profile::bundled::SILVER_PINES,
 };
 
 fn options() -> crate::settings::SettingsPatch {

@@ -34,7 +34,7 @@ pub fn patch(name: &str, text: &mut [u8]) -> bool {
         .collect();
     let [at] = found[..] else { return false };
     text[at * 4..at * 4 + 4].copy_from_slice(&AT_ONCE.to_le_bytes());
-    println!("[+] TotK: {name}: the camera turns sideways without its ease-in (at {:#x}, profile/totk/camera_ease.rs)", at * 4);
+    println!("[+] TotK: {name}: the camera turns sideways without its ease-in (at {:#x}, profile/games/totk/camera_ease.rs)", at * 4);
     true
 }
 

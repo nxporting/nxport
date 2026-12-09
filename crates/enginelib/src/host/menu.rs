@@ -91,7 +91,7 @@ pub const RESOLUTIONS: [u32; 4] = [1, 2, 3, 4];
 
 /// <game> > Resolution as chosen this run (0: unchanged): it applies at the next launch.
 static RESOLUTION_CHOSEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// The field of view's choices, percent of the game's (profile::botw::aspect::FIELD_OF_VIEW).
+/// The field of view's choices, percent of the game's (profile::games::botw::aspect::FIELD_OF_VIEW).
 pub const FIELDS_OF_VIEW: [u32; 8] = [70, 80, 90, 100, 110, 120, 135, 150];
 /// Room for the cheats' ids: eight mods' files of dmnt's 0x7F cheats each.
 pub const CHEATS: u16 = 1024;
@@ -143,13 +143,13 @@ pub fn bar() -> Vec<Entry> {
         ]);
     } else if crate::profile::active().kind == crate::profile::GameKind::BotW {
         title.push(item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT));
-        if crate::profile::botw::aspect::has_field_of_view() {
+        if crate::profile::games::botw::aspect::has_field_of_view() {
             title.push(sub(
                 "Field of View",
                 FIELDS_OF_VIEW.iter().map(|&p| choice(field_of_view_label(p), id::FIELD_OF_VIEW + p as u16)).collect(),
             ));
         }
-        if crate::profile::botw::draw_distance::installed() {
+        if crate::profile::games::botw::draw_distance::installed() {
             title.push(sub(
                 "Draw Distance",
                 DRAW_DISTANCES
@@ -158,7 +158,7 @@ pub fn bar() -> Vec<Entry> {
                     .collect(),
             ));
         }
-        if crate::profile::botw::render_size::installed() && crate::gpu::try_backend().is_some_and(|b| b.scales_render_targets()) {
+        if crate::profile::games::botw::render_size::installed() && crate::gpu::try_backend().is_some_and(|b| b.scales_render_targets()) {
             title.push(sub(
                 "Resolution (next launch)",
                 RESOLUTIONS
@@ -169,9 +169,9 @@ pub fn bar() -> Vec<Entry> {
         }
         title.push(Separator);
     }
-    if let Some(why) = crate::profile::unity::detected().then(crate::profile::unity::unavailable).flatten() {
+    if let Some(why) = crate::profile::engines::unity::detected().then(crate::profile::engines::unity::unavailable).flatten() {
         title.extend([item(&format!("Unity settings: unavailable ({why})"), id::UNITY_UNAVAILABLE), Separator]);
-    } else if crate::profile::unity::detected() {
+    } else if crate::profile::engines::unity::detected() {
         title.extend([
             sub(
                 "Texture Size",
@@ -488,7 +488,7 @@ pub fn checked(cmd: u16) -> Option<bool> {
         c if (id::PRESENT..id::PRESENT + 3).contains(&c) => (c - id::PRESENT) as u32 == live::chosen_present_mode() as u32,
         id::ASYNC_SHADERS => overlay::is_async_shaders(),
         c if (id::ANISOTROPY..id::ANISOTROPY + 17).contains(&c) => (c - id::ANISOTROPY) as u32 == crate::gpu::anisotropy(),
-        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => (c - id::DRAW_DISTANCE) as u32 * 25 == crate::profile::botw::draw_distance::percent(),
+        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => (c - id::DRAW_DISTANCE) as u32 * 25 == crate::profile::games::botw::draw_distance::percent(),
         c if (id::RESOLUTION..id::RESOLUTION + 5).contains(&c) => {
             let chosen = RESOLUTION_CHOSEN.load(std::sync::atomic::Ordering::Relaxed);
             let k = if chosen != 0 { chosen } else { crate::settings::get().graphics.resolution_scale.clamp(1, 4) };
@@ -511,7 +511,7 @@ pub fn checked(cmd: u16) -> Option<bool> {
             UNITY_LOD_BIASES[(c - id::UNITY_LOD_BIAS) as usize] == live::unity().lod_bias_percent
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
-            (c - id::FIELD_OF_VIEW) as u32 == crate::profile::botw::aspect::field_of_view()
+            (c - id::FIELD_OF_VIEW) as u32 == crate::profile::games::botw::aspect::field_of_view()
         }
         id::MOUSE_LOOK => live::mouse_look(),
         id::EXACT_MOUSE_AIM => live::exact_mouse_aim(),
@@ -624,7 +624,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => {
             let p = (c - id::DRAW_DISTANCE) as u32 * 25;
-            crate::profile::botw::draw_distance::set_percent(p);
+            crate::profile::games::botw::draw_distance::set_percent(p);
             crate::config::remember(|s| s.graphics.draw_distance = Some(p));
             println!("[+] Graphics: draw distance {p}%");
         }
@@ -662,7 +662,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
             let p = (c - id::FIELD_OF_VIEW) as u32;
-            crate::profile::botw::aspect::set_field_of_view(p);
+            crate::profile::games::botw::aspect::set_field_of_view(p);
             crate::config::remember(|s| s.display.field_of_view = Some(p));
             println!("[+] Display: field of view {}", field_of_view_label(p));
         }

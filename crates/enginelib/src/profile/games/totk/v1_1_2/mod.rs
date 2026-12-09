@@ -112,8 +112,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // (slot 0 "Master_Field", slot 1 "UI"); EnvObj type info: the table EnvObj::registClass fills; icon names: the
     // table EnvObj::initialize_ tags objects from.
     #[cfg(nx_native)]
-    crate::editor::backend::set(Box::new(crate::profile::modulesystem::editor::ModuleSystemEditor::new(
-        crate::profile::modulesystem::editor::Addrs {
+    crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
+        crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,
             env_type_info: 0x4714040,
             env_icon_names: 0x45b7178,

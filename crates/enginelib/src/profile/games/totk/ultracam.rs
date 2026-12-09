@@ -59,7 +59,7 @@ pub fn patch(name: &str, text: &mut [u8]) -> bool {
     let [at] = found[..] else { return false };
     let i = (at + STORE) * 4;
     text[i..i + 4].copy_from_slice(&NOP.to_le_bytes());
-    println!("[+] TotK: {name}: patched UltraCam's viewport hook to keep its overlay size (at {:#x}, profile/totk/ultracam.rs)", at * 4);
+    println!("[+] TotK: {name}: patched UltraCam's viewport hook to keep its overlay size (at {:#x}, profile/games/totk/ultracam.rs)", at * 4);
     true
 }
 

@@ -69,12 +69,12 @@ fn compile_shader(src: &str, stage: naga::ShaderStage, out: &str) {
 }
 
 
-/// The mods profiles carry (src/profile/<game>/mods/<mod>/romfs|exefs/...) as tables in OUT_DIR/profile_mods.rs, one per
+/// The mods profiles carry (src/profile/games/<game>/mods/<mod>/romfs|exefs/...) as tables in OUT_DIR/profile_mods.rs, one per
 /// game: `pub static <GAME>: &[BundledMod]`. They may hold only patches (.ips, .pchtxt) under romfs/ or exefs/, never
 /// game content: anything else fails the build.
 fn bundle_profile_mods() {
     use std::fmt::Write;
-    let root = std::path::Path::new("src/profile");
+    let root = std::path::Path::new("src/profile/games");
     println!("cargo::rerun-if-changed={}", root.display());
     let mut out = String::new();
     let mut games: Vec<_> = std::fs::read_dir(root).unwrap().flatten().filter(|e| e.path().join("mods").is_dir()).collect();

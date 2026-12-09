@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::ui2d::{c_str, find_pane, Field};
+use crate::profile::libs::ui2d::{c_str, find_pane, Field};
 
 /// Where one version's code is (offsets in main).
 pub struct Sites {
@@ -255,7 +255,7 @@ pub const SCISSOR_CODE: [u32; 3] = [0xf940_27e1, 0x9100_03e0, 0xaa17_03e2];
 /// the draw info, then the rest as it was) and the clipping pane's (its `bl` to scissor_pane).
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
-    use crate::profile::totk::frame_time::replace_with_call;
+    use crate::profile::games::totk::frame_time::replace_with_call;
     let mut ok = true;
     for (at, expected) in s.layout {
         let Some(context) = layout_context(&expected) else {

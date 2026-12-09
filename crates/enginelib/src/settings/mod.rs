@@ -247,7 +247,7 @@ group! {
 }
 
 group! {
-    /// Unity games: Unity's own quality settings, changed while the game runs (profile/unity.rs).
+    /// Unity games: Unity's own quality settings, changed while the game runs (profile/engines/unity.rs).
     Unity "Unity games" [unity_texture_size, unity_frame_rate, unity_lod_bias] {
         /// Texture size: 0 full size, 1 half, 2 a quarter, 3 an eighth of each texture's width and height (Unity's
         /// texture mipmap limit; Silver Pines' own is a quarter); -1 the game's own. Full size takes up to 16x the
@@ -669,7 +669,7 @@ group! {
 
 pub(crate) use group;
 
-use crate::profile::totk::{Options as TotkOptions, OptionsPatch as TotkOptionsPatch};
+use crate::profile::games::totk::{Options as TotkOptions, OptionsPatch as TotkOptionsPatch};
 
 /// Every setting.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Patch)]

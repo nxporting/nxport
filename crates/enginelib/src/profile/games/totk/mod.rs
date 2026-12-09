@@ -12,7 +12,7 @@ pub mod v1_1_2;
 
 pub use options::{Options, OptionsPatch};
 
-use super::{GameKind, GameProfile, TOTK_TITLE_ID};
+use crate::profile::{GameKind, GameProfile, TOTK_TITLE_ID};
 
 fn options() -> crate::settings::SettingsPatch {
     let mut s = crate::settings::SettingsPatch::default();

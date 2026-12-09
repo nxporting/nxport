@@ -412,7 +412,7 @@ pub unsafe extern "C" fn kf_angle(q: usize) -> f32 {
 
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
-    use crate::profile::totk::frame_time::replace_with_call;
+    use crate::profile::games::totk::frame_time::replace_with_call;
     let apply = |mem_space: &mut crate::guest::loader::GuestMemorySpace, p: &Patch, hle: *const ()| {
         replace_with_call(base, mem_space, p.at, p.expected, p.code.to_vec(), p.call, hle)
     };
@@ -501,7 +501,7 @@ unsafe fn install_controller_step(base: usize, code: usize, float: usize) {
 
 #[cfg(nx_runtime)]
 unsafe fn install_phys(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
-    use crate::profile::totk::frame_time::replace_with_call;
+    use crate::profile::games::totk::frame_time::replace_with_call;
     // Havok's deactivation: mov x0, x8; bl <phys_world_tick>; b <past the update> (the rest stays, unreached), and in each
     // body: mov x0, xM; bl <phys_body_tick>; mov w8, w0; and w9, w8, #3 (its cbnz follows).
     let mut phys = 0;
@@ -530,7 +530,7 @@ unsafe fn install_phys(base: usize, mem_space: &mut crate::guest::loader::GuestM
 /// becomes `fmov s1, s4` (s4 is not touched between them; 1.5.0 calls sqrtf there only for a NaN velocity).
 #[cfg(nx_runtime)]
 unsafe fn install_arrow(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, dead: usize, zero: usize, load: usize) {
-    use crate::profile::totk::frame_time::replace_with_call;
+    use crate::profile::games::totk::frame_time::replace_with_call;
     const LDR_GRAVITY: u32 = 0xbd41_0a81; // ldr s1, [x20, #0x108]
     const FMOV_S1_S4: u32 = 0x1e20_4081;
     let returns_zero = std::slice::from_raw_parts((base + zero) as *const u32, 2) == [0x2a1f_03e0, RET];
@@ -609,7 +609,7 @@ unsafe fn install_demo_move(base: usize, mem_space: &mut crate::guest::loader::G
     DEMO_MOVE_SLACK.store(std::ptr::read(slack as *const u32) as u64, Ordering::Relaxed);
     // cbnz at word 4 to word 14 (the arrival, +0x28); b at word 5 to word 12 (the store, +0x1c).
     let code = vec![0xaa13_03e0, 0x1e20_4121, 0x1e20_4102, BL, 0x3500_0140, 0x1400_0007];
-    match crate::profile::totk::frame_time::replace_with_call(base, mem_space, at, &old[..6], code, 3, crate::hle!(demo_move_arrive(_, _, _, _))) {
+    match crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, at, &old[..6], code, 3, crate::hle!(demo_move_arrive(_, _, _, _))) {
         Ok(()) => println!("[+] Demo moves: they arrive within the frame's step of walking"),
         Err(e) => println!("[!] Demo moves: main+{at:#x}: {e}; their arrival stays one 30 fps frame of walking"),
     }

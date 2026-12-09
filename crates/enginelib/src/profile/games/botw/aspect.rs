@@ -341,7 +341,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     }
     for u in s.updates {
         let hle = crate::hle!(projection_update(_));
-        if let Err(e) = crate::profile::totk::frame_time::replace_with_call(base, mem_space, u.at, u.expected, u.code.to_vec(), u.call, hle) {
+        if let Err(e) = crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, u.at, u.expected, u.code.to_vec(), u.call, hle) {
             return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", u.at);
         }
     }

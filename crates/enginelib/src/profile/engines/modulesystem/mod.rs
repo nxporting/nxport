@@ -1,0 +1,5 @@
+// ModuleSystem (Nintendo EPD's current engine: TotK, Splatoon 3): what its games share. The in-engine editor's backend
+// reads the live game here; each game's profile supplies the addresses it needs for its version.
+
+#[cfg(nx_native)]
+pub mod editor;

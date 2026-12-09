@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::profile::ui2d::{c_str, Field};
+use crate::profile::libs::ui2d::{c_str, Field};
 
 // Layout fields.
 const LAYOUT_ROOT: usize = 0x18;
@@ -228,7 +228,7 @@ struct Layout {
 static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
 unsafe fn find_pane(pane: usize, name: &[u8]) -> Option<usize> {
-    crate::profile::ui2d::find_pane(pane, name, PANE_NAME)
+    crate::profile::libs::ui2d::find_pane(pane, name, PANE_NAME)
 }
 
 unsafe fn setup(name: &[u8], root: usize) -> Vec<Pane> {

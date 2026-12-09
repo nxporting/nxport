@@ -779,7 +779,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferClearDepthStencil(
 }
 thread_local! {
     /// The last viewport set on a command buffer by this thread: (command buffer, x, y, w, h). A game hook that draws
-    /// into part of the current viewport reads it (profile/totk/aspect.rs, movies).
+    /// into part of the current viewport reads it (profile/games/totk/aspect.rs, movies).
     static LAST_VIEWPORT: std::cell::Cell<(usize, [c_int; 4])> = const { std::cell::Cell::new((0, [0; 4])) };
 }
 
