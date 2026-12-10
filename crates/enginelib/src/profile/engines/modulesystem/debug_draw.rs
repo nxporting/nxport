@@ -1,10 +1,10 @@
-// The modules' debug drawing. ModuleSystem's module manager draws into every 3D layer at render steps 4 (Opa) and 5
-// (Xlu) through module virtuals +0xa0 / +0xa8, and into the 2D layers through +0x88; retail builds keep the calls and
-// empty the bodies. The Actor module's Opa draw is filled in again here: the actors the map editor showed as primitive
-// models (banc_primitive) are drawn as wire shapes through agl's DevTools into the world's layer, with the world's
-// depth, so the scene hides them.
+// The scene's debug drawing. gsys draws every 3D layer's model scene in render steps; in the DebugInfo step (after the
+// scene's lighting, sky and translucent passes) it calls gsys::ModelScene::drawDebug, whose body retail builds leave
+// empty. In development builds it bound the view's default frame buffer and ran the scene's debug drawers. It is filled
+// in again here: the view's buffer (colour and depth) is bound as gsys binds it, then the actors the map editor showed as
+// primitive models (banc_primitive) are drawn as wire shapes through agl's DevTools, so the scene hides them.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::banc_primitive::{self, Primitive, Shape, Vec3};
@@ -16,6 +16,7 @@ use crate::profile::libs::agl_dev_tools as dev;
 const INFO_LAYER: u64 = 0x28;
 const INFO_CAMERA: u64 = 0x38;
 const INFO_PROJECTION: u64 = 0x40;
+const INFO_VIEWPORT: u64 = 0x48;
 const INFO_DRAW_CONTEXT: u64 = 0x58;
 /// agl::lyr::Layer: pointer to its name.
 const LAYER_NAME: u64 = 0xe0;
@@ -34,20 +35,41 @@ const LINE_WIDTH: f32 = 1.5;
 /// Segments of a drawn circle.
 const CIRCLE: usize = 24;
 
+/// gsys::ModelScene: its views' render contexts (count, array of RENDER_CONTEXT_SIZE-byte contexts).
+const SCENE_RENDER_CONTEXT_COUNT: u64 = 0x1a0;
+const SCENE_RENDER_CONTEXTS: u64 = 0x1a8;
+const RENDER_CONTEXT_SIZE: u64 = 0x19f0;
+/// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
+const CONTEXT_ENABLED: u64 = 0x648;
+const CONTEXT_FRAME_BUFFER: u64 = 0x540;
+/// agl::RenderBuffer's virtual bind(DrawContext*).
+const RENDER_BUFFER_BIND: u64 = 0x48;
+
 const RET: u32 = 0xd65f_03c0;
 const B: u32 = 0x1400_0000;
 
+/// Where the game's functions are (main + offset).
+pub struct Addrs {
+    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view), empty in retail.
+    pub draw_debug: usize,
+    /// sead::Viewport::apply(viewport, DrawContext*, frame buffer).
+    pub viewport_apply: usize,
+    /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
+    pub barrier_targets: usize,
+    /// Static pointer to PreActorMgr.
+    pub pre_actor_mgr: usize,
+}
+
+static ADDRS: std::sync::OnceLock<Addrs> = std::sync::OnceLock::new();
 static SHOW: AtomicBool = AtomicBool::new(false);
-/// main + offset of the static pointer to PreActorMgr.
-static PRE_ACTOR_MGR: AtomicUsize = AtomicUsize::new(0);
 /// The spawned PreActors whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
-/// Fills in the Actor module's empty Opa draw at main+`site`; `pre_actor_mgr` is main + offset of the static pointer to
-/// PreActorMgr.
+/// Fills in gsys::ModelScene::drawDebug.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, site: usize, pre_actor_mgr: usize) {
-    PRE_ACTOR_MGR.store(pre_actor_mgr, Ordering::Relaxed);
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
+    let site = addrs.draw_debug;
+    let _ = ADDRS.set(addrs);
     if let Err(e) = crate::profile::games::totk::frame_time::replace_with_call(
         base,
         mem_space,
@@ -55,7 +77,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         &[RET],
         vec![B],
         0,
-        crate::hle!(actor_draw_3d(_, _)),
+        crate::hle!(draw_debug(_, _, _)),
     ) {
         println!("[!] Debug drawing: main+{site:#x}: {e}");
     }
@@ -84,7 +106,7 @@ fn start_refresh() {
     let spawn = std::thread::Builder::new().name("editor-primitives".into()).spawn(|| loop {
         if SHOW.load(Ordering::Relaxed) {
             let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-            let off = PRE_ACTOR_MGR.load(Ordering::Relaxed) as u64;
+            let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
             let mgr = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0);
             let list: Vec<(u64, Arc<Primitive>)> = mgr
                 .map(pre_actor::spawned)
@@ -92,7 +114,8 @@ fn start_refresh() {
                 .into_iter()
                 .filter_map(|s| Some((s.pre_actor, banc_primitive::lookup(&s.type_name)?)))
                 .collect();
-            *SHOWN.lock().unwrap() = list;
+            // Swapped, so the old list is freed after the lock: drawing waits on it.
+            let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
         }
         std::thread::sleep(std::time::Duration::from_millis(500));
     });
@@ -101,30 +124,52 @@ fn start_refresh() {
     }
 }
 
-/// The Actor module's Opa debug draw: (module, &RenderInfo*).
-pub unsafe extern "C" fn actor_draw_3d(_module: u64, arg: u64) {
+/// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): in the world's layer, binds the view's frame buffer as
+/// gsys::ModelRenderContext::bindDefaultFrameBuffer does (the buffer's bind, then the step's viewport), then draws.
+pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     if !SHOW.load(Ordering::Relaxed) {
         return;
     }
-    let Some(info) = read_u64(arg) else { return };
+    let Some(a) = ADDRS.get() else { return };
+    let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
     let layer = read_u64(info + INFO_LAYER).unwrap_or(0);
     if read_u64(layer + LAYER_NAME).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
         return;
     }
-    let (Some(ctx), Some(camera), Some(projection)) =
-        (read_u64(info + INFO_DRAW_CONTEXT), read_u64(info + INFO_CAMERA), read_u64(info + INFO_PROJECTION))
-    else {
+    let (Some(ctx), Some(camera), Some(projection), Some(viewport)) = (
+        read_u64(info + INFO_DRAW_CONTEXT),
+        read_u64(info + INFO_CAMERA),
+        read_u64(info + INFO_PROJECTION),
+        read_u64(info + INFO_VIEWPORT),
+    ) else {
         return;
     };
-    if ctx == 0 || camera == 0 || projection == 0 {
+    if ctx == 0 || camera == 0 || projection == 0 || viewport == 0 {
         return;
     }
-    // The refresh thread holds the list only to replace it: never wait for it here.
-    let Ok(list) = SHOWN.try_lock() else { return };
+    if view >= crate::editor::read_u32(scene + SCENE_RENDER_CONTEXT_COUNT).unwrap_or(0) {
+        return;
+    }
+    let Some(contexts) = read_u64(scene + SCENE_RENDER_CONTEXTS) else { return };
+    let context = contexts + view as u64 * RENDER_CONTEXT_SIZE;
+    if crate::editor::read_u32(context + CONTEXT_ENABLED).unwrap_or(0) & 0xff == 0 {
+        return;
+    }
+    let Some(fb) = read_u64(context + CONTEXT_FRAME_BUFFER).filter(|&b| b != 0) else { return };
+    let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + RENDER_BUFFER_BIND)) else { return };
+    let list = SHOWN.lock().unwrap();
     if list.is_empty() {
         return;
     }
-    let view = *((camera + CAMERA_MATRIX) as *const [f32; 12]);
+    crate::guest::call(bind as usize, &[fb, ctx]);
+    crate::guest::call(base as usize + a.viewport_apply, &[viewport, ctx, fb]);
+    draw_primitives(ctx, camera, projection, &list);
+    // The final image step samples the buffer.
+    crate::guest::call(base as usize + a.barrier_targets, &[fb, ctx]);
+}
+
+unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, Arc<Primitive>)]) {
+    let view_mtx = *((camera + CAMERA_MATRIX) as *const [f32; 12]);
     let eye = *((camera + CAMERA_POSITION) as *const Vec3);
     let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
     if !dev::apply_line_state(ctx) {
@@ -144,7 +189,7 @@ pub unsafe extern "C" fn actor_draw_3d(_module: u64, arg: u64) {
             }
             world[r * 4 + 3] = pos[r];
         }
-        let model_view = mul34(&view, &world);
+        let model_view = mul34(&view_mtx, &world);
         if !dev::begin_draw_imm(ctx, &model_view, proj) {
             return;
         }
