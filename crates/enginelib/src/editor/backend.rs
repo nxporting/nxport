@@ -68,8 +68,8 @@ pub trait GameEditorBackend: Send {
     fn params_at(&self, _addr: u64) -> Vec<Field> {
         Vec::new()
     }
-    /// The scenes whose environment can be switched: (scene id, label, env sets by index and name).
-    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>)> {
+    /// The scenes whose environment can be switched: (scene id, label, env sets by index and name, the active one).
+    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
         Vec::new()
     }
     /// Switch a scene's environment to one of its env sets (queued for the game's main thread).

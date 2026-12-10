@@ -94,10 +94,11 @@ impl GameEditorBackend for ModuleSystemEditor {
         out
     }
 
-    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>)> {
+    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
+        use crate::profile::libs::gsys;
         self.scenes()
             .into_iter()
-            .map(|(slot, scene)| (scene, format!("scene {slot}"), crate::profile::libs::gsys::env_sets(scene)))
+            .map(|(slot, scene)| (scene, format!("scene {slot}"), gsys::env_sets(scene), gsys::active_env_set(scene)))
             .collect()
     }
 

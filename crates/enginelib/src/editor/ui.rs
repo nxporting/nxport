@@ -265,8 +265,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         st.env_scenes = backend::with(|b| b.env_sets())
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, _, sets)| !sets.is_empty())
-            .map(|(id, label, sets)| (id, label, sets, 0))
+            .filter(|(_, _, sets, _)| !sets.is_empty())
+            .map(|(id, label, sets, active)| {
+                let choice = active.and_then(|a| sets.iter().position(|&(i, _)| i == a)).unwrap_or(0);
+                (id, label, sets, choice)
+            })
             .collect();
     }
     // Each scene's environment: switch it to one of its env sets, as the game does.
