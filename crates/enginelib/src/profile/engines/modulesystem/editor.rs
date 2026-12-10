@@ -4,7 +4,7 @@
 // Objects: the agl::env EnvObjs (lights, fog, projectors, lens flares) of each model scene, reached through the
 // game's scene slots and each scene's EnvObjMgr, and the actors spawned from the map files.
 
-use super::placement;
+use super::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::editor::backend::{
     EditorObject, Field, FieldValue, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
@@ -22,8 +22,8 @@ pub struct Addrs {
     pub env_icon_names: usize,
     /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
     pub apply_env_set: usize,
-    /// Static pointer to the placement manager.
-    pub placement_mgr: usize,
+    /// Static pointer to PreActorMgr.
+    pub pre_actor_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
 }
@@ -53,8 +53,8 @@ impl ModuleSystemEditor {
         (base != 0).then(|| read_u64(base + offset as u64)).flatten().filter(|&m| m != 0)
     }
 
-    fn placement_mgr(&self) -> Option<u64> {
-        Self::global(self.addrs.placement_mgr)
+    fn pre_actor_mgr(&self) -> Option<u64> {
+        Self::global(self.addrs.pre_actor_mgr)
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
@@ -108,10 +108,10 @@ impl GameEditorBackend for ModuleSystemEditor {
             }
         }
         let actors = Folder { name: "actors".to_string(), icon: None };
-        for s in self.placement_mgr().map(placement::spawned).unwrap_or_default() {
-            let hash = placement::read(s.object).map_or(0, |p| p.hash);
+        for s in self.pre_actor_mgr().map(pre_actor::spawned).unwrap_or_default() {
+            let hash = pre_actor::read(s.pre_actor).map_or(0, |p| p.hash);
             out.push(EditorObject {
-                id: s.object,
+                id: s.pre_actor,
                 kind: "Actor",
                 label: format!("{hash:#018x}"),
                 path: vec![actors.clone(), Folder { name: s.type_name, icon: None }],
@@ -123,8 +123,11 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
         use crate::profile::libs::gsys;
+        // The main scene only: the game takes an environment object of the second one's own env set for granted
+        // (it draws its cube maps with it), which the others do not all have.
         self.scenes()
             .into_iter()
+            .take(1)
             .map(|(slot, scene)| (scene, format!("scene {slot}"), gsys::env_sets(scene), gsys::active_env_set(scene)))
             .collect()
     }
@@ -143,29 +146,29 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
-        if self.placement_mgr().is_some_and(|m| placement::is_object(m, id)) {
-            return placement::read(id).map(placement_fields).unwrap_or_default();
+        if self.pre_actor_mgr().is_some_and(|m| pre_actor::is_pre_actor(m, id)) {
+            return pre_actor::read(id).map(pre_actor_fields).unwrap_or_default();
         }
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
     fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
-        self.placement_mgr().filter(|&m| placement::is_object(m, id))?;
-        let p = placement::read(id)?;
+        self.pre_actor_mgr().filter(|&m| pre_actor::is_pre_actor(m, id))?;
+        let p = pre_actor::read(id)?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
 
     fn map_entry(&self, hash: u64) -> Option<MapEntry> {
-        placement::map_entry(Self::global(self.addrs.banc_module)?, hash)
+        pre_actor::map_entry(Self::global(self.addrs.banc_module)?, hash)
     }
 
     fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
-        let mgr = self.addrs.placement_mgr;
+        let mgr = self.addrs.pre_actor_mgr;
         crate::editor::game_thread::post(move || {
             // The map file may have been unloaded since: only the same entry.
-            let ours = Self::global(mgr).is_some_and(|m| placement::is_object(m, id));
-            if ours && placement::read(id).is_some_and(|p| p.hash == hash) {
-                placement::set_transform(id, &transform);
+            let ours = Self::global(mgr).is_some_and(|m| pre_actor::is_pre_actor(m, id));
+            if ours && pre_actor::read(id).is_some_and(|p| p.hash == hash) {
+                pre_actor::set_transform(id, &transform);
             }
         });
     }
@@ -204,7 +207,7 @@ fn param_field(n: u64) -> Option<Field> {
     Some(Field { name, label: text.label, range, value })
 }
 
-fn placement_fields(p: placement::Placement) -> Vec<Field> {
+fn pre_actor_fields(p: pre_actor::PreActor) -> Vec<Field> {
     let field = |name: &str, value| Field { name: name.to_string(), label: None, range: None, value };
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
