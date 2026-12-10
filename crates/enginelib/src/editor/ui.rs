@@ -63,6 +63,8 @@ struct State {
     // Inspector (live objects).
     insp: Vec<backend::EditorObject>,
     insp_sel: usize,
+    /// Scenes whose environment can be switched, with the env set chosen in each one's combo.
+    env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize)>,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -92,6 +94,7 @@ impl Default for State {
             status: String::new(),
             insp: Vec::new(),
             insp_sel: 0,
+            env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
         }
@@ -259,6 +262,24 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if ui.button("Refresh") {
         st.insp = backend::with(|b| b.objects()).unwrap_or_default();
         st.insp_sel = 0;
+        st.env_scenes = backend::with(|b| b.env_sets())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, _, sets)| !sets.is_empty())
+            .map(|(id, label, sets)| (id, label, sets, 0))
+            .collect();
+    }
+    // Each scene's environment: switch it to one of its env sets, as the game does.
+    for (scene, label, sets, choice) in &mut st.env_scenes {
+        let names: Vec<&str> = sets.iter().map(|(_, n)| n.as_str()).collect();
+        ui.combo_simple_string(format!("{label} environment##env{scene}"), choice, &names);
+        ui.same_line();
+        if ui.button(format!("Apply##env{scene}")) {
+            if let Some(&(index, _)) = sets.get(*choice) {
+                let scene = *scene;
+                backend::with(|b| b.apply_env_set(scene, index));
+            }
+        }
     }
     if st.insp.is_empty() {
         let s = backend::with(|b| b.status()).unwrap_or_default();

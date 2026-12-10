@@ -133,6 +133,8 @@ pub fn main_thread_tick(_from: &'static str) {
         f();
     }
     unity::tick();
+    #[cfg(nx_native)]
+    crate::editor::game_thread::run_pending();
     IN_TICK.with(|t| t.set(false));
 }
 

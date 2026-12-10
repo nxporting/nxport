@@ -15,6 +15,7 @@
 pub mod backend;
 pub mod bcett;
 pub mod formats;
+pub mod game_thread;
 pub mod output;
 
 // The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in

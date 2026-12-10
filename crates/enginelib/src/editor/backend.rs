@@ -68,6 +68,12 @@ pub trait GameEditorBackend: Send {
     fn params_at(&self, _addr: u64) -> Vec<Field> {
         Vec::new()
     }
+    /// The scenes whose environment can be switched: (scene id, label, env sets by index and name).
+    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>)> {
+        Vec::new()
+    }
+    /// Switch a scene's environment to one of its env sets (queued for the game's main thread).
+    fn apply_env_set(&self, _scene: u64, _index: u32) {}
 }
 
 static BACKEND: OnceLock<Mutex<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();

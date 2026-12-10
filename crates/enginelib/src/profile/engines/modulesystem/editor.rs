@@ -17,6 +17,8 @@ pub struct Addrs {
     pub env_type_info: usize,
     /// The editor's icon-name table the EnvObj types index.
     pub env_icon_names: usize,
+    /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
+    pub apply_env_set: usize,
 }
 
 /// Scene slot table of the slot owner.
@@ -41,11 +43,15 @@ impl ModuleSystemEditor {
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
     fn scenes(&self) -> Vec<(u64, u64)> {
+        Self::scenes_at(self.addrs.scene_slots)
+    }
+
+    fn scenes_at(scene_slots: usize) -> Vec<(u64, u64)> {
         let base = Self::base();
         if base == 0 {
             return Vec::new();
         }
-        let Some(owner) = read_u64(base + self.addrs.scene_slots as u64).filter(|&o| o != 0) else {
+        let Some(owner) = read_u64(base + scene_slots as u64).filter(|&o| o != 0) else {
             return Vec::new();
         };
         let (Some(count), Some(slots)) = (read_u32(owner + SLOT_COUNT), read_u64(owner + SLOT_ARRAY)) else {
@@ -86,6 +92,26 @@ impl GameEditorBackend for ModuleSystemEditor {
             }
         }
         out
+    }
+
+    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>)> {
+        self.scenes()
+            .into_iter()
+            .map(|(slot, scene)| (scene, format!("scene {slot}"), crate::profile::libs::gsys::env_sets(scene)))
+            .collect()
+    }
+
+    fn apply_env_set(&self, scene: u64, index: u32) {
+        let f = Self::base() as usize + self.addrs.apply_env_set;
+        let env = scene + crate::profile::libs::gsys::SCENE_ENV;
+        // flags bit 0: apply now; unit 0, the scene's own data set.
+        let scene_slots = self.addrs.scene_slots;
+        crate::editor::game_thread::post(move || {
+            // The scene may have been replaced since the editor listed it (an area change): apply only to a live one.
+            if Self::scenes_at(scene_slots).iter().any(|&(_, s)| s == scene) {
+                unsafe { crate::guest::call(f, &[env, index as u64, 1, 0]) };
+            }
+        });
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
