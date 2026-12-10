@@ -151,9 +151,11 @@ struct Payload {
 unsafe impl Send for Payload {}
 
 static TABLE: Mutex<Vec<Option<Payload>>> = Mutex::new(Vec::new());
-/// Slots held since the last render pass ended, and slots whose pass has ended but whose command buffer is not queued
-/// yet: a hold waits for the command buffer holding the end of the pass that rendered it.
+/// Slots held since the last render pass began (their own pass is still to come), slots of the pass being encoded, and
+/// slots whose pass has ended but whose command buffer is not queued yet: a hold waits for the command buffer holding the
+/// end of the pass that rendered it. Targets are bound, and held, before the pass ahead of theirs ends.
 static OPEN: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static IN_PASS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static CLOSED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 static HOLDS: AtomicU64 = AtomicU64::new(0);
@@ -535,15 +537,32 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
     OPEN.lock().unwrap().push(i);
 }
 
-/// A render pass ended: the holds made so far belong to the current command buffer.
-pub(super) fn pass_end() {
+/// A render pass begins: it renders the targets held so far.
+pub(super) fn pass_begin() {
     if !enabled() {
         return;
     }
     let mut o = OPEN.lock().unwrap();
     if !o.is_empty() {
-        CLOSED.lock().unwrap().append(&mut o);
+        IN_PASS.lock().unwrap().append(&mut o);
     }
+}
+
+/// The render pass ended: its targets belong to the current command buffer.
+pub(super) fn pass_end() {
+    if !enabled() {
+        return;
+    }
+    let mut p = IN_PASS.lock().unwrap();
+    if !p.is_empty() {
+        CLOSED.lock().unwrap().append(&mut p);
+    }
+}
+
+/// The submit ended: every target held is rendered by the current command buffer at the latest.
+pub(super) fn submit_end() {
+    pass_begin();
+    pass_end();
 }
 
 /// Command buffer `cb` was queued with `serial`: the holds whose passes ended in it wait for it.

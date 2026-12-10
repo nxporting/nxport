@@ -906,6 +906,7 @@ impl Gfx {
                 .map(|(t, d)| (t.clone(), d.layer as usize, d.level as usize));
             st.enc_draws = 0;
             st.enc = Some(st.issuer.clone());
+            rt_guard::pass_begin();
             for (p, t, level) in &rts.bc {
                 if !st
                     .bc_pending

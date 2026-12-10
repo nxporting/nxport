@@ -319,7 +319,7 @@ pub(super) fn submit_inner(handles: &[u64]) {
         let Some(cb) = st.cur_cb.take() else { return };
         tail_log_label(&st, &cb);
         // Targets written only by tiny-pass kernels end no render pass: everything of the submit is in this one.
-        rt_guard::pass_end();
+        rt_guard::submit_end();
         let serial = push_inflight(&mut st, cb.clone());
         st.issuer.commit_serial(cb, Some(serial)); // after the queued encoder ops, on the issuer thread (metal/issuer.rs)
     });
