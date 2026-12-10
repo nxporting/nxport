@@ -8,6 +8,8 @@ pub mod debug_draw;
 #[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
+pub mod pause;
+#[cfg(nx_native)]
 pub mod pre_actor;
 #[cfg(nx_native)]
 pub mod reference_position;

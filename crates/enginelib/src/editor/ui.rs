@@ -182,6 +182,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 }
                 ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
                 ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
+                ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
             }
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
@@ -233,10 +234,11 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
 }
 
-/// How the free camera is moved, and whether the game loads the world around it.
+/// How the free camera is moved, whether the game loads the world around it, and whether the world stands still meanwhile.
 struct Camera {
     fly: bool,
     load_around: bool,
+    freeze: bool,
     /// It was on at the last frame.
     on: bool,
     /// Frames of changing the flying speed still to come, up (positive) or down.
@@ -244,7 +246,7 @@ struct Camera {
 }
 
 impl Camera {
-    const NEW: Camera = Camera { fly: true, load_around: true, on: false, faster: 0.0 };
+    const NEW: Camera = Camera { fly: true, load_around: true, freeze: true, on: false, faster: 0.0 };
 
     /// Moves the free camera while it is on.
     fn update(&mut self, ui: &Ui) {
@@ -255,9 +257,11 @@ impl Camera {
             let [tw, _] = ui.calc_text_size(hint);
             ui.get_foreground_draw_list().add_text([(w - tw) * 0.5, h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
             backend::with(|b| b.load_around_camera(self.load_around));
+            backend::with(|b| b.freeze(self.freeze));
         } else if self.on {
             backend::with(|b| b.fly_camera(None));
             backend::with(|b| b.load_around_camera(false));
+            backend::with(|b| b.freeze(false));
         }
         self.on = on;
     }

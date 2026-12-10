@@ -27,6 +27,7 @@ pub struct Addrs {
     pub pre_actor_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
+    pub pause: super::pause::Addrs,
     /// Pointer to the static pointer to the actor system.
     pub actor_system: usize,
 }
@@ -165,6 +166,13 @@ impl GameEditorBackend for ModuleSystemEditor {
         let owner = Self::base() + self.addrs.actor_system as u64;
         let eye = super::debug_draw::camera_position().filter(|_| on);
         crate::editor::game_thread::post(move || super::reference_position::set_extra(owner, eye));
+    }
+
+    fn freeze(&self, on: bool) {
+        let addrs = self.addrs.pause;
+        if super::pause::asked() != on {
+            crate::editor::game_thread::post(move || super::pause::ask(addrs, on));
+        }
     }
 
     fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {

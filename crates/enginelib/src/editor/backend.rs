@@ -192,6 +192,8 @@ pub trait GameEditorBackend: Send + Sync {
     fn fly_camera(&self, _flight: Option<Flight>) {}
     /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).
     fn load_around_camera(&self, _on: bool) {}
+    /// Has the game's world stand still, or go on (queued for the game's main thread).
+    fn freeze(&self, _on: bool) {}
     /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
     fn drag_camera(&self, _what: CameraDrag, _by: [f32; 2]) {}
 }

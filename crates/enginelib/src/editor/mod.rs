@@ -53,6 +53,7 @@ pub fn toggle() -> bool {
         push_input(InputEvent::Mods { shift: false, ctrl: false, alt: false, sup: false });
     } else {
         backend::with(|b| b.fly_camera(None));
+        backend::with(|b| b.freeze(false));
     }
     next
 }
