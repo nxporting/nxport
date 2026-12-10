@@ -123,6 +123,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     if !ui.is_any_item_active() {
         st.document.finish_drag();
     }
+    st.document.update();
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
@@ -347,7 +348,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
-        st.document.select(selected.id, kind);
+        st.document.select(selected.id, kind, &Project::current(&st.mod_name));
         st.show_actor = true;
     }
     if !details {
@@ -514,7 +515,7 @@ fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
 
 /// An editable widget for one Dynamic parameter, by its BYML type; returns the new value iff the user changed it.
 /// Scalars namespace their widget id with `##dyn` (so the visible label stays the key); nested values are read-only.
-fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
+pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
     let id = |k: &str| format!("{k}##dyn");
     match val {
         Byml::Bool(b) => {

@@ -3,6 +3,7 @@
 // copies of the map files.
 
 use std::collections::BTreeMap;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use super::backend::{self, MapEntry, Transform};
 use super::bcett;
@@ -18,13 +19,29 @@ pub struct Item {
     pub original: Transform,
     pub saved: Transform,
     pub now: Transform,
+    pub parameters: Parameters,
+}
+
+/// A map entry's parameters of its own (its Dynamic dictionary), by name.
+pub type Dynamic = BTreeMap<String, Byml>;
+
+/// What is known of a map entry's parameters: reading its map file takes a while.
+pub enum Parameters {
+    Reading(Receiver<Result<Dynamic, String>>),
+    Read { saved: Dynamic, now: Dynamic },
+    Unknown(String),
 }
 
 /// One change of an entry (by hash).
 struct Change {
     hash: u64,
-    before: Transform,
-    after: Transform,
+    what: What,
+}
+
+#[derive(Clone)]
+enum What {
+    Placement { before: Transform, after: Transform },
+    Parameter { name: String, before: Byml, after: Byml },
 }
 
 #[derive(Default)]
@@ -41,19 +58,19 @@ pub struct Document {
 
 impl Document {
     /// Selects the placed actor `id`; nothing if it is something else.
-    pub fn select(&mut self, id: u64, label: &str) {
+    pub fn select(&mut self, id: u64, label: &str, project: &Project) {
         let Some(actor) = backend::with(|b| b.placed_actor(id)).flatten() else {
             return;
         };
         self.finish_drag();
         let t = actor.transform;
-        let item = self.items.entry(actor.hash).or_insert_with(|| Item {
-            id,
-            label: label.to_string(),
-            entry: backend::with(|b| b.map_entry(actor.hash)).flatten(),
-            original: t,
-            saved: t,
-            now: t,
+        let item = self.items.entry(actor.hash).or_insert_with(|| {
+            let entry = backend::with(|b| b.map_entry(actor.hash)).flatten();
+            let parameters = match &entry {
+                Some(e) => read_parameters(project.clone(), e.file.clone(), actor.hash),
+                None => Parameters::Unknown("its map file was not found".to_string()),
+            };
+            Item { id, label: label.to_string(), entry, original: t, saved: t, now: t, parameters }
         });
         // The entry's map file may have been loaded again since, elsewhere.
         item.id = id;
@@ -70,25 +87,49 @@ impl Document {
     pub fn set(&mut self, hash: u64, to: Transform, drag: bool) {
         let Some(item) = self.items.get(&hash) else { return };
         let before = item.now;
-        if !(drag && self.dragging && self.changes.last().is_some_and(|c| c.hash == hash)) {
+        let last = self.changes.last_mut().filter(|c| drag && self.dragging && c.hash == hash);
+        if let Some(Change { what: What::Placement { after, .. }, .. }) = last {
+            *after = to;
+        } else {
             self.finish_drag();
             if before == to {
                 return;
             }
-            self.changes.truncate(self.done);
-            self.changes.push(Change { hash, before, after: to });
-            self.done += 1;
+            self.changed(hash, What::Placement { before, after: to });
         }
         self.dragging = drag;
-        if let Some(last) = self.changes.last_mut() {
-            last.after = to;
-        }
         self.place(hash, to);
+    }
+
+    /// Changes one of the entry's parameters.
+    pub fn set_parameter(&mut self, hash: u64, name: &str, to: Byml) {
+        self.finish_drag();
+        let Some(Parameters::Read { now, .. }) = self.items.get(&hash).map(|i| &i.parameters) else { return };
+        let Some(before) = now.get(name).filter(|b| **b != to).cloned() else { return };
+        // Typing on in the same field is one change.
+        if self.done == self.changes.len() {
+            if let Some(Change { hash: h, what: What::Parameter { name: n, after, .. } }) = self.changes.last_mut() {
+                if *h == hash && n == name {
+                    *after = to.clone();
+                    self.put(hash, name, to);
+                    return;
+                }
+            }
+        }
+        self.changed(hash, What::Parameter { name: name.to_string(), before, after: to.clone() });
+        self.put(hash, name, to);
+    }
+
+    fn changed(&mut self, hash: u64, what: What) {
+        self.changes.truncate(self.done);
+        self.changes.push(Change { hash, what });
+        self.done += 1;
     }
 
     /// Ends a drag: what changes next is a change of its own.
     pub fn finish_drag(&mut self) {
-        if std::mem::take(&mut self.dragging) && self.changes.last().is_some_and(|c| c.before == c.after) {
+        let idle = |c: &Change| matches!(&c.what, What::Placement { before, after } if before == after);
+        if std::mem::take(&mut self.dragging) && self.changes.last().is_some_and(idle) {
             self.changes.pop();
             self.done -= 1;
         }
@@ -109,8 +150,11 @@ impl Document {
             return;
         }
         self.done -= 1;
-        let Change { hash, before, .. } = self.changes[self.done];
-        self.place(hash, before);
+        let hash = self.changes[self.done].hash;
+        match self.changes[self.done].what.clone() {
+            What::Placement { before, .. } => self.place(hash, before),
+            What::Parameter { name, before, .. } => self.put(hash, &name, before),
+        }
         self.selected = Some(hash);
     }
 
@@ -120,9 +164,12 @@ impl Document {
         if !self.can_redo() {
             return;
         }
-        let Change { hash, after, .. } = self.changes[self.done];
+        let hash = self.changes[self.done].hash;
+        match self.changes[self.done].what.clone() {
+            What::Placement { after, .. } => self.place(hash, after),
+            What::Parameter { name, after, .. } => self.put(hash, &name, after),
+        }
         self.done += 1;
-        self.place(hash, after);
         self.selected = Some(hash);
     }
 
@@ -133,15 +180,34 @@ impl Document {
         backend::with(|b| b.set_transform(id, hash, to));
     }
 
+    fn put(&mut self, hash: u64, name: &str, to: Byml) {
+        if let Some(Parameters::Read { now, .. }) = self.items.get_mut(&hash).map(|i| &mut i.parameters) {
+            now.insert(name.to_string(), to);
+        }
+    }
+
+    /// Takes in what was read since.
+    pub fn update(&mut self) {
+        for item in self.items.values_mut() {
+            let Parameters::Reading(result) = &item.parameters else { continue };
+            item.parameters = match result.try_recv() {
+                Ok(Ok(d)) => Parameters::Read { saved: d.clone(), now: d },
+                Ok(Err(e)) => Parameters::Unknown(e),
+                Err(TryRecvError::Disconnected) => Parameters::Unknown("not read".to_string()),
+                Err(TryRecvError::Empty) => continue,
+            };
+        }
+    }
+
     /// How many entries the mod does not have as they are now.
     pub fn unsaved(&self) -> usize {
-        self.items.values().filter(|i| i.now != i.saved).count()
+        self.items.values().filter(|i| i.changed()).count()
     }
 
     /// Adds the placements changed since the last save to `staged`, in its copies of their map files.
     pub fn stage(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
         let mut files: BTreeMap<&str, Vec<(u64, &Item)>> = BTreeMap::new();
-        for (&hash, item) in self.items.iter().filter(|(_, i)| i.now != i.saved) {
+        for (&hash, item) in self.items.iter().filter(|(_, i)| i.changed()) {
             let entry = item.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", item.label))?;
             if !entry.in_world {
                 return Err(format!("{} is in a map file that is itself placed somewhere", item.label));
@@ -163,18 +229,50 @@ impl Document {
     pub fn saved(&mut self) {
         for item in self.items.values_mut() {
             item.saved = item.now;
+            if let Parameters::Read { saved, now } = &mut item.parameters {
+                saved.clone_from(now);
+            }
         }
     }
 }
 
-/// Sets what `edit` changed in the map file's entry `hash`.
-fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Option<()> {
+impl Item {
+    /// Whether the mod does not have it as it is now.
+    fn changed(&self) -> bool {
+        self.now != self.saved || matches!(&self.parameters, Parameters::Read { saved, now } if saved != now)
+    }
+}
+
+/// Reads the parameters of the entry `hash` from its map file, on a thread.
+fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
+    let (done, result) = channel();
+    let read = move || {
+        let mut doc = bcett::open(&ModBuilder::default(), &project, &format!("{file}.zs"))?;
+        let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;
+        Ok(entry.get("Dynamic").and_then(Byml::as_dict).cloned().unwrap_or_default())
+    };
+    let thread = std::thread::Builder::new().name("editor-map".into()).spawn(move || {
+        let _ = done.send(read());
+    });
+    match thread {
+        Ok(_) => Parameters::Reading(result),
+        Err(e) => Parameters::Unknown(e.to_string()),
+    }
+}
+
+/// The entry `hash` of a map file.
+fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
     let Byml::Dict(root) = doc else { return None };
     let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return None };
-    let entry = actors.iter_mut().find_map(|a| match a {
+    actors.iter_mut().find_map(|a| match a {
         Byml::Dict(d) if d.get("Hash").and_then(super::ui::byml_u64) == Some(hash) => Some(d),
         _ => None,
-    })?;
+    })
+}
+
+/// Sets what `edit` changed in the map file's entry `hash`.
+fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Option<()> {
+    let entry = find(doc, hash)?;
     let (old, new) = (&edit.saved, &edit.now);
     for (key, old, new) in [
         ("Translate", old.position, new.position),
@@ -183,6 +281,14 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Option<()> {
     ] {
         if old != new {
             entry.insert(key.to_string(), Byml::Array(new.map(Byml::F32).to_vec()));
+        }
+    }
+    if let Parameters::Read { saved, now } = &edit.parameters {
+        if saved != now {
+            let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") else { return None };
+            for (name, value) in now.iter().filter(|(n, v)| saved.get(*n) != Some(*v)) {
+                dynamic.insert(name.clone(), value.clone());
+            }
         }
     }
     Some(())
@@ -197,7 +303,7 @@ mod tests {
     }
 
     fn item(x: f32) -> Item {
-        Item { id: 0, label: String::new(), entry: None, original: at(x), saved: at(x), now: at(x) }
+        Item { id: 0, label: String::new(), entry: None, original: at(x), saved: at(x), now: at(x), parameters: Parameters::Unknown(String::new()) }
     }
 
     fn document() -> Document {
@@ -264,6 +370,32 @@ mod tests {
         assert!(!d.can_redo());
         d.undo();
         assert_eq!((x(&d, 7), x(&d, 8)), (1.0, 2.0));
+    }
+
+    #[test]
+    fn parameters_undo_and_save() {
+        let dynamic = |v| Dynamic::from([("Drop".to_string(), Byml::I32(v)), ("Other".to_string(), Byml::Bool(true))]);
+        let mut d = document();
+        d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
+        let drop = |d: &Document| match &d.items[&7].parameters {
+            Parameters::Read { now, .. } => now["Drop"].clone(),
+            _ => panic!(),
+        };
+        d.set(7, at(5.0), true);
+        d.set_parameter(7, "Drop", Byml::I32(2));
+        d.set_parameter(7, "Drop", Byml::I32(23));
+        assert_eq!(d.unsaved(), 1);
+        d.undo();
+        assert_eq!((drop(&d), x(&d, 7)), (Byml::I32(1), 5.0));
+        d.redo();
+        assert_eq!(drop(&d), Byml::I32(23));
+
+        let entry = BTreeMap::from([("Hash".to_string(), Byml::U64(7)), ("Dynamic".to_string(), Byml::Dict(dynamic(1)))]);
+        let mut doc = Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(vec![Byml::Dict(entry)]))]));
+        apply(&mut doc, 7, &d.items[&7]).unwrap();
+        assert!(find(&mut doc, 7).unwrap().get("Dynamic") == Some(&Byml::Dict(dynamic(23))));
+        d.saved();
+        assert_eq!(d.unsaved(), 0);
     }
 
     #[test]

@@ -3,7 +3,8 @@
 use dear_imgui_rs::Ui;
 
 use super::backend;
-use super::document::Document;
+use super::document::{Document, Parameters};
+use super::ui::dynamic_widget;
 
 pub fn draw(ui: &Ui, doc: &mut Document) {
     let Some((hash, item)) = doc.selected() else {
@@ -39,5 +40,25 @@ pub fn draw(ui: &Ui, doc: &mut Document) {
         if ui.button("Reset to original") {
             doc.set(hash, original, false);
         }
+    }
+    ui.separator();
+    let Some((_, item)) = doc.selected() else { return };
+    let mut edited = None;
+    match &item.parameters {
+        Parameters::Reading(_) => ui.text_disabled("Reading its map file..."),
+        Parameters::Unknown(why) => ui.text_disabled(format!("Parameters: {why}")),
+        Parameters::Read { now, .. } if now.is_empty() => ui.text_disabled("No parameters of its own."),
+        Parameters::Read { now, .. } => {
+            ui.text_disabled("Parameters (take effect when the game is started again)");
+            let _width = ui.push_item_width(-160.0);
+            for (name, value) in now {
+                if let Some(to) = dynamic_widget(ui, name, value) {
+                    edited = Some((name.clone(), to));
+                }
+            }
+        }
+    }
+    if let Some((name, to)) = edited {
+        doc.set_parameter(hash, &name, to);
     }
 }

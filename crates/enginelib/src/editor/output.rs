@@ -46,6 +46,7 @@ impl ModBuilder {
 }
 
 /// The game being edited and the mod its changes go to.
+#[derive(Clone)]
 pub struct Project {
     pub romfs: PathBuf,
     /// The mod's folder; None if the game has no mod directory.
