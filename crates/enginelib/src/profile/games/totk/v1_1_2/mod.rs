@@ -135,6 +135,22 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_native)]
+    if crate::settings::get().debug.agl_debug_heap {
+        crate::profile::libs::agl_debug_camera::install(
+            base,
+            mem_space,
+            crate::profile::libs::agl_debug_camera::Addrs {
+                initialize_call: 0xca6d24,
+                initialize_call_code: 0x9400_146f, // bl main+0xcabee0
+                initialize: 0xcabee0,
+                heap_create: 0x8d0944,
+                renderer: 0x47157a0,
+                change_state: 0x21fdca4,
+                drag: 0x21f555c,
+            },
+        );
+    }
+    #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,

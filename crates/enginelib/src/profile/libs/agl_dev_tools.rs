@@ -62,7 +62,7 @@ pub unsafe fn begin_draw_imm(ctx: u64, view: *const [f32; 12], projection: *cons
 
 pub unsafe fn draw_line_imm(ctx: u64, from: &Vec3, to: &Vec3, color: &Color, width: f32) {
     if let Some(f) = func(|a| a.draw_line_imm) {
-        crate::guest::call_with_f32(f, &[ctx, from as *const _ as u64, to as *const _ as u64, color as *const _ as u64], width);
+        crate::guest::call_with_f32s(f, &[ctx, from as *const _ as u64, to as *const _ as u64, color as *const _ as u64], &[width]);
     }
 }
 

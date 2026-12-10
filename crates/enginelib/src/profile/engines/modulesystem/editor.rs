@@ -6,8 +6,9 @@
 
 use super::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
+use crate::profile::libs::agl_debug_camera;
 use crate::editor::backend::{
-    EditorObject, Field, FieldValue, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
+    CameraDrag, EditorObject, Field, FieldValue, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
 };
 use crate::editor::{read_u32, read_u64};
 
@@ -140,6 +141,23 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn show_primitives(&self, on: bool) {
         super::debug_draw::show(on);
+    }
+
+    fn free_camera(&self) -> Option<bool> {
+        agl_debug_camera::state()
+    }
+
+    fn set_free_camera(&self, on: bool) {
+        crate::editor::game_thread::post(move || agl_debug_camera::set_state(on));
+    }
+
+    fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {
+        let what = match what {
+            CameraDrag::Pan => agl_debug_camera::Drag::Pan,
+            CameraDrag::Rotate => agl_debug_camera::Drag::Rotate,
+            CameraDrag::Dolly => agl_debug_camera::Drag::Dolly,
+        };
+        crate::editor::game_thread::post(move || agl_debug_camera::drag(what, by));
     }
 
     fn apply_env_set(&self, scene: u64, index: u32) {

@@ -129,6 +129,14 @@ pub fn rotation_angles(m: [f32; 9]) -> [f32; 3] {
     [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
 }
 
+/// What a drag does to the free camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum CameraDrag {
+    Pan,
+    Rotate,
+    Dolly,
+}
+
 /// The game-operations backend a profile implements. Host-free: no imgui, host, or std::fs in an impl of this.
 pub trait GameEditorBackend: Send + Sync {
     /// A short line describing what this backend can currently reach (shown when there are no objects yet).
@@ -161,6 +169,14 @@ pub trait GameEditorBackend: Send + Sync {
         None
     }
     fn show_primitives(&self, _on: bool) {}
+    /// Whether the game is seen from a free camera of the editor's instead of its own; None if it has none.
+    fn free_camera(&self) -> Option<bool> {
+        None
+    }
+    /// Switches the free camera (queued for the game's main thread).
+    fn set_free_camera(&self, _on: bool) {}
+    /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
+    fn drag_camera(&self, _what: CameraDrag, _by: [f32; 2]) {}
 }
 
 static BACKEND: OnceLock<RwLock<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();

@@ -138,6 +138,10 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         }
     }
 
+    if backend::with(|b| b.free_camera()).flatten() == Some(true) {
+        drag_camera(ui);
+    }
+
     ui.main_menu_bar(|| {
         ui.menu("File", || {
             if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
@@ -171,8 +175,13 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("File Override") {
                 st.show_fileov = !st.show_fileov;
             }
+            ui.separator();
+            if let Some(mut on) = backend::with(|b| b.free_camera()).flatten() {
+                if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
+                    backend::with(|b| b.set_free_camera(on));
+                }
+            }
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
-                ui.separator();
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
                     backend::with(|b| b.show_primitives(on));
                 }
@@ -221,6 +230,41 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
     }
 }
+
+/// Moves the free camera: the right button rotates, the middle one pans and the wheel goes nearer or farther (the left one is
+/// left for selecting). With Option held, the drags agl's debug camera takes: left rotates, middle pans, and
+/// right, or left and middle together, go nearer or farther.
+fn drag_camera(ui: &Ui) {
+    let io = ui.io();
+    let [x, y] = io.mouse_delta();
+    let held = |b| ui.is_mouse_down(b);
+    ui.get_foreground_draw_list().add_text(
+        [io.display_size()[0] * 0.5 - 300.0, io.display_size()[1] - 30.0],
+        [1.0, 1.0, 1.0, 0.8],
+        "Free camera: right drag rotates, middle drag pans, scroll moves nearer or farther",
+    );
+    if io.want_capture_mouse() {
+        return;
+    }
+    let wheel = io.mouse_wheel();
+    if wheel != 0.0 {
+        backend::with(|b| b.drag_camera(backend::CameraDrag::Dolly, [0.0, wheel * CAMERA_WHEEL]));
+    }
+    if x == 0.0 && y == 0.0 {
+        return;
+    }
+    let (left, middle, right) = (held(MouseButton::Left), held(MouseButton::Middle), held(MouseButton::Right));
+    let what = match (io.key_alt(), left, middle, right) {
+        (true, _, _, true) | (true, true, true, _) => backend::CameraDrag::Dolly,
+        (true, true, ..) | (false, _, _, true) => backend::CameraDrag::Rotate,
+        (_, _, true, _) => backend::CameraDrag::Pan,
+        _ => return,
+    };
+    backend::with(|b| b.drag_camera(what, [x, -y]));
+}
+
+/// The drag a notch of the wheel is.
+const CAMERA_WHEEL: f32 = 20.0;
 
 // ---------------------------------------------------------------------------
 // Panels
