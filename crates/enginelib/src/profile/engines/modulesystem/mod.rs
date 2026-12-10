@@ -2,6 +2,10 @@
 // reads the live game here; each game's profile supplies the addresses it needs for its version.
 
 #[cfg(nx_native)]
+pub mod banc_primitive;
+#[cfg(nx_native)]
+pub mod debug_draw;
+#[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
 pub mod pre_actor;

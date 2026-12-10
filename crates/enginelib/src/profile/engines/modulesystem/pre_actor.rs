@@ -124,6 +124,11 @@ pub fn is_pre_actor(mgr: u64, pre_actor: u64) -> bool {
         .any(|(first, room)| pre_actor >= first && pre_actor < first + room * PRE_ACTOR_SIZE && (pre_actor - first) % PRE_ACTOR_SIZE == 0)
 }
 
+/// Where a PreActor is placed: position, rotation (3x3, by rows) and scale.
+pub fn placement(pre_actor: u64) -> Option<([f32; 3], [f32; 9], [f32; 3])> {
+    Some((vec3(pre_actor + PRE_ACTOR_POSITION)?, floats(pre_actor + PRE_ACTOR_ROTATION)?, vec3(pre_actor + PRE_ACTOR_SCALE)?))
+}
+
 /// A PreActor's data; None if it is unused.
 pub fn read(pre_actor: u64) -> Option<PreActor> {
     Some(PreActor {

@@ -106,6 +106,12 @@ pub trait GameEditorBackend: Send {
     }
     /// Switch a scene's environment to one of its env sets (queued for the game's main thread).
     fn apply_env_set(&self, _scene: u64, _index: u32) {}
+    /// Whether the actors the map editor showed as primitive models (areas, anchors, ...) are drawn; None if the game
+    /// has no such drawing.
+    fn primitives_shown(&self) -> Option<bool> {
+        None
+    }
+    fn show_primitives(&self, _on: bool) {}
 }
 
 static BACKEND: OnceLock<Mutex<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();

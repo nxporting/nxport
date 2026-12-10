@@ -154,6 +154,12 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("Memory (RE)") {
                 st.show_memory = !st.show_memory;
             }
+            if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
+                ui.separator();
+                if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
+                    backend::with(|b| b.show_primitives(on));
+                }
+            }
         });
     });
 

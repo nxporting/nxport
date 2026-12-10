@@ -75,6 +75,25 @@ pub unsafe fn call_f32(addr: usize, arg: Option<f32>) -> f32 {
     }
 }
 
+/// Calls the guest function at `addr` with up to four integer or pointer arguments and one float, which AAPCS64 passes
+/// in s0 whatever the integer arguments' count (e.g. a line width after a draw context and vertex pointers).
+/// # Safety
+/// As `call`.
+#[cfg(nx_native)]
+pub unsafe fn call_with_f32(addr: usize, args: &[u64], f: f32) {
+    let mut r = [0u64; 4];
+    assert!(args.len() <= 4, "guest::call_with_f32: {} arguments", args.len());
+    r[..args.len()].copy_from_slice(args);
+    std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, u64, u64, f32)>(addr)(r[0], r[1], r[2], r[3], f);
+}
+
+/// `call_with_f32` on a lifted host.
+#[cfg(all(nx_runtime, not(nx_native)))]
+pub unsafe fn call_with_f32(addr: usize, args: &[u64], f: f32) {
+    crate::guest::exec::lifted::thread_cpu().v[0] = f.to_bits() as u128;
+    call(addr, args);
+}
+
 /// `call_f32` on a lifted host: s0 is the low 32 bits of the CPU state's v0.
 #[cfg(all(nx_runtime, not(nx_native)))]
 pub unsafe fn call_f32(addr: usize, arg: Option<f32>) -> f32 {

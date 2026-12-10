@@ -132,6 +132,14 @@ impl GameEditorBackend for ModuleSystemEditor {
             .collect()
     }
 
+    fn primitives_shown(&self) -> Option<bool> {
+        Some(super::debug_draw::shown())
+    }
+
+    fn show_primitives(&self, on: bool) {
+        super::debug_draw::show(on);
+    }
+
     fn apply_env_set(&self, scene: u64, index: u32) {
         let f = Self::base() as usize + self.addrs.apply_env_set;
         let env = scene + crate::profile::libs::gsys::SCENE_ENV;

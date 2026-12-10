@@ -113,6 +113,18 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // table EnvObj::initialize_ tags objects from; env sets: what the scene setup and the environment's reload call to
     // switch a scene's environment; PreActorMgr: what loading a map file spawns its entries through;
     // BancModule: the game's map file loader.
+    // The modules' debug drawing (the Actor module's Opa draw, emptied in retail) through agl's DevTools: the map
+    // editor's primitive models. PreActorMgr: as for the editor below.
+    #[cfg(nx_native)]
+    {
+        crate::profile::libs::agl_dev_tools::set(crate::profile::libs::agl_dev_tools::Addrs {
+            graphics_context_new: 0x688a38,
+            graphics_context_apply: 0x74d980,
+            begin_draw_imm: 0xdd0f6c,
+            draw_line_imm: 0xd9a954,
+        });
+        crate::profile::engines::modulesystem::debug_draw::install(base, mem_space, 0x2ad7ef4, 0x471f4a8);
+    }
     #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
