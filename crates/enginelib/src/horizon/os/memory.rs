@@ -399,7 +399,6 @@ pub(crate) unsafe extern "C" fn set_memory_permission(address: usize, size: usiz
 
 /// nn::os Results (module 3).
 const RESULT_INVALID_PARAMETER: u32 = 3 | (7 << 9);
-const RESULT_BUSY: u32 = 3 | (4 << 9);
 const RESULT_OUT_OF_MEMORY: u32 = 3 | (8 << 9);
 const RESULT_OUT_OF_VIRTUAL_ADDRESS_SPACE: u32 = 3 | (12 << 9);
 
@@ -412,26 +411,24 @@ fn in_live_region(address: usize, size: usize) -> bool {
         .any(|(&start, &len)| address >= start && address.saturating_add(size) <= start + len)
 }
 
-/// nn::os::FreeAddressRegion(uintptr_t) -> Result: InvalidParameter for an address that does not start a live region,
-/// Busy (the region stays) while it still has pages assigned by AllocateMemoryPages.
+/// nn::os::FreeAddressRegion(uintptr_t) -> Result: InvalidParameter for an address that does not start a live region.
+/// The pages assigned by AllocateMemoryPages go with it.
 pub(crate) unsafe extern "C" fn free_address_region(address: usize) -> u32 {
     let Some(size) = address_regions().lock().unwrap().get(&address).copied() else {
         println!("[!] HLE: nn::os::FreeAddressRegion(addr=0x{address:x}): not a region");
         return RESULT_INVALID_PARAMETER;
     };
-    let assigned = {
-        let mapped = mapped_guest_pages().lock().unwrap();
+    {
+        let mut mapped = mapped_guest_pages().lock().unwrap();
         let pages = address / GUEST_PAGE..(address + size) / GUEST_PAGE;
         // Whichever is smaller: Unreal's regions run to tens of GB, with few pages assigned.
         if pages.len() > mapped.len() {
-            mapped.iter().any(|p| pages.contains(p))
+            mapped.retain(|p| !pages.contains(p));
         } else {
-            pages.into_iter().any(|p| mapped.contains(&p))
+            for p in pages {
+                mapped.remove(&p);
+            }
         }
-    };
-    if assigned {
-        println!("[!] HLE: nn::os::FreeAddressRegion(addr=0x{address:x}): pages still assigned (Busy)");
-        return RESULT_BUSY;
     }
     address_regions().lock().unwrap().remove(&address);
     {
