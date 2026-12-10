@@ -14,6 +14,7 @@ use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, Mous
 use super::actor_panel::ActorPanel;
 use super::backend::{self, FieldValue};
 use super::bcett;
+use super::document::Document;
 use super::formats::byml::Byml;
 use super::output::ModBuilder;
 use super::InputEvent;
@@ -69,6 +70,7 @@ struct State {
     insp_sel: usize,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
+    document: Document,
     actor: ActorPanel,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize)>,
@@ -103,6 +105,7 @@ impl Default for State {
             insp: Vec::new(),
             insp_sel: 0,
             insp_split: 0.6,
+            document: Document::default(),
             actor: ActorPanel::default(),
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -122,6 +125,19 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     let mut guard = state().lock().unwrap();
     let st = &mut *guard;
 
+    // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
+    if !ui.is_any_item_active() {
+        st.document.finish_drag();
+    }
+    let io = ui.io();
+    if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() && ui.is_key_pressed(Key::Z) {
+        if io.key_shift() {
+            st.document.redo();
+        } else {
+            st.document.undo();
+        }
+    }
+
     ui.main_menu_bar(|| {
         ui.menu("File", || {
             if ui.menu_item("Stage map edits as a mod") {
@@ -133,6 +149,14 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("Clear staged edits") {
                 st.out.clear();
                 st.status = "cleared staged edits".to_string();
+            }
+        });
+        ui.menu("Edit", || {
+            if ui.menu_item_enabled_selected_with_shortcut("Undo", "Cmd+Z", false, st.document.can_undo()) {
+                st.document.undo();
+            }
+            if ui.menu_item_enabled_selected_with_shortcut("Redo", "Shift+Cmd+Z", false, st.document.can_redo()) {
+                st.document.redo();
             }
         });
         ui.menu("View", || {
@@ -192,8 +216,8 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         ui.window(&k.inspector).build(|| inspector_panel(ui, st));
     }
     if st.show_actor {
-        let (panel, out, name) = (&mut st.actor, &mut st.out, &st.mod_name);
-        ui.window(&k.actor).build(|| panel.draw(ui, out, name));
+        let (panel, doc, out, name) = (&mut st.actor, &mut st.document, &mut st.out, &st.mod_name);
+        ui.window(&k.actor).build(|| panel.draw(ui, doc, out, name));
     }
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
@@ -324,7 +348,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     let selected = &st.insp[st.insp_sel];
     if st.insp_sel != before && selected.kind == "Actor" {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
-        st.actor.show(selected.id, kind);
+        st.document.select(selected.id, kind);
         st.show_actor = true;
     }
     if !details {

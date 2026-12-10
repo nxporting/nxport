@@ -26,6 +26,8 @@ pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod actor_panel;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+mod document;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use ui::{apply_input, render};
 
 use std::sync::atomic::{AtomicBool, Ordering};
