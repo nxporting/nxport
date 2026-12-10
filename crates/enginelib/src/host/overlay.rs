@@ -148,13 +148,7 @@ mod render_impl {
                     "/System/Library/Fonts/SFNS.ttf",
                     "/System/Library/Fonts/Helvetica.ttc",
                 ];
-                let source = font_paths
-                    .iter()
-                    .find_map(|p| imgui::StbTrueTypeFontData::from_file(p).ok())
-                    .map(imgui::FontSource::stb_truetype)
-                    .unwrap_or_else(imgui::FontSource::default_font);
-                ctx.font_atlas().add_font(&[source]);
-                ctx.style_mut().set_font_size_base(14.0);
+                crate::host::ui_font::load(&mut ctx, &font_paths, 14.0);
 
                 let renderer = match Renderer::new(device, &mut ctx, MTLPixelFormat::BGRA8Unorm) {
                     Ok(r) => r,

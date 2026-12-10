@@ -495,11 +495,5 @@ fn load_font(ctx: &mut imgui::Context, points: f32) {
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
     ];
-    let source = paths
-        .iter()
-        .find_map(|p| imgui::StbTrueTypeFontData::from_file(p).ok())
-        .map(imgui::FontSource::stb_truetype)
-        .unwrap_or_else(imgui::FontSource::default_font);
-    ctx.font_atlas().add_font(&[source]);
-    ctx.style_mut().set_font_size_base(points);
+    crate::host::ui_font::load(ctx, &paths, points);
 }

@@ -425,13 +425,7 @@ unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
     let fonts = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"];
     #[cfg(not(any(windows, target_vendor = "apple")))]
     let fonts = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"];
-    let source = fonts
-        .iter()
-        .find_map(|p| imgui::StbTrueTypeFontData::from_file(p).ok())
-        .map(imgui::FontSource::stb_truetype)
-        .unwrap_or_else(imgui::FontSource::default_font);
-    ctx.font_atlas().add_font(&[source]);
-    ctx.style_mut().set_font_size_base(14.0);
+    crate::host::ui_font::load(&mut ctx, &fonts, 14.0);
     ctx.set_renderer_name(Some("nxport-vulkan-overlay")).map_err(|e| e.to_string())?;
     let mut flags = ctx.io().backend_flags();
     flags.insert(BackendFlags::RENDERER_HAS_TEXTURES);

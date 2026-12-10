@@ -25,13 +25,7 @@ pub const CLEAR: sdl3::pixels::Color = sdl3::pixels::Color::RGB(23, 23, 26);
 
 fn load_font(ctx: &mut imgui::Context, points: f32) {
     let paths = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"];
-    let source = paths
-        .iter()
-        .find_map(|p| imgui::StbTrueTypeFontData::from_file(p).ok())
-        .map(imgui::FontSource::stb_truetype)
-        .unwrap_or_else(imgui::FontSource::default_font);
-    ctx.font_atlas().add_font(&[source]);
-    ctx.style_mut().set_font_size_base(points);
+    crate::host::ui_font::load(ctx, &paths, points);
 }
 
 pub fn new_context() -> imgui::Context {

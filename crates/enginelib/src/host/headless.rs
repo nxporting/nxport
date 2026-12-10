@@ -104,6 +104,10 @@ pub mod overlay {
 #[path = "ui_sdl.rs"]
 pub mod ui_sdl;
 
+#[cfg(windows)]
+#[path = "ui_font.rs"]
+pub mod ui_font;
+
 /// SDL3.dll carried in the program, for the builder (a single file; re-exported as crate::sdl_library).
 #[cfg(windows)]
 #[path = "sdl_library.rs"]
