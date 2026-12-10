@@ -56,8 +56,8 @@ pub struct Placement {
     pub hash: u64,
     /// Where it is placed.
     pub transform: Transform,
-    /// Where its actor is.
-    pub position: [f32; 3],
+    /// Where its actor is, while that exists.
+    pub position: Option<[f32; 3]>,
 }
 
 fn vec3(addr: u64) -> Option<[f32; 3]> {
@@ -72,7 +72,7 @@ fn arrays(mgr: u64) -> Vec<(u64, u64)> {
     (0..count.min(4096) as u64)
         .filter_map(|i| {
             let group = groups + i * GROUP_STRIDE;
-            let room = read_u32(group + GROUP_CAPACITY)?.min(0x1_0000);
+            let room = read_u32(group + GROUP_CAPACITY)?.min(0x10_0000);
             let first = read_u64(group + GROUP_OBJECTS).filter(|&a| a != 0)?;
             Some((first, room as u64))
         })
@@ -124,25 +124,21 @@ pub fn is_object(mgr: u64, object: u64) -> bool {
         .any(|(first, room)| object >= first && object < first + room * OBJECT_SIZE && (object - first) % OBJECT_SIZE == 0)
 }
 
-/// A placed object's data; None once its actor is gone.
+/// A placed object's data; None if the object is unused.
 pub fn read(object: u64) -> Option<Placement> {
-    let actor = actor(object)?;
     Some(Placement {
-        hash: read_u64(object + OBJECT_HASH)?,
+        hash: read_u64(object + OBJECT_HASH).filter(|&h| h != NO_HASH)?,
         transform: Transform {
             position: vec3(object + OBJECT_POSITION)?,
             rotation: angles(floats(object + OBJECT_ROTATION)?),
             scale: vec3(object + OBJECT_SCALE)?,
         },
-        position: vec3(actor + ACTOR_POSITION)?,
+        position: actor(object).and_then(|a| vec3(a + ACTOR_POSITION)),
     })
 }
 
-/// Places an object somewhere else, its actor with it. On the game's main thread.
+/// Places an object somewhere else, its actor with it if that exists. On the game's main thread.
 pub fn set_transform(object: u64, t: &Transform) {
-    let Some(actor) = actor(object) else { return };
-    let method = read_u64(actor).and_then(|vtable| read_u64(vtable + ACTOR_METHOD_REPLACE * 8));
-    let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
     let m = matrix(t.rotation);
     let parts = [(OBJECT_POSITION, &t.position[..]), (OBJECT_ROTATION, &m[..]), (OBJECT_SCALE, &t.scale[..])];
     for (at, values) in parts {
@@ -152,6 +148,9 @@ pub fn set_transform(object: u64, t: &Transform) {
             }
         }
     }
+    let Some(actor) = actor(object) else { return };
+    let method = read_u64(actor).and_then(|vtable| read_u64(vtable + ACTOR_METHOD_REPLACE * 8));
+    let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
     // SAFETY: a live actor's own method, on the thread that runs actors.
     unsafe { crate::guest::call(method as usize, &[actor, 1, 0]) };
 }

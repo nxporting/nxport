@@ -51,20 +51,22 @@ impl ActorPanel {
             return;
         };
         let Some(edit) = self.edits.get_mut(&hash) else { return };
-        let alive = backend::with(|b| b.placed_actor(id)).flatten().is_some_and(|a| a.hash == hash);
+        let actor = backend::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
         ui.text(&edit.label);
         ui.text_disabled(format!("Map file  {}", edit.entry.as_ref().map_or("not found", |e| e.file.as_str())));
-        if !alive {
-            ui.text_disabled("Not spawned now.");
+        match &actor {
+            None => ui.text_disabled("Its map file is not loaded now."),
+            Some(a) if !a.spawned => ui.text_disabled("Not spawned now: changes show when it spawns."),
+            _ => {}
         }
         ui.separator();
         {
-            let _off = ui.begin_disabled_with_cond(!alive);
+            let _off = ui.begin_disabled_with_cond(actor.is_none());
             let _width = ui.push_item_width(-90.0);
             let t = &mut edit.now;
             let mut degrees = t.rotation.map(f32::to_degrees);
-            let mut changed = ui.drag_config("Position").speed(0.05).build_array(ui, &mut t.position);
-            if ui.drag_config("Rotation").speed(0.5).build_array(ui, &mut degrees) {
+            let mut changed = ui.drag_config("Translate").speed(0.05).build_array(ui, &mut t.position);
+            if ui.drag_config("Rotate").speed(0.5).build_array(ui, &mut degrees) {
                 t.rotation = degrees.map(f32::to_radians);
                 changed = true;
             }

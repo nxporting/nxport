@@ -67,6 +67,8 @@ struct State {
     // Inspector (live objects).
     insp: Vec<backend::EditorObject>,
     insp_sel: usize,
+    /// The part of the Inspector the tree takes.
+    insp_split: f32,
     actor: ActorPanel,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize)>,
@@ -100,6 +102,7 @@ impl Default for State {
             status: String::new(),
             insp: Vec::new(),
             insp_sel: 0,
+            insp_split: 0.6,
             actor: ActorPanel::default(),
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -307,15 +310,32 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         st.insp_sel = 0;
     }
     let before = st.insp_sel;
-    ui.child_window("insp_tree").size([0.0, 260.0]).build(ui, || object_tree(ui, &st.insp, 0, 0, &mut st.insp_sel));
+    // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
+    let details = st.insp[st.insp_sel].kind != "Actor";
+    let height = ui.content_region_avail()[1];
+    let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
+    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &st.insp, 0, 0, &mut st.insp_sel));
     let selected = &st.insp[st.insp_sel];
     if st.insp_sel != before && selected.kind == "Actor" {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
         st.actor.show(selected.id, kind);
         st.show_actor = true;
     }
+    if !details {
+        return;
+    }
+    ui.invisible_button("insp_bar", [ui.content_region_avail()[0].max(1.0), 8.0]);
+    if ui.is_item_active() && height > 0.0 {
+        st.insp_split = (st.insp_split + ui.io().mouse_delta()[1] / height).clamp(0.1, 0.9);
+    }
+    if ui.is_item_hovered() || ui.is_item_active() {
+        ui.set_mouse_cursor(Some(imgui::MouseCursor::ResizeNS));
+    }
+    ui.child_window("insp_fields").size([0.0, 0.0]).build(ui, || inspector_fields(ui, st.insp[st.insp_sel].id));
+}
+
+fn inspector_fields(ui: &Ui, id: u64) {
     ui.separator();
-    let id = st.insp[st.insp_sel].id;
     for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
         // The game editor's label where known, with the parameter's own name after it.
         let title = match &f.label {

@@ -152,7 +152,7 @@ impl GameEditorBackend for ModuleSystemEditor {
     fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
         self.placement_mgr().filter(|&m| placement::is_object(m, id))?;
         let p = placement::read(id)?;
-        Some(PlacedActor { hash: p.hash, transform: p.transform })
+        Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
 
     fn map_entry(&self, hash: u64) -> Option<MapEntry> {
@@ -162,7 +162,7 @@ impl GameEditorBackend for ModuleSystemEditor {
     fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
         let mgr = self.addrs.placement_mgr;
         crate::editor::game_thread::post(move || {
-            // The map file may have been unloaded since: only the same entry, while its actor exists.
+            // The map file may have been unloaded since: only the same entry.
             let ours = Self::global(mgr).is_some_and(|m| placement::is_object(m, id));
             if ours && placement::read(id).is_some_and(|p| p.hash == hash) {
                 placement::set_transform(id, &transform);
@@ -208,7 +208,7 @@ fn placement_fields(p: placement::Placement) -> Vec<Field> {
     let field = |name: &str, value| Field { name: name.to_string(), label: None, range: None, value };
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
-        field("Position", FieldValue::Vec3(p.position)),
+        field("Position", p.position.map_or(FieldValue::Text("not spawned".into()), FieldValue::Vec3)),
         field("Placed position", FieldValue::Vec3(p.transform.position)),
         field("Scale", FieldValue::Vec3(p.transform.scale)),
     ]

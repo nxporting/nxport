@@ -60,10 +60,11 @@ pub struct Transform {
     pub scale: [f32; 3],
 }
 
-/// A live actor the game made from a map file's entry: the entry's hash, and where it is placed.
+/// An entry of a loaded map file: its hash, where it is placed, and whether its actor exists now.
 pub struct PlacedActor {
     pub hash: u64,
     pub transform: Transform,
+    pub spawned: bool,
 }
 
 /// The map file an entry is in (a RomFS path), and whether the file's transforms are the world's (a map file can be
@@ -89,7 +90,7 @@ pub trait GameEditorBackend: Send {
     fn params_at(&self, _addr: u64) -> Vec<Field> {
         Vec::new()
     }
-    /// The placed actor an object id stands for, while the actor exists.
+    /// The placed actor an object id stands for, while its map file is loaded.
     fn placed_actor(&self, _id: u64) -> Option<PlacedActor> {
         None
     }
