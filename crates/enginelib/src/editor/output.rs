@@ -5,16 +5,12 @@ use std::path::{Path, PathBuf};
 
 /// One output mod being built: paths relative to the mod root (e.g. "romfs/Foo/Bar.bin", "exefs/subsdk9") to their
 /// bytes. Written as a mod folder in a loaded mod directory, so an edit becomes a standard, shippable mod.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ModBuilder {
     files: BTreeMap<String, Vec<u8>>,
 }
 
 impl ModBuilder {
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-
     pub fn len(&self) -> usize {
         self.files.len()
     }

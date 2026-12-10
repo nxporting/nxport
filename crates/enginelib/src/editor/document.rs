@@ -1,5 +1,5 @@
 // What the editor has changed: every map entry it has touched, the selected one, and the changes in order, for undo and
-// redo. The windows show it and change entries through it; it has the game apply each change and saves them into a mod's
+// redo. The windows show it and change entries through it; it has the game apply each change and stages them for a mod's
 // copies of the map files.
 
 use std::collections::BTreeMap;
@@ -138,9 +138,8 @@ impl Document {
         self.items.values().filter(|i| i.now != i.saved).count()
     }
 
-    /// Writes the placements changed since the last save into the mod's copies of their map files.
-    pub fn save(&mut self, staged: &mut ModBuilder, mod_name: &str) -> Result<String, String> {
-        let dir = ModBuilder::dir(mod_name).ok_or("no mod directory is configured for this game")?;
+    /// Adds the placements changed since the last save to `staged`, in its copies of their map files.
+    pub fn stage(&self, staged: &mut ModBuilder, mod_name: &str) -> Result<(), String> {
         let mut files: BTreeMap<&str, Vec<(u64, &Item)>> = BTreeMap::new();
         for (&hash, edit) in self.items.iter().filter(|(_, e)| e.now != e.saved) {
             let entry = edit.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", edit.label))?;
@@ -150,36 +149,37 @@ impl Document {
             files.entry(&entry.file).or_default().push((hash, edit));
         }
         if files.is_empty() {
-            return Err("nothing was changed".to_string());
+            return Ok(());
         }
         let pack = staged.base(mod_name, "Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
         let table = super::ui::find_restbl().ok_or("the resource size table was not found")?;
         let mut out = ModBuilder::default();
-        let mut count = 0;
         for (file, edits) in files {
             let rel = format!("{file}.zs");
             let bytes = staged.base(mod_name, &rel).ok_or_else(|| format!("{rel} not found"))?;
             let mut doc = bcett::load(&bytes, &pack, "bcett.byml.zsdic")?;
             for (hash, edit) in edits {
                 apply(&mut doc, hash, edit).ok_or_else(|| format!("{} is not in {rel}", edit.label))?;
-                count += 1;
             }
             let table_in_mod = format!("romfs/{table}");
             let sizes = out.get(&table_in_mod).map(<[u8]>::to_vec).or_else(|| staged.base(mod_name, &table));
             let sizes = sizes.ok_or_else(|| format!("{table} not found"))?;
             bcett::export_mod(&mut out, &doc, &rel, file, &pack, &table, &sizes)?;
         }
-        out.add_to(&dir)?;
         let paths: Vec<String> = out.paths().map(str::to_string).collect();
         for p in paths {
             if let Some(bytes) = out.get(&p) {
                 staged.set(p.clone(), bytes.to_vec());
             }
         }
-        for edit in self.items.values_mut() {
-            edit.saved = edit.now;
+        Ok(())
+    }
+
+    /// The mod has every entry as it is now.
+    pub fn saved(&mut self) {
+        for item in self.items.values_mut() {
+            item.saved = item.now;
         }
-        Ok(format!("{count} saved to {}. Loads when the game is started again.", dir.display()))
     }
 }
 

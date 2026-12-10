@@ -6,12 +6,13 @@
 // Properties on the right, the game in the centre. The Map panels edit a stage's placement (bcett) through the
 // File-plane pipeline (editor::bcett); Inspector (live objects via the backend) and File Override are extra panels.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
 use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
 
-use super::actor_panel::ActorPanel;
+use super::actor_panel;
 use super::backend::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
@@ -56,6 +57,9 @@ struct State {
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
+    /// The map file `doc` is, and whether it was changed since it was loaded or saved.
+    doc_path: String,
+    doc_changed: bool,
     actors: Vec<String>, // Gyaml names, index-aligned with the Actors array
     filter: String,
     selected: Option<usize>,
@@ -73,7 +77,6 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
-    actor: ActorPanel,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     // File Override.
@@ -96,6 +99,8 @@ impl Default for State {
             mem_hist: Vec::new(),
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
+            doc_path: String::new(),
+            doc_changed: false,
             actors: Vec::new(),
             filter: String::new(),
             selected: None,
@@ -109,7 +114,6 @@ impl Default for State {
             insp_filter: String::new(),
             insp_split: 0.6,
             document: Document::default(),
-            actor: ActorPanel::default(),
             env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
@@ -133,25 +137,26 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         st.document.finish_drag();
     }
     let io = ui.io();
-    if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() && ui.is_key_pressed(Key::Z) {
-        if io.key_shift() {
-            st.document.redo();
-        } else {
-            st.document.undo();
+    if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
+        if ui.is_key_pressed(Key::Z) {
+            if io.key_shift() {
+                st.document.redo();
+            } else {
+                st.document.undo();
+            }
+        }
+        if ui.is_key_pressed(Key::S) {
+            st.save();
         }
     }
 
     ui.main_menu_bar(|| {
         ui.menu("File", || {
-            if ui.menu_item("Stage map edits as a mod") {
-                st.stage_map();
+            if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
+                st.save();
             }
-            if ui.menu_item("Write mod folder") {
-                st.write_mod();
-            }
-            if ui.menu_item("Clear staged edits") {
+            if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() > 0) {
                 st.out.clear();
-                st.status = "cleared staged edits".to_string();
             }
         });
         ui.menu("Edit", || {
@@ -188,6 +193,12 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 }
             }
         });
+        match st.unsaved() {
+            0 => {}
+            1 => ui.text_disabled("1 unsaved change"),
+            n => ui.text_disabled(format!("{n} unsaved changes")),
+        }
+        ui.text_disabled(&st.status);
     });
 
     // Dockspace over the viewport; the game shows through the empty central node. Default split applied only when a
@@ -219,8 +230,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         ui.window(&k.inspector).build(|| inspector_panel(ui, st));
     }
     if st.show_actor {
-        let (panel, doc, out, name) = (&mut st.actor, &mut st.document, &mut st.out, &st.mod_name);
-        ui.window(&k.actor).build(|| panel.draw(ui, doc, out, name));
+        ui.window(&k.actor).build(|| actor_panel::draw(ui, &mut st.document));
     }
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
@@ -297,10 +307,6 @@ fn properties(ui: &Ui, st: &mut State) {
                 st.set_dynamic(sel, key, new);
             }
         }
-    }
-    if !st.status.is_empty() {
-        ui.separator();
-        ui.text_wrapped(&st.status);
     }
 }
 
@@ -482,20 +488,13 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
                 let rel = format!("romfs/{target}");
                 let n = bytes.len();
                 st.out.set(rel.clone(), bytes);
-                st.status = format!("staged {rel} ({n} bytes)");
+                st.status = format!("{rel}: {n} bytes, not saved yet");
             }
             Err(e) => st.status = format!("could not read '{}': {e}", st.fo_source.trim()),
         }
     }
     ui.separator();
-    ui.text_disabled(format!("Output: {} file(s) staged", st.out.len()));
     ui.input_text("Mod name", &mut st.mod_name).build();
-    if ui.button("Write mod folder") {
-        st.write_mod();
-    }
-    if !st.status.is_empty() {
-        ui.text_wrapped(&st.status);
-    }
 }
 
 /// Guarded guest-memory navigator: dump memory as u64 + two f32s, follow pointers, step back. All reads are guarded and
@@ -677,16 +676,27 @@ fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
 
 impl State {
     fn load(&mut self) {
+        // What was changed in the file loaded before is still to be saved.
+        if let Err(e) = self.stage_map() {
+            self.status = format!("Not loaded: {e}");
+            return;
+        }
+        self.read_map(self.path.clone());
+        self.selected = (!self.actors.is_empty()).then_some(0);
+    }
+
+    /// Reads the map file `path`, as it is to be saved.
+    fn read_map(&mut self, path: String) {
         self.doc = None;
+        self.doc_changed = false;
         self.actors.clear();
-        self.selected = None;
         self.loaded_sel = None;
         let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
             self.status = "Pack/ZsDic.pack.zs not found".to_string();
             return;
         };
-        let Some(file) = self.out.base(&self.mod_name, &self.path) else {
-            self.status = format!("not found in RomFS: {}", self.path);
+        let Some(file) = self.out.base(&self.mod_name, &path) else {
+            self.status = format!("not found in RomFS: {path}");
             return;
         };
         match bcett::load(&file, &pack, "bcett.byml.zsdic") {
@@ -706,9 +716,8 @@ impl State {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.status.clear();
                 self.doc = Some(doc);
-                self.selected = (!self.actors.is_empty()).then_some(0);
+                self.doc_path = path;
             }
             Err(e) => self.status = format!("load failed: {e}"),
         }
@@ -754,6 +763,7 @@ impl State {
         for (key, v) in [("Translate", srt[0]), ("Rotate", srt[1]), ("Scale", srt[2])] {
             a.insert(key.to_string(), Byml::Array(vec![Byml::F32(v[0]), Byml::F32(v[1]), Byml::F32(v[2])]));
         }
+        self.doc_changed = true;
     }
 
     /// The selected actor's Dynamic parameters (key, value), cloned for the UI to edit against. Empty if the actor has
@@ -773,42 +783,50 @@ impl State {
         let Some(Byml::Dict(a)) = actors.get_mut(sel) else { return };
         let Some(Byml::Dict(dynamic)) = a.get_mut("Dynamic") else { return };
         dynamic.insert(key.to_string(), value);
+        self.doc_changed = true;
     }
 
-    fn stage_map(&mut self) {
-        let Some(doc) = self.doc.as_ref() else {
-            self.status = "load a stage first".to_string();
-            return;
-        };
-        let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
-            self.status = "ZsDic missing".to_string();
-            return;
-        };
-        let Some(restbl_rel) = find_restbl() else {
-            self.status = "RESTBL not found".to_string();
-            return;
-        };
-        let Some(restbl_zs) = self.out.base(&self.mod_name, &restbl_rel) else {
-            self.status = "RESTBL read failed".to_string();
-            return;
-        };
-        let resource = self.path.strip_suffix(".zs").unwrap_or(&self.path).to_string();
-        match bcett::export_mod(&mut self.out, doc, &self.path, &resource, &pack, &restbl_rel, &restbl_zs) {
-            Ok(()) => self.status = "staged bcett + RESTBL — File ▸ Write mod folder".to_string(),
-            Err(e) => self.status = format!("stage failed: {e}"),
-        }
+    /// Adds the loaded map file to the output mod, if it was changed.
+    fn stage_map(&mut self) -> Result<(), String> {
+        let Some(doc) = self.doc.as_ref().filter(|_| self.doc_changed) else { return Ok(()) };
+        let pack = read_romfs("Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
+        let table = find_restbl().ok_or("the resource size table was not found")?;
+        let sizes = self.out.base(&self.mod_name, &table).ok_or_else(|| format!("{table} not found"))?;
+        let resource = self.doc_path.strip_suffix(".zs").unwrap_or(&self.doc_path);
+        bcett::export_mod(&mut self.out, doc, &self.doc_path, resource, &pack, &table, &sizes)?;
+        self.doc_changed = false;
+        Ok(())
     }
 
-    fn write_mod(&mut self) {
-        if self.out.is_empty() {
-            self.status = "nothing staged yet".to_string();
-            return;
-        }
-        let name = self.mod_name.clone();
-        self.status = match self.out.write(&name) {
-            Ok(dir) => format!("wrote {} — loads on relaunch", dir.display()),
-            Err(e) => format!("write failed: {e}"),
+    /// How much there is to save: changed actors, the changed map file and files to write.
+    fn unsaved(&self) -> usize {
+        self.document.unsaved() + self.doc_changed as usize + self.out.len()
+    }
+
+    /// Writes everything changed into the mod.
+    fn save(&mut self) {
+        self.status = match self.write_mod() {
+            Ok(dir) => format!("Saved to {}. Loads when the game is started again.", dir.display()),
+            Err(e) => format!("Not saved: {e}"),
         };
+    }
+
+    fn write_mod(&mut self) -> Result<PathBuf, String> {
+        if self.unsaved() == 0 {
+            return Err("nothing was changed".to_string());
+        }
+        // The map file first: the actors' changes go into it where it is theirs.
+        self.stage_map()?;
+        // In a copy: an actor's change that could not be written can still be undone.
+        let mut out = self.out.clone();
+        self.document.stage(&mut out, &self.mod_name)?;
+        let dir = out.write(&self.mod_name)?;
+        self.out.clear();
+        self.document.saved();
+        if self.doc.is_some() {
+            self.read_map(self.doc_path.clone());
+        }
+        Ok(dir)
     }
 }
 
@@ -889,6 +907,7 @@ fn key_for(code: u16) -> Option<Key> {
         0 => Key::A,
         8 => Key::C,
         9 => Key::V,
+        1 => Key::S,
         7 => Key::X,
         16 => Key::Y,
         6 => Key::Z,
