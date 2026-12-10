@@ -2,7 +2,6 @@
 // mod's copy of that map file.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use dear_imgui_rs::Ui;
 
@@ -97,12 +96,6 @@ impl ActorPanel {
     /// Writes every shown actor's placement into the mod's copies of their map files.
     fn save(&self, staged: &mut ModBuilder, mod_name: &str) -> Result<String, String> {
         let dir = ModBuilder::dir(mod_name).ok_or("no mod directory is configured for this game")?;
-        let romfs = crate::game::romfs();
-        // A file as this session staged it, else as the mod has it, else the game's.
-        let read = |staged: &ModBuilder, rel: &str| -> Option<Vec<u8>> {
-            let in_mod = format!("romfs/{rel}");
-            staged.get(&in_mod).map(<[u8]>::to_vec).or_else(|| read_either(&dir.join(in_mod), &romfs.join(rel)))
-        };
         let mut files: BTreeMap<&str, Vec<(u64, &Edit)>> = BTreeMap::new();
         for (&hash, edit) in self.edits.iter().filter(|(_, e)| e.now != e.original) {
             let entry = edit.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", edit.label))?;
@@ -114,20 +107,20 @@ impl ActorPanel {
         if files.is_empty() {
             return Err("nothing was changed".to_string());
         }
-        let pack = read(staged, "Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
+        let pack = staged.base(mod_name, "Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
         let table = super::ui::find_restbl().ok_or("the resource size table was not found")?;
         let mut out = ModBuilder::default();
         let mut count = 0;
         for (file, edits) in files {
             let rel = format!("{file}.zs");
-            let bytes = read(staged, &rel).ok_or_else(|| format!("{rel} not found"))?;
+            let bytes = staged.base(mod_name, &rel).ok_or_else(|| format!("{rel} not found"))?;
             let mut doc = bcett::load(&bytes, &pack, "bcett.byml.zsdic")?;
             for (hash, edit) in edits {
                 apply(&mut doc, hash, edit).ok_or_else(|| format!("{} is not in {rel}", edit.label))?;
                 count += 1;
             }
             let table_in_mod = format!("romfs/{table}");
-            let sizes = out.get(&table_in_mod).map(<[u8]>::to_vec).or_else(|| read(staged, &table));
+            let sizes = out.get(&table_in_mod).map(<[u8]>::to_vec).or_else(|| staged.base(mod_name, &table));
             let sizes = sizes.ok_or_else(|| format!("{table} not found"))?;
             bcett::export_mod(&mut out, &doc, &rel, file, &pack, &table, &sizes)?;
         }
@@ -140,10 +133,6 @@ impl ActorPanel {
         }
         Ok(format!("{count} saved to {}. Loads when the game is started again.", dir.display()))
     }
-}
-
-fn read_either(first: &Path, second: &Path) -> Option<Vec<u8>> {
-    std::fs::read(first).or_else(|_| std::fs::read(second)).ok()
 }
 
 /// Sets what `edit` changed in the map file's entry `hash`.

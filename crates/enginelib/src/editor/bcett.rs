@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(out.len(), 2, "mod has the bcett + the RESTBL");
 
         let dir = std::env::temp_dir().join(format!("nxport-editor-modtest-{}", std::process::id()));
-        out.write_to(&dir).expect("write mod");
+        out.add_to(&dir).expect("write mod");
 
         // bcett round-trips from the written mod.
         let got = std::fs::read(dir.join(format!("romfs/{bcett_zs_path}"))).expect("read bcett from mod");

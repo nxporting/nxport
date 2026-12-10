@@ -635,7 +635,7 @@ impl State {
             self.status = "Pack/ZsDic.pack.zs not found".to_string();
             return;
         };
-        let Some(file) = read_romfs(&self.path) else {
+        let Some(file) = self.out.base(&self.mod_name, &self.path) else {
             self.status = format!("not found in RomFS: {}", self.path);
             return;
         };
@@ -738,7 +738,7 @@ impl State {
             self.status = "RESTBL not found".to_string();
             return;
         };
-        let Some(restbl_zs) = read_romfs(&restbl_rel) else {
+        let Some(restbl_zs) = self.out.base(&self.mod_name, &restbl_rel) else {
             self.status = "RESTBL read failed".to_string();
             return;
         };

@@ -38,11 +38,19 @@ impl ModBuilder {
         crate::horizon::fs::mod_roots().first().cloned()
     }
 
-    /// Write the accumulated files as a mod named `name` in the output root (`<output_root>/<name>/<rel...>`),
-    /// replacing any folder of that name. Returns the folder written.
+    /// Write the accumulated files into the mod named `name` (its other files are kept). Returns the folder.
     pub fn write(&self, name: &str) -> Result<PathBuf, String> {
-        let root = Self::output_root().ok_or("no mod directory is configured for this game")?;
-        self.write_to(&root.join(sanitize(name)))
+        self.add_to(&Self::dir(name).ok_or("no mod directory is configured for this game")?)
+    }
+
+    /// A RomFS file as an edit of the mod `name` starts from it: as accumulated here, else as the mod has it, else the
+    /// game's.
+    pub fn base(&self, name: &str, rel: &str) -> Option<Vec<u8>> {
+        let in_mod = format!("romfs/{}", rel.trim_start_matches('/'));
+        self.get(&in_mod)
+            .map(<[u8]>::to_vec)
+            .or_else(|| std::fs::read(Self::dir(name)?.join(in_mod)).ok())
+            .or_else(|| std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok())
     }
 
     /// A file accumulated so far.
@@ -65,12 +73,6 @@ impl ModBuilder {
         }
         Ok(dir.to_path_buf())
     }
-
-    /// Write the accumulated files into `dir` (its contents replaced), each at its relative path. Returns `dir`.
-    pub fn write_to(&self, dir: &Path) -> Result<PathBuf, String> {
-        let _ = std::fs::remove_dir_all(dir);
-        self.add_to(dir)
-    }
 }
 
 /// A file-system-safe folder name.
@@ -91,7 +93,7 @@ fn sanitize(name: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Staged files land at their relative paths under the output folder, nested dirs created.
+    /// Staged files land at their relative paths under the output folder, nested dirs created; others there stay.
     #[test]
     fn writes_the_staged_tree() {
         let mut b = ModBuilder::default();
@@ -99,16 +101,12 @@ mod tests {
         b.set("exefs/subsdk9", vec![9]);
         assert_eq!(b.len(), 2);
         let dir = std::env::temp_dir().join(format!("nxport-editor-out-{}", std::process::id()));
-        let out = b.write_to(&dir).expect("write");
-        assert_eq!(out, dir);
-        assert_eq!(std::fs::read(dir.join("romfs/Pack/Actor/Foo.bin")).unwrap(), vec![1, 2, 3]);
-        assert_eq!(std::fs::read(dir.join("exefs/subsdk9")).unwrap(), vec![9]);
-        // Writing again replaces the folder (a removed file does not linger).
+        assert_eq!(b.add_to(&dir).expect("write"), dir);
         let mut b2 = ModBuilder::default();
-        b2.set("romfs/Only.bin", vec![7]);
-        b2.write_to(&dir).expect("rewrite");
-        assert!(!dir.join("exefs/subsdk9").exists());
-        assert_eq!(std::fs::read(dir.join("romfs/Only.bin")).unwrap(), vec![7]);
+        b2.set("exefs/subsdk9", vec![7]);
+        b2.add_to(&dir).expect("write again");
+        assert_eq!(std::fs::read(dir.join("romfs/Pack/Actor/Foo.bin")).unwrap(), vec![1, 2, 3]);
+        assert_eq!(std::fs::read(dir.join("exefs/subsdk9")).unwrap(), vec![7]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
