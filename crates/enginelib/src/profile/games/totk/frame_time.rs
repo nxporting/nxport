@@ -267,8 +267,11 @@ pub unsafe extern "C" fn ground_carry(obj: usize) -> f32 {
     *((obj + 0x28) as *const f32) * *((obj + 0x38) as *const f32)
 }
 
-/// Replaces the controllers' hold-timer step (frames at 30 fps): the last step time_step took.
+/// Replaces the controllers' hold-timer step (frames at 30 fps): the last step time_step took. The game's main loop gets
+/// here between two frames, so the editor's work for the game runs first.
 pub unsafe extern "C" fn input_step(dest: usize) {
+    #[cfg(nx_native)]
+    crate::editor::game_thread::run_pending();
     if dest == 0 {
         return;
     }

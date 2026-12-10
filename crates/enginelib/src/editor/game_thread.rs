@@ -1,6 +1,6 @@
 // Work the editor asks the game to do. Game code expects to run on a game thread (its thread-local state, its heaps),
-// so the editor queues it here and the game's main thread runs it between its own work, the way requests from the
-// development tools were served on the game's own thread.
+// so the editor queues it here and the game's main thread runs it between two frames of its main loop, the way
+// requests from the development tools were served on the game's own thread. The game's profile calls run_pending there.
 
 use std::sync::Mutex;
 
@@ -15,7 +15,7 @@ pub fn post(job: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Runs the queued jobs. Called on the game's main thread only.
+/// Runs the queued jobs. Called on the game's main thread, between two frames.
 pub fn run_pending() {
     let jobs = match QUEUE.lock() {
         Ok(mut q) => std::mem::take(&mut *q),
