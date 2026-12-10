@@ -3,7 +3,7 @@
 // sleeps far away, the game draws the PreActor in its place.
 
 use crate::editor::backend::{MapEntry, Transform};
-use crate::editor::{read_cstr, read_f32, read_u32, read_u64, readable, write_f32};
+use crate::editor::{read_cstr, read_u32, read_u64, readable, write_f32};
 
 /// PreActorMgr: its groups of PreActors (count, array), one per loaded map file.
 const MGR_GROUP_COUNT: u64 = 0xa8;
@@ -48,6 +48,7 @@ const PAGE: u64 = 0x4000;
 /// A PreActor whose actor exists.
 pub struct Spawned {
     pub pre_actor: u64,
+    pub hash: u64,
     pub type_name: String,
 }
 
@@ -61,7 +62,7 @@ pub struct PreActor {
 }
 
 fn vec3(addr: u64) -> Option<[f32; 3]> {
-    Some([read_f32(addr)?, read_f32(addr + 4)?, read_f32(addr + 8)?])
+    floats(addr)
 }
 
 /// The groups' pre_actor arrays: (first pre_actor, room). `mgr` is PreActorMgr.
@@ -108,7 +109,7 @@ pub fn spawned(mgr: u64) -> Vec<Spawned> {
             };
             if hash != NO_HASH && has_actor && actor(pre_actor).is_some() {
                 let type_name = read_u64(pre_actor + PRE_ACTOR_TYPE).and_then(|t| read_cstr(t + TYPE_NAME, 64));
-                out.push(Spawned { pre_actor, type_name: type_name.unwrap_or_else(|| "?".into()) });
+                out.push(Spawned { pre_actor, hash, type_name: type_name.unwrap_or_else(|| "?".into()) });
             }
             pre_actor += PRE_ACTOR_SIZE;
         }
@@ -124,8 +125,13 @@ pub fn is_pre_actor(mgr: u64, pre_actor: u64) -> bool {
         .any(|(first, room)| pre_actor >= first && pre_actor < first + room * PRE_ACTOR_SIZE && (pre_actor - first) % PRE_ACTOR_SIZE == 0)
 }
 
-/// Where a PreActor is placed: position, rotation (3x3, by rows) and scale.
-pub fn placement(pre_actor: u64) -> Option<([f32; 3], [f32; 9], [f32; 3])> {
+/// Where a spawned PreActor is placed: position, rotation (3x3, by rows) and scale. None once it is not spawned or its
+/// place has gone to an entry with another hash.
+pub fn placement(pre_actor: u64, hash: u64) -> Option<([f32; 3], [f32; 9], [f32; 3])> {
+    if read_u64(pre_actor + PRE_ACTOR_HASH)? != hash {
+        return None;
+    }
+    actor(pre_actor)?;
     Some((vec3(pre_actor + PRE_ACTOR_POSITION)?, floats(pre_actor + PRE_ACTOR_ROTATION)?, vec3(pre_actor + PRE_ACTOR_SCALE)?))
 }
 
@@ -161,11 +167,8 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
 }
 
 fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
-    let mut out = [0.0; N];
-    for (i, v) in out.iter_mut().enumerate() {
-        *v = read_f32(addr + i as u64 * 4)?;
-    }
-    Some(out)
+    // SAFETY: the whole range is checked.
+    readable(addr, N as u64 * 4).then(|| unsafe { (addr as *const [f32; N]).read_unaligned() })
 }
 
 /// The rotation matrix (by rows) the game makes from a map entry's angles: z * y * x.

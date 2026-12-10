@@ -62,8 +62,8 @@ pub struct Addrs {
 
 static ADDRS: std::sync::OnceLock<Addrs> = std::sync::OnceLock::new();
 static SHOW: AtomicBool = AtomicBool::new(false);
-/// The spawned PreActors whose types have a primitive model, refreshed off the render thread.
-static SHOWN: Mutex<Vec<(u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
+/// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
+static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
 /// Fills in gsys::ModelScene::drawDebug.
 #[cfg(nx_runtime)]
@@ -108,11 +108,11 @@ fn start_refresh() {
             let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
             let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
             let mgr = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0);
-            let list: Vec<(u64, Arc<Primitive>)> = mgr
+            let list: Vec<(u64, u64, Arc<Primitive>)> = mgr
                 .map(pre_actor::spawned)
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|s| Some((s.pre_actor, banc_primitive::lookup(&s.type_name)?)))
+                .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
                 .collect();
             // Swapped, so the old list is freed after the lock: drawing waits on it.
             let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
@@ -168,17 +168,17 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     crate::guest::call(base as usize + a.barrier_targets, &[fb, ctx]);
 }
 
-unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, Arc<Primitive>)]) {
+unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)]) {
     let view_mtx = *((camera + CAMERA_MATRIX) as *const [f32; 12]);
     let eye = *((camera + CAMERA_POSITION) as *const Vec3);
     let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
     if !dev::apply_line_state(ctx) {
         return;
     }
-    for (pre_actor, primitive) in list.iter() {
-        let Some((pos, rot, scale)) = pre_actor::placement(*pre_actor) else { continue };
+    for (pre_actor, hash, primitive) in list.iter() {
+        let Some((pos, rot, scale)) = pre_actor::placement(*pre_actor, *hash) else { continue };
         let d = [pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]];
-        if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > DRAW_DISTANCE * DRAW_DISTANCE {
+        if !(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= DRAW_DISTANCE * DRAW_DISTANCE) {
             continue;
         }
         // The actor's local space seen from the camera: view * (translate * rotate * scale).
