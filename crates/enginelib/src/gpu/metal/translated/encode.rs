@@ -400,14 +400,19 @@ impl Gfx {
             );
         }
 
-        // Polygon state: cull[0..2) NVNface, front face[2] (CW=0, CCW=1), mode[3..5) (POINT, LINE, FILL).
+        // Polygon state: cull[0..2) NVNface, front face[2] (CW=0, CCW=1), mode[3..5) (POINT, LINE, FILL). Culling and
+        // polygon offset apply to triangles only (GL semantics, as NVN): points and lines are never culled.
         let poly = p.polygon;
+        let is_tri = matches!(
+            prim,
+            MTLPrimitiveType::Triangle | MTLPrimitiveType::TriangleStrip
+        );
         let cull = match poly & 3 {
             1 => MTLCullMode::Front,
             2 => MTLCullMode::Back,
             _ => MTLCullMode::None,
         };
-        if poly & 3 == 3 {
+        if poly & 3 == 3 && is_tri {
             {
                 if super::tracing_frame() {
                     println!("[ftrace] SKIP draw at translated.rs:1132");
@@ -449,10 +454,6 @@ impl Gfx {
         // Polygon offset (GL semantics, as NVN: the polygon state enables it per polygon mode, POINT=1 LINE=2 FILL=4;
         // it never applies to point/line primitives). NVN's API-level units map directly to Metal's depthBias (Ryujinx
         // halves the hardware register, which holds 2x the API value). Shadow passes rely on it against acne.
-        let is_tri = matches!(
-            prim,
-            MTLPrimitiveType::Triangle | MTLPrimitiveType::TriangleStrip
-        );
         let mode_bit = match (poly >> 3) & 3 {
             0 => 1,
             1 => 2,
