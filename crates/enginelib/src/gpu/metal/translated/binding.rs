@@ -247,10 +247,13 @@ impl Gfx {
             return;
         }
         m.frame = frame;
-        let tex_addr = m.tex_addr;
+        let (tex_addr, root) = (m.tex_addr, m.root);
         let info = super::tex_info(tex_addr);
         let rm = (info.map(|(g, _)| g), frame);
         tca.with(|tc| {
+            if let Some(root) = root {
+                tc.bound_at.insert(root, frame);
+            }
             if tc.refresh_memo.get(&tex_addr) != Some(&rm) {
                 self.refresh_cpu_written_with(tc, tex_addr, info.map(|(_, s)| s));
                 tc.refresh_memo.insert(tex_addr, rm);
@@ -451,6 +454,9 @@ impl Gfx {
                 }
             }
             let root = resolved.as_ref().map(root_id);
+            if let Some(root) = root {
+                tca.with(|tc| tc.bound_at.insert(root, super::presented_frames()));
+            }
             return (resolved, Some(sampler_id), root);
         }
         if let Some(t) = &resolved {

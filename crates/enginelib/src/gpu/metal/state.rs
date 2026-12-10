@@ -227,6 +227,8 @@ pub(crate) struct TexCache {
     /// Frame each `tex_by_desc` entry was last resolved through (creation, alias view, by-description lookup), for
     /// `sweep_shared_storage`.
     pub(super) desc_used: HashMap<TexDesc, u64>,
+    /// Frame each storage (see `storage_id`) was last bound for sampling, for `sweep_shared_storage`.
+    pub(super) bound_at: rustc_hash::FxHashMap<u64, u64>,
     /// Depth twins of colour textures sampled with depth comparison (translated.rs depth_twin), by the colour texture's
     /// storage id: (twin, the colour object's generation it was filled at).
     pub(super) depth_twins: HashMap<u64, (Tex, u64)>,
@@ -278,6 +280,7 @@ impl Default for TexCache {
             alias_of: HashMap::default(),
             tex_by_desc: HashMap::default(),
             desc_used: HashMap::default(),
+            bound_at: Default::default(),
             depth_twins: HashMap::default(),
             tex_checked: HashMap::default(),
             tex_sparse: HashMap::default(),

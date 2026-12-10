@@ -1052,8 +1052,9 @@ impl Gfx {
 /// Dynamic resolution (Kirby) re-creates its render targets at the same storage in new sizes every few seconds; without
 /// this the old sizes stay allocated (memory on iOS). Not done at creation: TotK places several transient targets at one
 /// storage address within every frame, and evicting the others there would re-create dozens of textures per frame,
-/// uploads and hashes included. On iOS (or with --tex-sweep-unshared; =0 turns it off there) textures alone at their
-/// storage are freed too once unused for UNSHARED_AGE frames (areas, characters, cutscenes left behind), for memory.
+/// uploads and hashes included. Copies of guest data alone at their storage are freed too once unused for UNSHARED_AGE
+/// frames (areas, characters, cutscenes left behind): a later use makes them again from the guest's. So are, on iOS (or
+/// with --tex-sweep-unshared; =0 turns it off there), textures the GPU wrote.
 /// Render targets bound at the present are never freed. --no-tex-sweep keeps everything.
 /// A scaled texture (gpu::scale) whose memory a use needs at the game's size (a copy across sizes, a read into guest
 /// memory): the memory stays at the game's size from now on, and its cached textures go so the next lookup makes it
@@ -1126,12 +1127,13 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
             }
             let max_age = if per_storage.get(&k.storage).copied().unwrap_or(0) >= 2 {
                 SWEEP_AGE
-            } else if sweep_unshared {
+            } else if sweep_unshared || !tc.gpu_written.contains(&storage_id(tex)) {
                 UNSHARED_AGE
             } else {
                 return false;
             };
-            tc.desc_used.get(k).map_or(true, |&f| f + max_age < frame)
+            let used = tc.desc_used.get(k).max(tc.bound_at.get(&storage_id(tex)));
+            used.is_none_or(|&f| f + max_age < frame)
         })
         .map(|(k, _)| *k)
         .collect();
@@ -1155,7 +1157,9 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
             None => continue,
         };
         let id = storage_id(tex);
-        if live.contains(&id) {
+        // A copy of guest data is made again should its object be used again.
+        let copy_alone = per_storage.get(&k.storage).copied().unwrap_or(0) < 2 && !tc.gpu_written.contains(&id);
+        if live.contains(&id) && !copy_alone {
             continue;
         }
         if tc.tex_by_desc.remove(&k).is_none() {
@@ -1173,6 +1177,7 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
             )
         });
         tc.desc_used.remove(&k);
+        tc.bound_at.remove(&id);
         tc.gpu_written.remove(&id);
         tc.tex_checked.remove(&k);
         tc.tex_sparse.remove(&k);
@@ -1197,6 +1202,7 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         bump_tex_epoch();
     }
     tc.desc_used.retain(|k, _| tc.tex_by_desc.contains_key(k));
+    tc.bound_at.retain(|_, &mut f| f + UNSHARED_AGE >= frame);
 }
 
 /// Identity of a texture's storage: a view's parent, else the texture itself.
