@@ -69,6 +69,7 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
+    camera: Camera,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     // File Override.
@@ -101,6 +102,7 @@ impl Default for State {
             insp_filter: String::new(),
             insp_split: 0.6,
             document: Document::default(),
+            camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
@@ -138,9 +140,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         }
     }
 
-    if backend::with(|b| b.free_camera()).flatten() == Some(true) {
-        drag_camera(ui);
-    }
+    st.camera.update(ui);
 
     ui.main_menu_bar(|| {
         ui.menu("File", || {
@@ -180,6 +180,8 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
                     backend::with(|b| b.set_free_camera(on));
                 }
+                ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
+                ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
             }
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
@@ -231,40 +233,105 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
 }
 
-/// Moves the free camera: the right button rotates, the middle one pans and the wheel goes nearer or farther (the left one is
-/// left for selecting). With Option held, the drags agl's debug camera takes: left rotates, middle pans, and
-/// right, or left and middle together, go nearer or farther.
-fn drag_camera(ui: &Ui) {
-    let io = ui.io();
-    let [x, y] = io.mouse_delta();
-    let held = |b| ui.is_mouse_down(b);
-    ui.get_foreground_draw_list().add_text(
-        [io.display_size()[0] * 0.5 - 300.0, io.display_size()[1] - 30.0],
-        [1.0, 1.0, 1.0, 0.8],
-        "Free camera: right drag rotates, middle drag pans, scroll moves nearer or farther",
-    );
-    if io.want_capture_mouse() {
-        return;
-    }
-    let wheel = io.mouse_wheel();
-    if wheel != 0.0 {
-        backend::with(|b| b.drag_camera(backend::CameraDrag::Dolly, [0.0, wheel * CAMERA_WHEEL]));
-    }
-    if x == 0.0 && y == 0.0 {
-        return;
-    }
-    let (left, middle, right) = (held(MouseButton::Left), held(MouseButton::Middle), held(MouseButton::Right));
-    let what = match (io.key_alt(), left, middle, right) {
-        (true, _, _, true) | (true, true, true, _) => backend::CameraDrag::Dolly,
-        (true, true, ..) | (false, _, _, true) => backend::CameraDrag::Rotate,
-        (_, _, true, _) => backend::CameraDrag::Pan,
-        _ => return,
-    };
-    backend::with(|b| b.drag_camera(what, [x, -y]));
+/// How the free camera is moved, and whether the game loads the world around it.
+struct Camera {
+    fly: bool,
+    load_around: bool,
+    /// It was on at the last frame.
+    on: bool,
+    /// Frames of changing the flying speed still to come, up (positive) or down.
+    faster: f32,
 }
 
-/// The drag a notch of the wheel is.
-const CAMERA_WHEEL: f32 = 20.0;
+impl Camera {
+    const NEW: Camera = Camera { fly: true, load_around: true, on: false, faster: 0.0 };
+
+    /// Moves the free camera while it is on.
+    fn update(&mut self, ui: &Ui) {
+        let on = backend::with(|b| b.free_camera()).flatten() == Some(true);
+        if on {
+            let hint = if self.fly { self.flown(ui) } else { self.dragged(ui) };
+            let [w, h] = ui.io().display_size();
+            let [tw, _] = ui.calc_text_size(hint);
+            ui.get_foreground_draw_list().add_text([(w - tw) * 0.5, h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
+            backend::with(|b| b.load_around_camera(self.load_around));
+        } else if self.on {
+            backend::with(|b| b.fly_camera(None));
+            backend::with(|b| b.load_around_camera(false));
+        }
+        self.on = on;
+    }
+
+    /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
+    fn flown(&mut self, ui: &Ui) -> &'static str {
+        let io = ui.io();
+        let mut flight = backend::Flight::default();
+        if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
+            let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
+            let by = if io.key_shift() { FAST } else { 1.0 };
+            flight.go = [axis(Key::D, Key::A) * by, axis(Key::W, Key::S) * by];
+            flight.rise = axis(Key::E, Key::Q);
+        }
+        if !io.want_capture_mouse() {
+            if ui.is_mouse_down(MouseButton::Right) {
+                let [x, y] = io.mouse_delta();
+                flight.turn = [x * TURN, -y * TURN];
+            }
+            self.faster += io.mouse_wheel() * FASTER_FRAMES;
+        }
+        if self.faster.abs() >= 1.0 {
+            flight.faster = self.faster.signum();
+            self.faster -= flight.faster;
+        } else {
+            self.faster = 0.0;
+        }
+        backend::with(|b| b.fly_camera(Some(flight)));
+        "Free camera: right drag looks around, W A S D moves, Q E down and up, Shift faster, scroll sets the speed"
+    }
+
+    /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for
+    /// trackpads), pans; the wheel goes nearer or farther. With Option held, the drags agl's debug camera takes: left
+    /// rotates, middle pans, and right, or left and middle together, go nearer or farther.
+    fn dragged(&mut self, ui: &Ui) -> &'static str {
+        backend::with(|b| b.fly_camera(None));
+        let io = ui.io();
+        if !io.want_capture_mouse() {
+            use backend::CameraDrag::{Dolly, Pan, Rotate};
+            let drag = |what, by| backend::with(|b| b.drag_camera(what, by));
+            let (across, wheel) = (io.mouse_wheel_h(), io.mouse_wheel());
+            if io.key_shift() && (across != 0.0 || wheel != 0.0) {
+                drag(Pan, [across * SCROLL, -wheel * SCROLL]);
+            } else if wheel != 0.0 {
+                drag(Dolly, [0.0, wheel * WHEEL]);
+            }
+            let [x, y] = io.mouse_delta();
+            let held = |b| ui.is_mouse_down(b);
+            let buttons = (io.key_alt(), held(MouseButton::Left), held(MouseButton::Middle), held(MouseButton::Right));
+            let what = match buttons {
+                (false, _, _, true) if io.key_shift() => Some(Pan),
+                (true, _, _, true) | (true, true, true, _) => Some(Dolly),
+                (true, true, ..) | (false, _, _, true) => Some(Rotate),
+                (_, _, true, _) => Some(Pan),
+                _ => None,
+            };
+            if let Some(what) = what.filter(|_| x != 0.0 || y != 0.0) {
+                drag(what, [x, -y]);
+            }
+        }
+        "Free camera: right drag rotates, scroll moves nearer or farther, Shift with either pans"
+    }
+}
+
+/// How far a stick is held for a pixel of a drag (it turns the camera a hundredth of a radian).
+const TURN: f32 = 0.3;
+/// How far the stick is held with Shift: that much farther than it goes.
+const FAST: f32 = 4.0;
+/// How long a notch of the wheel changes the speed.
+const FASTER_FRAMES: f32 = 6.0;
+/// The drag a notch of the wheel is, nearer or farther.
+const WHEEL: f32 = 20.0;
+/// And panning: a trackpad's scroll as a drag as long (controls_ui counts 40 points as a notch).
+const SCROLL: f32 = 40.0;
 
 // ---------------------------------------------------------------------------
 // Panels
@@ -805,6 +872,10 @@ fn key_for(code: u16) -> Option<Key> {
         76 => Key::KeypadEnter,
         53 => Key::Escape,
         0 => Key::A,
+        2 => Key::D,
+        12 => Key::Q,
+        13 => Key::W,
+        14 => Key::E,
         8 => Key::C,
         9 => Key::V,
         1 => Key::S,

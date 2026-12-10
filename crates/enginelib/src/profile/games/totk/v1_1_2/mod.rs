@@ -159,6 +159,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             apply_env_set: 0x11828d4,
             pre_actor_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
+            actor_system: 0x462b058,
         },
     )));
 }

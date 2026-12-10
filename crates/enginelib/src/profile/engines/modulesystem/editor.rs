@@ -8,7 +8,7 @@ use super::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::agl_debug_camera;
 use crate::editor::backend::{
-    CameraDrag, EditorObject, Field, FieldValue, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
+    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
 };
 use crate::editor::{read_u32, read_u64};
 
@@ -27,6 +27,8 @@ pub struct Addrs {
     pub pre_actor_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
+    /// Pointer to the static pointer to the actor system.
+    pub actor_system: usize,
 }
 
 /// Scene slot table of the slot owner.
@@ -149,6 +151,20 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn set_free_camera(&self, on: bool) {
         crate::editor::game_thread::post(move || agl_debug_camera::set_state(on));
+    }
+
+    fn fly_camera(&self, flight: Option<Flight>) {
+        use agl_debug_camera::{hold, ControlType, Held};
+        crate::editor::game_thread::post(move || match flight {
+            Some(Flight { turn, go, rise, faster }) => hold(ControlType::Fly, Held { turn, go, rise, away: faster }),
+            None => hold(ControlType::Orbit, Held::default()),
+        });
+    }
+
+    fn load_around_camera(&self, on: bool) {
+        let owner = Self::base() + self.addrs.actor_system as u64;
+        let eye = super::debug_draw::camera_position().filter(|_| on);
+        crate::editor::game_thread::post(move || super::reference_position::set_extra(owner, eye));
     }
 
     fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {

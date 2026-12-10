@@ -65,6 +65,13 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
+/// The world camera's position, as last drawn.
+static EYE: Mutex<Option<Vec3>> = Mutex::new(None);
+
+pub fn camera_position() -> Option<Vec3> {
+    *EYE.lock().unwrap()
+}
+
 /// Fills in gsys::ModelScene::drawDebug.
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
@@ -127,6 +134,9 @@ fn start_refresh() {
 /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): in the world's layer, binds the view's frame buffer as
 /// gsys::ModelRenderContext::bindDefaultFrameBuffer does (the buffer's bind, then the step's viewport), then draws.
 pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
+    if crate::editor::is_active() {
+        note_camera(info);
+    }
     if !SHOW.load(Ordering::Relaxed) {
         return;
     }
@@ -279,4 +289,15 @@ fn perpendicular(axis: Vec3) -> (Vec3, Vec3) {
     let other = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
     let u = normalize(cross(n, other));
     (u, cross(n, u))
+}
+
+/// Keeps the position of the camera that draws the world's layer.
+unsafe fn note_camera(info: u64) {
+    let layer = read_u64(info + INFO_LAYER).unwrap_or(0);
+    if read_u64(layer + LAYER_NAME).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
+        return;
+    }
+    if let Some(camera) = read_u64(info + INFO_CAMERA).filter(|&c| c != 0) {
+        *EYE.lock().unwrap() = Some(*((camera + CAMERA_POSITION) as *const Vec3));
+    }
 }

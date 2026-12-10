@@ -46,6 +46,14 @@ pub fn toggle() -> bool {
     let next = !is_active();
     ACTIVE.store(next, Ordering::Relaxed);
     drain_input();
+    if next {
+        // What was held when the editor last had focus, it did not see let go.
+        (0..128).for_each(|code| push_input(InputEvent::Key(code, false)));
+        (0..3).for_each(|button| push_input(InputEvent::MouseButton(button, false)));
+        push_input(InputEvent::Mods { shift: false, ctrl: false, alt: false, sup: false });
+    } else {
+        backend::with(|b| b.fly_camera(None));
+    }
     next
 }
 

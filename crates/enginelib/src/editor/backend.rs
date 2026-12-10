@@ -129,6 +129,19 @@ pub fn rotation_angles(m: [f32; 9]) -> [f32; 3] {
     [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
 }
 
+/// What flies the free camera.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Flight {
+    /// Turns it (x right, y up): at 1, as a stick held all the way would.
+    pub turn: [f32; 2],
+    /// Moves it (x right, y ahead).
+    pub go: [f32; 2],
+    /// Moves it up, or down.
+    pub rise: f32,
+    /// Makes it faster, or slower.
+    pub faster: f32,
+}
+
 /// What a drag does to the free camera.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CameraDrag {
@@ -175,6 +188,10 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Switches the free camera (queued for the game's main thread).
     fn set_free_camera(&self, _on: bool) {}
+    /// What flies the free camera from now on, or None to fly it no more (queued for the game's main thread).
+    fn fly_camera(&self, _flight: Option<Flight>) {}
+    /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).
+    fn load_around_camera(&self, _on: bool) {}
     /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
     fn drag_camera(&self, _what: CameraDrag, _by: [f32; 2]) {}
 }
