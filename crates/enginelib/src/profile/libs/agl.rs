@@ -201,26 +201,6 @@ pub enum ParamValue {
     Other(u8),
 }
 
-/// Find the head of an object's ParameterList. If `obj` is itself a Parameter node, that is the head; otherwise scan
-/// the object's first fields for an embedded Parameter member (agl objects hold their IParameterObj's Parameters at
-/// fixed member offsets) and return the lowest such field. Lets the editor inspect a selected object (e.g. an agl
-/// env/config object) without knowing its exact layout, while still only reading the one object the user pointed at.
-pub fn params_head_in(obj: u64) -> Option<u64> {
-    if shape(obj).is_some() {
-        return Some(obj);
-    }
-    let mut o = 8u64; // skip the object's own vtable at +0
-    while o < 0x140 {
-        if let Some(p) = read_u64(obj + o) {
-            if shape(p).is_some() {
-                return Some(p);
-            }
-        }
-        o += 8;
-    }
-    None
-}
-
 /// Walk an intrusive ParameterList from its head node, yielding each ParameterBase address. Bounded so a corrupt link
 /// cannot loop forever. This is the game's own enumeration (next = +0x10).
 pub fn walk_list(head: u64, max: usize) -> Vec<u64> {

@@ -85,17 +85,9 @@ pub(crate) fn drain_input() -> Vec<InputEvent> {
 }
 
 // ---------------------------------------------------------------------------
-// Live-memory access: guarded reads of the running game's memory for the Memory navigator. A bad address returns None
+// Live-memory access: guarded reads of the running game's memory. A bad address returns None
 // instead of faulting. Headless-safe (no UI).
 // ---------------------------------------------------------------------------
-
-pub(crate) fn guest_base() -> u64 {
-    crate::guest::exec::crash_handler::get_guest_base() as u64
-}
-
-pub(crate) fn guest_end() -> u64 {
-    crate::guest::loader::guest_end() as u64
-}
 
 /// Whether [addr, addr+len) is entirely in one mapped, readable VM region (so a raw read won't fault). Covers the game
 /// heap arena, not just the module range — live objects live in the heap, far above guest_end.

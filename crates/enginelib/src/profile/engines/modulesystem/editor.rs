@@ -182,20 +182,6 @@ impl GameEditorBackend for ModuleSystemEditor {
             }
         });
     }
-
-    fn params_at(&self, addr: u64) -> Vec<Field> {
-        // Accept either a Parameter node or an object that embeds one (so the user can point at an agl env/config
-        // object, not only a raw parameter); then walk the game's own intrusive ParameterList (next = +0x10), reading
-        // each node through its own getType/ptr/size accessors.
-        let Some(head) = agl::params_head_in(addr) else {
-            return Vec::new();
-        };
-        agl::walk_list(head, 512)
-            .into_iter()
-            .take_while(|&n| agl::shape(n).is_some())
-            .filter_map(param_field)
-            .collect()
-    }
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.

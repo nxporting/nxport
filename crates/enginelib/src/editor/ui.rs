@@ -27,7 +27,6 @@ struct Keys {
     inspector: WindowKey,
     actor: WindowKey,
     fileov: WindowKey,
-    memory: WindowKey,
 }
 
 fn keys() -> &'static Keys {
@@ -38,7 +37,6 @@ fn keys() -> &'static Keys {
         inspector: WindowKey::new("ed_inspector", "Inspector").unwrap(),
         actor: WindowKey::new("ed_actor", "Actor").unwrap(),
         fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
-        memory: WindowKey::new("ed_memory", "Memory (RE)").unwrap(),
     })
 }
 
@@ -48,12 +46,6 @@ struct State {
     show_inspector: bool,
     show_actor: bool,
     show_fileov: bool,
-    show_memory: bool,
-    // Memory navigator (live RE).
-    mem_input: String,
-    mem_follow: String,
-    mem_base: u64,
-    mem_hist: Vec<u64>,
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
@@ -92,11 +84,6 @@ impl Default for State {
             show_inspector: false,
             show_actor: false,
             show_fileov: false,
-            show_memory: false,
-            mem_input: "462b028".to_string(),
-            mem_follow: "0".to_string(),
-            mem_base: 0,
-            mem_hist: Vec::new(),
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
             doc_path: String::new(),
@@ -183,9 +170,6 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("File Override") {
                 st.show_fileov = !st.show_fileov;
             }
-            if ui.menu_item("Memory (RE)") {
-                st.show_memory = !st.show_memory;
-            }
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
                 ui.separator();
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
@@ -234,9 +218,6 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
-    }
-    if st.show_memory {
-        ui.window(&k.memory).build(|| memory_panel(ui, st));
     }
 }
 
@@ -497,94 +478,6 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
     ui.input_text("Mod name", &mut st.mod_name).build();
 }
 
-/// Guarded guest-memory navigator: dump memory as u64 + two f32s, follow pointers, step back. All reads are guarded and
-/// never null — inspect live objects by following pointer chains from a known global and eyeballing floats.
-fn memory_panel(ui: &Ui, st: &mut State) {
-    let base = super::guest_base();
-    if base == 0 {
-        ui.text_disabled("guest not running yet");
-        return;
-    }
-    ui.text_disabled("read-only; bounded to the guest reservation. Follow pointers, read floats to find offsets.");
-    if ui.button("\u{2192} scene 0x462bc08") {
-        st.mem_goto(base + 0x462bc08);
-    }
-    ui.separator();
-    ui.input_text("main+hex", &mut st.mem_input).hint("462b028").build();
-    ui.same_line();
-    if ui.button("Go") {
-        if let Some(off) = parse_hex(&st.mem_input) {
-            st.mem_goto(base + off);
-        }
-    }
-    ui.same_line();
-    if ui.button("Go abs") {
-        if let Some(a) = parse_hex(&st.mem_input) {
-            st.mem_goto(a);
-        }
-    }
-    ui.input_text("follow +hex", &mut st.mem_follow).hint("148").build();
-    ui.same_line();
-    if ui.button("Follow ptr") {
-        if let Some(off) = parse_hex(&st.mem_follow) {
-            match super::read_u64(st.mem_base.wrapping_add(off)) {
-                Some(p) => st.mem_goto(p),
-                None => st.status = "pointer unreadable".to_string(),
-            }
-        }
-    }
-    ui.same_line();
-    if ui.button("Back") {
-        if let Some(prev) = st.mem_hist.pop() {
-            st.mem_base = prev;
-        }
-    }
-    ui.separator();
-    let b = st.mem_base;
-    if b >= base && b < super::guest_end() {
-        ui.text(format!("@ {b:#x}   (main+{:#x})", b - base));
-    } else {
-        ui.text(format!("@ {b:#x}", b = b));
-    }
-    // 0x100 bytes: each row is 8 bytes shown as a u64 (spot pointers) and as two f32s (spot Translate/Rotate/Scale).
-    for i in 0..32u64 {
-        let a = b.wrapping_add(i * 8);
-        match super::read_u64(a) {
-            Some(v) => {
-                let f0 = f32::from_bits(v as u32);
-                let f1 = f32::from_bits((v >> 32) as u32);
-                ui.text(format!("+{:03x}  {:016x}  {:>13.4} {:>13.4}", i * 8, v, f0, f1));
-            }
-            None => ui.text_disabled(format!("+{:03x}  <unreadable>", i * 8)),
-        }
-    }
-    // If this address begins a run of the game's own reflected parameters (e.g. an agl ParameterList), show them typed
-    // and named — the backend walks the game's own list and accessors; the generic navigator stays game-agnostic.
-    let params = backend::with(|bk| bk.params_at(b)).unwrap_or_default();
-    if !params.is_empty() {
-        ui.separator();
-        ui.text_disabled(format!("{} parameter(s) here (name-hash : value):", params.len()));
-        for f in &params {
-            match &f.value {
-                FieldValue::Bool(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Int(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Float(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Vec3(v) => ui.text(format!("{}: [{}, {}, {}]", f.name, v[0], v[1], v[2])),
-                FieldValue::Text(v) => ui.text(format!("{}: {v}", f.name)),
-                FieldValue::Opaque(v) => ui.text_disabled(format!("{}: {v}", f.name)),
-            }
-        }
-    }
-    if !st.status.is_empty() {
-        ui.separator();
-        ui.text_wrapped(&st.status);
-    }
-}
-
-fn parse_hex(s: &str) -> Option<u64> {
-    u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok()
-}
-
 /// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
 pub(super) fn byml_u64(b: &Byml) -> Option<u64> {
     match b {
@@ -721,17 +614,6 @@ impl State {
             }
             Err(e) => self.status = format!("load failed: {e}"),
         }
-    }
-
-    fn mem_goto(&mut self, addr: u64) {
-        if self.mem_base != 0 {
-            self.mem_hist.push(self.mem_base);
-            if self.mem_hist.len() > 64 {
-                self.mem_hist.remove(0);
-            }
-        }
-        self.mem_base = addr;
-        self.status.clear();
     }
 
     fn actor_ref(&self, sel: usize) -> Option<&Byml> {

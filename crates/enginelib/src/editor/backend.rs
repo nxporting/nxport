@@ -85,12 +85,6 @@ pub trait GameEditorBackend: Send + Sync {
     fn objects(&self) -> Vec<EditorObject>;
     /// The fields of one object, by its id (read-only).
     fn fields(&self, id: u64) -> Vec<Field>;
-    /// If `addr` begins a run of the game's own reflected parameters (e.g. an agl ParameterList the user navigated to),
-    /// the parameters there as read-only fields; empty otherwise. Lets the Memory navigator surface typed, named
-    /// parameters at a selected object without the generic editor knowing the game's parameter ABI.
-    fn params_at(&self, _addr: u64) -> Vec<Field> {
-        Vec::new()
-    }
     /// The placed actor an object id stands for, while its map file is loaded.
     fn placed_actor(&self, _id: u64) -> Option<PlacedActor> {
         None
