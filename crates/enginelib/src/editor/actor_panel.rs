@@ -10,11 +10,12 @@ use super::bcett;
 use super::formats::byml::Byml;
 use super::output::ModBuilder;
 
-/// An actor the window has shown: where it was then, and where it is now.
+/// An actor the window has shown: where it was then, where the mod has it, and where it is now.
 struct Edit {
     label: String,
     entry: Option<MapEntry>,
     original: Transform,
+    saved: Transform,
     now: Transform,
 }
 
@@ -38,6 +39,7 @@ impl ActorPanel {
             label: label.to_string(),
             entry: backend::with(|b| b.map_entry(actor.hash)).flatten(),
             original: t,
+            saved: t,
             now: t,
         });
         self.shown = Some((id, actor.hash));
@@ -81,7 +83,7 @@ impl ActorPanel {
             }
         }
         ui.same_line();
-        let edited = self.edits.values().filter(|e| e.now != e.original).count();
+        let edited = self.edits.values().filter(|e| e.now != e.saved).count();
         if ui.button(format!("Save to mod ({edited})")) {
             self.status = match self.save(staged, mod_name) {
                 Ok(s) => s,
@@ -93,11 +95,11 @@ impl ActorPanel {
         }
     }
 
-    /// Writes every shown actor's placement into the mod's copies of their map files.
-    fn save(&self, staged: &mut ModBuilder, mod_name: &str) -> Result<String, String> {
+    /// Writes the placements changed since the last save into the mod's copies of their map files.
+    fn save(&mut self, staged: &mut ModBuilder, mod_name: &str) -> Result<String, String> {
         let dir = ModBuilder::dir(mod_name).ok_or("no mod directory is configured for this game")?;
         let mut files: BTreeMap<&str, Vec<(u64, &Edit)>> = BTreeMap::new();
-        for (&hash, edit) in self.edits.iter().filter(|(_, e)| e.now != e.original) {
+        for (&hash, edit) in self.edits.iter().filter(|(_, e)| e.now != e.saved) {
             let entry = edit.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", edit.label))?;
             if !entry.in_world {
                 return Err(format!("{} is in a map file that is itself placed somewhere", edit.label));
@@ -131,6 +133,9 @@ impl ActorPanel {
                 staged.set(p.clone(), bytes.to_vec());
             }
         }
+        for edit in self.edits.values_mut() {
+            edit.saved = edit.now;
+        }
         Ok(format!("{count} saved to {}. Loads when the game is started again.", dir.display()))
     }
 }
@@ -143,7 +148,7 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Edit) -> Option<()> {
         Byml::Dict(d) if d.get("Hash").and_then(super::ui::byml_u64) == Some(hash) => Some(d),
         _ => None,
     })?;
-    let (old, new) = (&edit.original, &edit.now);
+    let (old, new) = (&edit.saved, &edit.now);
     for (key, old, new) in [
         ("Translate", old.position, new.position),
         ("Rotate", old.rotation, new.rotation),
@@ -154,4 +159,28 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Edit) -> Option<()> {
         }
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reset after a save is a change to save: the entry goes back.
+    #[test]
+    fn a_reset_is_saved_too() {
+        let at = |x| Transform { position: [x, 0.0, 0.0], rotation: [0.0; 3], scale: [1.0; 3] };
+        let mut entry = BTreeMap::new();
+        entry.insert("Hash".to_string(), Byml::U64(7));
+        let mut root = BTreeMap::new();
+        root.insert("Actors".to_string(), Byml::Array(vec![Byml::Dict(entry)]));
+        let mut doc = Byml::Dict(root);
+        let x = |doc: &Byml| doc.get("Actors").unwrap().as_array().unwrap()[0].get("Translate").unwrap().as_array().unwrap()[0].as_f32();
+        let mut edit = Edit { label: String::new(), entry: None, original: at(1.0), saved: at(1.0), now: at(5.0) };
+        apply(&mut doc, 7, &edit).unwrap();
+        assert_eq!(x(&doc), Some(5.0));
+        (edit.saved, edit.now) = (edit.now, edit.original);
+        apply(&mut doc, 7, &edit).unwrap();
+        assert_eq!(x(&doc), Some(1.0));
+        assert!(doc.get("Actors").unwrap().as_array().unwrap()[0].get("Scale").is_none(), "what did not change is left alone");
+    }
 }
