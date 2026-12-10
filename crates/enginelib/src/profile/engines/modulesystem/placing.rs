@@ -1,7 +1,9 @@
 // Adding entries to the world, and taking them out of it and putting them back, while the game runs, with the functions it
 // spawns and removes them with itself. An entry added is in none of the loaded map files' groups of PreActors, so those
-// added are kept here. All on the game's main thread, but for what reads the list.
+// added are kept here; and so is what was changed, for when the game loads a map file again: it keeps the files it has read
+// a good while, so that what was saved since is not in them. All on the game's main thread, but for what reads the lists.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 use super::{pause, pre_actor};
@@ -58,6 +60,8 @@ const STEP_FRAMES: u32 = 2;
 const STEP_EVERY: u32 = 6;
 /// Frames between two looks for what the map files now have.
 const LOOK_EVERY: u32 = 60;
+/// How many looks the groups are given after they last changed.
+const LOOKS: u32 = 10;
 
 /// Where a PreActor of no group is in the list of those in use; nothing once the game has let go of it.
 const PRE_ACTOR_IN_USE: u64 = 0x100;
@@ -69,6 +73,15 @@ struct Added {
     hash: u64,
     from: u64,
     from_hash: u64,
+}
+
+/// What the editor has made of an entry.
+#[derive(Clone, Copy, Default)]
+struct Edit {
+    place: Option<Transform>,
+    out: bool,
+    /// The entry it is a copy of.
+    copy_of: Option<u64>,
 }
 
 impl Added {
@@ -84,13 +97,26 @@ struct World {
     coming: Vec<(u64, u64, u32)>,
     /// PreActors moved while the world stands still, not drawn there yet.
     moved: Vec<(u64, u64)>,
+    /// What was changed, by the entries' hashes.
+    edits: BTreeMap<u64, Edit>,
+    /// The map files' groups at the last look, and how many more looks to take at them: they fill up over a while.
+    groups: Vec<(u64, u32, u64)>,
+    looks: u32,
     frame: u32,
     /// The frame the last step for those began.
     stepped: u32,
 }
 
-static WORLD: Mutex<World> =
-    Mutex::new(World { added: Vec::new(), coming: Vec::new(), moved: Vec::new(), frame: 0, stepped: 0 });
+static WORLD: Mutex<World> = Mutex::new(World {
+    added: Vec::new(),
+    coming: Vec::new(),
+    moved: Vec::new(),
+    edits: BTreeMap::new(),
+    groups: Vec::new(),
+    looks: 0,
+    frame: 0,
+    stepped: 0,
+});
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
 
 /// Sets this up for the running game.
@@ -127,13 +153,22 @@ pub fn find(mgr: u64, hash: u64) -> Option<u64> {
     added(hash).or_else(|| pre_actor::find(mgr, hash))
 }
 
+fn edit(hash: u64, change: impl FnOnce(&mut Edit)) {
+    change(WORLD.lock().unwrap().edits.entry(hash).or_default());
+}
+
 /// Adds the entry `hash`, a copy of the entry `from_hash`.
 pub fn add(from_hash: u64, hash: u64, t: &Transform) {
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, copy_of: Some(from_hash) });
+    make(from_hash, hash, t);
+}
+
+fn make(from_hash: u64, hash: u64, t: &Transform) {
     let Some(a) = ADDRS.get() else { return };
     let Some(mgr) = mgr(a) else { return };
     if pre_actor::find(mgr, hash).is_some() {
         // Saved since, and loaded from its map file.
-        return put_back(hash);
+        return show(hash);
     }
     let Some(from) = find(mgr, from_hash).filter(|_| added(hash).is_none()) else { return };
     let Some(name) = read_u64(from + PRE_ACTOR_TYPE).map(|t| t + TYPE_NAME) else { return };
@@ -187,6 +222,11 @@ unsafe fn flags<'a>(pre_actor: u64) -> &'a std::sync::atomic::AtomicU32 {
 
 /// Takes the entry `hash` out of the world.
 pub fn take_out(hash: u64) {
+    edit(hash, |e| e.out = true);
+    hide(hash);
+}
+
+fn hide(hash: u64) {
     let Some(a) = ADDRS.get() else { return };
     let Some(mgr) = mgr(a) else { return };
     if let Some(pre_actor) = added(hash) {
@@ -221,6 +261,11 @@ fn remove_added(a: &Addrs, mgr: u64, pre_actor: u64) {
 
 /// Puts an entry of a loaded map file that was taken out back.
 pub fn put_back(hash: u64) {
+    edit(hash, |e| e.out = false);
+    show(hash);
+}
+
+fn show(hash: u64) {
     let Some(a) = ADDRS.get() else { return };
     let Some(pre_actor) = mgr(a).and_then(|m| pre_actor::find(m, hash)) else { return };
     // SAFETY: as in add; the PreActor was found among the live ones.
@@ -235,8 +280,13 @@ pub fn put_back(hash: u64) {
     WORLD.lock().unwrap().coming.push((pre_actor, hash, 0));
 }
 
-/// Has an entry that was moved drawn where it is, should the world stand still.
-pub fn moved(pre_actor: u64, hash: u64) {
+/// An entry was moved. Has it drawn where it is, should the world stand still.
+pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
+    edit(hash, |e| e.place = Some(*to));
+    redraw(pre_actor, hash);
+}
+
+fn redraw(pre_actor: u64, hash: u64) {
     if pause::asked() {
         let mut w = WORLD.lock().unwrap();
         if !w.moved.contains(&(pre_actor, hash)) {
@@ -256,7 +306,7 @@ fn update() {
     {
         let mut w = WORLD.lock().unwrap();
         w.frame = w.frame.wrapping_add(1);
-        look = w.frame % LOOK_EVERY == 0 && !w.added.is_empty();
+        look = w.frame % LOOK_EVERY == 0 && !w.edits.is_empty();
         let mut unfinished = false;
         w.coming.retain_mut(|(pre_actor, hash, frames)| {
             *frames += 1;
@@ -287,12 +337,7 @@ fn update() {
     pause::hold_off(a.pause, let_go);
     let Some(mgr) = mgr(a) else { return };
     if look {
-        let hashes: Vec<u64> = WORLD.lock().unwrap().added.iter().map(|x| x.hash).collect();
-        for hash in hashes.into_iter().filter(|&h| pre_actor::find(mgr, h).is_some()) {
-            let mut w = WORLD.lock().unwrap();
-            gone.extend(w.added.iter().filter(|x| x.hash == hash).map(|x| x.pre_actor));
-            w.added.retain(|x| x.hash != hash);
-        }
+        look_over(mgr, &mut gone);
     }
     for pre_actor in gone {
         remove_added(a, mgr, pre_actor);
@@ -305,4 +350,56 @@ fn update() {
             }
         }
     }
+}
+
+/// Where the loaded map files have changed, makes of their entries what the editor has; `gone` gets the copies they have
+/// now loaded themselves.
+fn look_over(mgr: u64, gone: &mut Vec<u64>) {
+    let groups = pre_actor::groups(mgr);
+    let edits = {
+        let mut w = WORLD.lock().unwrap();
+        if w.groups != groups {
+            w.groups = groups;
+            w.looks = LOOKS;
+        }
+        if w.looks == 0 {
+            return;
+        }
+        w.looks -= 1;
+        w.edits.clone()
+    };
+    let mut hashes: Vec<u64> = edits.keys().copied().collect();
+    hashes.extend(edits.values().filter_map(|e| e.copy_of));
+    let found: BTreeMap<u64, u64> = pre_actor::find_all(mgr, &hashes).into_iter().map(|(p, h)| (h, p)).collect();
+    for (&hash, edit) in &edits {
+        let Some(&pre_actor) = found.get(&hash) else {
+            if let (Some(from), Some(place), false) = (edit.copy_of, edit.place, edit.out) {
+                if added(hash).is_none() && (found.contains_key(&from) || added(from).is_some()) {
+                    make(from, hash, &place);
+                }
+            }
+            continue;
+        };
+        let mut w = WORLD.lock().unwrap();
+        gone.extend(w.added.iter().filter(|x| x.hash == hash).map(|x| x.pre_actor));
+        w.added.retain(|x| x.hash != hash);
+        drop(w);
+        let is_out = read_u32(pre_actor + PRE_ACTOR_FLAGS).is_some_and(|f| f & FLAG_TAKEN_OUT != 0);
+        if edit.out && !is_out {
+            hide(hash);
+        }
+        let elsewhere = |to: &Transform| pre_actor::read(pre_actor).is_some_and(|p| !same_place(&p.transform, to));
+        if let Some(to) = edit.place.filter(|to| !edit.out && elsewhere(to)) {
+            pre_actor::set_transform(pre_actor, &to);
+            redraw(pre_actor, hash);
+        }
+    }
+}
+
+/// Whether two transforms are the same, but for what reading angles back out of a matrix makes of them.
+fn same_place(a: &Transform, b: &Transform) -> bool {
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+    near(&a.position, &b.position)
+        && near(&a.scale, &b.scale)
+        && near(&rotation_matrix(a.rotation), &rotation_matrix(b.rotation))
 }

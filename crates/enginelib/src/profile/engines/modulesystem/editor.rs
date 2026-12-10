@@ -251,7 +251,7 @@ impl GameEditorBackend for ModuleSystemEditor {
             let ours = Self::global(mgr).is_some_and(|m| is_entry(m, id));
             if ours && pre_actor::read(id).is_some_and(|p| p.hash == hash) {
                 pre_actor::set_transform(id, &transform);
-                super::placing::moved(id, hash);
+                super::placing::moved(id, hash, &transform);
             }
         });
     }

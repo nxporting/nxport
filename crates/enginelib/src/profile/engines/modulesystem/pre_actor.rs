@@ -8,10 +8,11 @@ use crate::editor::{read_cstr, read_u32, read_u64, readable, write_f32};
 /// PreActorMgr: its groups of PreActors (count, array), one per loaded map file.
 const MGR_GROUP_COUNT: u64 = 0xa8;
 const MGR_GROUPS: u64 = 0xb0;
-/// A group: how many PreActors it has room for, and the PreActors.
+/// A group: how many PreActors it has room for, the PreActors, and how many it has.
 const GROUP_STRIDE: u64 = 0x68;
 const GROUP_CAPACITY: u64 = 0;
 const GROUP_PRE_ACTORS: u64 = 8;
+const GROUP_USED: u64 = 0x10;
 /// A PreActor.
 const PRE_ACTOR_SIZE: u64 = 0x100;
 const PRE_ACTOR_TYPE: u64 = 0x18;
@@ -125,26 +126,63 @@ pub fn spawned_one(pre_actor: u64) -> Option<Spawned> {
     Some(Spawned { pre_actor, hash, type_name })
 }
 
+/// What tells the map files loaded now from others: of each group, where its PreActors are, how many it has, and the first
+/// one's hash (the game uses a group's room again for another map file).
+pub fn groups(mgr: u64) -> Vec<(u64, u32, u64)> {
+    let count = read_u32(mgr + MGR_GROUP_COUNT).unwrap_or(0).min(4096) as u64;
+    let Some(groups) = read_u64(mgr + MGR_GROUPS) else { return Vec::new() };
+    (0..count)
+        .filter_map(|i| {
+            let group = groups + i * GROUP_STRIDE;
+            let first = read_u64(group + GROUP_PRE_ACTORS).filter(|&a| a != 0)?;
+            Some((first, read_u32(group + GROUP_USED)?, read_u64(first + PRE_ACTOR_HASH).unwrap_or(NO_HASH)))
+        })
+        .collect()
+}
+
 /// The PreActor of the entry `hash` of a loaded map file.
 pub fn find(mgr: u64, hash: u64) -> Option<u64> {
+    let mut found = None;
+    walk(mgr, |pre_actor, h| {
+        if h == hash {
+            found = Some(pre_actor);
+        }
+        found.is_some()
+    });
+    found
+}
+
+/// The PreActors (and their hashes) of those of the entries `hashes` that are in the loaded map files.
+pub fn find_all(mgr: u64, hashes: &[u64]) -> Vec<(u64, u64)> {
+    let mut found = Vec::new();
+    walk(mgr, |pre_actor, h| {
+        if hashes.contains(&h) {
+            found.push((pre_actor, h));
+        }
+        false
+    });
+    found
+}
+
+/// Goes through the PreActors of the loaded map files with their hashes, until `stop`.
+fn walk(mgr: u64, mut stop: impl FnMut(u64, u64) -> bool) {
     for (first, room) in arrays(mgr) {
         let end = first + room * PRE_ACTOR_SIZE;
         let mut from = first;
         while from < end {
             let to = (from + PAGE).min(end);
             if readable(from, to - from) {
-                let found = (from..to).step_by(PRE_ACTOR_SIZE as usize).find(|p| {
+                for p in (from..to).step_by(PRE_ACTOR_SIZE as usize) {
                     // SAFETY: the check above covers the whole page's worth.
-                    unsafe { *((p + PRE_ACTOR_HASH) as *const u64) == hash }
-                });
-                if found.is_some() {
-                    return found;
+                    let hash = unsafe { *((p + PRE_ACTOR_HASH) as *const u64) };
+                    if hash != NO_HASH && stop(p, hash) {
+                        return;
+                    }
                 }
             }
             from = to;
         }
     }
-    None
 }
 
 /// Whether `pre_actor` is one of the manager's PreActors.
