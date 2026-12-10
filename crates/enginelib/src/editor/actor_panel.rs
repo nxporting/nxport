@@ -21,6 +21,7 @@ impl ActorPanel {
         let actor = backend::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
         ui.text(&item.label);
         ui.text_disabled(format!("Map file  {}", item.entry.as_ref().map_or("not found", |e| e.file.as_str())));
+        ui.text_disabled(format!("Hash  {hash:#018x}"));
         match &actor {
             None => ui.text_disabled("Its map file is not loaded now."),
             Some(a) if !a.spawned => ui.text_disabled("Not spawned now: changes show when it spawns."),

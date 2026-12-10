@@ -109,11 +109,13 @@ impl GameEditorBackend for ModuleSystemEditor {
         }
         let actors = Folder { name: "actors".to_string(), icon: None };
         for s in self.pre_actor_mgr().map(pre_actor::spawned).unwrap_or_default() {
-            let hash = pre_actor::read(s.pre_actor).map_or(0, |p| p.hash);
+            // Where it is tells the actors of a type apart.
+            let Some(p) = pre_actor::read(s.pre_actor) else { continue };
+            let [x, y, z] = p.position.unwrap_or(p.transform.position);
             out.push(EditorObject {
                 id: s.pre_actor,
                 kind: "Actor",
-                label: format!("{hash:#018x}"),
+                label: format!("{x:.0}, {y:.0}, {z:.0}"),
                 path: vec![actors.clone(), Folder { name: s.type_name, icon: None }],
                 icon: None,
             });

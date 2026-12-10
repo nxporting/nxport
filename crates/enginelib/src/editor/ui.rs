@@ -69,6 +69,7 @@ struct State {
     insp: Arc<Vec<backend::EditorObject>>,
     /// The selected object's id.
     insp_sel: Option<u64>,
+    insp_filter: String,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
@@ -105,6 +106,7 @@ impl Default for State {
             status: String::new(),
             insp: Arc::default(),
             insp_sel: None,
+            insp_filter: String::new(),
             insp_split: 0.6,
             document: Document::default(),
             actor: ActorPanel::default(),
@@ -341,12 +343,20 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
         return;
     }
+    ui.input_text("Filter##insp", &mut st.insp_filter).hint("name…").build();
+    let needle = st.insp_filter.to_lowercase();
+    let named = |o: &&backend::EditorObject| {
+        needle.is_empty()
+            || o.label.to_lowercase().contains(&needle)
+            || o.path.iter().any(|f| f.name.to_lowercase().contains(&needle))
+    };
+    let shown: Vec<&backend::EditorObject> = st.insp.iter().filter(named).collect();
     let before = st.insp_sel;
     // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
     let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor");
     let height = ui.content_region_avail()[1];
     let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
-    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &st.insp, 0, &mut st.insp_sel));
+    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &shown, 0, !needle.is_empty(), &mut st.insp_sel));
     let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
@@ -393,15 +403,15 @@ fn inspector_fields(ui: &Ui, id: u64) {
     }
 }
 
-/// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `sel` is the
-/// selected object's id.
-fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, sel: &mut Option<u64>) {
+/// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `open`
+/// has them all open; `sel` is the selected object's id.
+fn object_tree(ui: &Ui, objs: &[&backend::EditorObject], depth: usize, open: bool, sel: &mut Option<u64>) {
     let mut i = 0;
     while i < objs.len() {
         let Some(folder) = objs[i].path.get(depth) else {
-            let o = &objs[i];
+            let o = objs[i];
             let at = ui.cursor_screen_pos();
-            let label = format!("{}{}##{:x}", icon_pad(ui, &o.icon), o.label, o.id);
+            let label = format!("{}{}###{:x}", icon_pad(ui, &o.icon), o.label, o.id);
             if ui.selectable_config(label).selected(*sel == Some(o.id)).build() {
                 *sel = Some(o.id);
             }
@@ -411,11 +421,14 @@ fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, sel: &mut 
         };
         let end = i + objs[i..].iter().take_while(|o| o.path.get(depth) == Some(folder)).count();
         let at = ui.cursor_screen_pos();
+        if open {
+            ui.set_next_item_open(true);
+        }
         // The id leaves the count out: a folder stays open when it changes.
         let node = ui.tree_node(format!("{}{} ({})###{}", icon_pad(ui, &folder.icon), folder.name, end - i, folder.name));
         draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
         if let Some(_node) = node {
-            object_tree(ui, &objs[i..end], depth + 1, sel);
+            object_tree(ui, &objs[i..end], depth + 1, open, sel);
         }
         i = end;
     }
