@@ -45,9 +45,18 @@ impl ModBuilder {
         self.write_to(&root.join(sanitize(name)))
     }
 
-    /// Write the accumulated files into `dir` (its contents replaced), each at its relative path. Returns `dir`.
-    pub fn write_to(&self, dir: &Path) -> Result<PathBuf, String> {
-        let _ = std::fs::remove_dir_all(dir);
+    /// A file accumulated so far.
+    pub fn get(&self, rel: &str) -> Option<&[u8]> {
+        self.files.get(rel).map(Vec::as_slice)
+    }
+
+    /// The folder a mod named `name` is written to.
+    pub fn dir(name: &str) -> Option<PathBuf> {
+        Some(Self::output_root()?.join(sanitize(name)))
+    }
+
+    /// Write the accumulated files into `dir`, keeping the others there. Returns `dir`.
+    pub fn add_to(&self, dir: &Path) -> Result<PathBuf, String> {
         for (rel, bytes) in &self.files {
             let path = dir.join(rel);
             let parent = path.parent().ok_or_else(|| format!("invalid path '{rel}'"))?;
@@ -55,6 +64,12 @@ impl ModBuilder {
             std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(dir.to_path_buf())
+    }
+
+    /// Write the accumulated files into `dir` (its contents replaced), each at its relative path. Returns `dir`.
+    pub fn write_to(&self, dir: &Path) -> Result<PathBuf, String> {
+        let _ = std::fs::remove_dir_all(dir);
+        self.add_to(dir)
     }
 }
 

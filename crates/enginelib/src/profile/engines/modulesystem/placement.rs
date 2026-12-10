@@ -2,7 +2,8 @@
 // per map entry of every loaded map file, with the entry's hash, transform and actor type; while the entry is spawned,
 // the placed object points at its actor and the actor points back.
 
-use crate::editor::{read_cstr, read_f32, read_u32, read_u64, readable};
+use crate::editor::backend::{MapEntry, Transform};
+use crate::editor::{read_cstr, read_f32, read_u32, read_u64, readable, write_f32};
 
 /// The placement manager: its groups of placed objects (count, array), one per loaded map file.
 const MGR_GROUP_COUNT: u64 = 0xa8;
@@ -16,6 +17,7 @@ const OBJECT_SIZE: u64 = 0x100;
 const OBJECT_TYPE: u64 = 0x18;
 const OBJECT_ACTOR: u64 = 0x20;
 const OBJECT_POSITION: u64 = 0x40;
+const OBJECT_ROTATION: u64 = 0x4c; // a 3x3 matrix, by rows
 const OBJECT_SCALE: u64 = 0x70;
 const OBJECT_HASH: u64 = 0x88;
 /// The hash of an unused placed object.
@@ -25,6 +27,21 @@ const TYPE_NAME: u64 = 0x14;
 /// An actor: where it is now, and its placed object.
 const ACTOR_POSITION: u64 = 0x2b4;
 const ACTOR_OBJECT: u64 = 0x370;
+/// The actor method that takes the placed object's state again: (actor, its transform, its parameters).
+const ACTOR_METHOD_REPLACE: u64 = 41;
+
+/// BancModule, which loads the map files: its records of them (room, array).
+const BANC_ROOM: u64 = 0x140;
+const BANC_RECORDS: u64 = 0x148;
+/// A map file's record: the file's path in the developers' tree, and the entries it placed, a ring of (hash, index).
+const RECORD_STRIDE: u64 = 0x2e0;
+const RECORD_PATH: u64 = 0x28;
+const RECORD_TRANSFORM: u64 = 0x248; // a 3x4 matrix, by rows
+const RECORD_RING: u64 = 0x298;
+const RECORD_RING_ROOM: u64 = 0x2a0;
+const RECORD_RING_START: u64 = 0x2a4;
+const RECORD_RING_COUNT: u64 = 0x2a8;
+const RING_STRIDE: u64 = 0x10;
 
 const PAGE: u64 = 0x4000;
 
@@ -37,8 +54,9 @@ pub struct Spawned {
 /// What the game holds about a placed object and its actor.
 pub struct Placement {
     pub hash: u64,
-    pub placed_position: [f32; 3],
-    pub scale: [f32; 3],
+    /// Where it is placed.
+    pub transform: Transform,
+    /// Where its actor is.
     pub position: [f32; 3],
 }
 
@@ -111,8 +129,99 @@ pub fn read(object: u64) -> Option<Placement> {
     let actor = actor(object)?;
     Some(Placement {
         hash: read_u64(object + OBJECT_HASH)?,
-        placed_position: vec3(object + OBJECT_POSITION)?,
-        scale: vec3(object + OBJECT_SCALE)?,
+        transform: Transform {
+            position: vec3(object + OBJECT_POSITION)?,
+            rotation: angles(floats(object + OBJECT_ROTATION)?),
+            scale: vec3(object + OBJECT_SCALE)?,
+        },
         position: vec3(actor + ACTOR_POSITION)?,
     })
+}
+
+/// Places an object somewhere else, its actor with it. On the game's main thread.
+pub fn set_transform(object: u64, t: &Transform) {
+    let Some(actor) = actor(object) else { return };
+    let method = read_u64(actor).and_then(|vtable| read_u64(vtable + ACTOR_METHOD_REPLACE * 8));
+    let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
+    let m = matrix(t.rotation);
+    let parts = [(OBJECT_POSITION, &t.position[..]), (OBJECT_ROTATION, &m[..]), (OBJECT_SCALE, &t.scale[..])];
+    for (at, values) in parts {
+        for (i, &v) in values.iter().enumerate() {
+            if !write_f32(object + at + i as u64 * 4, v) {
+                return;
+            }
+        }
+    }
+    // SAFETY: a live actor's own method, on the thread that runs actors.
+    unsafe { crate::guest::call(method as usize, &[actor, 1, 0]) };
+}
+
+fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
+    let mut out = [0.0; N];
+    for (i, v) in out.iter_mut().enumerate() {
+        *v = read_f32(addr + i as u64 * 4)?;
+    }
+    Some(out)
+}
+
+/// The rotation matrix (by rows) the game makes from a map entry's angles: z * y * x.
+fn matrix([x, y, z]: [f32; 3]) -> [f32; 9] {
+    let ((sx, cx), (sy, cy), (sz, cz)) = (x.sin_cos(), y.sin_cos(), z.sin_cos());
+    [
+        cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz,
+        cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz,
+        -sy, sx * cy, cx * cy,
+    ]
+}
+
+/// The angles of a rotation matrix.
+fn angles(m: [f32; 9]) -> [f32; 3] {
+    let y = (-m[6]).clamp(-1.0, 1.0).asin();
+    if m[6].abs() > 0.99999 {
+        // y is a right angle: x and z turn about the same axis.
+        return [(-m[5]).atan2(m[4]), y, 0.0];
+    }
+    [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
+}
+
+/// The loaded map file that has the entry `hash`. `banc` is BancModule.
+pub fn map_entry(banc: u64, hash: u64) -> Option<MapEntry> {
+    let room = read_u32(banc + BANC_ROOM)?.min(4096) as u64;
+    let records = read_u64(banc + BANC_RECORDS)?;
+    let record = (0..room).map(|i| records + i * RECORD_STRIDE).find(|&r| has_entry(r, hash).unwrap_or(false))?;
+    let path = read_cstr(read_u64(record + RECORD_PATH)?, 256)?;
+    let name = path.strip_prefix("Work/Banc/Scene/")?.strip_suffix(".json")?;
+    const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    Some(MapEntry {
+        file: format!("Banc/{name}.byml"),
+        in_world: floats::<12>(record + RECORD_TRANSFORM)? == IDENTITY,
+    })
+}
+
+fn has_entry(record: u64, hash: u64) -> Option<bool> {
+    let (room, count) = (read_u32(record + RECORD_RING_ROOM)? as u64, read_u32(record + RECORD_RING_COUNT)? as u64);
+    let (ring, start) = (read_u64(record + RECORD_RING)?, read_u32(record + RECORD_RING_START)? as u64);
+    if count == 0 || count > room || start >= room || room > 0x1_0000 {
+        return Some(false);
+    }
+    let whole = readable(ring, room * RING_STRIDE);
+    Some((0..count).any(|i| {
+        let at = ring + (start + i) % room * RING_STRIDE;
+        // SAFETY: read directly only when the whole ring was checked.
+        if whole { unsafe { *(at as *const u64) == hash } } else { read_u64(at) == Some(hash) }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angles_give_their_matrix_back() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        for a in [[0.0; 3], [0.3, -0.7, 2.5], [-2.9, 1.2, -0.4], [0.5, quarter, 0.2], [0.5, -quarter, 0.2]] {
+            let (m, n) = (matrix(a), matrix(angles(matrix(a))));
+            assert!(m.iter().zip(n).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?}: {m:?} {n:?}");
+        }
+    }
 }

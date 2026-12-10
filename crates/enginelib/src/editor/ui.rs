@@ -11,6 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use dear_imgui_rs as imgui;
 use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
 
+use super::actor_panel::ActorPanel;
 use super::backend::{self, FieldValue};
 use super::bcett;
 use super::formats::byml::Byml;
@@ -22,6 +23,7 @@ struct Keys {
     outliner: WindowKey,
     props: WindowKey,
     inspector: WindowKey,
+    actor: WindowKey,
     fileov: WindowKey,
     memory: WindowKey,
 }
@@ -32,6 +34,7 @@ fn keys() -> &'static Keys {
         outliner: WindowKey::new("ed_outliner", "Outliner").unwrap(),
         props: WindowKey::new("ed_props", "Properties").unwrap(),
         inspector: WindowKey::new("ed_inspector", "Inspector").unwrap(),
+        actor: WindowKey::new("ed_actor", "Actor").unwrap(),
         fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
         memory: WindowKey::new("ed_memory", "Memory (RE)").unwrap(),
     })
@@ -41,6 +44,7 @@ struct State {
     show_outliner: bool,
     show_props: bool,
     show_inspector: bool,
+    show_actor: bool,
     show_fileov: bool,
     show_memory: bool,
     // Memory navigator (live RE).
@@ -63,6 +67,7 @@ struct State {
     // Inspector (live objects).
     insp: Vec<backend::EditorObject>,
     insp_sel: usize,
+    actor: ActorPanel,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize)>,
     // File Override.
@@ -76,6 +81,7 @@ impl Default for State {
             show_outliner: true,
             show_props: true,
             show_inspector: false,
+            show_actor: false,
             show_fileov: false,
             show_memory: false,
             mem_input: "462b028".to_string(),
@@ -94,6 +100,7 @@ impl Default for State {
             status: String::new(),
             insp: Vec::new(),
             insp_sel: 0,
+            actor: ActorPanel::default(),
             env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
@@ -135,6 +142,9 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if ui.menu_item("Inspector (live)") {
                 st.show_inspector = !st.show_inspector;
             }
+            if ui.menu_item("Actor (live)") {
+                st.show_actor = !st.show_actor;
+            }
             if ui.menu_item("File Override") {
                 st.show_fileov = !st.show_fileov;
             }
@@ -153,7 +163,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         DockLayout::split(
             DockSplit::Right,
             0.30,
-            DockLayout::tabs([&k.props]),
+            DockLayout::tabs([&k.props, &k.actor]),
             DockLayout::Tabs(Vec::new()), // empty central node (passthrough: the game shows here)
         ),
     );
@@ -171,6 +181,10 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
     if st.show_inspector {
         ui.window(&k.inspector).build(|| inspector_panel(ui, st));
+    }
+    if st.show_actor {
+        let (panel, out, name) = (&mut st.actor, &mut st.out, &st.mod_name);
+        ui.window(&k.actor).build(|| panel.draw(ui, out, name));
     }
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
@@ -292,7 +306,14 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if st.insp_sel >= st.insp.len() {
         st.insp_sel = 0;
     }
+    let before = st.insp_sel;
     ui.child_window("insp_tree").size([0.0, 260.0]).build(ui, || object_tree(ui, &st.insp, 0, 0, &mut st.insp_sel));
+    let selected = &st.insp[st.insp_sel];
+    if st.insp_sel != before && selected.kind == "Actor" {
+        let kind = selected.path.last().map_or("", |f| f.name.as_str());
+        st.actor.show(selected.id, kind);
+        st.show_actor = true;
+    }
     ui.separator();
     let id = st.insp[st.insp_sel].id;
     for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
@@ -496,7 +517,7 @@ fn parse_hex(s: &str) -> Option<u64> {
 }
 
 /// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
-fn byml_u64(b: &Byml) -> Option<u64> {
+pub(super) fn byml_u64(b: &Byml) -> Option<u64> {
     match b {
         Byml::U64(v) => Some(*v),
         Byml::U32(v) => Some(*v as u64),
@@ -727,7 +748,7 @@ fn read_romfs(rel: &str) -> Option<Vec<u8>> {
 }
 
 /// The game's RESTBL resource path (its version varies by build), relative to RomFS, if present.
-fn find_restbl() -> Option<String> {
+pub(super) fn find_restbl() -> Option<String> {
     for e in std::fs::read_dir(crate::game::romfs().join("System/Resource")).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         if name.ends_with(".rsizetable.zs") {

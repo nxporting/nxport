@@ -6,7 +6,9 @@
 
 use super::placement;
 use crate::profile::libs::agl::{self, ParamValue};
-use crate::editor::backend::{EditorObject, Field, FieldValue, Folder, GameEditorBackend};
+use crate::editor::backend::{
+    EditorObject, Field, FieldValue, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
+};
 use crate::editor::{read_u32, read_u64};
 
 /// Per-game, per-version addresses (all main+offset) the shared backend needs.
@@ -22,6 +24,8 @@ pub struct Addrs {
     pub apply_env_set: usize,
     /// Static pointer to the placement manager.
     pub placement_mgr: usize,
+    /// Static pointer to BancModule.
+    pub banc_module: usize,
 }
 
 /// Scene slot table of the slot owner.
@@ -44,9 +48,13 @@ impl ModuleSystemEditor {
         crate::guest::exec::crash_handler::get_guest_base() as u64
     }
 
-    fn placement_mgr(&self) -> Option<u64> {
+    fn global(offset: usize) -> Option<u64> {
         let base = Self::base();
-        (base != 0).then(|| read_u64(base + self.addrs.placement_mgr as u64)).flatten().filter(|&m| m != 0)
+        (base != 0).then(|| read_u64(base + offset as u64)).flatten().filter(|&m| m != 0)
+    }
+
+    fn placement_mgr(&self) -> Option<u64> {
+        Self::global(self.addrs.placement_mgr)
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
@@ -141,6 +149,27 @@ impl GameEditorBackend for ModuleSystemEditor {
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
+    fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
+        self.placement_mgr().filter(|&m| placement::is_object(m, id))?;
+        let p = placement::read(id)?;
+        Some(PlacedActor { hash: p.hash, transform: p.transform })
+    }
+
+    fn map_entry(&self, hash: u64) -> Option<MapEntry> {
+        placement::map_entry(Self::global(self.addrs.banc_module)?, hash)
+    }
+
+    fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
+        let mgr = self.addrs.placement_mgr;
+        crate::editor::game_thread::post(move || {
+            // The map file may have been unloaded since: only the same entry, while its actor exists.
+            let ours = Self::global(mgr).is_some_and(|m| placement::is_object(m, id));
+            if ours && placement::read(id).is_some_and(|p| p.hash == hash) {
+                placement::set_transform(id, &transform);
+            }
+        });
+    }
+
     fn params_at(&self, addr: u64) -> Vec<Field> {
         // Accept either a Parameter node or an object that embeds one (so the user can point at an agl env/config
         // object, not only a raw parameter); then walk the game's own intrusive ParameterList (next = +0x10), reading
@@ -180,7 +209,7 @@ fn placement_fields(p: placement::Placement) -> Vec<Field> {
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
         field("Position", FieldValue::Vec3(p.position)),
-        field("Placed position", FieldValue::Vec3(p.placed_position)),
-        field("Scale", FieldValue::Vec3(p.scale)),
+        field("Placed position", FieldValue::Vec3(p.transform.position)),
+        field("Scale", FieldValue::Vec3(p.transform.scale)),
     ]
 }

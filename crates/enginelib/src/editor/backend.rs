@@ -52,6 +52,27 @@ pub enum FieldValue {
     Opaque(String),
 }
 
+/// Where an object is: its position, its rotation (radians about x, then y, then z) and its scale.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Transform {
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// A live actor the game made from a map file's entry: the entry's hash, and where it is placed.
+pub struct PlacedActor {
+    pub hash: u64,
+    pub transform: Transform,
+}
+
+/// The map file an entry is in (a RomFS path), and whether the file's transforms are the world's (a map file can be
+/// placed somewhere itself).
+pub struct MapEntry {
+    pub file: String,
+    pub in_world: bool,
+}
+
 /// The game-operations backend a profile implements. Host-free: no imgui, host, or std::fs in an impl of this.
 pub trait GameEditorBackend: Send {
     /// A short line describing what this backend can currently reach (shown when there are no objects yet).
@@ -68,6 +89,16 @@ pub trait GameEditorBackend: Send {
     fn params_at(&self, _addr: u64) -> Vec<Field> {
         Vec::new()
     }
+    /// The placed actor an object id stands for, while the actor exists.
+    fn placed_actor(&self, _id: u64) -> Option<PlacedActor> {
+        None
+    }
+    /// The loaded map file that has the entry `hash`.
+    fn map_entry(&self, _hash: u64) -> Option<MapEntry> {
+        None
+    }
+    /// Place a placed actor somewhere else (queued for the game's main thread).
+    fn set_transform(&self, _id: u64, _hash: u64, _transform: Transform) {}
     /// The scenes whose environment can be switched: (scene id, label, env sets by index and name, the active one).
     fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
         Vec::new()
