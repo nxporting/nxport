@@ -162,8 +162,10 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
     let Some(actor) = actor(pre_actor) else { return };
     let method = read_u64(actor).and_then(|vtable| read_u64(vtable + ACTOR_METHOD_REPLACE * 8));
     let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
+    // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them out
+    // of its per-frame work) and their model and collision stay behind.
     // SAFETY: a live actor's own method, on the thread that runs actors.
-    unsafe { crate::guest::call(method as usize, &[actor, 1, 0]) };
+    unsafe { crate::guest::call(method as usize, &[actor, 1, 1]) };
 }
 
 fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
