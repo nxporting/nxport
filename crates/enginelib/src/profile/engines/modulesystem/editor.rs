@@ -2,8 +2,9 @@
 // (compiled-out) editor did. Shared logic here; each game supplies its address set (tier 3) via `Addrs`. "Re-adding
 // the editor": the live objects are resident in retail — this reconnects a front-end to them. Read-only for now.
 // Objects: the agl::env EnvObjs (lights, fog, projectors, lens flares) of each model scene, reached through the
-// game's scene slots and each scene's EnvObjMgr.
+// game's scene slots and each scene's EnvObjMgr, and the actors spawned from the map files.
 
+use super::placement;
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::editor::backend::{EditorObject, Field, FieldValue, Folder, GameEditorBackend};
 use crate::editor::{read_u32, read_u64};
@@ -19,6 +20,8 @@ pub struct Addrs {
     pub env_icon_names: usize,
     /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
     pub apply_env_set: usize,
+    /// Static pointer to the placement manager.
+    pub placement_mgr: usize,
 }
 
 /// Scene slot table of the slot owner.
@@ -39,6 +42,11 @@ impl ModuleSystemEditor {
 
     fn base() -> u64 {
         crate::guest::exec::crash_handler::get_guest_base() as u64
+    }
+
+    fn placement_mgr(&self) -> Option<u64> {
+        let base = Self::base();
+        (base != 0).then(|| read_u64(base + self.addrs.placement_mgr as u64)).flatten().filter(|&m| m != 0)
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
@@ -91,6 +99,17 @@ impl GameEditorBackend for ModuleSystemEditor {
                 }
             }
         }
+        let actors = Folder { name: "actors".to_string(), icon: None };
+        for s in self.placement_mgr().map(placement::spawned).unwrap_or_default() {
+            let hash = placement::read(s.object).map_or(0, |p| p.hash);
+            out.push(EditorObject {
+                id: s.object,
+                kind: "Actor",
+                label: format!("{hash:#018x}"),
+                path: vec![actors.clone(), Folder { name: s.type_name, icon: None }],
+                icon: None,
+            });
+        }
         out
     }
 
@@ -116,6 +135,9 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
+        if self.placement_mgr().is_some_and(|m| placement::is_object(m, id)) {
+            return placement::read(id).map(placement_fields).unwrap_or_default();
+        }
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
@@ -151,4 +173,14 @@ fn param_field(n: u64) -> Option<Field> {
     };
     let range = text.min.zip(text.max);
     Some(Field { name, label: text.label, range, value })
+}
+
+fn placement_fields(p: placement::Placement) -> Vec<Field> {
+    let field = |name: &str, value| Field { name: name.to_string(), label: None, range: None, value };
+    vec![
+        field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
+        field("Position", FieldValue::Vec3(p.position)),
+        field("Placed position", FieldValue::Vec3(p.placed_position)),
+        field("Scale", FieldValue::Vec3(p.scale)),
+    ]
 }

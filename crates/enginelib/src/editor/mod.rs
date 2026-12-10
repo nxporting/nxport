@@ -95,7 +95,7 @@ pub(crate) fn guest_end() -> u64 {
 
 /// Whether [addr, addr+len) is entirely in one mapped, readable VM region (so a raw read won't fault). Covers the game
 /// heap arena, not just the module range — live objects live in the heap, far above guest_end.
-fn readable(addr: u64, len: u64) -> bool {
+pub(crate) fn readable(addr: u64, len: u64) -> bool {
     if addr < 0x10000 || len == 0 {
         return false;
     }
@@ -114,6 +114,10 @@ pub(crate) fn read_u64(addr: u64) -> Option<u64> {
 
 pub(crate) fn read_u32(addr: u64) -> Option<u32> {
     readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
+}
+
+pub(crate) fn read_f32(addr: u64) -> Option<f32> {
+    read_u32(addr).map(f32::from_bits)
 }
 
 /// Whether the 4-byte instruction at `addr` lies in a mapped, executable region (prot bit 2 = execute).
