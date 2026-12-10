@@ -112,15 +112,28 @@ impl GameEditorBackend for ModuleSystemEditor {
             }
         }
         let actors = Folder { name: "actors".to_string(), icon: None };
-        for s in self.pre_actor_mgr().map(pre_actor::spawned).unwrap_or_default() {
+        let mut placed: Vec<_> = self
+            .pre_actor_mgr()
+            .map(pre_actor::spawned)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| (super::actor_category::group(&s.type_name), s))
+            .collect();
+        // In the order of the groups, and those in none last.
+        placed.sort_by_key(|(group, _)| group.map_or(usize::MAX, |g| g.0));
+        for (group, s) in placed {
             // Where it is tells the actors of a type apart.
             let Some(p) = pre_actor::read(s.pre_actor) else { continue };
+            let of_type = Folder { name: s.type_name, icon: None };
             let [x, y, z] = p.position.unwrap_or(p.transform.position);
             out.push(EditorObject {
                 id: s.pre_actor,
                 kind: "Actor",
                 label: format!("{x:.0}, {y:.0}, {z:.0}"),
-                path: vec![actors.clone(), Folder { name: s.type_name, icon: None }],
+                path: match group {
+                    Some((_, group)) => vec![actors.clone(), Folder { name: group.to_string(), icon: None }, of_type],
+                    None => vec![actors.clone(), of_type],
+                },
                 icon: None,
             });
         }

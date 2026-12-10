@@ -2,6 +2,10 @@
 // reads the live game here; each game's profile supplies the addresses it needs for its version.
 
 #[cfg(nx_native)]
+mod actor_category;
+#[cfg(nx_native)]
+mod actor_pack;
+#[cfg(nx_native)]
 pub mod banc_primitive;
 #[cfg(nx_native)]
 pub mod debug_draw;

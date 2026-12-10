@@ -6,9 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::editor::formats::byml::{self, Byml};
-use crate::editor::formats::sarc::Sarc;
-use crate::editor::formats::zstd_dict;
+use super::actor_pack::{file, game_file, ActorPack, Files};
+use crate::editor::formats::byml::Byml;
 
 pub type Vec3 = [f32; 3];
 
@@ -51,58 +50,21 @@ pub fn known(name: &str) -> bool {
     CACHE.get().is_some_and(|c| c.lock().unwrap().contains_key(name))
 }
 
-fn game_file(rel: &str) -> Option<Vec<u8>> {
-    let path = crate::horizon::fs::resolve_to_file(&format!("content:/{rel}"))?;
-    std::fs::read(path).ok()
-}
-
-/// The dictionary actor packs are compressed with.
-fn pack_dictionary(files: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
-    zstd_dict::load_dictionaries(&files("Pack/ZsDic.pack.zs")?).ok()?.remove("pack.zsdic")
-}
-
 /// An actor type's primitive model from its pack; `files` reads a RomFS-relative game file.
-fn read(name: &str, files: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<Primitive> {
-    static DICT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    let dict = DICT.get_or_init(|| pack_dictionary(files)).as_ref()?;
-    let zs = files(&format!("Pack/Actor/{name}.pack.zs"))?;
-    let sarc = Sarc::parse(zstd_dict::decompress_with_dict(&zs, dict).ok()?).ok()?;
-    let doc = |path: &str| -> Option<Byml> { byml::parse(sarc.get(path)?).ok() };
-    // A reference ("?Component/X.bgyml" or "Work/Component/X.gyml") as the path of the binary file in the pack.
-    let file = |r: &str| -> String {
-        let r = r.trim_start_matches('?');
-        let r = r.strip_prefix("Work/").unwrap_or(r);
-        match r.strip_suffix(".gyml") {
-            Some(stem) => format!("{stem}.bgyml"),
-            None => r.to_string(),
-        }
-    };
-    // The first value of `key` along a document's $parent chain.
-    let inherited = |start: String, key: &dyn Fn(&Byml) -> Option<Byml>| -> Option<Byml> {
-        let mut path = start;
-        for _ in 0..8 {
-            let d = doc(&path)?;
-            if let Some(v) = key(&d) {
-                return Some(v);
-            }
-            let Some(Byml::String(parent)) = d.get("$parent") else { return None };
-            path = file(parent);
-        }
-        None
-    };
-    let actor = format!("Actor/{name}.engine__actor__ActorParam.bgyml");
+fn read(name: &str, files: Files) -> Option<Primitive> {
+    let pack = ActorPack::open(name, files)?;
     let component = |k: &'static str| move |d: &Byml| d.get("Components").and_then(|c| c.get(k)).cloned();
-    let Some(Byml::String(model)) = inherited(actor.clone(), &component(PRIMITIVE_KEY)) else { return None };
+    let Some(Byml::String(model)) = pack.inherited(pack.actor(), &component(PRIMITIVE_KEY)) else { return None };
     let model = model.rsplit('/').next().unwrap_or(&model).split('.').next().unwrap_or_default().to_string();
     let shapes = (|| {
-        let Byml::String(physics) = inherited(actor, &component("PhysicsRef"))? else { return None };
-        let Byml::String(set) = inherited(file(&physics), &|d| d.get("ControllerSetPath").cloned())? else { return None };
-        let Byml::Array(paths) = inherited(file(&set), &|d| d.get("ShapeNamePathAry").cloned())? else { return None };
+        let Byml::String(physics) = pack.inherited(pack.actor(), &component("PhysicsRef"))? else { return None };
+        let Byml::String(set) = pack.inherited(file(&physics), &|d| d.get("ControllerSetPath").cloned())? else { return None };
+        let Byml::Array(paths) = pack.inherited(file(&set), &|d| d.get("ShapeNamePathAry").cloned())? else { return None };
         let mut shapes = Vec::new();
         // A body and its sensor often share one shape: keep it once.
         for p in &paths {
             if let Some(Byml::String(f)) = p.get("FilePath") {
-                for s in doc(&file(f)).map(|d| shape_param(&d)).unwrap_or_default() {
+                for s in pack.doc(&file(f)).map(|d| shape_param(&d)).unwrap_or_default() {
                     if !shapes.contains(&s) {
                         shapes.push(s);
                     }
