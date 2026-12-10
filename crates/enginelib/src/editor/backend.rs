@@ -6,7 +6,8 @@
 // The game shipped its editor reflection (sead::hostio genMessage / agl ObjectResource) mostly intact; a backend reads
 // the live objects those describe. See work/docs/EDITOR_PLAN.md "P1 RE findings".
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 /// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
 pub struct EditorObject {
@@ -75,7 +76,7 @@ pub struct MapEntry {
 }
 
 /// The game-operations backend a profile implements. Host-free: no imgui, host, or std::fs in an impl of this.
-pub trait GameEditorBackend: Send {
+pub trait GameEditorBackend: Send + Sync {
     /// A short line describing what this backend can currently reach (shown when there are no objects yet).
     fn status(&self) -> String {
         String::new()
@@ -114,26 +115,58 @@ pub trait GameEditorBackend: Send {
     fn show_primitives(&self, _on: bool) {}
 }
 
-static BACKEND: OnceLock<Mutex<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();
+static BACKEND: OnceLock<RwLock<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();
 
-fn slot() -> &'static Mutex<Option<Box<dyn GameEditorBackend>>> {
-    BACKEND.get_or_init(|| Mutex::new(None))
+fn slot() -> &'static RwLock<Option<Box<dyn GameEditorBackend>>> {
+    BACKEND.get_or_init(|| RwLock::new(None))
 }
 
 /// The active game's profile registers its backend here (once, at startup).
 pub fn set(backend: Box<dyn GameEditorBackend>) {
-    if let Ok(mut g) = slot().lock() {
+    if let Ok(mut g) = slot().write() {
         *g = Some(backend);
     }
 }
 
 /// Whether a backend is registered for the running game.
 pub fn is_registered() -> bool {
-    slot().lock().map(|g| g.is_some()).unwrap_or(false)
+    slot().read().map(|g| g.is_some()).unwrap_or(false)
 }
 
 /// Run `f` with the active backend, if one is registered.
 pub fn with<R>(f: impl FnOnce(&dyn GameEditorBackend) -> R) -> Option<R> {
-    let g = slot().lock().ok()?;
+    let g = slot().read().ok()?;
     g.as_deref().map(f)
+}
+
+/// How often the live objects are listed while something shows them.
+const LIST_EVERY: Duration = Duration::from_secs(1);
+
+static OBJECTS: Mutex<(Option<Instant>, Option<Arc<Vec<EditorObject>>>)> = Mutex::new((None, None));
+
+/// The live objects as listed within the last second or so. Listing them walks all of the game's, so a thread does it, for
+/// as long as this keeps being called.
+pub fn live_objects() -> Arc<Vec<EditorObject>> {
+    let list = {
+        let Ok(mut o) = OBJECTS.lock() else { return Arc::default() };
+        o.0 = Some(Instant::now());
+        o.1.clone().unwrap_or_default()
+    };
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        let listing = std::thread::Builder::new().name("editor-objects".into()).spawn(|| loop {
+            let wanted = OBJECTS.lock().is_ok_and(|o| o.0.is_some_and(|t| t.elapsed() < LIST_EVERY));
+            if wanted {
+                let list = Arc::new(with(|b| b.objects()).unwrap_or_default());
+                if let Ok(mut o) = OBJECTS.lock() {
+                    o.1 = Some(list);
+                }
+            }
+            std::thread::sleep(LIST_EVERY);
+        });
+        if let Err(e) = listing {
+            println!("[!] Editor: listing objects: {e}");
+        }
+    });
+    list
 }

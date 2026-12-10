@@ -6,7 +6,7 @@
 // Properties on the right, the game in the centre. The Map panels edit a stage's placement (bcett) through the
 // File-plane pipeline (editor::bcett); Inspector (live objects via the backend) and File Override are extra panels.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
 use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
@@ -66,14 +66,15 @@ struct State {
     mod_name: String,
     status: String,
     // Inspector (live objects).
-    insp: Vec<backend::EditorObject>,
-    insp_sel: usize,
+    insp: Arc<Vec<backend::EditorObject>>,
+    /// The selected object's id.
+    insp_sel: Option<u64>,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
     actor: ActorPanel,
-    /// Scenes whose environment can be switched, with the env set chosen in each one's combo.
-    env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize)>,
+    /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
+    env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -102,8 +103,8 @@ impl Default for State {
             out: ModBuilder::default(),
             mod_name: "nxport-editor".to_string(),
             status: String::new(),
-            insp: Vec::new(),
-            insp_sel: 0,
+            insp: Arc::default(),
+            insp_sel: None,
             insp_split: 0.6,
             document: Document::default(),
             actor: ActorPanel::default(),
@@ -306,21 +307,25 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         ui.text_disabled("No live backend for this game yet.");
         return;
     }
-    if ui.button("Refresh") {
-        st.insp = backend::with(|b| b.objects()).unwrap_or_default();
-        st.insp_sel = 0;
+    let live = backend::live_objects();
+    if !Arc::ptr_eq(&live, &st.insp) {
+        st.insp = live;
+        let chosen = std::mem::take(&mut st.env_scenes);
         st.env_scenes = backend::with(|b| b.env_sets())
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, _, sets, _)| !sets.is_empty())
             .map(|(id, label, sets, active)| {
-                let choice = active.and_then(|a| sets.iter().position(|&(i, _)| i == a)).unwrap_or(0);
-                (id, label, sets, choice)
+                let active = active.and_then(|a| sets.iter().position(|&(i, _)| i == a)).unwrap_or(0);
+                // What was chosen stays, until the scene switches.
+                let before = chosen.iter().find(|c| c.0 == id && c.2 == sets && c.4 == active);
+                let choice = before.map_or(active, |c| c.3);
+                (id, label, sets, choice, active)
             })
             .collect();
     }
     // Each scene's environment: switch it to one of its env sets, as the game does.
-    for (scene, label, sets, choice) in &mut st.env_scenes {
+    for (scene, label, sets, choice, _) in &mut st.env_scenes {
         let names: Vec<&str> = sets.iter().map(|(_, n)| n.as_str()).collect();
         ui.combo_simple_string(format!("{label} environment##env{scene}"), choice, &names);
         ui.same_line();
@@ -333,20 +338,17 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     }
     if st.insp.is_empty() {
         let s = backend::with(|b| b.status()).unwrap_or_default();
-        ui.text_disabled(if s.is_empty() { "No objects. Refresh." } else { s.as_str() });
+        ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
         return;
-    }
-    if st.insp_sel >= st.insp.len() {
-        st.insp_sel = 0;
     }
     let before = st.insp_sel;
     // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
-    let details = st.insp[st.insp_sel].kind != "Actor";
+    let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor");
     let height = ui.content_region_avail()[1];
     let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
-    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &st.insp, 0, 0, &mut st.insp_sel));
-    let selected = &st.insp[st.insp_sel];
-    if st.insp_sel != before && selected.kind == "Actor" {
+    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &st.insp, 0, &mut st.insp_sel));
+    let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
+    if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
         st.document.select(selected.id, kind);
         st.show_actor = true;
@@ -361,7 +363,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if ui.is_item_hovered() || ui.is_item_active() {
         ui.set_mouse_cursor(Some(imgui::MouseCursor::ResizeNS));
     }
-    ui.child_window("insp_fields").size([0.0, 0.0]).build(ui, || inspector_fields(ui, st.insp[st.insp_sel].id));
+    ui.child_window("insp_fields").size([0.0, 0.0]).build(ui, || {
+        if let Some(id) = before {
+            inspector_fields(ui, id);
+        }
+    });
 }
 
 fn inspector_fields(ui: &Ui, id: u64) {
@@ -387,17 +393,17 @@ fn inspector_fields(ui: &Ui, id: u64) {
     }
 }
 
-/// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders, `first` the
-/// index of its first object in the full list (the selection is an index into that list).
-fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, first: usize, sel: &mut usize) {
+/// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `sel` is the
+/// selected object's id.
+fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, sel: &mut Option<u64>) {
     let mut i = 0;
     while i < objs.len() {
         let Some(folder) = objs[i].path.get(depth) else {
             let o = &objs[i];
             let at = ui.cursor_screen_pos();
-            let label = format!("{}{}##{}", icon_pad(ui, &o.icon), o.label, first + i);
-            if ui.selectable_config(label).selected(*sel == first + i).build() {
-                *sel = first + i;
+            let label = format!("{}{}##{:x}", icon_pad(ui, &o.icon), o.label, o.id);
+            if ui.selectable_config(label).selected(*sel == Some(o.id)).build() {
+                *sel = Some(o.id);
             }
             draw_icon(ui, &o.icon, at);
             i += 1;
@@ -405,10 +411,11 @@ fn object_tree(ui: &Ui, objs: &[backend::EditorObject], depth: usize, first: usi
         };
         let end = i + objs[i..].iter().take_while(|o| o.path.get(depth) == Some(folder)).count();
         let at = ui.cursor_screen_pos();
-        let node = ui.tree_node(format!("{}{} ({})##{depth}_{}", icon_pad(ui, &folder.icon), folder.name, end - i, first + i));
+        // The id leaves the count out: a folder stays open when it changes.
+        let node = ui.tree_node(format!("{}{} ({})###{}", icon_pad(ui, &folder.icon), folder.name, end - i, folder.name));
         draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
         if let Some(_node) = node {
-            object_tree(ui, &objs[i..end], depth + 1, first + i, sel);
+            object_tree(ui, &objs[i..end], depth + 1, sel);
         }
         i = end;
     }

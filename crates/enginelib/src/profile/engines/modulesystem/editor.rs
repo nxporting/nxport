@@ -127,7 +127,7 @@ impl GameEditorBackend for ModuleSystemEditor {
         // (it draws its cube maps with it), which the others do not all have.
         self.scenes()
             .into_iter()
-            .take(1)
+            .filter(|&(slot, _)| slot == 0)
             .map(|(slot, scene)| (scene, format!("scene {slot}"), gsys::env_sets(scene), gsys::active_env_set(scene)))
             .collect()
     }
