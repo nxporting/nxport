@@ -50,7 +50,8 @@ pub fn export_mod(
     let restbl_raw = zstd_dict::decompress_with_dict(current_restbl_zs, &zs_dict)?;
     let mut tbl = restbl::Restbl::parse(&restbl_raw)?;
     tbl.set(bcett_resource, dec_size as u32 + 0x1000); // decompressed size + a safe margin for runtime overhead
-    let new_zs = zstd_dict::compress_with_dict(&tbl.write(), &zs_dict, zstd_dict::LEVEL)?;
+    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
+    let new_zs = zstd_dict::compress(&tbl.write(), zstd_dict::LEVEL)?;
     out.set(format!("romfs/{restbl_romfs_zs}"), new_zs);
     Ok(())
 }
@@ -190,6 +191,7 @@ mod tests {
         let zs_dict = zstd_dict::load_dictionaries(&pack).unwrap().get("zs.zsdic").cloned().unwrap();
         let tbl = restbl::Restbl::parse(&zstd_dict::decompress_with_dict(&rb, &zs_dict).unwrap()).unwrap();
         let sz = tbl.get(bcett_res).expect("restbl entry");
+        assert!(zstd_dict::decompress(&rb).is_ok(), "the RESTBL needs no dictionary");
         eprintln!("[export] mod at {}; RESTBL {bcett_res} => {sz}", dir.display());
         assert!(sz > 100_000, "restbl size bumped to cover the edited file: {sz}");
         std::fs::remove_dir_all(&dir).ok();
