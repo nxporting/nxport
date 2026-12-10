@@ -28,35 +28,9 @@ impl ModBuilder {
         self.files.clear();
     }
 
-    /// The directory a named mod is written into: the first loaded mod root (horizon::fs::mod_roots), so the written
-    /// mod is picked up on the next launch. None if the game has no mod directory configured.
-    pub fn output_root() -> Option<PathBuf> {
-        crate::horizon::fs::mod_roots().first().cloned()
-    }
-
-    /// Write the accumulated files into the mod named `name` (its other files are kept). Returns the folder.
-    pub fn write(&self, name: &str) -> Result<PathBuf, String> {
-        self.add_to(&Self::dir(name).ok_or("no mod directory is configured for this game")?)
-    }
-
-    /// A RomFS file as an edit of the mod `name` starts from it: as accumulated here, else as the mod has it, else the
-    /// game's.
-    pub fn base(&self, name: &str, rel: &str) -> Option<Vec<u8>> {
-        let in_mod = format!("romfs/{}", rel.trim_start_matches('/'));
-        self.get(&in_mod)
-            .map(<[u8]>::to_vec)
-            .or_else(|| std::fs::read(Self::dir(name)?.join(in_mod)).ok())
-            .or_else(|| std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok())
-    }
-
     /// A file accumulated so far.
     pub fn get(&self, rel: &str) -> Option<&[u8]> {
         self.files.get(rel).map(Vec::as_slice)
-    }
-
-    /// The folder a mod named `name` is written to.
-    pub fn dir(name: &str) -> Option<PathBuf> {
-        Some(Self::output_root()?.join(sanitize(name)))
     }
 
     /// Write the accumulated files into `dir`, keeping the others there. Returns `dir`.
@@ -68,6 +42,52 @@ impl ModBuilder {
             std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         Ok(dir.to_path_buf())
+    }
+}
+
+/// The game being edited and the mod its changes go to.
+pub struct Project {
+    pub romfs: PathBuf,
+    /// The mod's folder; None if the game has no mod directory.
+    pub dir: Option<PathBuf>,
+}
+
+impl Project {
+    /// The running game's, with the mod named `name`: in the first directory mods are loaded from, so it is loaded the
+    /// next time.
+    pub fn current(name: &str) -> Project {
+        let root = crate::horizon::fs::mod_roots().first();
+        Project { romfs: crate::game::romfs().to_path_buf(), dir: root.map(|r| r.join(sanitize(name))) }
+    }
+
+    /// One of the game's RomFS files.
+    pub fn original(&self, rel: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.romfs.join(rel.trim_start_matches('/'))).ok()
+    }
+
+    /// A RomFS file as an edit starts from it: as in `staged`, else as the mod has it, else the game's.
+    pub fn base(&self, staged: &ModBuilder, rel: &str) -> Option<Vec<u8>> {
+        let in_mod = format!("romfs/{}", rel.trim_start_matches('/'));
+        staged
+            .get(&in_mod)
+            .map(<[u8]>::to_vec)
+            .or_else(|| std::fs::read(self.dir.as_ref()?.join(in_mod)).ok())
+            .or_else(|| self.original(rel))
+    }
+
+    /// The game's resource size table (its name has the game's version), as a RomFS path.
+    pub fn size_table(&self) -> Option<String> {
+        std::fs::read_dir(self.romfs.join("System/Resource"))
+            .ok()?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|name| name.ends_with(".rsizetable.zs"))
+            .map(|name| format!("System/Resource/{name}"))
+    }
+
+    /// Writes `staged` into the mod. Returns its folder.
+    pub fn write(&self, staged: &ModBuilder) -> Result<PathBuf, String> {
+        staged.add_to(self.dir.as_ref().ok_or("no mod directory is configured for this game")?)
     }
 }
 

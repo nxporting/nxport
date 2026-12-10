@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::backend::{self, MapEntry, Transform};
 use super::bcett;
 use super::formats::byml::Byml;
-use super::output::ModBuilder;
+use super::output::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
 pub struct Item {
@@ -139,38 +139,22 @@ impl Document {
     }
 
     /// Adds the placements changed since the last save to `staged`, in its copies of their map files.
-    pub fn stage(&self, staged: &mut ModBuilder, mod_name: &str) -> Result<(), String> {
+    pub fn stage(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
         let mut files: BTreeMap<&str, Vec<(u64, &Item)>> = BTreeMap::new();
-        for (&hash, edit) in self.items.iter().filter(|(_, e)| e.now != e.saved) {
-            let entry = edit.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", edit.label))?;
+        for (&hash, item) in self.items.iter().filter(|(_, i)| i.now != i.saved) {
+            let entry = item.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", item.label))?;
             if !entry.in_world {
-                return Err(format!("{} is in a map file that is itself placed somewhere", edit.label));
+                return Err(format!("{} is in a map file that is itself placed somewhere", item.label));
             }
-            files.entry(&entry.file).or_default().push((hash, edit));
+            files.entry(&entry.file).or_default().push((hash, item));
         }
-        if files.is_empty() {
-            return Ok(());
-        }
-        let pack = staged.base(mod_name, "Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
-        let table = super::ui::find_restbl().ok_or("the resource size table was not found")?;
-        let mut out = ModBuilder::default();
-        for (file, edits) in files {
-            let rel = format!("{file}.zs");
-            let bytes = staged.base(mod_name, &rel).ok_or_else(|| format!("{rel} not found"))?;
-            let mut doc = bcett::load(&bytes, &pack, "bcett.byml.zsdic")?;
-            for (hash, edit) in edits {
-                apply(&mut doc, hash, edit).ok_or_else(|| format!("{} is not in {rel}", edit.label))?;
+        for (file, items) in files {
+            let path = format!("{file}.zs");
+            let mut doc = bcett::open(staged, project, &path)?;
+            for (hash, item) in items {
+                apply(&mut doc, hash, item).ok_or_else(|| format!("{} is not in {path}", item.label))?;
             }
-            let table_in_mod = format!("romfs/{table}");
-            let sizes = out.get(&table_in_mod).map(<[u8]>::to_vec).or_else(|| staged.base(mod_name, &table));
-            let sizes = sizes.ok_or_else(|| format!("{table} not found"))?;
-            bcett::export_mod(&mut out, &doc, &rel, file, &pack, &table, &sizes)?;
-        }
-        let paths: Vec<String> = out.paths().map(str::to_string).collect();
-        for p in paths {
-            if let Some(bytes) = out.get(&p) {
-                staged.set(p.clone(), bytes.to_vec());
-            }
+            bcett::stage(staged, project, &path, &doc)?;
         }
         Ok(())
     }
@@ -291,5 +275,46 @@ mod tests {
         assert!(!d.can_undo());
         d.set(7, at(1.0), false);
         assert!(!d.can_undo());
+    }
+
+    /// Saving on real map files (NXPORT_TOTK_ROMFS = a TotK RomFS directory), into a scratch mod: what was changed in a
+    /// map file stays when an actor's change is saved into the same file, now and from the mod later.
+    #[test]
+    fn saves_add_up_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let dir = std::env::temp_dir().join(format!("nxport-editor-save-{}", std::process::id()));
+        let project = Project { romfs: romfs.into(), dir: Some(dir.clone()) };
+        const FILE: &str = "Banc/MainField/A-1_Static.bcett.byml";
+        let path = format!("{FILE}.zs");
+        let place = |doc: &Byml, n: usize| doc.get("Actors").unwrap().as_array().unwrap()[n].get("Translate").unwrap().as_array().unwrap()[0].as_f32();
+        let hash = |doc: &Byml, n: usize| doc.get("Actors").unwrap().as_array().unwrap()[n].get("Hash").and_then(crate::editor::ui::byml_u64).unwrap();
+
+        // The first actor is changed in the file, the second and third live, in a save each.
+        let mut doc = bcett::open(&ModBuilder::default(), &project, &path).unwrap();
+        let original = doc.clone();
+        let hashes = [1, 2].map(|n| hash(&doc, n));
+        if let Byml::Dict(root) = &mut doc {
+            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
+                if let Byml::Dict(a) = &mut actors[0] {
+                    a.insert("Translate".into(), Byml::Array([11.0, 0.0, 0.0].map(Byml::F32).to_vec()));
+                }
+            }
+        }
+        let live = |x| Item { entry: Some(MapEntry { file: FILE.into(), in_world: true }), now: at(x), ..item(1.0) };
+        let mut staged = ModBuilder::default();
+        bcett::stage(&mut staged, &project, &path, &doc).unwrap();
+        Document { items: BTreeMap::from([(hashes[0], live(22.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
+        project.write(&staged).unwrap();
+        let mut staged = ModBuilder::default();
+        Document { items: BTreeMap::from([(hashes[1], live(33.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
+        project.write(&staged).unwrap();
+
+        let back = bcett::open(&ModBuilder::default(), &project, &path).unwrap();
+        assert_eq!([0, 1, 2].map(|n| place(&back, n)), [Some(11.0), Some(22.0), Some(33.0)]);
+        // Nothing else changed.
+        let (a, b) = (original.get("Actors").unwrap().as_array().unwrap(), back.get("Actors").unwrap().as_array().unwrap());
+        assert_eq!(a.len(), b.len());
+        assert!(a[3..] == b[3..], "the other actors are as they were");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

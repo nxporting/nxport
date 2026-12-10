@@ -8,7 +8,7 @@
 
 use super::formats::byml::{self, Byml};
 use super::formats::{restbl, zstd_dict};
-use super::output::ModBuilder;
+use super::output::{ModBuilder, Project};
 
 /// Decompress a dictionary-compressed BYML (e.g. a `*.bcett.byml.zs`) and parse it. `zsdic_pack` is the raw bytes of
 /// the game's ZsDic pack (Pack/ZsDic.pack.zs); `dict_name` selects the dictionary within it (e.g. "bcett.byml.zsdic").
@@ -27,6 +27,24 @@ pub fn save(doc: &Byml, zsdic_pack: &[u8], dict_name: &str) -> Result<(Vec<u8>, 
     let raw = byml::write(doc);
     let z = zstd_dict::compress_with_dict(&raw, dict, zstd_dict::LEVEL)?;
     Ok((z, raw.len()))
+}
+
+const DICTIONARY: &str = "bcett.byml.zsdic";
+const DICTIONARIES: &str = "Pack/ZsDic.pack.zs";
+
+/// A map file (RomFS path, compressed) as an edit starts from it.
+pub fn open(staged: &ModBuilder, project: &Project, path: &str) -> Result<Byml, String> {
+    let pack = project.original(DICTIONARIES).ok_or_else(|| format!("{DICTIONARIES} not found"))?;
+    let bytes = project.base(staged, path).ok_or_else(|| format!("{path} not found"))?;
+    load(&bytes, &pack, DICTIONARY)
+}
+
+/// Adds the map file `path`, changed to `doc`, to `staged`, with its size in the resource size table.
+pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml) -> Result<(), String> {
+    let pack = project.original(DICTIONARIES).ok_or_else(|| format!("{DICTIONARIES} not found"))?;
+    let table = project.size_table().ok_or("the resource size table was not found")?;
+    let sizes = project.base(staged, &table).ok_or_else(|| format!("{table} not found"))?;
+    export_mod(staged, doc, path, path.strip_suffix(".zs").unwrap_or(path), &pack, &table, &sizes)
 }
 
 /// Assemble a complete, loadable mod for an edited bcett: the recompressed placement file plus an updated RESTBL (so

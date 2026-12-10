@@ -17,7 +17,7 @@ use super::backend::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
 use super::formats::byml::Byml;
-use super::output::ModBuilder;
+use super::output::{ModBuilder, Project};
 use super::InputEvent;
 
 /// The docking window keys (stable ids), created once.
@@ -584,15 +584,7 @@ impl State {
         self.doc_changed = false;
         self.actors.clear();
         self.loaded_sel = None;
-        let Some(pack) = read_romfs("Pack/ZsDic.pack.zs") else {
-            self.status = "Pack/ZsDic.pack.zs not found".to_string();
-            return;
-        };
-        let Some(file) = self.out.base(&self.mod_name, &path) else {
-            self.status = format!("not found in RomFS: {path}");
-            return;
-        };
-        match bcett::load(&file, &pack, "bcett.byml.zsdic") {
+        match bcett::open(&self.out, &Project::current(&self.mod_name), &path) {
             Ok(doc) => {
                 self.actors = doc
                     .get("Actors")
@@ -671,11 +663,7 @@ impl State {
     /// Adds the loaded map file to the output mod, if it was changed.
     fn stage_map(&mut self) -> Result<(), String> {
         let Some(doc) = self.doc.as_ref().filter(|_| self.doc_changed) else { return Ok(()) };
-        let pack = read_romfs("Pack/ZsDic.pack.zs").ok_or("Pack/ZsDic.pack.zs not found")?;
-        let table = find_restbl().ok_or("the resource size table was not found")?;
-        let sizes = self.out.base(&self.mod_name, &table).ok_or_else(|| format!("{table} not found"))?;
-        let resource = self.doc_path.strip_suffix(".zs").unwrap_or(&self.doc_path);
-        bcett::export_mod(&mut self.out, doc, &self.doc_path, resource, &pack, &table, &sizes)?;
+        bcett::stage(&mut self.out, &Project::current(&self.mod_name), &self.doc_path, doc)?;
         self.doc_changed = false;
         Ok(())
     }
@@ -701,8 +689,9 @@ impl State {
         self.stage_map()?;
         // In a copy: an actor's change that could not be written can still be undone.
         let mut out = self.out.clone();
-        self.document.stage(&mut out, &self.mod_name)?;
-        let dir = out.write(&self.mod_name)?;
+        let project = Project::current(&self.mod_name);
+        self.document.stage(&mut out, &project)?;
+        let dir = project.write(&out)?;
         self.out.clear();
         self.document.saved();
         if self.doc.is_some() {
@@ -710,22 +699,6 @@ impl State {
         }
         Ok(dir)
     }
-}
-
-/// Read a RomFS file's raw bytes (the base game file), by its RomFS-relative path.
-fn read_romfs(rel: &str) -> Option<Vec<u8>> {
-    std::fs::read(crate::game::romfs().join(rel.trim_start_matches('/'))).ok()
-}
-
-/// The game's RESTBL resource path (its version varies by build), relative to RomFS, if present.
-pub(super) fn find_restbl() -> Option<String> {
-    for e in std::fs::read_dir(crate::game::romfs().join("System/Resource")).ok()?.flatten() {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".rsizetable.zs") {
-            return Some(format!("System/Resource/{name}"));
-        }
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
