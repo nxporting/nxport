@@ -226,7 +226,7 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
             }
         }
     }
-    let Some(actor) = actor(pre_actor) else { return };
+    let Some(actor) = actor(pre_actor) else { return super::stand_in::place(pre_actor) };
     let method = read_u64(actor).and_then(|vtable| read_u64(vtable + ACTOR_METHOD_REPLACE * 8));
     let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
     // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them out

@@ -19,3 +19,5 @@ pub mod placing;
 pub mod pre_actor;
 #[cfg(nx_native)]
 pub mod reference_position;
+#[cfg(nx_native)]
+pub mod stand_in;

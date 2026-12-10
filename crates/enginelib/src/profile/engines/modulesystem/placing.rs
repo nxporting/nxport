@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pause, pre_actor};
+use super::{pause, pre_actor, stand_in};
 use crate::editor::backend::{rotation_matrix, Transform};
 use crate::editor::{read_u32, read_u64};
 
@@ -235,6 +235,7 @@ fn hide(hash: u64) {
     } else if let Some(pre_actor) = pre_actor::find(mgr, hash) {
         // SAFETY: as in add.
         unsafe { crate::guest::call(base() + a.take_out, &[pre_actor]) };
+        stand_in::show(pre_actor, false);
         delete_actor(a, pre_actor);
     }
 }
@@ -273,6 +274,7 @@ fn show(hash: u64) {
         let before = flags(pre_actor).fetch_and(!FLAG_TAKEN_OUT, std::sync::atomic::Ordering::SeqCst);
         if before & FLAGS_HIDDEN == FLAG_TAKEN_OUT {
             crate::guest::call(base() + a.show, &[pre_actor]);
+            stand_in::show(pre_actor, true);
         }
         let how = [0u32; 2];
         crate::guest::call(base() + a.ask_spawn, &[pre_actor, how.as_ptr() as u64]);
@@ -287,7 +289,8 @@ pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
 }
 
 fn redraw(pre_actor: u64, hash: u64) {
-    if pause::asked() {
+    // One without an actor is drawn where it is at once.
+    if pause::asked() && pre_actor::actor(pre_actor).is_some() {
         let mut w = WORLD.lock().unwrap();
         if !w.moved.contains(&(pre_actor, hash)) {
             w.moved.push((pre_actor, hash));

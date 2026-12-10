@@ -154,6 +154,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     const PAUSE: crate::profile::engines::modulesystem::pause::Addrs =
         crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28 };
     #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::stand_in::install(crate::profile::engines::modulesystem::stand_in::Addrs {
+        place_instanced: 0x8b108c,
+        drawn_model: 0x853de4,
+    });
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::placing::install(crate::profile::engines::modulesystem::placing::Addrs {
         mgr: 0x471f4a8,
         add: 0xad9714,
