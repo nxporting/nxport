@@ -117,6 +117,7 @@ impl GameEditorBackend for ModuleSystemEditor {
             .map(pre_actor::spawned)
             .unwrap_or_default()
             .into_iter()
+            .chain(super::placing::all().into_iter().filter_map(pre_actor::spawned_one))
             .map(|s| (super::actor_category::group(&s.type_name), s))
             .collect();
         // In the order of the groups, and those in none last.
@@ -181,10 +182,26 @@ impl GameEditorBackend for ModuleSystemEditor {
         crate::editor::game_thread::post(move || super::reference_position::set_extra(owner, eye));
     }
 
+    fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
+        crate::editor::game_thread::post(move || super::placing::add(from, hash, &transform));
+    }
+
+    fn take_out_entry(&self, hash: u64) {
+        crate::editor::game_thread::post(move || super::placing::take_out(hash));
+    }
+
+    fn put_back_entry(&self, hash: u64) {
+        crate::editor::game_thread::post(move || super::placing::put_back(hash));
+    }
+
+    fn added_entry(&self, hash: u64) -> Option<u64> {
+        super::placing::added(hash)
+    }
+
     fn freeze(&self, on: bool) {
         let addrs = self.addrs.pause;
-        if super::pause::asked() != on {
-            crate::editor::game_thread::post(move || super::pause::ask(addrs, on));
+        if super::pause::want(on) {
+            crate::editor::game_thread::post(move || super::pause::apply(addrs));
         }
     }
 
@@ -211,14 +228,14 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
-        if self.pre_actor_mgr().is_some_and(|m| pre_actor::is_pre_actor(m, id)) {
+        if self.pre_actor_mgr().is_some_and(|m| is_entry(m, id)) {
             return pre_actor::read(id).map(pre_actor_fields).unwrap_or_default();
         }
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
     fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
-        self.pre_actor_mgr().filter(|&m| pre_actor::is_pre_actor(m, id))?;
+        self.pre_actor_mgr().filter(|&m| is_entry(m, id))?;
         let p = pre_actor::read(id)?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
@@ -231,12 +248,18 @@ impl GameEditorBackend for ModuleSystemEditor {
         let mgr = self.addrs.pre_actor_mgr;
         crate::editor::game_thread::post(move || {
             // The map file may have been unloaded since: only the same entry.
-            let ours = Self::global(mgr).is_some_and(|m| pre_actor::is_pre_actor(m, id));
+            let ours = Self::global(mgr).is_some_and(|m| is_entry(m, id));
             if ours && pre_actor::read(id).is_some_and(|p| p.hash == hash) {
                 pre_actor::set_transform(id, &transform);
+                super::placing::moved(id, hash);
             }
         });
     }
+}
+
+/// Whether `id` is a PreActor of a loaded map file, or one added.
+fn is_entry(mgr: u64, id: u64) -> bool {
+    pre_actor::is_pre_actor(mgr, id) || super::placing::all().contains(&id)
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.

@@ -151,6 +151,22 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_native)]
+    const PAUSE: crate::profile::engines::modulesystem::pause::Addrs =
+        crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28 };
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::placing::install(crate::profile::engines::modulesystem::placing::Addrs {
+        mgr: 0x471f4a8,
+        add: 0xad9714,
+        let_go: 0xadca58,
+        free: 0xadb6ec,
+        spawn: 0xabb534,
+        ask_spawn: 0x124fb20,
+        take_out: 0x78cff0,
+        show: 0xabe4bc,
+        delete_actor: 0x8126f0,
+        pause: PAUSE,
+    });
+    #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,
@@ -159,7 +175,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             apply_env_set: 0x11828d4,
             pre_actor_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
-            pause: crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28 },
+            pause: PAUSE,
             actor_system: 0x462b058,
         },
     )));

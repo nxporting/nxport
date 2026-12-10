@@ -81,7 +81,7 @@ fn arrays(mgr: u64) -> Vec<(u64, u64)> {
 }
 
 /// The actor of a PreActor, while it exists.
-fn actor(pre_actor: u64) -> Option<u64> {
+pub fn actor(pre_actor: u64) -> Option<u64> {
     let actor = read_u64(pre_actor + PRE_ACTOR_ACTOR).filter(|&a| a != 0)?;
     (read_u64(actor + ACTOR_PRE_ACTOR)? == pre_actor).then_some(actor)
 }
@@ -116,6 +116,35 @@ pub fn spawned(mgr: u64) -> Vec<Spawned> {
     }
     out.sort_by(|a, b| a.type_name.cmp(&b.type_name));
     out
+}
+
+/// One PreActor and its actor type's name.
+pub fn spawned_one(pre_actor: u64) -> Option<Spawned> {
+    let hash = read_u64(pre_actor + PRE_ACTOR_HASH).filter(|&h| h != NO_HASH)?;
+    let type_name = read_u64(pre_actor + PRE_ACTOR_TYPE).and_then(|t| read_cstr(t + TYPE_NAME, 64))?;
+    Some(Spawned { pre_actor, hash, type_name })
+}
+
+/// The PreActor of the entry `hash` of a loaded map file.
+pub fn find(mgr: u64, hash: u64) -> Option<u64> {
+    for (first, room) in arrays(mgr) {
+        let end = first + room * PRE_ACTOR_SIZE;
+        let mut from = first;
+        while from < end {
+            let to = (from + PAGE).min(end);
+            if readable(from, to - from) {
+                let found = (from..to).step_by(PRE_ACTOR_SIZE as usize).find(|p| {
+                    // SAFETY: the check above covers the whole page's worth.
+                    unsafe { *((p + PRE_ACTOR_HASH) as *const u64) == hash }
+                });
+                if found.is_some() {
+                    return found;
+                }
+            }
+            from = to;
+        }
+    }
+    None
 }
 
 /// Whether `pre_actor` is one of the manager's PreActors.

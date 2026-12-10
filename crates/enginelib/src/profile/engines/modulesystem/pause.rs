@@ -29,14 +29,30 @@ const TYPE_STRIDE: u64 = 0x20;
 const TYPE_HASH: u64 = 0x8;
 const TYPE_ASKED: u64 = 0x1c;
 
+/// Whether it is asked for, whether the editor wants it to be, and whether it is held off meanwhile.
 static ASKED: AtomicBool = AtomicBool::new(false);
+static WANTED: AtomicBool = AtomicBool::new(false);
+static HELD_OFF: AtomicBool = AtomicBool::new(false);
 
 pub fn asked() -> bool {
     ASKED.load(Ordering::Relaxed)
 }
 
+/// Wants the pause, or no more. Returns whether that is new: `apply` is then to be called on the game's main thread.
+pub fn want(on: bool) -> bool {
+    WANTED.swap(on, Ordering::Relaxed) != on
+}
+
+/// Holds the pause off while the world has something to finish, or no more. On the game's main thread.
+pub fn hold_off(addrs: Addrs, on: bool) {
+    if HELD_OFF.swap(on, Ordering::Relaxed) != on {
+        apply(addrs);
+    }
+}
+
 /// Asks for the pause, or asks no more. On the game's main thread.
-pub fn ask(addrs: Addrs, on: bool) {
+pub fn apply(addrs: Addrs) {
+    let on = WANTED.load(Ordering::Relaxed) && !HELD_OFF.load(Ordering::Relaxed);
     if asked() == on {
         return;
     }

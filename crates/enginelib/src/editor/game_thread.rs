@@ -15,6 +15,15 @@ pub fn post(job: impl FnOnce() + Send + 'static) {
     }
 }
 
+static EACH_FRAME: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+
+/// Has the game's main thread run `f` between every two frames, after the queued jobs.
+pub fn each_frame(f: fn()) {
+    if let Ok(mut all) = EACH_FRAME.lock() {
+        all.push(f);
+    }
+}
+
 /// Runs the queued jobs. Called on the game's main thread, between two frames.
 pub fn run_pending() {
     let jobs = match QUEUE.lock() {
@@ -23,5 +32,9 @@ pub fn run_pending() {
     };
     for job in jobs {
         job();
+    }
+    let each = EACH_FRAME.lock().map(|e| e.clone()).unwrap_or_default();
+    for f in each {
+        f();
     }
 }

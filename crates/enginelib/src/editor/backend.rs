@@ -192,6 +192,16 @@ pub trait GameEditorBackend: Send + Sync {
     fn fly_camera(&self, _flight: Option<Flight>) {}
     /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).
     fn load_around_camera(&self, _on: bool) {}
+    /// Adds the entry `hash` to the world, a copy of the entry `from` (queued for the game's main thread).
+    fn add_entry(&self, _from: u64, _hash: u64, _transform: Transform) {}
+    /// Takes an entry out of the world (queued for the game's main thread).
+    fn take_out_entry(&self, _hash: u64) {}
+    /// Puts an entry of a map file that was taken out of the world back (queued for the game's main thread).
+    fn put_back_entry(&self, _hash: u64) {}
+    /// The object that an entry added is.
+    fn added_entry(&self, _hash: u64) -> Option<u64> {
+        None
+    }
     /// Has the game's world stand still, or go on (queued for the game's main thread).
     fn freeze(&self, _on: bool) {}
     /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
