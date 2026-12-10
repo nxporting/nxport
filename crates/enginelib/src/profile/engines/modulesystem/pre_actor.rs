@@ -2,7 +2,7 @@
 // type. While the entry is spawned its PreActor points at the actor, and the actor points back; while it is not, or its actor
 // sleeps far away, the game draws the PreActor in its place.
 
-use crate::editor::backend::{MapEntry, Transform};
+use crate::editor::backend::{rotation_angles, rotation_matrix, MapEntry, Transform};
 use crate::editor::{read_cstr, read_u32, read_u64, readable, write_f32};
 
 /// PreActorMgr: its groups of PreActors (count, array), one per loaded map file.
@@ -141,7 +141,7 @@ pub fn read(pre_actor: u64) -> Option<PreActor> {
         hash: read_u64(pre_actor + PRE_ACTOR_HASH).filter(|&h| h != NO_HASH)?,
         transform: Transform {
             position: vec3(pre_actor + PRE_ACTOR_POSITION)?,
-            rotation: angles(floats(pre_actor + PRE_ACTOR_ROTATION)?),
+            rotation: rotation_angles(floats(pre_actor + PRE_ACTOR_ROTATION)?),
             scale: vec3(pre_actor + PRE_ACTOR_SCALE)?,
         },
         position: actor(pre_actor).and_then(|a| vec3(a + ACTOR_POSITION)),
@@ -150,7 +150,7 @@ pub fn read(pre_actor: u64) -> Option<PreActor> {
 
 /// Places a PreActor somewhere else, its actor with it if that exists. On the game's main thread.
 pub fn set_transform(pre_actor: u64, t: &Transform) {
-    let m = matrix(t.rotation);
+    let m = rotation_matrix(t.rotation);
     let parts = [(PRE_ACTOR_POSITION, &t.position[..]), (PRE_ACTOR_ROTATION, &m[..]), (PRE_ACTOR_SCALE, &t.scale[..])];
     for (at, values) in parts {
         for (i, &v) in values.iter().enumerate() {
@@ -173,26 +173,6 @@ fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
     readable(addr, N as u64 * 4).then(|| unsafe { (addr as *const [f32; N]).read_unaligned() })
 }
 
-/// The rotation matrix (by rows) the game makes from a map entry's angles: z * y * x.
-fn matrix([x, y, z]: [f32; 3]) -> [f32; 9] {
-    let ((sx, cx), (sy, cy), (sz, cz)) = (x.sin_cos(), y.sin_cos(), z.sin_cos());
-    [
-        cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz,
-        cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz,
-        -sy, sx * cy, cx * cy,
-    ]
-}
-
-/// The angles of a rotation matrix.
-fn angles(m: [f32; 9]) -> [f32; 3] {
-    let y = (-m[6]).clamp(-1.0, 1.0).asin();
-    if m[6].abs() > 0.99999 {
-        // y is a right angle: x and z turn about the same axis.
-        return [(-m[5]).atan2(m[4]), y, 0.0];
-    }
-    [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
-}
-
 /// The loaded map file that has the entry `hash`. `banc` is BancModule.
 pub fn map_entry(banc: u64, hash: u64) -> Option<MapEntry> {
     let room = read_u32(banc + BANC_ROOM)?.min(4096) as u64;
@@ -200,11 +180,7 @@ pub fn map_entry(banc: u64, hash: u64) -> Option<MapEntry> {
     let record = (0..room).map(|i| records + i * RECORD_STRIDE).find(|&r| has_entry(r, hash).unwrap_or(false))?;
     let path = read_cstr(read_u64(record + RECORD_PATH)?, 256)?;
     let name = path.strip_prefix("Work/Banc/Scene/")?.strip_suffix(".json")?;
-    const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-    Some(MapEntry {
-        file: format!("Banc/{name}.byml"),
-        in_world: floats::<12>(record + RECORD_TRANSFORM)? == IDENTITY,
-    })
+    Some(MapEntry { file: format!("Banc/{name}.byml"), placed: floats(record + RECORD_TRANSFORM)? })
 }
 
 fn has_entry(record: u64, hash: u64) -> Option<bool> {
@@ -219,18 +195,4 @@ fn has_entry(record: u64, hash: u64) -> Option<bool> {
         // SAFETY: read directly only when the whole ring was checked.
         if whole { unsafe { *(at as *const u64) == hash } } else { read_u64(at) == Some(hash) }
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn angles_give_their_matrix_back() {
-        let quarter = std::f32::consts::FRAC_PI_2;
-        for a in [[0.0; 3], [0.3, -0.7, 2.5], [-2.9, 1.2, -0.4], [0.5, quarter, 0.2], [0.5, -quarter, 0.2]] {
-            let (m, n) = (matrix(a), matrix(angles(matrix(a))));
-            assert!(m.iter().zip(n).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?}: {m:?} {n:?}");
-        }
-    }
 }

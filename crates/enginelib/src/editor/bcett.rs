@@ -67,7 +67,9 @@ pub fn export_mod(
         .get("zs.zsdic").cloned().ok_or("no zs dictionary")?;
     let restbl_raw = zstd_dict::decompress_with_dict(current_restbl_zs, &zs_dict)?;
     let mut tbl = restbl::Restbl::parse(&restbl_raw)?;
-    tbl.set(bcett_resource, dec_size as u32 + 0x1000); // decompressed size + a safe margin for runtime overhead
+    // The file and some room; never less than the game gives it.
+    let size = dec_size as u32 + 0x1000;
+    tbl.set(bcett_resource, tbl.get(bcett_resource).map_or(size, |now| now.max(size)));
     // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
     let new_zs = zstd_dict::compress(&tbl.write(), zstd_dict::LEVEL)?;
     out.set(format!("romfs/{restbl_romfs_zs}"), new_zs);
@@ -213,5 +215,21 @@ mod tests {
         eprintln!("[export] mod at {}; RESTBL {bcett_res} => {sz}", dir.display());
         assert!(sz > 100_000, "restbl size bumped to cover the edited file: {sz}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Map files written again read back the same and, with the same nodes written once, are no bigger than the game's
+    /// (NXPORT_TOTK_ROMFS).
+    #[test]
+    fn rewritten_files_are_no_bigger_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let dicts = zstd_dict::load_dictionaries(&std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).unwrap()).unwrap();
+        for file in ["I-7_Static", "I-7_Dynamic", "H-7_Static", "H-7_Dynamic", "Cave/Well_0049_GroupSet_000_Dynamic"] {
+            let zs = std::fs::read(format!("{romfs}/Banc/MainField/{file}.bcett.byml.zs")).unwrap();
+            let raw = zstd_dict::decompress_with_dict(&zs, &dicts[DICTIONARY]).unwrap();
+            let doc = byml::parse(&raw).unwrap();
+            let written = byml::write(&doc);
+            assert!(byml::parse(&written).unwrap() == doc, "{file} reads back the same");
+            assert!(written.len() <= raw.len(), "{file}: {} bytes written, {} in the game", written.len(), raw.len());
+        }
     }
 }

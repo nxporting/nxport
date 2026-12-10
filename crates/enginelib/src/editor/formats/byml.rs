@@ -11,7 +11,8 @@
 // (bool 0xd0, s32 0xd1, f32 0xd2, u32 0xd3, string-index 0xa0, null 0xff) sit in the 4-byte slot; 64-bit values (s64
 // 0xd4, u64 0xd5, f64 0xd6) and binary (0xa1) are at a u32 absolute offset.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Byml {
@@ -221,7 +222,7 @@ pub fn write(root: &Byml) -> Vec<u8> {
     let str_idx: BTreeMap<&str, u32> =
         strs.iter().enumerate().map(|(i, s)| (s.as_str(), i as u32)).collect();
 
-    let mut w = Writer { buf: vec![0u8; 16], keys: &key_idx, strs: &str_idx };
+    let mut w = Writer { buf: vec![0u8; 16], keys: &key_idx, strs: &str_idx, written: HashMap::new() };
     w.buf[0..2].copy_from_slice(b"YB");
     w.buf[2..4].copy_from_slice(&7u16.to_le_bytes());
     let key_off = if keys.is_empty() { 0 } else { w.string_table(&keys) };
@@ -282,9 +283,46 @@ struct Writer<'a> {
     buf: Vec<u8>,
     keys: &'a BTreeMap<&'a str, u32>,
     strs: &'a BTreeMap<&'a str, u32>,
+    /// The nodes written so far, by hash, with their offsets: equal ones are written once, as the game's files have them.
+    written: HashMap<u64, Vec<(&'a Byml, u32)>>,
 }
 
-impl Writer<'_> {
+/// Feeds a value to a hasher. Equal hashes of values the writer would write apart (0.0 and -0.0) are as good as ruled out.
+fn hash_value(b: &Byml, h: &mut impl Hasher) {
+    type_of(b).hash(h);
+    match b {
+        Byml::Null => {}
+        Byml::Bool(v) => v.hash(h),
+        Byml::I32(v) => v.hash(h),
+        Byml::F32(v) => v.to_bits().hash(h),
+        Byml::U32(v) => v.hash(h),
+        Byml::I64(v) => v.hash(h),
+        Byml::U64(v) => v.hash(h),
+        Byml::F64(v) => v.to_bits().hash(h),
+        Byml::String(v) => v.hash(h),
+        Byml::Binary(v) => v.hash(h),
+        Byml::Array(v) => {
+            v.len().hash(h);
+            v.iter().for_each(|x| hash_value(x, h));
+        }
+        Byml::Dict(v) => {
+            v.len().hash(h);
+            for (k, x) in v {
+                k.hash(h);
+                hash_value(x, h);
+            }
+        }
+        Byml::HashArray(v) => {
+            v.len().hash(h);
+            for (k, x) in v {
+                k.hash(h);
+                hash_value(x, h);
+            }
+        }
+    }
+}
+
+impl<'a> Writer<'a> {
     fn align(&mut self, a: usize) {
         while self.buf.len() % a != 0 {
             self.buf.push(0);
@@ -324,22 +362,29 @@ impl Writer<'_> {
 
     /// Write the value for a slot at `slot`: inline values go in the slot; offset-typed values are appended and the
     /// slot gets their absolute offset.
-    fn slot(&mut self, b: &Byml, slot: usize) {
+    fn slot(&mut self, b: &'a Byml, slot: usize) {
         let t = type_of(b);
         if inline(t) {
             let bits = self.inline_bits(b);
             self.buf[slot..slot + 4].copy_from_slice(&bits.to_le_bytes());
         } else {
-            let a = if matches!(t, 0xd4 | 0xd5 | 0xd6) { 8 } else { 4 };
-            self.align(a);
-            let off = self.buf.len() as u32;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            hash_value(b, &mut h);
+            let hash = h.finish();
+            let same = self.written.get(&hash).and_then(|v| v.iter().find(|(o, _)| *o == b)).map(|&(_, off)| off);
+            let off = same.unwrap_or_else(|| {
+                self.align(if matches!(t, 0xd4 | 0xd5 | 0xd6) { 8 } else { 4 });
+                let off = self.buf.len() as u32;
+                self.node(b);
+                self.written.entry(hash).or_default().push((b, off));
+                off
+            });
             self.buf[slot..slot + 4].copy_from_slice(&off.to_le_bytes());
-            self.node(b);
         }
     }
 
     /// Append an offset-typed node (container / 64-bit / binary) at the current end.
-    fn node(&mut self, b: &Byml) {
+    fn node(&mut self, b: &'a Byml) {
         match b {
             Byml::Array(items) => {
                 self.buf.push(0xc0);

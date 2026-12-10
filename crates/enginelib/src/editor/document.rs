@@ -209,16 +209,13 @@ impl Document {
         let mut files: BTreeMap<&str, Vec<(u64, &Item)>> = BTreeMap::new();
         for (&hash, item) in self.items.iter().filter(|(_, i)| i.changed()) {
             let entry = item.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", item.label))?;
-            if !entry.in_world {
-                return Err(format!("{} is in a map file that is itself placed somewhere", item.label));
-            }
             files.entry(&entry.file).or_default().push((hash, item));
         }
         for (file, items) in files {
             let path = format!("{file}.zs");
             let mut doc = bcett::open(staged, project, &path)?;
             for (hash, item) in items {
-                apply(&mut doc, hash, item).ok_or_else(|| format!("{} is not in {path}", item.label))?;
+                apply(&mut doc, hash, item).map_err(|e| format!("{} {e} {path}", item.label))?;
             }
             bcett::stage(staged, project, &path, &doc)?;
         }
@@ -271,9 +268,13 @@ fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
 }
 
 /// Sets what `edit` changed in the map file's entry `hash`.
-fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Option<()> {
-    let entry = find(doc, hash)?;
-    let (old, new) = (&edit.saved, &edit.now);
+fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
+    let entry = find(doc, hash).ok_or("is not in")?;
+    let placed = edit.entry.as_ref().map_or(backend::IDENTITY, |e| e.placed);
+    // The file's places are relative to where it is placed itself.
+    let (Some(old), Some(new)) = (edit.saved.relative_to(&placed), edit.now.relative_to(&placed)) else {
+        return Err("is in a map file placed with a scale:");
+    };
     for (key, old, new) in [
         ("Translate", old.position, new.position),
         ("Rotate", old.rotation, new.rotation),
@@ -285,13 +286,13 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Option<()> {
     }
     if let Parameters::Read { saved, now } = &edit.parameters {
         if saved != now {
-            let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") else { return None };
+            let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") else { return Err("has no parameters in") };
             for (name, value) in now.iter().filter(|(n, v)| saved.get(*n) != Some(*v)) {
                 dynamic.insert(name.clone(), value.clone());
             }
         }
     }
-    Some(())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -432,7 +433,7 @@ mod tests {
                 }
             }
         }
-        let live = |x| Item { entry: Some(MapEntry { file: FILE.into(), in_world: true }), now: at(x), ..item(1.0) };
+        let live = |x| Item { entry: Some(MapEntry { file: FILE.into(), placed: backend::IDENTITY }), now: at(x), ..item(1.0) };
         let mut staged = ModBuilder::default();
         bcett::stage(&mut staged, &project, &path, &doc).unwrap();
         Document { items: BTreeMap::from([(hashes[0], live(22.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
