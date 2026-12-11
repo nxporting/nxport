@@ -172,6 +172,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pause: PAUSE,
     });
     #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::starting::install(0x462ab30);
+    #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,
