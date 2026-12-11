@@ -29,7 +29,8 @@ const RESULT_OUT_OF_MEMORY: u64 = 0xD401;
 const RESULT_LIMIT_REACHED: u64 = 0x10801;
 
 const WAITERS_BIT: u32 = 0x4000_0000;
-const APP_POOL: usize = 0xCD50_0000;
+/// The memory the console gives an application.
+pub(crate) const APP_POOL: usize = 0xCD50_0000;
 const HEAP_CAPACITY: usize = 0x1_0000_0000;
 
 const PSEUDO_CURRENT_THREAD: u32 = 0xFFFF_8000;

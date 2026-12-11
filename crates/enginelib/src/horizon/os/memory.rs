@@ -257,15 +257,18 @@ pub(crate) unsafe extern "C" fn allocate_memory_block(out_addr: *mut usize, size
 pub(crate) unsafe extern "C" fn query_memory_info(info: *mut NnMemoryInfo) {
     // Every field: games read more than the first two (Super Mario Bros. Wonder sizes its heap from them).
     if !info.is_null() {
-        // Used memory as Horizon counts it: the program image, the main thread's stack and the memory heap once its size
-        // is set. Super Mario Bros. Wonder aborts at boot unless what is used before its heap fits its 85 MB "Program"
-        // budget, then sizes the heap as available - used - its reserve.
+        // Used memory as Horizon counts it: the program image, the main thread's stack, the memory heap once its size
+        // is set, and the pages assigned to address regions (TotK asks every frame). Super Mario Bros. Wonder aborts at
+        // boot unless what is used before its heap fits its 85 MB "Program" budget, then sizes the heap as
+        // available - used - its reserve.
         let allocated: usize = MEMORY_BLOCKS.lock().unwrap().iter().map(|b| b.1).sum();
         let heap = MEMORY_HEAP_SIZE.load(std::sync::atomic::Ordering::Relaxed) as u64;
         let program = PROGRAM_SIZE.load(std::sync::atomic::Ordering::Relaxed) as u64;
         let stacks = 1u64 << 20;
-        (*info).total_available_memory_size = 4 * 1024 * 1024 * 1024;
-        (*info).total_used_memory_size = program + stacks + heap;
+        let pages = (mapped_guest_pages().lock().unwrap().len() * GUEST_PAGE) as u64;
+        (*info).total_available_memory_size = crate::horizon::svc::APP_POOL as u64;
+        // More pages can be assigned than the console would have.
+        (*info).total_used_memory_size = (program + stacks + heap + pages).min((*info).total_available_memory_size);
         (*info).total_memory_heap_size = heap;
         (*info).allocated_memory_heap_size = allocated as u64;
         (*info).program_size = program;
