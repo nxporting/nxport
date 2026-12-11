@@ -1150,7 +1150,7 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         .map(|(_, t)| storage_id(t))
         .collect();
 
-    let mut freed = 0;
+    let mut freed: rustc_hash::FxHashSet<u64> = Default::default();
     for k in old {
         let (tex, _) = match tc.tex_by_desc.get(&k) {
             Some(entry) => entry,
@@ -1183,22 +1183,18 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         tc.tex_sparse.remove(&k);
         tc.tex_track_gen.remove(&k);
 
-        let to_remove: Vec<usize> = tc
-            .textures
-            .iter()
-            .filter(|(_, t)| storage_id(t) == id)
-            .map(|(&a, _)| a)
-            .collect();
-        for a in to_remove {
+        freed.insert(id);
+    }
+    if !freed.is_empty() {
+        let objects: Vec<usize> =
+            tc.textures.iter().filter(|(_, t)| freed.contains(&storage_id(t))).map(|(&a, _)| a).collect();
+        for a in objects {
             tc.textures.remove(&a);
             tc.tex_gens.remove(&a);
             tc.tex_memo.remove(&a);
             tc.refresh_memo.remove(&a);
             tc.alias_of.remove(&a);
         }
-        freed += 1;
-    }
-    if freed > 0 {
         bump_tex_epoch();
     }
     tc.desc_used.retain(|k, _| tc.tex_by_desc.contains_key(k));
