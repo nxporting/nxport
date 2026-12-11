@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pause, pre_actor, stand_in};
+use super::{pause, pre_actor, stand_in, starting};
 use crate::editor::backend::{rotation_matrix, Transform};
 use crate::editor::{read_u32, read_u64};
 
@@ -42,10 +42,9 @@ const PRE_ACTOR_SCALE: u64 = 0x70;
 const PRE_ACTOR_HASH: u64 = 0x88;
 const PRE_ACTOR_FLAGS: u64 = 0x98;
 const TYPE_NAME: u64 = 0x14;
-/// PreActor flags: taken out; any reason it is not shown for; what a map file's loading sets.
+/// PreActor flags: taken out; any reason it is not shown for.
 const FLAG_TAKEN_OUT: u32 = 1 << 23;
 const FLAGS_HIDDEN: u32 = 0x80_0783;
-const FLAG_LOADED: u32 = 1 << 6;
 /// No map file's group.
 const NO_GROUP: u64 = 0xffff_ffff;
 /// What PlacementMgr asks for an actor with.
@@ -54,10 +53,9 @@ const REQUEST: [u64; 6] = [0, 0, 0, 0, 0, 1];
 const ACTOR_STATE: u64 = 0x24;
 const STATE_DRAWN: u32 = 4;
 
-/// Frames a new actor is waited for, at most; the world is let go for to draw what was moved; and between two such steps.
+/// Frames a new actor is waited for, at most; and before the world is let go for it, as houses need.
 const COMING_FRAMES: u32 = 600;
-const STEP_FRAMES: u32 = 2;
-const STEP_EVERY: u32 = 6;
+const LET_GO_AFTER: u32 = 30;
 /// Frames between two looks for what the map files now have.
 const LOOK_EVERY: u32 = 60;
 /// How many looks the groups are given after they last changed.
@@ -95,27 +93,21 @@ struct World {
     added: Vec<Added>,
     /// New PreActors (with their hashes) whose actors are still being made, and for how many frames.
     coming: Vec<(u64, u64, u32)>,
-    /// PreActors moved while the world stands still, not drawn there yet.
-    moved: Vec<(u64, u64)>,
     /// What was changed, by the entries' hashes.
     edits: BTreeMap<u64, Edit>,
     /// The map files' groups at the last look, and how many more looks to take at them: they fill up over a while.
     groups: Vec<(u64, u32, u64)>,
     looks: u32,
     frame: u32,
-    /// The frame the last step for those began.
-    stepped: u32,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
     added: Vec::new(),
     coming: Vec::new(),
-    moved: Vec::new(),
     edits: BTreeMap::new(),
     groups: Vec::new(),
     looks: 0,
     frame: 0,
-    stepped: 0,
 });
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
 
@@ -213,7 +205,6 @@ unsafe extern "C" fn fill_in(this: *const FillIn, pre_actor: u64) {
     *((pre_actor + PRE_ACTOR_ROTATION) as *mut [f32; 9]) = rotation_matrix(t.rotation);
     *((pre_actor + PRE_ACTOR_SCALE) as *mut [f32; 3]) = t.scale;
     *((pre_actor + PRE_ACTOR_HASH) as *mut u64) = *hash;
-    flags(pre_actor).fetch_or(FLAG_LOADED, std::sync::atomic::Ordering::SeqCst);
 }
 
 unsafe fn flags<'a>(pre_actor: u64) -> &'a std::sync::atomic::AtomicU32 {
@@ -285,22 +276,10 @@ fn show(hash: u64) {
 /// An entry was moved. Has it drawn where it is, should the world stand still.
 pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
     edit(hash, |e| e.place = Some(*to));
-    redraw(pre_actor, hash);
+    starting::moved(pre_actor);
 }
 
-fn redraw(pre_actor: u64, hash: u64) {
-    // One without an actor is drawn where it is at once.
-    if pause::asked() && pre_actor::actor(pre_actor).is_some() {
-        let mut w = WORLD.lock().unwrap();
-        if !w.moved.contains(&(pre_actor, hash)) {
-            w.moved.push((pre_actor, hash));
-        }
-    }
-}
-
-/// Between two frames: while the world stands still, lets it go for a few frames where an actor just made is to be finished
-/// or one that was moved to be drawn there; and removes the copies that the map files have now loaded themselves, or whose
-/// originals' files have gone.
+/// Between two frames: while the world stands still, lets it go where an actor just made will not start otherwise; and removes the copies that the map files have now loaded themselves, or whose originals' files have gone.
 fn update() {
     let Some(a) = ADDRS.get() else { return };
     let mut gone = Vec::new();
@@ -319,16 +298,10 @@ fn update() {
                 placed.push((*pre_actor, *hash));
             }
             let wait = !drawn && is(*pre_actor, *hash) && *frames < COMING_FRAMES;
-            unfinished |= wait && state.is_some();
+            unfinished |= wait && state.is_some() && *frames > LET_GO_AFTER;
             wait
         });
-        let since = w.frame.wrapping_sub(w.stepped);
-        if since >= STEP_EVERY && !w.moved.is_empty() {
-            w.stepped = w.frame;
-        } else if since == STEP_FRAMES {
-            placed.append(&mut w.moved);
-        }
-        let_go = unfinished || w.frame.wrapping_sub(w.stepped) < STEP_FRAMES;
+        let_go = unfinished;
         w.added.retain(|x| {
             let keep = x.lives() && is(x.from, x.from_hash);
             if !keep && x.lives() {
@@ -394,7 +367,7 @@ fn look_over(mgr: u64, gone: &mut Vec<u64>) {
         let elsewhere = |to: &Transform| pre_actor::read(pre_actor).is_some_and(|p| !same_place(&p.transform, to));
         if let Some(to) = edit.place.filter(|to| !edit.out && elsewhere(to)) {
             pre_actor::set_transform(pre_actor, &to);
-            redraw(pre_actor, hash);
+            starting::moved(pre_actor);
         }
     }
 }
