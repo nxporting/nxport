@@ -346,6 +346,11 @@ unsafe fn open_range(start: usize, end: usize) {
 unsafe fn finish(i: usize) {
     // The range is fixed while the slot is held (hold() sets it only on a free slot), so read it before freeing.
     let (start, end) = (START[i].load(Ordering::Acquire), END[i].load(Ordering::Acquire));
+    if STATE[i].load(Ordering::Acquire) != HELD {
+        return;
+    }
+    // Before the slot is free: a fault meanwhile finds the hold, or that it has just ended.
+    remember_opened(start, end);
     if STATE[i]
         .compare_exchange(HELD, FREE, Ordering::AcqRel, Ordering::Acquire)
         .is_ok()
@@ -353,7 +358,6 @@ unsafe fn finish(i: usize) {
         LIVE.fetch_sub(1, Ordering::AcqRel);
         REQ[i].store(0, Ordering::Release);
         count_holds(start, end, false);
-        remember_opened(start, end);
         open_range(start, end);
     }
 }
