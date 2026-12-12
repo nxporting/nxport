@@ -2,6 +2,8 @@
 // the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
 // finds what is under the mouse (picking, drawn_object). Each game's profile gives the addresses (`Addrs`).
 
+mod actor_pack;
+pub mod banc_primitive;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod main_view;

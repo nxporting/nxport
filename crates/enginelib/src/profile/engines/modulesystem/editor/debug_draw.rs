@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::profile::engines::modulesystem::banc_primitive::{self, Primitive, Shape, Vec3};
+use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::pre_actor;
 use crate::editor::read_u64;
 use crate::profile::libs::agl_dev_tools as dev;
