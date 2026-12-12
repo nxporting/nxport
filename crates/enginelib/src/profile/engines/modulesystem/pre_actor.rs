@@ -3,7 +3,7 @@
 // sleeps far away, the game draws the PreActor in its place.
 
 use crate::editor::backend::{rotation_angles, rotation_matrix, MapEntry, Transform};
-use crate::editor::{read_cstr, read_u32, read_u64, readable, write_f32};
+use crate::editor::{read_cstr, read_u32, read_u64, write_f32};
 
 /// The hash of an unused PreActor.
 const NO_HASH: u64 = u64::MAX;
@@ -170,11 +170,8 @@ pub fn find(mgr: u64, hash: u64) -> Option<u64> {
 /// Goes through the PreActors of the loaded map files with their hashes, until `stop`. On the game's thread.
 fn walk(mgr: u64, mut stop: impl FnMut(u64, u64) -> bool) {
     for (first, room) in arrays(mgr) {
-        if !readable(first, room * l().pre_actor_size) {
-            continue;
-        }
         for pre_actor in (first..first + room * l().pre_actor_size).step_by(l().pre_actor_size as usize) {
-            // SAFETY: the check above covers it.
+            // SAFETY: a group's PreActors, as many as the manager has room for in it.
             let hash = unsafe { *((pre_actor + l().pre_actor_hash) as *const u64) };
             if hash != NO_HASH && stop(pre_actor, hash) {
                 return;
@@ -234,8 +231,8 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
 }
 
 fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
-    // SAFETY: the whole range is checked.
-    readable(addr, N as u64 * 4).then(|| unsafe { (addr as *const [f32; N]).read_unaligned() })
+    // SAFETY: a member of a live PreActor or actor.
+    Some(unsafe { (addr as *const [f32; N]).read_unaligned() })
 }
 
 /// The loaded map file that has the entry `hash`. `banc` is BancModule.
@@ -254,10 +251,9 @@ fn has_entry(record: u64, hash: u64) -> Option<bool> {
     if count == 0 || count > room || start >= room || room > 0x1_0000 {
         return Some(false);
     }
-    let whole = readable(ring, room * l().ring_stride);
     Some((0..count).any(|i| {
         let at = ring + (start + i) % room * l().ring_stride;
-        // SAFETY: read directly only when the whole ring was checked.
-        if whole { unsafe { *(at as *const u64) == hash } } else { read_u64(at) == Some(hash) }
+        // SAFETY: an entry of the record's ring, within its room.
+        unsafe { *(at as *const u64) == hash }
     }))
 }

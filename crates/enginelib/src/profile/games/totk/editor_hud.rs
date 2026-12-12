@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::editor::{read_u32, read_u64, readable, readable_exec};
+use crate::editor::{read_u32, read_u64, readable_exec};
 
 /// The screens the scripts name.
 const SCREENS: [&std::ffi::CStr; 28] = [
@@ -110,7 +110,7 @@ fn set_visible(mgr: u64, at: u32, on: bool) -> bool {
         return false;
     }
     let screen = read_u64(mgr + ARRAY).and_then(|a| read_u64(a + at as u64 * 8)).filter(|&s| s != 0);
-    let Some(visible) = screen.map(|s| s + VISIBLE).filter(|&v| readable(v, 1)) else { return false };
+    let Some(visible) = screen.map(|s| s + VISIBLE) else { return false };
     // SAFETY: a live screen's.
     unsafe { std::ptr::replace(visible as *mut u8, on as u8) != on as u8 }
 }

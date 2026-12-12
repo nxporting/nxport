@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::{read_u32, read_u64, readable, readable_exec};
+use crate::editor::{read_u32, read_u64, readable_exec};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -139,9 +139,6 @@ pub fn loading(addrs: Addrs) -> bool {
 unsafe fn add_type(mgr: u64, hash: u32, stops: &[u32]) -> Option<()> {
     let mgr = read_u64(mgr).filter(|&m| m != 0)?;
     let (count, first) = (read_u32(mgr + l().type_count)?.min(256) as usize, read_u64(mgr + l().types)?);
-    if !readable(first, count as u64 * l().type_stride) {
-        return None;
-    }
     let types = std::slice::from_raw_parts(first as *const Type, count);
     let Err(at) = types.binary_search_by_key(&hash, |t| t.hash) else { return Some(()) };
     let mut more = types.to_vec();
@@ -157,9 +154,6 @@ unsafe fn add_type(mgr: u64, hash: u32, stops: &[u32]) -> Option<()> {
 unsafe fn bits(mgr: u64, things: &[u32]) -> Option<[u32; 4]> {
     let size = read_u32(mgr + l().things_size)?.min(0x1000) as u64;
     let (hashes, bits) = (read_u64(mgr + l().things)?, read_u64(mgr + l().thing_bits)?);
-    if !readable(hashes, size * 4) || !readable(bits, size) {
-        return None;
-    }
     let mut out = [0u32; 4];
     for &thing in things {
         let at = (0..size).find(|i| read_u32(hashes + i * 4) == Some(thing))?;
@@ -177,9 +171,6 @@ unsafe fn request(mgr: u64, hash: u32) -> Option<()> {
         .map(|i| types + i * l().type_stride)
         .find(|t| read_u32(t + l().type_hash) == Some(hash))?;
     let told = read_u64(read_u64(mgr + l().told)?).filter(|&f| readable_exec(f as usize))?;
-    if !readable(found + l().type_asked, 4) {
-        return None;
-    }
     (*((found + l().type_asked) as *const AtomicU32)).fetch_add(1, Ordering::SeqCst);
     crate::guest::call(told as usize, &[mgr + l().told, hash as u64, 1]);
     Some(())

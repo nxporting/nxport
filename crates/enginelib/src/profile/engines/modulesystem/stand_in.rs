@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use crate::editor::backend::rotation_matrix;
-use crate::editor::{read_f32, read_u32, read_u64, readable, write_u32};
+use crate::editor::{read_f32, read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -93,7 +93,7 @@ fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
         .into_iter()
         .filter_map(|at| {
             let handle = read_u64(pre_actor + at).filter(|&h| h != 0 && read_u64(h) == Some(pre_actor))?;
-            read_u64(handle + l().handle_instance).filter(|&i| i != 0 && readable(i, l().instance_flags + 2))
+            read_u64(handle + l().handle_instance).filter(|&i| i != 0)
         })
         .collect();
     Some((model, instances))
@@ -101,7 +101,7 @@ fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
 
 /// The PreActors a model drawn many times at once is drawn for: its instances' own.
 pub fn copies_of(model: u64) -> Vec<u64> {
-    let Some(block) = read_u64(model + l().model_instanced).filter(|&b| b != 0 && readable(b, l().instanced_count + 2)) else { return Vec::new() };
+    let Some(block) = read_u64(model + l().model_instanced).filter(|&b| b != 0) else { return Vec::new() };
     let (Some(list), Some(count)) = (read_u64(block + l().instanced_list), read_u32(block + l().instanced_count).map(|v| v as u16 as u64)) else {
         return Vec::new();
     };
@@ -117,7 +117,7 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
     let Some((_, instances)) = drawn(pre_actor) else { return Vec::new() };
     let mut out = Vec::new();
     for instance in instances {
-        let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0 && readable(b, l().block_memory + 8)) else { continue };
+        let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0) else { continue };
         let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::editor::readable_exec(m as usize)) else { continue };
         // SAFETY: a live uniform block's own method.
         let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
@@ -145,8 +145,8 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
     let at = p.position.unwrap_or(t.position);
     let r = rotation_matrix(t.rotation);
     let of = |model: u64| {
-        let unit = read_u64(model + l().model_unit).filter(|&u| u != 0 && readable(u, l().unit_size + 4))?;
-        // SAFETY: checked to be readable.
+        let unit = read_u64(model + l().model_unit).filter(|&u| u != 0)?;
+        // SAFETY: a loaded model's unit.
         let [x, y, z, size] = unsafe { *((unit + l().unit_center) as *const [f32; 4]) };
         let c = [x * t.scale[0], y * t.scale[1], z * t.scale[2]];
         let center = [0, 1, 2].map(|k| at[k] + r[k * 3] * c[0] + r[k * 3 + 1] * c[1] + r[k * 3 + 2] * c[2]);

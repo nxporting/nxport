@@ -6,7 +6,7 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::{read_u64, readable, readable_exec};
+use crate::editor::{read_u64, readable_exec};
 use crate::profile::libs::agl_camera_control::{self as control, ControlType, Drag};
 use crate::profile::libs::agl_debug_camera;
 
@@ -141,7 +141,7 @@ fn camera(a: &Addrs, id: u32) -> Option<(u64, u64)> {
     let entry = read_u64(manager(a)? + l().cameras + id.min(l().camera_max - 1) as u64 * l().camera_stride).filter(|&e| e != 0)?;
     let (look_at, projection) = (read_u64(entry + l().look_at)?, read_u64(entry + l().projection)?);
     let known = read_u64(look_at)? == (base() + a.look_at_camera) as u64;
-    (known && readable(look_at, PLACE_F64.end) && readable(projection, PROJECTION_OF.end)).then_some((look_at, projection))
+    known.then_some((look_at, projection))
 }
 
 /// Whether the camera has the view; None where there is none.
@@ -169,7 +169,7 @@ pub fn set(on: bool) {
     if on {
         let had = call(a.camera_of, &[manager, name]) as u32;
         let Some((from, _)) = camera(a, had) else { return };
-        // SAFETY: the game's live cameras, checked to be readable, on the thread that runs them.
+        // SAFETY: the game's live cameras (their class checked), on the thread that runs them.
         unsafe {
             copy(from, look_at, PLACE);
             copy(from, look_at, PLACE_F64);
@@ -197,7 +197,7 @@ pub fn eye() -> Option<[f32; 3]> {
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
     let (look_at, _) = camera(a, id)?;
-    // SAFETY: checked to be readable.
+    // SAFETY: the game's live camera (its class checked).
     Some(unsafe { *((look_at + l().eye) as *const [f32; 3]) })
 }
 
@@ -228,7 +228,7 @@ pub fn ray([x, y]: [f32; 2]) -> Option<([f32; 3], [f32; 3])> {
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
     let (look_at, projection) = camera(a, id)?;
-    // SAFETY: checked to be readable.
+    // SAFETY: the game's live camera (its class checked).
     let (m, from, fovy, aspect) = unsafe {
         (
             *((look_at + l().matrix) as *const [f32; 12]),
@@ -251,7 +251,7 @@ pub fn depth_range() -> Option<(f32, f32)> {
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
     let (_, projection) = camera(a, id)?;
-    // SAFETY: checked to be readable.
+    // SAFETY: the game's live camera (its class checked).
     let (near, far) = unsafe { (*((projection + l().projection_near) as *const f32), *((projection + l().projection_far) as *const f32)) };
     (near > 0.0 && far > near).then_some((near, far))
 }
@@ -294,7 +294,7 @@ fn update() {
 /// The camera sees as the one whose view it takes does. Once: the game lets the lens of one without the view be.
 fn take_projection(a: &Addrs) {
     let (Some((_, to)), Some((_, from))) = (camera(a, a.camera), camera(a, HAD_VIEW.load(Ordering::Relaxed))) else { return };
-    // SAFETY: the game's live projections, checked to be readable, between two frames.
+    // SAFETY: the game's live projections, between two frames.
     unsafe {
         copy(from, to, PROJECTION_OF);
         *((to + l().projection_dirty) as *mut u8) = 1;

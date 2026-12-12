@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::editor::{read_u32, read_u64, readable};
+use crate::editor::{read_u32, read_u64};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -43,9 +43,6 @@ pub fn slow(mgr: u64, on: bool) -> Option<()> {
     static OURS: AtomicU64 = AtomicU64::new(0);
     let mgr = read_u64(mgr).and_then(read_u64).filter(|&m| m != 0)?;
     let (count, first) = (read_u32(mgr + l().type_count)?.min(64) as usize, read_u64(mgr + l().types)?);
-    if !readable(first, (count * size_of::<Type>()) as u64) {
-        return None;
-    }
     // SAFETY: the game's live manager and its array, which is never changed or let go of once made.
     unsafe {
         let mut types = std::slice::from_raw_parts(first as *const Type, count).to_vec();
