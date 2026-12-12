@@ -115,6 +115,37 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // BancModule: the game's map file loader.
     // The scene's debug drawing (gsys::ModelScene::drawDebug, empty in retail) through agl's DevTools: the map editor's
     // primitive models. PreActorMgr: as for the editor below.
+    // What the editor reads of the game is laid out so in this version.
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::pre_actor::install(crate::profile::engines::modulesystem::pre_actor::Layout {
+        mgr_group_count: 0xa8,
+        mgr_groups: 0xb0,
+        group_stride: 0x68,
+        group_capacity: 0,
+        group_pre_actors: 8,
+        group_used: 0x10,
+        pre_actor_size: 0x100,
+        pre_actor_type: 0x18,
+        pre_actor_actor: 0x20,
+        pre_actor_position: 0x40,
+        pre_actor_rotation: 0x4c,
+        pre_actor_scale: 0x70,
+        pre_actor_hash: 0x88,
+        type_name: 0x14,
+        actor_position: 0x2b4,
+        actor_pre_actor: 0x370,
+        actor_method_replace: 41,
+        banc_room: 0x140,
+        banc_records: 0x148,
+        record_stride: 0x2e0,
+        record_path: 0x28,
+        record_transform: 0x248,
+        record_ring: 0x298,
+        record_ring_room: 0x2a0,
+        record_ring_start: 0x2a4,
+        record_ring_count: 0x2a8,
+        ring_stride: 0x10,
+    });
     #[cfg(nx_native)]
     {
         crate::profile::libs::agl_dev_tools::set(crate::profile::libs::agl_dev_tools::Addrs {
