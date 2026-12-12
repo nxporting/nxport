@@ -2,8 +2,8 @@
 // editor makes larger (or adds) needs its entry raised, or the game crashes loading it. The game only reads the table;
 // the editor writes it.
 //
-// Format (decompressed; the shipped file is zstd-compressed with the generic dictionary). Verified against
-// System/Resource/ResourceSizeTable.Product.112: header "RESTBL" (6) + version u32 (1) + string_block_size u32 (0xA0)
+// Format (decompressed; the shipped file is zstd-compressed with the generic dictionary): header "RESTBL" (6) +
+// version u32 (1) + string_block_size u32 (0xA0)
 // + crc_count u32 + name_count u32; then crc_count entries {u32 CRC32(path), u32 size} sorted by CRC32 (binary
 // searched); then name_count entries {char name[string_block_size], u32 size} for paths kept by name (collisions).
 

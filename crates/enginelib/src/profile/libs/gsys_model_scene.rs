@@ -1,7 +1,7 @@
 // gsys::ModelScene::drawDebug. gsys draws every 3D layer's model scene in render steps; in the DebugInfo step (after the
 // scene's lighting, sky and translucent passes) it calls drawDebug, whose body retail builds leave empty. In development
-// builds it bound the view's default frame buffer and ran the scene's debug drawers; that body is here again, and a
-// drawer is added with add_debug_drawer.
+// builds it binds the view's default frame buffer and runs the scene's debug drawers, as here; a drawer is added with
+// add_debug_drawer.
 
 use std::sync::Mutex;
 

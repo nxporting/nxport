@@ -1,10 +1,10 @@
-// The editor's Dear ImGui side: a docking workspace drawn into the overlay's context on the Presentation Thread (so
-// panels dock around the game, which shows through the dockspace's passthrough central node), the queued input applied
-// to that context, and the panels themselves. The portable core is in mod.rs.
+// The editor's windows: a docking workspace drawn into the overlay's Dear ImGui context on the Presentation Thread,
+// with the game's picture in its Game window in the centre; and the queued input applied to that context.
 //
-// Layout: a menu bar (File / Edit / View), then a dockspace over the viewport with a default split: Outliner on the left,
-// Properties and Actor on the right, the game in the centre. Outliner and Properties edit a map file; Inspector lists
-// the live objects (through the backend), and Actor edits the one selected there (through the Document).
+// Layout: a menu bar (File / Edit / View), then a dockspace over the viewport with a default split: World and Map file
+// on the left, Selected and Map file entry on the right, Tools along the bottom, the Game window in the centre. Map
+// file and Map file entry edit a map file as a whole; World lists the live objects (through the backend), and Selected
+// edits the one selected there or in the game (through the Document).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -82,7 +82,7 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
-    /// What the game is doing for the File plane (it loads and saves the map files): its answer, when it has one.
+    /// What the game is doing for the Map file window (it loads and saves the map files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
     journal: Journal,
     gizmo: Gizmo,
@@ -633,13 +633,13 @@ fn properties(ui: &Ui, st: &mut State) {
             ui.text_disabled(format!("SRTHash {h:#010x}"));
         }
     }
-    // Per-instance parameters (Dynamic), editable by type; nested values (dict/array/binary) are read-only.
+    // Per-instance parameters (Dynamic), each editable by its type, dictionaries and lists as branches.
     let params = st.dynamic_params(sel);
     if !params.is_empty() {
         ui.separator();
         ui.text_disabled(format!("Dynamic ({} params)", params.len()));
         for (key, val) in &params {
-            if let Some(new) = dynamic_widget(ui, key, val) {
+            if let Some(new) = field_widget(ui, key, val) {
                 st.set_dynamic(sel, key, new);
             }
         }
@@ -884,7 +884,7 @@ pub(super) fn byml_u64(b: &Byml) -> Option<u64> {
     }
 }
 
-/// A short one-line display of a scalar BYML value (for the read-only Dynamic param list).
+/// A short one-line display of a BYML value shown read-only (binary data, null).
 fn fmt_scalar(b: &Byml) -> String {
     match b {
         Byml::Null => "null".to_string(),
@@ -943,8 +943,8 @@ pub(super) fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
     }
 }
 
-/// An editable widget for one Dynamic parameter, by its BYML type; returns the new value iff the user changed it.
-/// Scalars namespace their widget id with `##dyn` (so the visible label stays the key); nested values are read-only.
+/// An editable widget for one value, by its BYML type; returns the new value iff the user changed it. Widget ids are
+/// namespaced with `##dyn`, so the visible label stays the key; binary data and null are shown, not edited.
 pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
     let id = |k: &str| format!("{k}##dyn");
     match val {
@@ -995,10 +995,10 @@ pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
 }
 
 // ---------------------------------------------------------------------------
-// Map (bcett) state logic — drives the validated File-plane pipeline (editor::bcett).
+// The Map file window's state: opening and saving map files through the game (editor::bcett).
 // ---------------------------------------------------------------------------
 
-/// What the game did for the File plane.
+/// What the game did for the Map file window.
 enum Done {
     /// A map file opened (its path), with what was staged then.
     Opened(String, Result<(Byml, ModBuilder), String>),

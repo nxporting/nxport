@@ -1,15 +1,9 @@
-// agl::utl::Parameter access for the restored editor (shared by the sead/agl games: TotK, BotW, Splatoon, ...).
+// agl::utl::Parameter: the typed, named values of agl's parameter lists (the sead/agl games: TotK, BotW, Splatoon).
 //
-// agl parameters are the game's own typed, named values. The game reads one through its ParameterBase virtuals, as
-// agl::utl::ParameterBase::genMessageParameter does: getType() [vtable+0x38] selects the type, ptr() [vtable+0x58]
-// returns &value, size() [vtable+0x60] returns the byte size; parameters are chained in an intrusive ParameterList
-// whose link is ParameterBase+0x10 (next). This module reads those three accessors' definitions straight from the
-// live vtable (they are leaf const/addr returns) and reads/writes the value at the address ptr() yields -- i.e. the
-// game-defined field, at the game-defined type. Nothing here is a hardcoded layout guess: the type, the value offset
-// and the size all come from the object's own vtable.
-//
-// No imgui, host or std::fs here: reads and writes are guest-memory operations, so this builds unchanged into a patch
-// the game loads itself.
+// A parameter is read through its ParameterBase virtuals, as agl::utl::ParameterBase::genMessageParameter reads it:
+// getType() gives the type, ptr() the value's address, size() its size in bytes. Parameters are chained in an intrusive
+// ParameterList (ParameterBase::next). The three accessors are leaf functions returning a constant or this + an offset,
+// so their values are taken from the instructions their vtable slots point at.
 
 use crate::editor::{read_u32, read_u64, readable_exec};
 
@@ -19,7 +13,7 @@ pub struct Layout {
     pub slot_get_type: u64,
     pub slot_ptr: u64,
     pub slot_size: u64,
-    /// ParameterBase intrusive-list link (next parameter), confirmed by walking a live list.
+    /// ParameterBase's intrusive-list link (the next parameter).
     pub next: u64,
     /// ParameterBase name hash (crc32) field.
     pub name_hash: u64,
@@ -46,8 +40,8 @@ fn l() -> &'static Layout {
     LAYOUT.get().expect("agl: no layout given")
 }
 
-/// agl::utl::ParameterType, as returned by getType(). Only the value-bearing types the editor models are named; the
-/// rest (curves, large string buffers) are carried as Other(enum) until modelled.
+/// agl::utl::ParameterType, as returned by getType(). The value types the editor shows and edits are named; the others
+/// (curves, large string buffers) are carried as Other(type).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParamType {
     Bool,
@@ -94,7 +88,7 @@ const INSN_NOP: u32 = 0xD503_201F;
 const INSN_MOV_W0_WZR: u32 = 0x2A1F_03E0;
 
 /// Decode a leaf accessor whose body is `movz w0, #imm; ret` (optionally with leading nops) and return the immediate.
-/// None if the first real instruction is not that shape (so we never trust a non-trivial or faulting slot).
+/// None if the first real instruction is not that shape.
 fn const_return_imm(fn_addr: u64) -> Option<u32> {
     if !readable_exec(fn_addr as usize) {
         return None;
@@ -150,8 +144,7 @@ pub fn name_hash(node: u64) -> Option<u32> {
 
 /// agl parameter names are CRC32 of the name string, and the game keeps those strings as literals in its own rodata.
 /// Build a hash -> name map once by scanning main's rodata for identifier tokens and hashing them (standard CRC32, the
-/// same as RESTBL paths). Lets the editor show "DiffuseColor" instead of a hash, read from the game's own data -- no
-/// external dictionary, version-robust. Verified: DiffuseColor/SpecularColor/Intensity/Direction resolve on TotK 1.1.2.
+/// same as RESTBL paths), so a parameter shows as "DiffuseColor" rather than its hash.
 fn name_dict() -> &'static std::collections::HashMap<u32, String> {
     use std::sync::OnceLock;
     static DICT: OnceLock<std::collections::HashMap<u32, String>> = OnceLock::new();
@@ -325,8 +318,7 @@ pub fn env_tree(mgr: u64, type_info: u64, icon_names: u64) -> Vec<EnvFolder> {
 mod tests {
     use super::*;
 
-    // Real encodings taken from TotK's own Parameter vtables (abi.py disassembly): getType `movz w0,#7;ret` and
-    // ptr `add x0,x0,#0x18;ret`. These guard the bit-matching against accidental breakage.
+    // Encodings from TotK's Parameter vtables: getType `movz w0,#7;ret` and ptr `add x0,x0,#0x18;ret`.
     #[test]
     fn movz_w0_decodes_type_enum() {
         assert_eq!(decode_movz_w0(0x5280_00E0), Some(7)); // movz w0, #7

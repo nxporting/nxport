@@ -1,4 +1,4 @@
-// The Selected window: moves, turns and scales the selected actor, copies it and removes it.
+// The Selected window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields.
 
 use dear_imgui_rs::Ui;
 

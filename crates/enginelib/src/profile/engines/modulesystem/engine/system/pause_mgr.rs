@@ -135,7 +135,9 @@ pub fn loading(addrs: Addrs) -> bool {
     })
 }
 
-/// Adds a type that stops these things, if the game has none of that name.
+/// Adds a type that stops these things, if the game has none of that name. The game builds its types once at boot from
+/// PauseConfig in the Bootup pack, which has none for editing the map; the editor's goes into the table built from it,
+/// kept sorted by hash as the game keeps it.
 unsafe fn add_type(mgr: u64, hash: u32, stops: &[u32]) -> Option<()> {
     let mgr = read_u64(mgr).filter(|&m| m != 0)?;
     let (count, first) = (read_u32(mgr + l().type_count)?.min(256) as usize, read_u64(mgr + l().types)?);

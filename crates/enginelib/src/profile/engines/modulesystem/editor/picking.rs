@@ -1,6 +1,5 @@
-// What is under the mouse: the object drawn at that place of the game's picture, so what is not seen is not picked. (The
-// original editor's Lp::Sys::ActorPicker did this; how, retail games do not have any more.) And the bounds of the one
-// selected: around the spheres of the models it is drawn with, and its outline where it is seen.
+// What is under the mouse: the object drawn at that place of the game's picture, so what is not seen is not picked. And
+// the bounds of the one selected: around the spheres of the models it is drawn with, and its outline where it is seen.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -141,7 +140,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
         [0, 1, 2].map(|k| from[k] + along[k] * far)
     });
     // Those drawn with the model: a model drawn many times at once lists them; else they are looked for around the place
-    // clicked, further each time (asking each of the ~120,000 PreActors for its models takes ~200 ms), then among all in sight.
+    // clicked, further each time (asking every PreActor for its models takes a fifth of a second), then among all in sight.
     let owners_within = |around: [f32; 3], far: f32| -> Vec<u64> {
         pre_actor::listed(mgr, Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
     };

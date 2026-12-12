@@ -94,8 +94,8 @@ pub fn parse(data: &[u8]) -> R<Byml> {
 // Writer (the Save half): serialize a Byml value back to v7 bytes.
 // ---------------------------------------------------------------------------
 
-/// Serialize `root` to BYML (little-endian v7). Re-parses to an equal value; not necessarily byte-identical to the
-/// game's own output (the game re-parses, so semantic equality is the correctness bar).
+/// Serialize `root` to BYML (little-endian v7): it reads back as an equal value, not necessarily byte for byte as the
+/// game's files are.
 pub fn write(root: &Byml) -> Vec<u8> {
     // 1. Gather all dict keys and all string values, each byte-sorted + deduped into its table; index by position.
     let mut keyset = std::collections::BTreeSet::new();

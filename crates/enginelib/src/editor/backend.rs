@@ -1,7 +1,5 @@
-// The host-free "game operations" layer: how the editor reaches the running game's editable objects. The active game
-// profile provides a GameEditorBackend; the editor UI (host side) talks only to this trait, and this trait talks only
-// to the game (guest memory and guest calls) — never to imgui, the host or std::fs, so the editor can also be built as a
-// patch the game loads itself.
+// The game operations the editor uses: how it reaches the running game's editable objects. The game's profile provides a
+// GameEditorBackend, which works only through the game (its memory and its functions), with no imgui, host or files.
 //
 // The game kept the objects its editor reflected (sead::hostio, agl's ObjectResource); a backend reads them live.
 
@@ -50,7 +48,7 @@ pub enum FieldValue {
     Float(f32),
     Vec3([f32; 3]),
     Text(String),
-    /// A type we can name but do not yet model.
+    /// A value of another type, shown as text.
     Opaque(String),
 }
 

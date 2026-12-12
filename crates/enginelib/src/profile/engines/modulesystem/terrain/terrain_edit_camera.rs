@@ -116,7 +116,9 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 }
 
 /// A terrain component's scene, where it is edited: all of them are while the camera has the view; and their actors go on
-/// loading it while the world stands still.
+/// loading it while the world stands still. A workaround: the terrain module's editor sets the scene's two edit flags
+/// (+0x948 bits 4 and 5) for this, but set in retail they make the terrain grid's update fail, so the question is answered
+/// here in their place.
 #[cfg(nx_runtime)]
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);

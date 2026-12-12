@@ -1,7 +1,6 @@
-// Edit mode: what the editor does to the running game while it is used. All of it is taken here when the editor is opened
-// (the free camera, with which time stands still and everything is where the map has it; and what else of the game's is in
-// the way), and given back when it is
-// closed.
+// Edit mode: what the editor does to the running game while it is used. It is all taken when the editor is opened (the
+// free camera, with which time stands still and everything is where the map has it, and what else of the game's is in the
+// way) and given back when it is closed.
 
 use std::sync::Mutex;
 

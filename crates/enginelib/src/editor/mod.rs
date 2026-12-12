@@ -1,7 +1,6 @@
-// In-engine editor: a top-level subsystem (not under host/) that turns the running game into an editor, drawn as a
-// panel on the overlay's one Dear ImGui context (host/overlay.rs). This is the game-agnostic core — the focus state,
-// the neutral input queue, the game-operations seam (backend.rs), and the mod-output writer (output.rs). Game-specific
-// object access lives in the game's profile; the host-coupled panels are the `ui` submodule.
+// The in-engine editor: the running game becomes an editor, its windows drawn on the overlay's Dear ImGui context
+// (host/overlay.rs). Here: whether it has focus, its input queue, the game operations it uses (backend.rs, implemented by
+// each game's profile), the map documents it edits and the mod it saves them into (output.rs); its windows are `ui`.
 //
 // Focus: the editor is off until toggled (F7 on macOS). While it has focus its panels are shown and it receives the
 // keyboard and mouse instead of the game (host/controls_ui.rs routes input here and suppresses the game's).
@@ -19,9 +18,8 @@ pub mod output;
 pub mod session;
 
 
-// The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in
-// this module is host-free (no imgui/host/std::fs beyond the mod's writes), so it can also be built as a patch the
-// game loads itself.
+// The editor's windows, drawn by host/overlay.rs. The rest of the editor uses no imgui and no host code, and no files
+// but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]

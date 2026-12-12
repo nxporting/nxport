@@ -1,5 +1,5 @@
-// The module ModuleSystem's development tools were in: GameToolModule. Retail games still make it and run it, its methods
-// emptied; what the editor has the game do each frame is done in them again.
+// GameToolModule, the module ModuleSystem's development tools run in. Retail games make it and run it with its methods
+// emptied; the editor's work each frame fills them in.
 
 /// Where the game's are (main + offset).
 pub struct Addrs {
