@@ -252,6 +252,8 @@ path), so the morning starts from a single status.
   VULKAN NEEDS: the same two passes (redraw each Cmd::Object-named draw of a colour pass once more with an engine fragment
   stage: pick = keep [[position]].z at one pixel, read the final depth texel after the frame; outline = atomic_min of the depth
   per pixel into a buffer, then a full-screen pass at present painting pixels next to marks whose depth matches the frame's).
+  Since 0409110a: outline_objects(units, blocks): of a model drawn many times at once only the draws binding a uniform buffer
+  at one of `blocks` (the selected copy's own, from stand_in::uniform_blocks) are marked.
   Also check display_sdl.rs: F9 must capture while the editor has focus (fixed for the Mac in host/controls_ui.rs).
 - 2026-12-06, mac-worker — answer to your MK8D "Select a Mii" title glyph-swap question (does it happen under Metal's
   early fence?): Metal uses the SAME defaults that cause it on Vulkan, so it is equally susceptible. There is no
