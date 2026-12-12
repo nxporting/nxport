@@ -37,6 +37,11 @@ pub struct Layout {
     pub projection_far: u64,
     pub projection_fovy: u64,
     pub projection_aspect: u64,
+    /// sead::LookAtCamera: where it is, looks and which way is up (floats), and the first two again (doubles), copied from
+    /// the camera it takes over; sead::PerspectiveProjection: what it is made of, copied likewise.
+    pub place: std::ops::Range<u64>,
+    pub place_f64: std::ops::Range<u64>,
+    pub projection_of: std::ops::Range<u64>,
 }
 
 static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
@@ -80,9 +85,6 @@ pub struct Addrs {
 const ACTOR: &CStr = c"TerrainEditCamera";
 const ACTOR_HAD: &CStr = c"RECCamera";
 
-const PLACE: std::ops::Range<u64> = 0x38..0x5c;
-const PLACE_F64: std::ops::Range<u64> = 0x60..0x90;
-const PROJECTION_OF: std::ops::Range<u64> = 0x98..0xbc;
 
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// Whether the camera has the view, and the camera that had it.
@@ -171,8 +173,8 @@ pub fn set(on: bool) {
         let Some((from, _)) = camera(a, had) else { return };
         // SAFETY: the game's live cameras (their class checked), on the thread that runs them.
         unsafe {
-            copy(from, look_at, PLACE);
-            copy(from, look_at, PLACE_F64);
+            copy(from, look_at, l().place.clone());
+            copy(from, look_at, l().place_f64.clone());
         }
         make_matrix(look_at);
         HAD_VIEW.store(had, Ordering::Relaxed);
@@ -296,7 +298,7 @@ fn take_projection(a: &Addrs) {
     let (Some((_, to)), Some((_, from))) = (camera(a, a.camera), camera(a, HAD_VIEW.load(Ordering::Relaxed))) else { return };
     // SAFETY: the game's live projections, between two frames.
     unsafe {
-        copy(from, to, PROJECTION_OF);
+        copy(from, to, l().projection_of.clone());
         *((to + l().projection_dirty) as *mut u8) = 1;
     }
 }

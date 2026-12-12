@@ -13,14 +13,38 @@
 
 use crate::editor::{read_u32, read_u64, readable_exec};
 
-/// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
-const SLOT_GET_TYPE: u64 = 0x38;
-const SLOT_PTR: u64 = 0x58;
-const SLOT_SIZE: u64 = 0x60;
-/// ParameterBase intrusive-list link (next parameter), confirmed by walking a live list.
-const NEXT: u64 = 0x10;
-/// ParameterBase name hash (crc32) field.
-const NAME_HASH: u64 = 0x08;
+/// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
+pub struct Layout {
+    /// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
+    pub slot_get_type: u64,
+    pub slot_ptr: u64,
+    pub slot_size: u64,
+    /// ParameterBase intrusive-list link (next parameter), confirmed by walking a live list.
+    pub next: u64,
+    /// ParameterBase name hash (crc32) field.
+    pub name_hash: u64,
+    /// agl::utl::IParameterObj: its ParameterList head (+8) and the list's size (+0x18).
+    pub obj_param_head: u64,
+    pub obj_param_count: u64,
+    /// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
+    pub obj_next: u64,
+    pub obj_name: u64,
+    /// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
+    pub list_obj_head: u64,
+    pub list_list_head: u64,
+    pub list_next: u64,
+    pub list_name: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("agl: no layout given")
+}
 
 /// agl::utl::ParameterType, as returned by getType(). Only the value-bearing types the editor models are named; the
 /// rest (curves, large string buffers) are carried as Other(enum) until modelled.
@@ -112,16 +136,16 @@ pub struct ParamShape {
 
 pub fn shape(node: u64) -> Option<ParamShape> {
     let vtable = read_u64(node)?;
-    let ty_e = const_return_imm(vfn(vtable, SLOT_GET_TYPE)?)? as u8;
-    let value_off = add_imm_offset(vfn(vtable, SLOT_PTR)?)?;
+    let ty_e = const_return_imm(vfn(vtable, l().slot_get_type)?)? as u8;
+    let value_off = add_imm_offset(vfn(vtable, l().slot_ptr)?)?;
     // size() may be a plain const; if it is not the simple shape, fall back to the type's natural size.
-    let size = const_return_imm(vfn(vtable, SLOT_SIZE)?).unwrap_or(0);
+    let size = const_return_imm(vfn(vtable, l().slot_size)?).unwrap_or(0);
     Some(ParamShape { ty: ParamType::from_enum(ty_e), value_off, size })
 }
 
 /// The crc32 name hash of a parameter (its string name).
 pub fn name_hash(node: u64) -> Option<u32> {
-    read_u64(node + NAME_HASH).map(|v| v as u32)
+    read_u64(node + l().name_hash).map(|v| v as u32)
 }
 
 /// agl parameter names are CRC32 of the name string, and the game keeps those strings as literals in its own rodata.
@@ -211,31 +235,19 @@ pub fn walk_list(head: u64, max: usize) -> Vec<u64> {
             break; // not a readable node
         }
         out.push(cur);
-        cur = read_u64(cur + NEXT).unwrap_or(0);
+        cur = read_u64(cur + l().next).unwrap_or(0);
     }
     out
 }
 
-/// agl::utl::IParameterObj: its ParameterList head (+8) and the list's size (+0x18).
-const OBJ_PARAM_HEAD: u64 = 0x08;
-const OBJ_PARAM_COUNT: u64 = 0x18;
-
 /// The Parameter nodes of an IParameterObj, walked from its list head and bounded by the object's own count.
 pub fn obj_params(obj: u64) -> Vec<u64> {
-    let (Some(head), Some(count)) = (read_u64(obj + OBJ_PARAM_HEAD), read_u32(obj + OBJ_PARAM_COUNT)) else {
+    let (Some(head), Some(count)) = (read_u64(obj + l().obj_param_head), read_u32(obj + l().obj_param_count)) else {
         return Vec::new();
     };
     walk_list(head, count.min(512) as usize)
 }
 
-/// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
-const OBJ_NEXT: u64 = 0x20;
-const OBJ_NAME: u64 = 0x28;
-/// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
-const LIST_OBJ_HEAD: u64 = 0x08;
-const LIST_LIST_HEAD: u64 = 0x18;
-const LIST_NEXT: u64 = 0x30;
-const LIST_NAME: u64 = 0x40;
 /// Bound on list walks, so a corrupt link cannot loop forever.
 const LIST_MAX: usize = 4096;
 
@@ -251,20 +263,20 @@ fn chain(head: u64, next: u64) -> Vec<u64> {
 
 /// The child lists of an IParameterList, in the game's order.
 pub fn child_lists(list: u64) -> Vec<u64> {
-    chain(read_u64(list + LIST_LIST_HEAD).unwrap_or(0), LIST_NEXT)
+    chain(read_u64(list + l().list_list_head).unwrap_or(0), l().list_next)
 }
 
 /// The child objects of an IParameterList, in the game's order.
 pub fn child_objs(list: u64) -> Vec<u64> {
-    chain(read_u64(list + LIST_OBJ_HEAD).unwrap_or(0), OBJ_NEXT)
+    chain(read_u64(list + l().list_obj_head).unwrap_or(0), l().obj_next)
 }
 
 pub fn list_name(list: u64) -> Option<String> {
-    read_u64(list + LIST_NAME).and_then(|p| crate::editor::read_cstr(p, 128))
+    read_u64(list + l().list_name).and_then(|p| crate::editor::read_cstr(p, 128))
 }
 
 pub fn obj_name(obj: u64) -> Option<String> {
-    read_u64(obj + OBJ_NAME).and_then(|p| crate::editor::read_cstr(p, 128))
+    read_u64(obj + l().obj_name).and_then(|p| crate::editor::read_cstr(p, 128))
 }
 
 /// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's

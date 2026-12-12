@@ -25,37 +25,50 @@ pub struct Addrs {
 
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
 
-/// agl's initialization argument: the heap it allocates from, and the debug heap.
-const ARG_HEAP: u64 = 0x0;
-const ARG_DEBUG_HEAP: u64 = 0x10;
+/// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
+pub struct Layout {
+    /// agl's initialization argument: the heap it allocates from, and the debug heap.
+    pub arg_heap: u64,
+    pub arg_debug_heap: u64,
+    /// agl::lyr::Renderer fields.
+    pub layer_count: u64,
+    pub layers: u64,
+    pub flags: u64,
+    pub state: u64,
+    pub control_type: u64,
+    pub controller: u64,
+    /// Renderer flag: the controller's control type may be other than the first.
+    pub flag_control_types: u32,
+    /// agl::lyr::Layer fields.
+    pub layer_flags: u64,
+    pub layer_debug: u64,
+    /// Layer flags: prints its camera on the screen (with a font retail games do not have), is drawn from its debug camera,
+    /// has one that can be moved.
+    pub flag_print_camera: u32,
+    pub flag_debug_camera: u32,
+    pub flag_movable: u32,
+    pub layer_projection: u64,
+    /// The debug camera in a layer's debug information, and what its projection is made from: copies of the game's, made when
+    /// the camera is switched on.
+    pub debug_camera: u64,
+    pub debug_fovy: u64,
+    pub debug_aspect: u64,
+    /// sead::PerspectiveProjection: its aspect.
+    pub projection_aspect: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("agl_debug_camera: no layout given")
+}
+
 /// The game's later heaps have to fit beside it.
 const DEBUG_HEAP_SIZE: u64 = 1 << 20;
-
-/// agl::lyr::Renderer fields.
-const LAYER_COUNT: u64 = 0x20;
-const LAYERS: u64 = 0x28;
-const FLAGS: u64 = 0x200;
-const STATE: u64 = 0x4a8;
-const CONTROL_TYPE: u64 = 0x4ac;
-const CONTROLLER: u64 = 0x4b0;
-/// Renderer flag: the controller's control type may be other than the first.
-const FLAG_CONTROL_TYPES: u32 = 1 << 8;
-/// agl::lyr::Layer fields.
-const LAYER_FLAGS: u64 = 0x88;
-const LAYER_DEBUG: u64 = 0x1f0;
-/// Layer flags: prints its camera on the screen (with a font retail games do not have), is drawn from its debug camera,
-/// has one that can be moved.
-const FLAG_PRINT_CAMERA: u32 = 1 << 13;
-const FLAG_DEBUG_CAMERA: u32 = 1 << 16;
-const FLAG_MOVABLE: u32 = 1 << 17;
-const LAYER_PROJECTION: u64 = 0x80;
-/// The debug camera in a layer's debug information, and what its projection is made from: copies of the game's, made when
-/// the camera is switched on.
-const DEBUG_CAMERA: u64 = 0x98;
-const DEBUG_FOVY: u64 = 0x150;
-const DEBUG_ASPECT: u64 = 0x15c;
-/// sead::PerspectiveProjection: its aspect.
-const PROJECTION_ASPECT: u64 = 0xb0;
 
 /// Gives agl a debug heap.
 #[cfg(nx_runtime)]
@@ -83,15 +96,15 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 
 /// Gives the debug cameras the aspects the game's have now: the window's shape changes while they are on.
 fn follow_aspect() {
-    let Some(r) = renderer().filter(|r| read_u32(r + STATE).is_some_and(|s| s != 0)) else { return };
-    for l in layers(r) {
-        if read_u32(l + LAYER_FLAGS).is_none_or(|f| f & FLAG_MOVABLE == 0) {
+    let Some(r) = renderer().filter(|r| read_u32(r + l().state).is_some_and(|s| s != 0)) else { return };
+    for layer in layers(r) {
+        if read_u32(layer + l().layer_flags).is_none_or(|f| f & l().flag_movable == 0) {
             continue;
         }
-        let (Some(projection), Some(debug)) = (read_u64(l + LAYER_PROJECTION), read_u64(l + LAYER_DEBUG)) else { continue };
-        let Some(aspect) = read_u32(projection + PROJECTION_ASPECT) else { continue };
-        if (0.1..10.0).contains(&f32::from_bits(aspect)) && read_u32(debug + DEBUG_ASPECT) != Some(aspect) {
-            write_u32(debug + DEBUG_ASPECT, aspect);
+        let (Some(projection), Some(debug)) = (read_u64(layer + l().layer_projection), read_u64(layer + l().layer_debug)) else { continue };
+        let Some(aspect) = read_u32(projection + l().projection_aspect) else { continue };
+        if (0.1..10.0).contains(&f32::from_bits(aspect)) && read_u32(debug + l().debug_aspect) != Some(aspect) {
+            write_u32(debug + l().debug_aspect, aspect);
         }
     }
 }
@@ -100,8 +113,8 @@ unsafe extern "C" fn initialize(arg: u64) {
     let Some(a) = ADDRS.get() else { return };
     let base = crate::guest::exec::crash_handler::get_guest_base();
     let name = c"agl::DebugHeap".as_ptr();
-    let debug_heap = (arg + ARG_DEBUG_HEAP) as *mut u64;
-    let parent = *((arg + ARG_HEAP) as *const u64);
+    let debug_heap = (arg + l().arg_debug_heap) as *mut u64;
+    let parent = *((arg + l().arg_heap) as *const u64);
     if *debug_heap == 0 && parent != 0 {
         let name = &raw const name as u64;
         *debug_heap = crate::guest::call(base + a.heap_create, &[DEBUG_HEAP_SIZE, name, parent, 8, 1, 1]);
@@ -117,12 +130,12 @@ fn renderer() -> Option<u64> {
 
 /// The layers that have a debug camera.
 fn layers(renderer: u64) -> Vec<u64> {
-    let (Some(count), Some(array)) = (read_u32(renderer + LAYER_COUNT), read_u64(renderer + LAYERS)) else {
+    let (Some(count), Some(array)) = (read_u32(renderer + l().layer_count), read_u64(renderer + l().layers)) else {
         return Vec::new();
     };
     (0..count.min(64) as u64)
         .filter_map(|i| read_u64(array + i * 8).filter(|&l| l != 0))
-        .filter(|l| read_u64(l + LAYER_DEBUG).is_some_and(|d| d != 0))
+        .filter(|layer| read_u64(layer + l().layer_debug).is_some_and(|d| d != 0))
         .collect()
 }
 
@@ -132,7 +145,7 @@ pub fn state() -> Option<bool> {
     if layers(r).is_empty() {
         return None;
     }
-    read_u32(r + STATE).map(|s| s != 0)
+    read_u32(r + l().state).map(|s| s != 0)
 }
 
 /// Draws the layers from their debug cameras, which start where the game's are, or from the game's again. On the game's
@@ -143,47 +156,47 @@ pub fn set_state(on: bool) {
     if layers.is_empty() {
         return;
     }
-    for l in &layers {
-        if let Some(f) = read_u32(l + LAYER_FLAGS).filter(|f| f & FLAG_PRINT_CAMERA != 0) {
-            write_u32(l + LAYER_FLAGS, f & !FLAG_PRINT_CAMERA);
+    for layer in &layers {
+        if let Some(f) = read_u32(layer + l().layer_flags).filter(|f| f & l().flag_print_camera != 0) {
+            write_u32(layer + l().layer_flags, f & !l().flag_print_camera);
         }
     }
     let base = crate::guest::exec::crash_handler::get_guest_base();
-    let was = read_u32(r + STATE);
+    let was = read_u32(r + l().state);
     // SAFETY: the live renderer, on the thread that runs it.
     unsafe { crate::guest::call(base + a.change_state, &[r, on as u64]) };
     if !on || was != Some(0) {
         return;
     }
-    for debug in layers.iter().filter_map(|l| read_u64(l + LAYER_DEBUG)) {
-        if let (Some(fovy), Some(aspect)) = (read_f32(debug + DEBUG_FOVY), read_f32(debug + DEBUG_ASPECT)) {
-            write_u32(debug + DEBUG_FOVY, (a.asked_fovy)(fovy, aspect).to_bits());
+    for debug in layers.iter().filter_map(|layer| read_u64(layer + l().layer_debug)) {
+        if let (Some(fovy), Some(aspect)) = (read_f32(debug + l().debug_fovy), read_f32(debug + l().debug_aspect)) {
+            write_u32(debug + l().debug_fovy, (a.asked_fovy)(fovy, aspect).to_bits());
         }
     }
 }
 
 /// The cameras that can be moved.
 fn movable(renderer: u64) -> Vec<u64> {
-    let wanted = FLAG_DEBUG_CAMERA | FLAG_MOVABLE;
+    let wanted = l().flag_debug_camera | l().flag_movable;
     layers(renderer)
         .into_iter()
-        .filter(|l| read_u32(l + LAYER_FLAGS).is_some_and(|f| f & wanted == wanted))
-        .filter_map(|l| Some(read_u64(l + LAYER_DEBUG)? + DEBUG_CAMERA))
+        .filter(|layer| read_u32(layer + l().layer_flags).is_some_and(|f| f & wanted == wanted))
+        .filter_map(|layer| Some(read_u64(layer + l().layer_debug)? + l().debug_camera))
         .collect()
 }
 
 /// Between two frames: the controller is the renderer's, to move the debug cameras with.
 fn give_controller() {
-    let Some(r) = renderer().filter(|r| read_u32(r + STATE).is_some_and(|s| s != 0)) else { return };
+    let Some(r) = renderer().filter(|r| read_u32(r + l().state).is_some_and(|s| s != 0)) else { return };
     let controller = control::controller();
-    if read_u64(r + CONTROLLER) != Some(controller) {
-        write_u32(r + CONTROLLER, controller as u32);
-        write_u32(r + CONTROLLER + 4, (controller >> 32) as u32);
+    if read_u64(r + l().controller) != Some(controller) {
+        write_u32(r + l().controller, controller as u32);
+        write_u32(r + l().controller + 4, (controller >> 32) as u32);
     }
-    if let Some(f) = read_u32(r + FLAGS).filter(|f| f & FLAG_CONTROL_TYPES == 0) {
-        write_u32(r + FLAGS, f | FLAG_CONTROL_TYPES);
+    if let Some(f) = read_u32(r + l().flags).filter(|f| f & l().flag_control_types == 0) {
+        write_u32(r + l().flags, f | l().flag_control_types);
     }
-    write_u32(r + CONTROL_TYPE, control::held_as() as u32);
+    write_u32(r + l().control_type, control::held_as() as u32);
 }
 
 /// Moves the debug cameras by a drag of (x right, y up). On the game's main thread.

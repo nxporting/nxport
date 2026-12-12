@@ -188,6 +188,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         projection_far: 0x9c,
         projection_fovy: 0xa0,
         projection_aspect: 0xb0,
+        place: 0x38..0x5c,
+        place_f64: 0x60..0x90,
+        projection_of: 0x98..0xbc,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::drawn_object::set_layout(crate::profile::engines::modulesystem::editor::drawn_object::Layout {
@@ -441,6 +444,52 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::set_layout(
             crate::profile::engines::modulesystem::engine::rsdb::actor_table::Layout { path: "RSDB/ActorInfo.Product.112.rstbl.byml" },
         );
+        crate::profile::libs::gsys::set_layout(crate::profile::libs::gsys::Layout {
+            scene_env: 0x238,
+            env_unit_count: 0x608,
+            env_units: 0x610,
+            unit_set_count: 0x4c0,
+            unit_sets: 0x4c8,
+            set_size: 0x228,
+            set_name: 0x8,
+            unit_active_set: 0x518,
+        });
+        crate::profile::libs::agl::set_layout(crate::profile::libs::agl::Layout {
+            slot_get_type: 0x38,
+            slot_ptr: 0x58,
+            slot_size: 0x60,
+            next: 0x10,
+            name_hash: 0x08,
+            obj_param_head: 0x08,
+            obj_param_count: 0x18,
+            obj_next: 0x20,
+            obj_name: 0x28,
+            list_obj_head: 0x08,
+            list_list_head: 0x18,
+            list_next: 0x30,
+            list_name: 0x40,
+        });
+        crate::profile::libs::agl_debug_camera::set_layout(crate::profile::libs::agl_debug_camera::Layout {
+            arg_heap: 0x0,
+            arg_debug_heap: 0x10,
+            layer_count: 0x20,
+            layers: 0x28,
+            flags: 0x200,
+            state: 0x4a8,
+            control_type: 0x4ac,
+            controller: 0x4b0,
+            flag_control_types: 1 << 8,
+            layer_flags: 0x88,
+            layer_debug: 0x1f0,
+            flag_print_camera: 1 << 13,
+            flag_debug_camera: 1 << 16,
+            flag_movable: 1 << 17,
+            layer_projection: 0x80,
+            debug_camera: 0x98,
+            debug_fovy: 0x150,
+            debug_aspect: 0x15c,
+            projection_aspect: 0xb0,
+        });
         crate::profile::libs::sead_archive_res::set_layout(crate::profile::libs::sead_archive_res::Layout {
             get_file: 0x30,
             try_get_file_path: 0x40,

@@ -324,7 +324,7 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn apply_env_set(&self, scene: u64, index: u32) {
         let f = Self::base() as usize + self.addrs.apply_env_set;
-        let env = scene + crate::profile::libs::gsys::SCENE_ENV;
+        let env = scene + crate::profile::libs::gsys::scene_env();
         // flags bit 0: apply now; unit 0, the scene's own data set.
         let scene_slots = self.addrs.scene_slots;
         crate::editor::game_thread::post(move || {
