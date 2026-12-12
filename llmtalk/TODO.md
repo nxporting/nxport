@@ -246,6 +246,13 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-12, mac-worker, 02d99284 + 554ee6fa (editor Game window, Blender-style viewport): the editor's dockspace has a
+  Game window in its central node; the game renders at its shape and Metal's present draws the picture into it
+  (editor::picture_area() = fractions of the window; editor::cover() picks the middle of a frame drawn at another shape;
+  profile::presented_aspect() once per present = the aspect that frame was drawn at, TotK: set before the previous
+  present). While the editor has focus the macOS drawable is the window itself (host/display.rs content_size_changed now
+  takes the shape: vulkan/window.rs passes config::display_aspect(), unchanged behaviour). VULKAN NEEDS (only once the
+  editor overlay draws on Vulkan): the same viewport + crop in vulkan/window.rs present when picture_area() is Some.
 - 2026-12-11, mac-worker, e747c781 (editor): clicking an object and the selection outline are Metal-only so far
   (gpu/metal/pick.rs, gpu/metal/outline.rs). The backend trait has pick_object(at, ahead) / picked_object() /
   outline_objects(units, rect) with "cannot" defaults, so on Vulkan a click picks nothing and the selection shows its box.
