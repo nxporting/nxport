@@ -1,9 +1,6 @@
 // nn::ui2d layouts as the profiles' HUD hooks read and change them (TotK's hud.rs, BotW's hud.rs): finding a pane by
 // name, and a float field written over the game's value while keeping that value.
 
-/// A pane's children: the list head (a child's node is at child + 8, its next pointer at node + 8).
-const PANE_CHILDREN: usize = 0x20;
-
 /// The NUL-terminated string at `p`, at most `max` bytes (empty for a null pointer).
 pub(crate) unsafe fn c_str<'a>(p: usize, max: usize) -> &'a [u8] {
     if p == 0 {
@@ -13,16 +10,17 @@ pub(crate) unsafe fn c_str<'a>(p: usize, max: usize) -> &'a [u8] {
     &s[..s.iter().position(|&c| c == 0).unwrap_or(max)]
 }
 
-/// The pane named `name` in the tree under `pane` (a pane's name is at `name_at` in it).
-pub(crate) unsafe fn find_pane(pane: usize, name: &[u8], name_at: usize) -> Option<usize> {
+/// The pane named `name` in the tree under `pane`. A pane's name is at `name_at` in it, the list head of its children at
+/// `children_at` (a child's node is at child + 8, its next pointer at node + 8).
+pub(crate) unsafe fn find_pane(pane: usize, name: &[u8], name_at: usize, children_at: usize) -> Option<usize> {
     if c_str(pane + name_at, 24) == name {
         return Some(pane);
     }
-    let head = pane + PANE_CHILDREN;
+    let head = pane + children_at;
     let mut node = *((head + 8) as *const usize);
     while node != head && node != 0 {
         let child = node - 8;
-        if let Some(p) = find_pane(child, name, name_at) {
+        if let Some(p) = find_pane(child, name, name_at, children_at) {
             return Some(p);
         }
         node = *((node + 8) as *const usize);

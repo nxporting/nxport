@@ -27,6 +27,7 @@ const PANE_SCALE_X: usize = 0x48;
 const PANE_SCALE_Y: usize = 0x4c;
 const PANE_FLAGS: usize = 0x58;
 const PANE_NAME: usize = 0xb0;
+const PANE_CHILDREN: usize = 0x20;
 const FLAG_MTX_DIRTY: u8 = 0x10;
 
 /// Layouts not narrowed: those drawn across the whole screen, and the selection cursor, which frames other layouts'
@@ -228,7 +229,7 @@ struct Layout {
 static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
 unsafe fn find_pane(pane: usize, name: &[u8]) -> Option<usize> {
-    crate::profile::libs::ui2d::find_pane(pane, name, PANE_NAME)
+    crate::profile::libs::ui2d::find_pane(pane, name, PANE_NAME, PANE_CHILDREN)
 }
 
 unsafe fn setup(name: &[u8], root: usize) -> Vec<Pane> {

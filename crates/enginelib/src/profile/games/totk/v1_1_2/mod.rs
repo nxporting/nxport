@@ -318,6 +318,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     #[cfg(nx_native)]
     {
+        crate::profile::libs::agl_dev_tools::set_layout(crate::profile::libs::agl_dev_tools::Layout {
+            context_size: 0x80,
+            depth_test: 0x0,
+            depth_write: 0x1,
+            cull_face: 0x65,
+        });
         crate::profile::libs::agl_dev_tools::set(crate::profile::libs::agl_dev_tools::Addrs {
             graphics_context_new: 0x688a38,
             graphics_context_apply: 0x74d980,
@@ -335,7 +341,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_native)]
-    super::editor_hud::install(super::editor_hud::Addrs { screens: 0x462cb20, hash: 0x688b3c });
+    super::editor_hud::install(
+        super::editor_hud::Addrs { screens: 0x462cb20, hash: 0x688b3c },
+        super::editor_hud::Layout { count: 0x8, array: 0x10, finder: 0x28, method_find: 0x48, visible: 0x170 },
+    );
     #[cfg(nx_native)]
     super::npc_names::install(super::npc_names::Addrs { name_of: 0xcfe800 });
     #[cfg(nx_native)]
@@ -359,6 +368,16 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mem_space,
         crate::profile::engines::modulesystem::engine::module::game_tool_module::Addrs { update: 0x28420a0 },
     );
+    #[cfg(nx_native)]
+    crate::profile::libs::agl_camera_control::set_layout(crate::profile::libs::agl_camera_control::Layout {
+        buttons_held: 0x114,
+        left_stick: 0x120,
+        right_stick: 0x128,
+        button_rise: 1 << 0,
+        button_sink: 1 << 1,
+        button_nearer: 1 << 3,
+        button_farther: 1 << 4,
+    });
     #[cfg(nx_native)]
     crate::profile::libs::agl_camera_control::install(crate::profile::libs::agl_camera_control::Addrs {
         control: 0x21f4b00,
@@ -462,6 +481,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             list_list_head: 0x18,
             list_next: 0x30,
             list_name: 0x40,
+            env_mgr_list: 0x90,
+            env_type_list_index: 0x48,
+            env_type_info_stride: 0x28,
+            env_type_info_icon: 0x18,
         });
         crate::profile::libs::agl_debug_camera::set_layout(crate::profile::libs::agl_debug_camera::Layout {
             arg_heap: 0x0,

@@ -20,16 +20,32 @@ pub fn install(addrs: Addrs) {
     let _ = ADDRS.set(addrs);
 }
 
+/// Where a version of sead keeps what this writes of a sead::Controller, given by the game's profile.
+pub struct Layout {
+    /// The buttons held, and the left and right sticks (x, y each).
+    pub buttons_held: usize,
+    pub left_stick: usize,
+    pub right_stick: usize,
+    /// The buttons that make the camera rise, sink, go nearer to what it looks at and farther (flying: slower, faster).
+    pub button_rise: u32,
+    pub button_sink: u32,
+    pub button_nearer: u32,
+    pub button_farther: u32,
+}
+
+static LAYOUT: OnceLock<Layout> = OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("agl_camera_control: no layout given")
+}
+
 /// The controller: what is read of it are the buttons held and the sticks.
 static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80];
-const BUTTONS_HELD: usize = 0x114;
-const LEFT_STICK: usize = 0x120;
-const RIGHT_STICK: usize = 0x128;
-/// Buttons: the camera rises, sinks; nearer to what it looks at, farther (flying: slower, faster).
-const BUTTON_RISE: u32 = 1 << 0;
-const BUTTON_SINK: u32 = 1 << 1;
-const BUTTON_NEARER: u32 = 1 << 3;
-const BUTTON_FARTHER: u32 = 1 << 4;
 
 /// agl::utl::DevTools::CameraControlType: what the controller does to the cameras.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,17 +107,17 @@ pub fn hold(as_what: ControlType, held: Held) {
     let set = |at: usize, v: u32| CONTROLLER_STATE[at / 4].store(v, Ordering::Relaxed);
     let pressed = |on: bool, button| if on { button } else { 0 };
     set(
-        BUTTONS_HELD,
-        pressed(held.rise > 0.0, BUTTON_RISE)
-            | pressed(held.rise < 0.0, BUTTON_SINK)
-            | pressed(held.away < 0.0, BUTTON_NEARER)
-            | pressed(held.away > 0.0, BUTTON_FARTHER),
+        l().buttons_held,
+        pressed(held.rise > 0.0, l().button_rise)
+            | pressed(held.rise < 0.0, l().button_sink)
+            | pressed(held.away < 0.0, l().button_nearer)
+            | pressed(held.away > 0.0, l().button_farther),
     );
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
     crate::editor::write_u32(base + a.speed as u64, held.speed.to_bits());
     // The speed is the turns' too.
     let turn = held.turn.map(|t| t / held.speed);
-    for (stick, [x, y]) in [(LEFT_STICK, turn), (RIGHT_STICK, held.go)] {
+    for (stick, [x, y]) in [(l().left_stick, turn), (l().right_stick, held.go)] {
         set(stick, x.to_bits());
         set(stick + 4, y.to_bits());
     }

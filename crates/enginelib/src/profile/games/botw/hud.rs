@@ -54,6 +54,7 @@ const PANE_SCALE_X: usize = 0x48;
 const PANE_SCALE_Y: usize = 0x4c;
 const PANE_FLAGS: usize = 0x58;
 const PANE_NAME: usize = 0xb8;
+const PANE_CHILDREN: usize = 0x20;
 const FLAG_MTX_DIRTY: u8 = 0x10;
 // The draw info: the layout being calculated.
 const DRAW_INFO_LAYOUT: usize = 0xc0;
@@ -148,13 +149,13 @@ pub fn calculate(layout: usize) {
             let panes: Vec<_> = FILL
                 .iter()
                 .filter(|(l, _)| l.as_bytes() == name)
-                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME))
+                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME, PANE_CHILDREN))
                 .map(|p| (p, Field::new(p + PANE_SCALE_X), Field::new(p + PANE_SCALE_Y)))
                 .collect();
             let outside: Vec<_> = OUTSIDE
                 .iter()
                 .filter(|(l, _)| l.as_bytes() == name)
-                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME))
+                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME, PANE_CHILDREN))
                 .map(|pane| Visibility { pane, base: *((pane + PANE_FLAGS) as *const u8) & 1 != 0, written: None })
                 .collect();
             if panes.is_empty() && outside.is_empty() {

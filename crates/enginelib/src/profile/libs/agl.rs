@@ -28,6 +28,13 @@ pub struct Layout {
     pub list_list_head: u64,
     pub list_next: u64,
     pub list_name: u64,
+    /// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
+    /// children: the tree the game's editor showed), and the type index each type list keeps.
+    pub env_mgr_list: u64,
+    pub env_type_list_index: u64,
+    /// The game's EnvObj type-info table: stride, and the index into the editor's icon-name table.
+    pub env_type_info_stride: u64,
+    pub env_type_info_icon: u64,
 }
 
 static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
@@ -272,13 +279,6 @@ pub fn obj_name(obj: u64) -> Option<String> {
     read_u64(obj + l().obj_name).and_then(|p| crate::editor::read_cstr(p, 128))
 }
 
-/// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
-/// children: the tree the game's editor showed), and the type index each type list keeps.
-const ENV_MGR_LIST: u64 = 0x90;
-const ENV_TYPE_LIST_INDEX: u64 = 0x48;
-/// The game's EnvObj type-info table: stride, type name pointer, index into the editor's icon-name table.
-const ENV_TYPE_INFO_STRIDE: u64 = 0x28;
-const ENV_TYPE_INFO_ICON: u64 = 0x18;
 /// The icon EnvObjMgr::initialize gives every type list.
 pub const ENV_TYPE_LIST_ICON: &str = "FOLDER_BLUE";
 
@@ -294,14 +294,14 @@ pub struct EnvFolder {
 /// type-info table (`type_info`) and, for objects, type name + index, which is how the game names them ("%s%d").
 /// Object icons are the type's entry of the editor's icon-name table (`icon_names`).
 pub fn env_tree(mgr: u64, type_info: u64, icon_names: u64) -> Vec<EnvFolder> {
-    child_lists(mgr + ENV_MGR_LIST)
+    child_lists(mgr + l().env_mgr_list)
         .into_iter()
         .map(|list| {
-            let info = read_u32(list + ENV_TYPE_LIST_INDEX).map(|t| type_info + t as u64 * ENV_TYPE_INFO_STRIDE);
+            let info = read_u32(list + l().env_type_list_index).map(|t| type_info + t as u64 * l().env_type_info_stride);
             let type_name =
                 info.and_then(read_u64).and_then(|p| crate::editor::read_cstr(p, 64)).unwrap_or_default();
             let obj_icon = info
-                .and_then(|i| read_u32(i + ENV_TYPE_INFO_ICON))
+                .and_then(|i| read_u32(i + l().env_type_info_icon))
                 .and_then(|k| read_u64(icon_names + k as u64 * 8))
                 .and_then(|p| crate::editor::read_cstr(p, 32));
             let objs = child_objs(list)

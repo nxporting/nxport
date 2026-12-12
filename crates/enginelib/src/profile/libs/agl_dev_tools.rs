@@ -30,26 +30,37 @@ fn func(offset: impl Fn(&Addrs) -> usize) -> Option<usize> {
     ADDRS.get().filter(|_| base != 0).map(|a| base + offset(a))
 }
 
-/// sead::GraphicsContext fields (TotK's layout, from its constructor and apply).
-const GC_SIZE: usize = 0x80;
-const GC_DEPTH_TEST: usize = 0x0;
-const GC_DEPTH_WRITE: usize = 0x1;
-const GC_CULL_FACE: usize = 0x65;
+/// Where a version of sead keeps what this sets of a sead::GraphicsContext (from its constructor and apply), given by the
+/// game's profile: its size, whether it tests and writes depth (bytes), the faces it culls (an NVN face).
+pub struct Layout {
+    pub context_size: usize,
+    pub depth_test: usize,
+    pub depth_write: usize,
+    pub cull_face: usize,
+}
+
+static LAYOUT: OnceLock<Layout> = OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
 /// NVN face: none.
 const FACE_NONE: u8 = 0;
 
 /// Sets the render state DevTools lines are drawn with: sead's defaults (depth test, alpha blending), no face culling and
 /// no depth writes, so debug shapes are hidden by the scene but never hide it; with `on_top`, no depth test.
 pub unsafe fn apply_line_state(ctx: u64, on_top: bool) -> bool {
-    let (Some(new), Some(apply)) = (func(|a| a.graphics_context_new), func(|a| a.graphics_context_apply)) else {
+    let (Some(new), Some(apply), Some(l)) = (func(|a| a.graphics_context_new), func(|a| a.graphics_context_apply), LAYOUT.get())
+    else {
         return false;
     };
-    let mut gc = [0u64; GC_SIZE / 8];
+    let mut gc = vec![0u64; l.context_size.div_ceil(8)];
     let p = gc.as_mut_ptr() as *mut u8;
     crate::guest::call(new, &[p as u64]);
-    *p.add(GC_DEPTH_TEST) = !on_top as u8;
-    *p.add(GC_DEPTH_WRITE) = 0;
-    *p.add(GC_CULL_FACE) = FACE_NONE;
+    *p.add(l.depth_test) = !on_top as u8;
+    *p.add(l.depth_write) = 0;
+    *p.add(l.cull_face) = FACE_NONE;
     crate::guest::call(apply, &[p as u64, ctx]);
     true
 }
