@@ -10,14 +10,10 @@ pub mod banc_primitive;
 #[cfg(nx_native)]
 pub mod debug_draw;
 #[cfg(nx_native)]
-pub mod drawn_object;
-#[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
 pub mod engine;
 pub mod main_view;
-#[cfg(nx_native)]
-pub mod picking;
 #[cfg(nx_native)]
 pub mod placement_mgr;
 #[cfg(nx_native)]

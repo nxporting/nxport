@@ -190,7 +190,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         projection_aspect: 0xb0,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::drawn_object::set_layout(crate::profile::engines::modulesystem::drawn_object::Layout {
+    crate::profile::engines::modulesystem::editor::drawn_object::set_layout(crate::profile::engines::modulesystem::editor::drawn_object::Layout {
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
@@ -450,13 +450,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         call: 0x9529fc,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::drawn_object::Addrs {
+    crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::Addrs {
         model: (0x45bdf40, 0x688c68),
         copies: (0x45c2a90, 0x2a47078),
         model_class: 0x45bd1b8,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::picking::install(crate::profile::engines::modulesystem::picking::Addrs {
+    crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::Addrs {
         mgr: 0x471f4a8,
     });
     #[cfg(nx_native)]

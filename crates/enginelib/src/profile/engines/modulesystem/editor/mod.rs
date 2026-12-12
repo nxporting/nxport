@@ -1,8 +1,9 @@
-// The ModuleSystem-shared editor backend (tier 2): reads the running game's live object graph the way the game's own
-// (compiled-out) editor did. Shared logic here; each game supplies its address set (tier 3) via `Addrs`. "Re-adding
-// the editor": the live objects are resident in retail — this reconnects a front-end to them. Read-only for now.
-// Objects: the agl::env EnvObjs (lights, fog, projectors, lens flares) of each model scene, reached through the
-// game's scene slots and each scene's EnvObjMgr, and the actors spawned from the map files.
+// The editor's side of ModuleSystem: what it lists of the running game (the agl::env objects of each model scene, through
+// the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
+// finds what is under the mouse (picking, drawn_object). Each game's profile gives the addresses (`Addrs`).
+
+pub mod drawn_object;
+pub mod picking;
 
 use crate::profile::engines::modulesystem::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
@@ -281,11 +282,11 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn pick(&self, at: [f32; 2]) {
-        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::picking::pick(at));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::editor::picking::pick(at));
     }
 
     fn picked(&self) -> Option<Option<u64>> {
-        crate::profile::engines::modulesystem::picking::picked()
+        crate::profile::engines::modulesystem::editor::picking::picked()
     }
 
     fn take_out_entry(&self, hash: u64) {

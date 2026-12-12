@@ -213,7 +213,7 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
 
 unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {
     let placed = pre_actor::placement(pre_actor, hash);
-    let bounds = crate::profile::engines::modulesystem::picking::selected_bounds(hash);
+    let bounds = crate::profile::engines::modulesystem::editor::picking::selected_bounds(hash);
     if placed.is_none() && bounds.is_none() {
         return;
     }
@@ -223,7 +223,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         return;
     }
     // A box where the one selected has no outline (metal/outline.rs): a handle, or a backend without outlines.
-    if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::picking::outlined()) {
+    if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::editor::picking::outlined()) {
         dev::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
     }
     let Some((pos, rot, _)) = placed else { return };
