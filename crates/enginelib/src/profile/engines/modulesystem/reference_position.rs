@@ -7,15 +7,29 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::editor::{read_u64, readable_exec};
 
-/// The methods (vtable offsets) of the object that gives them, and theirs.
-const METHOD_REFERENCE_POSITIONS: u64 = 0x90;
-const METHOD_SET: u64 = 0x20;
-const METHOD_TRY_GET: u64 = 0x38;
-const METHOD_SET_EXTRA: u64 = 0x48;
-const METHOD_CLEAR_EXTRA: u64 = 0x50;
-const PLAYER: u64 = 0;
-/// The extra one the player's place is kept as: the last, as the game fills them from the first.
-const EXTRA: u64 = 3;
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// The methods (vtable offsets) of the object that gives them, and theirs.
+    pub method_reference_positions: u64,
+    pub method_set: u64,
+    pub method_try_get: u64,
+    pub method_set_extra: u64,
+    pub method_clear_extra: u64,
+    pub player: u64,
+    /// The extra one the player's place is kept as: the last, as the game fills them from the first.
+    pub extra: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("reference_position: no layout given")
+}
 
 /// Where the game's are (main + offset).
 pub struct Addrs {
@@ -77,22 +91,22 @@ pub fn set(place: Option<[f32; 3]>) {
     let mut players = PLAYERS.lock().unwrap();
     // SAFETY: live objects' own methods, on the thread that runs them.
     unsafe {
-        let Some(positions) = call(x, METHOD_REFERENCE_POSITIONS, &[]).filter(|&p| p != 0) else { return };
+        let Some(positions) = call(x, l().method_reference_positions, &[]).filter(|&p| p != 0) else { return };
         match place {
             Some(place) => {
                 if !TAKEN.load(Ordering::Relaxed) {
-                    let got = call(positions, METHOD_TRY_GET, &[players.as_mut_ptr() as u64, PLAYER]);
+                    let got = call(positions, l().method_try_get, &[players.as_mut_ptr() as u64, l().player]);
                     if got.is_none_or(|g| g & 1 == 0) {
                         return;
                     }
                     TAKEN.store(true, Ordering::Relaxed);
                 }
-                call(positions, METHOD_SET, &[place.as_ptr() as u64, PLAYER]);
-                call(positions, METHOD_SET_EXTRA, &[players.as_ptr() as u64, EXTRA]);
+                call(positions, l().method_set, &[place.as_ptr() as u64, l().player]);
+                call(positions, l().method_set_extra, &[players.as_ptr() as u64, l().extra]);
             }
             None if TAKEN.swap(false, Ordering::Relaxed) => {
-                call(positions, METHOD_SET, &[players.as_ptr() as u64, PLAYER]);
-                call(positions, METHOD_CLEAR_EXTRA, &[EXTRA]);
+                call(positions, l().method_set, &[players.as_ptr() as u64, l().player]);
+                call(positions, l().method_clear_extra, &[l().extra]);
             }
             None => {}
         }

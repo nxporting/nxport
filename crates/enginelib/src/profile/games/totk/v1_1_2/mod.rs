@@ -117,6 +117,128 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // primitive models. PreActorMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::placing::set_layout(crate::profile::engines::modulesystem::placing::Layout {
+        pre_actor_type: 0x18,
+        pre_actor_actor: 0x20,
+        pre_actor_position: 0x40,
+        pre_actor_rotation: 0x4c,
+        pre_actor_scale: 0x70,
+        pre_actor_hash: 0x88,
+        pre_actor_flags: 0x98,
+        type_name: 0x14,
+        flag_taken_out: 1 << 23,
+        flags_hidden: 0x80_0783,
+        flag_of_entry: 1 << 28,
+        no_group: 0xffff_ffff,
+        pre_actor_in_use: 0x100,
+        delegate_entry: 0x18,
+        delegate_placed: 0x20,
+        entry_position: 0x0,
+        entry_rotation: 0xc,
+        entry_scale: 0x18,
+        entry_hash: 0x38,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::debug_draw::set_layout(crate::profile::engines::modulesystem::debug_draw::Layout {
+        info_layer: 0x28,
+        info_camera: 0x38,
+        info_projection: 0x40,
+        info_viewport: 0x48,
+        info_draw_context: 0x58,
+        layer_name: 0xe0,
+        camera_matrix: 0x8,
+        camera_position: 0x38,
+        projection_matrix: 0xc,
+        scene_render_context_count: 0x1a0,
+        scene_render_contexts: 0x1a8,
+        render_context_size: 0x19f0,
+        context_enabled: 0x648,
+        context_frame_buffer: 0x540,
+        render_buffer_bind: 0x48,
+        ret: 0xd65f_03c0,
+        b: 0x1400_0000,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::editor_camera::set_layout(crate::profile::engines::modulesystem::editor_camera::Layout {
+        priority_editor: 10,
+        priority_let_go: 100,
+        priority_give_back: 50,
+        cameras: 0x238,
+        camera_stride: 0x20,
+        camera_max: 32,
+        look_at: 0x8,
+        projection: 0x10,
+        matrix: 0x8,
+        method_matrix: 0x20,
+        eye: 0x38,
+        projection_dirty: 0x8,
+        component_actor: 0x18,
+        component_scene: 0x28,
+        projection_near: 0x98,
+        projection_far: 0x9c,
+        projection_fovy: 0xa0,
+        projection_aspect: 0xb0,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::drawn_object::set_layout(crate::profile::engines::modulesystem::drawn_object::Layout {
+        drawn_unit: 0x8,
+        context_buffer: 0x20,
+        buffer_nvn: 0xb8,
+        pre_actor_slot: 0x28,
+        slot_model: 0x8,
+        slot_flags: 0x3c,
+        slot_loaded: 1 << 17,
+        actor_components: 0x228,
+        model_component: 0x8,
+        method_model: 0xe8,
+        model_unit: 0x258,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::pause::set_layout(crate::profile::engines::modulesystem::pause::Layout {
+        type_count: 0x0,
+        types: 0x8,
+        things: 0x10,
+        thing_bits: 0x18,
+        things_size: 0x24,
+        told: 0x48,
+        type_stride: 0x20,
+        type_hash: 0x8,
+        type_asked: 0x1c,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::editor::set_layout(crate::profile::engines::modulesystem::editor::Layout {
+        slot_count: 0x40,
+        slot_array: 0x48,
+        slot_stride: 0x60,
+        scene_env_obj_mgr: 0x4390,
+        resource_sizes: 0x5f0,
+        sizes_count: 0x8,
+        sizes: 0x10,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::reference_position::set_layout(crate::profile::engines::modulesystem::reference_position::Layout {
+        method_reference_positions: 0x90,
+        method_set: 0x20,
+        method_try_get: 0x38,
+        method_set_extra: 0x48,
+        method_clear_extra: 0x50,
+        player: 0,
+        extra: 3,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::starting::set_layout(crate::profile::engines::modulesystem::starting::Layout {
+        list_node: 0x14,
+        state: 0x24,
+        state_made: 3,
+        pre_actor: 0x370,
+        state_awake: 4,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::time_rate::set_layout(crate::profile::engines::modulesystem::time_rate::Layout {
+        type_count: 0x8,
+        types: 0x10,
+    });
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::stand_in::set_layout(crate::profile::engines::modulesystem::stand_in::Layout {
         pre_actor_slot: 0x28,
         pre_actor_instance_first: 0x30,

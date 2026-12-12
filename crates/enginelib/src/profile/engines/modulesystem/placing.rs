@@ -10,6 +10,46 @@ use super::{pre_actor, stand_in, starting};
 use crate::editor::backend::{rotation_matrix, Transform};
 use crate::editor::read_u64;
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    pub pre_actor_type: u64,
+    pub pre_actor_actor: u64,
+    pub pre_actor_position: u64,
+    pub pre_actor_rotation: u64,
+    pub pre_actor_scale: u64,
+    pub pre_actor_hash: u64,
+    pub pre_actor_flags: u64,
+    pub type_name: u64,
+    /// PreActor flags: taken out; any reason it is not shown for.
+    pub flag_taken_out: u32,
+    pub flags_hidden: u32,
+    /// One of the flags the loader gives it of its entry.
+    pub flag_of_entry: u32,
+    /// No map file's group.
+    pub no_group: u64,
+    /// Where a PreActor of no group is in the list of those in use; nothing once the game has let go of it.
+    pub pre_actor_in_use: u64,
+    /// The loader's delegate: the entry it has read, and where its map file is placed (a 3x4 matrix, by rows). An entry: where
+    /// it is, its angles and scale, and its hash.
+    pub delegate_entry: u64,
+    pub delegate_placed: u64,
+    pub entry_position: u64,
+    pub entry_rotation: u64,
+    pub entry_scale: u64,
+    pub entry_hash: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("placing: no layout given")
+}
+
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
     /// Static pointer to PreActorMgr.
@@ -37,25 +77,8 @@ pub struct Addrs {
 /// A PreActor's fields an entry's copy takes from it: its SRTHash, its parameters and physics in the map file,
 /// its group, its type's name.
 const COPIED: [(u64, usize); 5] = [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)];
-const PRE_ACTOR_TYPE: u64 = 0x18;
-const PRE_ACTOR_ACTOR: u64 = 0x20;
-const PRE_ACTOR_POSITION: u64 = 0x40;
-const PRE_ACTOR_ROTATION: u64 = 0x4c;
-const PRE_ACTOR_SCALE: u64 = 0x70;
-const PRE_ACTOR_HASH: u64 = 0x88;
-const PRE_ACTOR_FLAGS: u64 = 0x98;
-const TYPE_NAME: u64 = 0x14;
-/// PreActor flags: taken out; any reason it is not shown for.
-const FLAG_TAKEN_OUT: u32 = 1 << 23;
-const FLAGS_HIDDEN: u32 = 0x80_0783;
-/// One of the flags the loader gives it of its entry.
-const FLAG_OF_ENTRY: u32 = 1 << 28;
-/// No map file's group.
-const NO_GROUP: u64 = 0xffff_ffff;
 /// What PlacementMgr asks for an actor with.
 const REQUEST: [u64; 6] = [0, 0, 0, 0, 0, 1];
-/// Where a PreActor of no group is in the list of those in use; nothing once the game has let go of it.
-const PRE_ACTOR_IN_USE: u64 = 0x100;
 
 /// An entry added: its PreActor and hash, and those of the entry it is a copy of.
 #[derive(Clone, Copy)]
@@ -78,7 +101,7 @@ struct Edit {
 impl Added {
     /// Whether it is there still: the game lets go of one whose actor goes (broken, eaten, ...).
     fn lives(&self) -> bool {
-        is(self.pre_actor, self.hash) && read_u64(self.pre_actor + PRE_ACTOR_IN_USE).is_some_and(|l| l != 0)
+        is(self.pre_actor, self.hash) && read_u64(self.pre_actor + l().pre_actor_in_use).is_some_and(|l| l != 0)
     }
 }
 
@@ -115,7 +138,7 @@ fn mgr(a: &Addrs) -> Option<u64> {
 }
 
 fn is(pre_actor: u64, hash: u64) -> bool {
-    read_u64(pre_actor + PRE_ACTOR_HASH) == Some(hash)
+    read_u64(pre_actor + l().pre_actor_hash) == Some(hash)
 }
 
 /// The PreActor added as the entry `hash`.
@@ -151,14 +174,14 @@ fn make(from_hash: u64, hash: u64, t: &Transform) {
         return show(hash);
     }
     let Some(from) = find(mgr, from_hash).filter(|_| added(hash).is_none()) else { return };
-    let Some(name) = read_u64(from + PRE_ACTOR_TYPE).map(|t| t + TYPE_NAME) else { return };
+    let Some(name) = read_u64(from + l().pre_actor_type).map(|t| t + l().type_name) else { return };
     let vtable = [fill_in as *const () as usize];
     let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform: *t };
     let mut index = -1i32;
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts.
     let pre_actor = unsafe {
         let args =
-            [mgr, NO_GROUP, &raw const name as u64, &raw const init as u64, &raw mut index as u64, 1];
+            [mgr, l().no_group, &raw const name as u64, &raw const init as u64, &raw mut index as u64, 1];
         let added = crate::guest::call(base() + a.add, &args);
         if added != 0 && crate::guest::call(base() + a.spawn, &[added, REQUEST.as_ptr() as u64]) as u32 != 0 {
             println!("[!] Editor: the game would not make a copy of {from_hash:#x}");
@@ -187,16 +210,16 @@ unsafe extern "C" fn fill_in(this: *const FillIn, pre_actor: u64) {
     for (at, size) in COPIED {
         std::ptr::copy_nonoverlapping((from + at) as *const u8, (pre_actor + at) as *mut u8, size);
     }
-    *((pre_actor + PRE_ACTOR_POSITION) as *mut [f32; 3]) = t.position;
-    *((pre_actor + PRE_ACTOR_ROTATION) as *mut [f32; 9]) = rotation_matrix(t.rotation);
-    *((pre_actor + PRE_ACTOR_SCALE) as *mut [f32; 3]) = t.scale;
-    *((pre_actor + PRE_ACTOR_HASH) as *mut u64) = *hash;
-    let of_entry = flags(*from).load(std::sync::atomic::Ordering::SeqCst) & FLAG_OF_ENTRY;
+    *((pre_actor + l().pre_actor_position) as *mut [f32; 3]) = t.position;
+    *((pre_actor + l().pre_actor_rotation) as *mut [f32; 9]) = rotation_matrix(t.rotation);
+    *((pre_actor + l().pre_actor_scale) as *mut [f32; 3]) = t.scale;
+    *((pre_actor + l().pre_actor_hash) as *mut u64) = *hash;
+    let of_entry = flags(*from).load(std::sync::atomic::Ordering::SeqCst) & l().flag_of_entry;
     flags(pre_actor).fetch_or(of_entry, std::sync::atomic::Ordering::SeqCst);
 }
 
 unsafe fn flags<'a>(pre_actor: u64) -> &'a std::sync::atomic::AtomicU32 {
-    &*((pre_actor + PRE_ACTOR_FLAGS) as *const std::sync::atomic::AtomicU32)
+    &*((pre_actor + l().pre_actor_flags) as *const std::sync::atomic::AtomicU32)
 }
 
 /// Takes the entry `hash` out of the world.
@@ -228,7 +251,7 @@ fn delete_actor(a: &Addrs, pre_actor: u64) {
 
 /// Removes a PreActor that was added: the game lets go of it with its actor, if it has one or had.
 fn remove_added(a: &Addrs, mgr: u64, pre_actor: u64) {
-    if read_u64(pre_actor + PRE_ACTOR_ACTOR) != Some(0) {
+    if read_u64(pre_actor + l().pre_actor_actor) != Some(0) {
         delete_actor(a, pre_actor);
     } else {
         // SAFETY: as in add.
@@ -250,8 +273,8 @@ fn show(hash: u64) {
     let Some(pre_actor) = mgr(a).and_then(|m| pre_actor::find(m, hash)) else { return };
     // SAFETY: as in add; the PreActor was found among the live ones.
     unsafe {
-        let before = flags(pre_actor).fetch_and(!FLAG_TAKEN_OUT, std::sync::atomic::Ordering::SeqCst);
-        if before & FLAGS_HIDDEN == FLAG_TAKEN_OUT {
+        let before = flags(pre_actor).fetch_and(!l().flag_taken_out, std::sync::atomic::Ordering::SeqCst);
+        if before & l().flags_hidden == l().flag_taken_out {
             crate::guest::call(base() + a.show, &[pre_actor]);
             stand_in::show(pre_actor, true);
         }
@@ -295,34 +318,25 @@ pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
     starting::moved(pre_actor);
 }
 
-/// The loader's delegate: the entry it has read, and where its map file is placed (a 3x4 matrix, by rows). An entry: where
-/// it is, its angles and scale, and its hash.
-const DELEGATE_ENTRY: u64 = 0x18;
-const DELEGATE_PLACED: u64 = 0x20;
-const ENTRY_POSITION: u64 = 0x0;
-const ENTRY_ROTATION: u64 = 0xc;
-const ENTRY_SCALE: u64 = 0x18;
-const ENTRY_HASH: u64 = 0x38;
-
 /// The game loads an entry of a map file: it gets what the editor has made of it. On any of the game's threads.
 #[cfg(nx_runtime)]
 unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
     let Some(a) = ADDRS.get() else { return };
-    let entry = *((delegate + DELEGATE_ENTRY) as *const u64);
-    let hash = *((entry + ENTRY_HASH) as *const u64);
+    let entry = *((delegate + l().delegate_entry) as *const u64);
+    let hash = *((entry + l().entry_hash) as *const u64);
     let (edit, copied) = {
         let w = WORLD.lock().unwrap();
         (w.edits.get(&hash).copied(), w.edits.values().any(|e| e.copy_of == Some(hash)))
     };
-    let placed = *(*((delegate + DELEGATE_PLACED) as *const u64) as *const [f32; 12]);
+    let placed = *(*((delegate + l().delegate_placed) as *const u64) as *const [f32; 12]);
     if let Some(t) = edit.and_then(|e| e.place).and_then(|t| t.relative_to(&placed)) {
-        *((entry + ENTRY_POSITION) as *mut [f32; 3]) = t.position;
-        *((entry + ENTRY_ROTATION) as *mut [f32; 3]) = t.rotation;
-        *((entry + ENTRY_SCALE) as *mut [f32; 3]) = t.scale;
+        *((entry + l().entry_position) as *mut [f32; 3]) = t.position;
+        *((entry + l().entry_rotation) as *mut [f32; 3]) = t.rotation;
+        *((entry + l().entry_scale) as *mut [f32; 3]) = t.scale;
     }
     crate::guest::call(base() + a.fill_in, &[delegate, pre_actor]);
     if edit.is_some_and(|e| e.out) {
-        flags(pre_actor).fetch_or(FLAG_TAKEN_OUT, std::sync::atomic::Ordering::SeqCst);
+        flags(pre_actor).fetch_or(l().flag_taken_out, std::sync::atomic::Ordering::SeqCst);
     }
     if edit.is_some() || copied {
         crate::editor::game_thread::post(move || loaded(hash));

@@ -10,6 +10,46 @@ use crate::editor::{read_u64, readable, readable_exec};
 use crate::profile::libs::agl_camera_control::{self as control, ControlType, Drag};
 use crate::profile::libs::agl_debug_camera;
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// The manager's priorities: the editor's, and those the view is let go of and given back at.
+    pub priority_editor: u64,
+    pub priority_let_go: u64,
+    pub priority_give_back: u64,
+    /// The manager's cameras: each one's sead::LookAtCamera and projection.
+    pub cameras: u64,
+    pub camera_stride: u64,
+    pub camera_max: u32,
+    pub look_at: u64,
+    pub projection: u64,
+    /// sead::LookAtCamera: its matrix, where it is and looks and which way is up, the first two again as doubles; and the
+    /// method that makes the matrix of them.
+    pub matrix: u64,
+    pub method_matrix: u64,
+    pub eye: u64,
+    /// sead::PerspectiveProjection: that its matrix is to be made again; and near to offset, what it is made of.
+    pub projection_dirty: u64,
+    /// A terrain component's actor, and its scene.
+    pub component_actor: u64,
+    pub component_scene: u64,
+    /// sead::PerspectiveProjection: its near and far planes, its field of view up and down (radians), and its aspect.
+    pub projection_near: u64,
+    pub projection_far: u64,
+    pub projection_fovy: u64,
+    pub projection_aspect: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("editor_camera: no layout given")
+}
+
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
     /// Points at the static pointer to the camera manager.
@@ -40,25 +80,8 @@ pub struct Addrs {
 const ACTOR: &CStr = c"TerrainEditCamera";
 const ACTOR_HAD: &CStr = c"RECCamera";
 
-/// The manager's priorities: the editor's, and those the view is let go of and given back at.
-const PRIORITY_EDITOR: u64 = 10;
-const PRIORITY_LET_GO: u64 = 100;
-const PRIORITY_GIVE_BACK: u64 = 50;
-/// The manager's cameras: each one's sead::LookAtCamera and projection.
-const CAMERAS: u64 = 0x238;
-const CAMERA_STRIDE: u64 = 0x20;
-const CAMERA_MAX: u32 = 32;
-const LOOK_AT: u64 = 0x8;
-const PROJECTION: u64 = 0x10;
-/// sead::LookAtCamera: its matrix, where it is and looks and which way is up, the first two again as doubles; and the
-/// method that makes the matrix of them.
-const MATRIX: u64 = 0x8;
 const PLACE: std::ops::Range<u64> = 0x38..0x5c;
 const PLACE_F64: std::ops::Range<u64> = 0x60..0x90;
-const METHOD_MATRIX: u64 = 0x20;
-const EYE: u64 = 0x38;
-/// sead::PerspectiveProjection: that its matrix is to be made again; and near to offset, what it is made of.
-const PROJECTION_DIRTY: u64 = 0x8;
 const PROJECTION_OF: std::ops::Range<u64> = 0x98..0xbc;
 
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
@@ -90,17 +113,13 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     }
 }
 
-/// A terrain component's actor, and its scene.
-const COMPONENT_ACTOR: u64 = 0x18;
-const COMPONENT_SCENE: u64 = 0x28;
-
 /// A terrain component's scene, where it is edited: all of them are while the camera has the view; and their actors go on
 /// loading it while the world stands still.
 #[cfg(nx_runtime)]
 unsafe extern "C" fn edited(component: u64) -> u64 {
-    let scene = *((component + COMPONENT_SCENE) as *const u64);
+    let scene = *((component + l().component_scene) as *const u64);
     if crate::editor::is_active() {
-        super::starting::goes_on(*((component + COMPONENT_ACTOR) as *const u64));
+        super::starting::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
         scene
@@ -119,8 +138,8 @@ fn manager(a: &Addrs) -> Option<u64> {
 
 /// A registered camera's sead::LookAtCamera and projection.
 fn camera(a: &Addrs, id: u32) -> Option<(u64, u64)> {
-    let entry = read_u64(manager(a)? + CAMERAS + id.min(CAMERA_MAX - 1) as u64 * CAMERA_STRIDE).filter(|&e| e != 0)?;
-    let (look_at, projection) = (read_u64(entry + LOOK_AT)?, read_u64(entry + PROJECTION)?);
+    let entry = read_u64(manager(a)? + l().cameras + id.min(l().camera_max - 1) as u64 * l().camera_stride).filter(|&e| e != 0)?;
+    let (look_at, projection) = (read_u64(entry + l().look_at)?, read_u64(entry + l().projection)?);
     let known = read_u64(look_at)? == (base() + a.look_at_camera) as u64;
     (known && readable(look_at, PLACE_F64.end) && readable(projection, PROJECTION_OF.end)).then_some((look_at, projection))
 }
@@ -158,12 +177,12 @@ pub fn set(on: bool) {
         make_matrix(look_at);
         HAD_VIEW.store(had, Ordering::Relaxed);
         take_projection(a);
-        let p = priority(PRIORITY_EDITOR);
+        let p = priority(l().priority_editor);
         if call(a.ask_for, &[manager, a.camera as u64, name, &raw const p as u64]) & 1 == 0 {
             return;
         }
     } else {
-        let (p, back) = (priority(PRIORITY_LET_GO), priority(PRIORITY_GIVE_BACK));
+        let (p, back) = (priority(l().priority_let_go), priority(l().priority_give_back));
         super::reference_position::set(None);
         call(a.let_go, &[manager, name, &raw const p as u64]);
         call(a.ask_for, &[manager, HAD_VIEW.load(Ordering::Relaxed) as u64, name, &raw const back as u64]);
@@ -179,14 +198,8 @@ pub fn eye() -> Option<[f32; 3]> {
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
     let (look_at, _) = camera(a, id)?;
     // SAFETY: checked to be readable.
-    Some(unsafe { *((look_at + EYE) as *const [f32; 3]) })
+    Some(unsafe { *((look_at + l().eye) as *const [f32; 3]) })
 }
-
-/// sead::PerspectiveProjection: its near and far planes, its field of view up and down (radians), and its aspect.
-const PROJECTION_NEAR: u64 = 0x98;
-const PROJECTION_FAR: u64 = 0x9c;
-const PROJECTION_FOVY: u64 = 0xa0;
-const PROJECTION_ASPECT: u64 = 0xb0;
 
 /// How the view is seen, as of the last frame.
 static VIEW: std::sync::Mutex<Option<crate::editor::backend::View>> = std::sync::Mutex::new(None);
@@ -218,10 +231,10 @@ pub fn ray([x, y]: [f32; 2]) -> Option<([f32; 3], [f32; 3])> {
     // SAFETY: checked to be readable.
     let (m, from, fovy, aspect) = unsafe {
         (
-            *((look_at + MATRIX) as *const [f32; 12]),
-            *((look_at + EYE) as *const [f32; 3]),
-            *((projection + PROJECTION_FOVY) as *const f32),
-            *((projection + PROJECTION_ASPECT) as *const f32),
+            *((look_at + l().matrix) as *const [f32; 12]),
+            *((look_at + l().eye) as *const [f32; 3]),
+            *((projection + l().projection_fovy) as *const f32),
+            *((projection + l().projection_aspect) as *const f32),
         )
     };
     let up = (fovy / 2.0).tan();
@@ -239,7 +252,7 @@ pub fn depth_range() -> Option<(f32, f32)> {
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
     let (_, projection) = camera(a, id)?;
     // SAFETY: checked to be readable.
-    let (near, far) = unsafe { (*((projection + PROJECTION_NEAR) as *const f32), *((projection + PROJECTION_FAR) as *const f32)) };
+    let (near, far) = unsafe { (*((projection + l().projection_near) as *const f32), *((projection + l().projection_far) as *const f32)) };
     (near > 0.0 && far > near).then_some((near, far))
 }
 
@@ -284,7 +297,7 @@ fn take_projection(a: &Addrs) {
     // SAFETY: the game's live projections, checked to be readable, between two frames.
     unsafe {
         copy(from, to, PROJECTION_OF);
-        *((to + PROJECTION_DIRTY) as *mut u8) = 1;
+        *((to + l().projection_dirty) as *mut u8) = 1;
     }
 }
 
@@ -293,9 +306,9 @@ unsafe fn copy(from: u64, to: u64, what: std::ops::Range<u64>) {
 }
 
 fn make_matrix(look_at: u64) {
-    let method = read_u64(look_at).and_then(|v| read_u64(v + METHOD_MATRIX)).filter(|&m| readable_exec(m as usize));
+    let method = read_u64(look_at).and_then(|v| read_u64(v + l().method_matrix)).filter(|&m| readable_exec(m as usize));
     if let Some(method) = method {
         // SAFETY: the camera's own method.
-        unsafe { crate::guest::call(method as usize, &[look_at, look_at + MATRIX]) };
+        unsafe { crate::guest::call(method as usize, &[look_at, look_at + l().matrix]) };
     }
 }

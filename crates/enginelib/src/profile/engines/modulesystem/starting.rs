@@ -9,18 +9,32 @@ use std::sync::{Mutex, OnceLock};
 use super::{pause, pre_actor};
 use crate::editor::{read_u32, read_u64, write_u32};
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    pub list_node: u64,
+    /// An actor: its state, its pause groups (hashes of their names), and its PreActor.
+    pub state: u64,
+    pub state_made: u32,
+    pub pre_actor: u64,
+    pub state_awake: u32,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("starting: no layout given")
+}
+
 /// ActorMgr's lists of the actors that are about to change state, and where a list has its nodes in them.
 const LISTS: [u64; 3] = [0x3c0, 0x3d8, 0x3f0];
-const LIST_NODE: u64 = 0x14;
-/// An actor: its state, its pause groups (hashes of their names), and its PreActor.
-const STATE: u64 = 0x24;
-const STATE_MADE: u32 = 3;
 const PAUSE_GROUPS: [u64; 2] = [0x3f4, 0x3f8];
-const PRE_ACTOR: u64 = 0x370;
 /// More than there ever are.
 const MAX: usize = 4096;
-
-const STATE_AWAKE: u32 = 4;
 
 /// An actor taken out of its pause groups: its PreActor, the groups, and whether it was moved.
 struct TakenOut {
@@ -50,7 +64,7 @@ fn update() {
         if !is(actor, t.pre_actor) {
             return false;
         }
-        let runs = paused && (t.moved || read_u32(actor + STATE) == Some(STATE_MADE));
+        let runs = paused && (t.moved || read_u32(actor + l().state) == Some(l().state_made));
         if !runs {
             set_groups(actor, t.groups);
         }
@@ -66,8 +80,8 @@ fn update() {
         take_out(&mut taken_out, actor, pre_actor, true);
     }
     for actor in changing() {
-        let Some(pre_actor) = read_u64(actor + PRE_ACTOR).filter(|&p| p != 0 && is(actor, p)) else { continue };
-        if read_u32(actor + STATE) == Some(STATE_MADE) {
+        let Some(pre_actor) = read_u64(actor + l().pre_actor).filter(|&p| p != 0 && is(actor, p)) else { continue };
+        if read_u32(actor + l().state) == Some(l().state_made) {
             take_out(&mut taken_out, actor, pre_actor, false);
         }
     }
@@ -77,12 +91,12 @@ fn update() {
 /// # Safety
 /// `actor` is a live one.
 pub unsafe fn goes_on(actor: u64) {
-    GO_ON.lock().unwrap().insert(actor, *((actor + PRE_ACTOR) as *const u64));
+    GO_ON.lock().unwrap().insert(actor, *((actor + l().pre_actor) as *const u64));
 }
 
 /// Whether a PreActor's actor is there and awake.
 pub fn awake(pre_actor: u64) -> bool {
-    pre_actor::actor(pre_actor).is_some_and(|a| read_u32(a + STATE) == Some(STATE_AWAKE))
+    pre_actor::actor(pre_actor).is_some_and(|a| read_u32(a + l().state) == Some(l().state_awake))
 }
 
 /// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.
@@ -121,7 +135,7 @@ fn changing() -> Vec<u64> {
     let mgr = MGR.get().and_then(|&m| read_u64(base + m as u64)).and_then(read_u64).filter(|&m| m != 0);
     let Some(mgr) = mgr else { return found };
     for list in LISTS.map(|at| mgr + at) {
-        let Some(at) = read_u32(list + LIST_NODE) else { continue };
+        let Some(at) = read_u32(list + l().list_node) else { continue };
         let mut node = read_u64(list);
         while let Some(n) = node.filter(|&n| n != 0 && n != list && found.len() < MAX) {
             found.push(n.wrapping_sub(at as i32 as i64 as u64));

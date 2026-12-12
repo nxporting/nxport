@@ -12,6 +12,31 @@ use crate::editor::backend::{
 };
 use crate::editor::{read_u32, read_u64};
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// Scene slot table of the slot owner.
+    pub slot_count: u64,
+    pub slot_array: u64,
+    pub slot_stride: u64,
+    /// gsys::ModelScene embeds its agl::env::EnvObjMgr here.
+    pub scene_env_obj_mgr: u64,
+    /// The resource manager's table of the memory each file needs: how many, and for each the CRC32 of its path and the size.
+    pub resource_sizes: u64,
+    pub sizes_count: u64,
+    pub sizes: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("editor: no layout given")
+}
+
 /// Per-game, per-version addresses (all main+offset) the shared backend needs.
 pub struct Addrs {
     /// Static pointer to the object owning the game's model-scene slots (slot table at +0x48, slot count at +0x40,
@@ -36,21 +61,10 @@ pub struct Addrs {
     pub switches: &'static [crate::editor::backend::Switch],
 }
 
-/// Scene slot table of the slot owner.
-const SLOT_COUNT: u64 = 0x40;
-const SLOT_ARRAY: u64 = 0x48;
-const SLOT_STRIDE: u64 = 0x60;
 /// How far from the camera objects without an actor are listed.
 const LIST_DISTANCE: f32 = 200.0;
 /// How many times as fast the free camera flies in a hurry.
 const FAST: f32 = 4.0;
-/// gsys::ModelScene embeds its agl::env::EnvObjMgr here.
-const SCENE_ENV_OBJ_MGR: u64 = 0x4390;
-
-/// The resource manager's table of the memory each file needs: how many, and for each the CRC32 of its path and the size.
-const RESOURCE_SIZES: u64 = 0x5f0;
-const SIZES_COUNT: u64 = 0x8;
-const SIZES: u64 = 0x10;
 
 pub struct ModuleSystemEditor {
     addrs: Addrs,
@@ -87,11 +101,11 @@ impl ModuleSystemEditor {
         let Some(owner) = read_u64(base + scene_slots as u64).filter(|&o| o != 0) else {
             return Vec::new();
         };
-        let (Some(count), Some(slots)) = (read_u32(owner + SLOT_COUNT), read_u64(owner + SLOT_ARRAY)) else {
+        let (Some(count), Some(slots)) = (read_u32(owner + l().slot_count), read_u64(owner + l().slot_array)) else {
             return Vec::new();
         };
         (0..count.min(64) as u64)
-            .filter_map(|i| read_u64(slots + i * SLOT_STRIDE).filter(|&s| s != 0).map(|s| (i, s)))
+            .filter_map(|i| read_u64(slots + i * l().slot_stride).filter(|&s| s != 0).map(|s| (i, s)))
             .collect()
     }
 }
@@ -111,7 +125,7 @@ impl GameEditorBackend for ModuleSystemEditor {
         let mut out = Vec::new();
         for (slot, scene) in self.scenes() {
             let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
-            for folder in agl::env_tree(scene + SCENE_ENV_OBJ_MGR, type_info, icon_names) {
+            for folder in agl::env_tree(scene + l().scene_env_obj_mgr, type_info, icon_names) {
                 let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
                 for (label, id) in folder.objs {
                     out.push(EditorObject {
@@ -156,10 +170,10 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn allow_file_size(&self, path: &str, size: u32) -> bool {
-        let Some(table) = Self::global(self.addrs.resource_mgr).and_then(|m| read_u64(m + RESOURCE_SIZES)) else {
+        let Some(table) = Self::global(self.addrs.resource_mgr).and_then(|m| read_u64(m + l().resource_sizes)) else {
             return false;
         };
-        let (Some(count), Some(sizes)) = (read_u32(table + SIZES_COUNT), read_u64(table + SIZES)) else { return false };
+        let (Some(count), Some(sizes)) = (read_u32(table + l().sizes_count), read_u64(table + l().sizes)) else { return false };
         let hash = crate::editor::formats::restbl::crc32(path.as_bytes());
         // Sorted by hash.
         let (mut from, mut to) = (0, count as u64);

@@ -13,21 +13,47 @@ use super::pre_actor;
 use crate::editor::{read_cstr, read_u64};
 use crate::profile::libs::agl_dev_tools as dev;
 
-/// agl::lyr::RenderInfo fields.
-const INFO_LAYER: u64 = 0x28;
-const INFO_CAMERA: u64 = 0x38;
-const INFO_PROJECTION: u64 = 0x40;
-const INFO_VIEWPORT: u64 = 0x48;
-const INFO_DRAW_CONTEXT: u64 = 0x58;
-/// agl::lyr::Layer: pointer to its name.
-const LAYER_NAME: u64 = 0xe0;
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// agl::lyr::RenderInfo fields.
+    pub info_layer: u64,
+    pub info_camera: u64,
+    pub info_projection: u64,
+    pub info_viewport: u64,
+    pub info_draw_context: u64,
+    /// agl::lyr::Layer: pointer to its name.
+    pub layer_name: u64,
+    /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
+    pub camera_matrix: u64,
+    pub camera_position: u64,
+    /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
+    pub projection_matrix: u64,
+    /// gsys::ModelScene: its views' render contexts (count, array of RENDER_CONTEXT_SIZE-byte contexts).
+    pub scene_render_context_count: u64,
+    pub scene_render_contexts: u64,
+    pub render_context_size: u64,
+    /// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
+    pub context_enabled: u64,
+    pub context_frame_buffer: u64,
+    /// agl::RenderBuffer's virtual bind(DrawContext*).
+    pub render_buffer_bind: u64,
+    pub ret: u32,
+    pub b: u32,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("debug_draw: no layout given")
+}
+
 /// The world's layer (others: the inventory's 3D models, ...).
 const WORLD_LAYER: &str = "Main_3D_0";
-/// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
-const CAMERA_MATRIX: u64 = 0x8;
-const CAMERA_POSITION: u64 = 0x38;
-/// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
-const PROJECTION_MATRIX: u64 = 0xc;
 
 /// How far from the camera primitive models are drawn.
 const DRAW_DISTANCE: f32 = 200.0;
@@ -41,19 +67,6 @@ const SELECTED_COLOR: dev::Color = [1.0, 0.75, 0.1, 1.0];
 const SELECTED_WIDTH: f32 = 2.5;
 /// Segments of a drawn circle.
 const CIRCLE: usize = 24;
-
-/// gsys::ModelScene: its views' render contexts (count, array of RENDER_CONTEXT_SIZE-byte contexts).
-const SCENE_RENDER_CONTEXT_COUNT: u64 = 0x1a0;
-const SCENE_RENDER_CONTEXTS: u64 = 0x1a8;
-const RENDER_CONTEXT_SIZE: u64 = 0x19f0;
-/// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
-const CONTEXT_ENABLED: u64 = 0x648;
-const CONTEXT_FRAME_BUFFER: u64 = 0x540;
-/// agl::RenderBuffer's virtual bind(DrawContext*).
-const RENDER_BUFFER_BIND: u64 = 0x48;
-
-const RET: u32 = 0xd65f_03c0;
-const B: u32 = 0x1400_0000;
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
@@ -93,8 +106,8 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         base,
         mem_space,
         site,
-        &[RET],
-        vec![B],
+        &[l().ret],
+        vec![l().b],
         0,
         crate::hle!(draw_debug(_, _, _)),
     ) {
@@ -157,31 +170,31 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     }
     let Some(a) = ADDRS.get() else { return };
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-    let layer = read_u64(info + INFO_LAYER).unwrap_or(0);
-    if read_u64(layer + LAYER_NAME).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
+    let layer = read_u64(info + l().info_layer).unwrap_or(0);
+    if read_u64(layer + l().layer_name).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
         return;
     }
     let (Some(ctx), Some(camera), Some(projection), Some(viewport)) = (
-        read_u64(info + INFO_DRAW_CONTEXT),
-        read_u64(info + INFO_CAMERA),
-        read_u64(info + INFO_PROJECTION),
-        read_u64(info + INFO_VIEWPORT),
+        read_u64(info + l().info_draw_context),
+        read_u64(info + l().info_camera),
+        read_u64(info + l().info_projection),
+        read_u64(info + l().info_viewport),
     ) else {
         return;
     };
     if ctx == 0 || camera == 0 || projection == 0 || viewport == 0 {
         return;
     }
-    if view >= crate::editor::read_u32(scene + SCENE_RENDER_CONTEXT_COUNT).unwrap_or(0) {
+    if view >= crate::editor::read_u32(scene + l().scene_render_context_count).unwrap_or(0) {
         return;
     }
-    let Some(contexts) = read_u64(scene + SCENE_RENDER_CONTEXTS) else { return };
-    let context = contexts + view as u64 * RENDER_CONTEXT_SIZE;
-    if crate::editor::read_u32(context + CONTEXT_ENABLED).unwrap_or(0) & 0xff == 0 {
+    let Some(contexts) = read_u64(scene + l().scene_render_contexts) else { return };
+    let context = contexts + view as u64 * l().render_context_size;
+    if crate::editor::read_u32(context + l().context_enabled).unwrap_or(0) & 0xff == 0 {
         return;
     }
-    let Some(fb) = read_u64(context + CONTEXT_FRAME_BUFFER).filter(|&b| b != 0) else { return };
-    let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + RENDER_BUFFER_BIND)) else { return };
+    let Some(fb) = read_u64(context + l().context_frame_buffer).filter(|&b| b != 0) else { return };
+    let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + l().render_buffer_bind)) else { return };
     let list = SHOWN.lock().unwrap();
     let list = if show { &list[..] } else { &[] };
     if list.is_empty() && selected.is_none() {
@@ -205,8 +218,8 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
     if placed.is_none() && bounds.is_none() {
         return;
     }
-    let view = (camera + CAMERA_MATRIX) as *const [f32; 12];
-    let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
+    let view = (camera + l().camera_matrix) as *const [f32; 12];
+    let proj = (projection + l().projection_matrix) as *const [f32; 16];
     if !dev::apply_line_state(ctx, true) || !dev::begin_draw_imm(ctx, view, proj) {
         return;
     }
@@ -224,9 +237,9 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
 }
 
 unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)]) {
-    let view_mtx = *((camera + CAMERA_MATRIX) as *const [f32; 12]);
-    let eye = *((camera + CAMERA_POSITION) as *const Vec3);
-    let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
+    let view_mtx = *((camera + l().camera_matrix) as *const [f32; 12]);
+    let eye = *((camera + l().camera_position) as *const Vec3);
+    let proj = (projection + l().projection_matrix) as *const [f32; 16];
     if !dev::apply_line_state(ctx, false) {
         return;
     }

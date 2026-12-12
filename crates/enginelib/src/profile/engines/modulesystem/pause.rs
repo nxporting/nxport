@@ -6,6 +6,32 @@ use std::sync::OnceLock;
 
 use crate::editor::{read_u32, read_u64, readable, readable_exec};
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// PauseMgr: its types (count, array), the things there are to stop (a hash table of their names' hashes, the bit of each in
+    /// what a type stops, the size of both), and what it tells of those asked for and released.
+    pub type_count: u64,
+    pub types: u64,
+    pub things: u64,
+    pub thing_bits: u64,
+    pub things_size: u64,
+    pub told: u64,
+    pub type_stride: u64,
+    pub type_hash: u64,
+    pub type_asked: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("pause: no layout given")
+}
+
 /// The type the editor asks for, which is added to the game's, and the things it stops: the world stands still, while what is
 /// near goes on loading.
 const TYPE: &std::ffi::CStr = c"MapEditPause";
@@ -47,14 +73,6 @@ pub struct Addrs {
     pub time_rates: usize,
 }
 
-/// PauseMgr: its types (count, array), the things there are to stop (a hash table of their names' hashes, the bit of each in
-/// what a type stops, the size of both), and what it tells of those asked for and released.
-const TYPE_COUNT: u64 = 0x0;
-const TYPES: u64 = 0x8;
-const THINGS: u64 = 0x10;
-const THING_BITS: u64 = 0x18;
-const THINGS_SIZE: u64 = 0x24;
-const TOLD: u64 = 0x48;
 /// A type: its name's hash, what it stops (a bit for each thing), and how many ask for it.
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -64,10 +82,6 @@ struct Type {
     stops: [u32; 4],
     asked: u32,
 }
-
-const TYPE_STRIDE: u64 = 0x20;
-const TYPE_HASH: u64 = 0x8;
-const TYPE_ASKED: u64 = 0x1c;
 
 /// Whether it is asked for, and whether the editor wants it to be.
 static ASKED: AtomicBool = AtomicBool::new(false);
@@ -115,17 +129,17 @@ pub fn loading(addrs: Addrs) -> bool {
     let hash = |name: &std::ffi::CStr| unsafe { crate::guest::call(base + addrs.hash, &[name.as_ptr() as u64, 0]) as u32 };
     let hashes = HASHES.get_or_init(|| LOADING.map(hash));
     let Some(mgr) = read_u64((base + addrs.mgr) as u64).filter(|&m| m != 0) else { return false };
-    let (Some(count), Some(first)) = (read_u32(mgr + TYPE_COUNT), read_u64(mgr + TYPES)) else { return false };
-    (0..count.min(256) as u64).map(|i| first + i * TYPE_STRIDE).any(|t| {
-        read_u32(t + TYPE_HASH).is_some_and(|h| hashes.contains(&h)) && read_u32(t + TYPE_ASKED).is_some_and(|n| n as i32 > 0)
+    let (Some(count), Some(first)) = (read_u32(mgr + l().type_count), read_u64(mgr + l().types)) else { return false };
+    (0..count.min(256) as u64).map(|i| first + i * l().type_stride).any(|t| {
+        read_u32(t + l().type_hash).is_some_and(|h| hashes.contains(&h)) && read_u32(t + l().type_asked).is_some_and(|n| n as i32 > 0)
     })
 }
 
 /// Adds a type that stops these things, if the game has none of that name.
 unsafe fn add_type(mgr: u64, hash: u32, stops: &[u32]) -> Option<()> {
     let mgr = read_u64(mgr).filter(|&m| m != 0)?;
-    let (count, first) = (read_u32(mgr + TYPE_COUNT)?.min(256) as usize, read_u64(mgr + TYPES)?);
-    if !readable(first, count as u64 * TYPE_STRIDE) {
+    let (count, first) = (read_u32(mgr + l().type_count)?.min(256) as usize, read_u64(mgr + l().types)?);
+    if !readable(first, count as u64 * l().type_stride) {
         return None;
     }
     let types = std::slice::from_raw_parts(first as *const Type, count);
@@ -134,15 +148,15 @@ unsafe fn add_type(mgr: u64, hash: u32, stops: &[u32]) -> Option<()> {
     more.insert(at, Type { name: 0, hash, stops: bits(mgr, stops)?, asked: 0 });
     // The game looks through them on other threads: never past the end of either.
     let more = more.leak();
-    (*((mgr + TYPES) as *const AtomicU64)).store(more.as_ptr() as u64, Ordering::SeqCst);
-    (*((mgr + TYPE_COUNT) as *const AtomicU32)).store(more.len() as u32, Ordering::SeqCst);
+    (*((mgr + l().types) as *const AtomicU64)).store(more.as_ptr() as u64, Ordering::SeqCst);
+    (*((mgr + l().type_count) as *const AtomicU32)).store(more.len() as u32, Ordering::SeqCst);
     Some(())
 }
 
 /// What a type that stops these things (hashes of their names) has in `stops`.
 unsafe fn bits(mgr: u64, things: &[u32]) -> Option<[u32; 4]> {
-    let size = read_u32(mgr + THINGS_SIZE)?.min(0x1000) as u64;
-    let (hashes, bits) = (read_u64(mgr + THINGS)?, read_u64(mgr + THING_BITS)?);
+    let size = read_u32(mgr + l().things_size)?.min(0x1000) as u64;
+    let (hashes, bits) = (read_u64(mgr + l().things)?, read_u64(mgr + l().thing_bits)?);
     if !readable(hashes, size * 4) || !readable(bits, size) {
         return None;
     }
@@ -158,15 +172,15 @@ unsafe fn bits(mgr: u64, things: &[u32]) -> Option<[u32; 4]> {
 /// Asks for a type as the game's script node does, where the code is inlined.
 unsafe fn request(mgr: u64, hash: u32) -> Option<()> {
     let mgr = read_u64(mgr).filter(|&m| m != 0)?;
-    let types = read_u64(mgr + TYPES)?;
-    let found = (0..read_u32(mgr + TYPE_COUNT)?.min(256) as u64)
-        .map(|i| types + i * TYPE_STRIDE)
-        .find(|t| read_u32(t + TYPE_HASH) == Some(hash))?;
-    let told = read_u64(read_u64(mgr + TOLD)?).filter(|&f| readable_exec(f as usize))?;
-    if !readable(found + TYPE_ASKED, 4) {
+    let types = read_u64(mgr + l().types)?;
+    let found = (0..read_u32(mgr + l().type_count)?.min(256) as u64)
+        .map(|i| types + i * l().type_stride)
+        .find(|t| read_u32(t + l().type_hash) == Some(hash))?;
+    let told = read_u64(read_u64(mgr + l().told)?).filter(|&f| readable_exec(f as usize))?;
+    if !readable(found + l().type_asked, 4) {
         return None;
     }
-    (*((found + TYPE_ASKED) as *const AtomicU32)).fetch_add(1, Ordering::SeqCst);
-    crate::guest::call(told as usize, &[mgr + TOLD, hash as u64, 1]);
+    (*((found + l().type_asked) as *const AtomicU32)).fetch_add(1, Ordering::SeqCst);
+    crate::guest::call(told as usize, &[mgr + l().told, hash as u64, 1]);
     Some(())
 }

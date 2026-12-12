@@ -7,6 +7,35 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::editor::{read_u32, read_u64, readable_exec};
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// A drawn model's unit. A draw context's command buffer, and NVN's of that.
+    pub drawn_unit: u64,
+    pub context_buffer: u64,
+    pub buffer_nvn: u64,
+    /// A PreActor's model slot, that's model where it is loaded.
+    pub pre_actor_slot: u64,
+    pub slot_model: u64,
+    pub slot_flags: u64,
+    pub slot_loaded: u32,
+    /// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
+    pub actor_components: u64,
+    pub model_component: u64,
+    pub method_model: u64,
+    pub model_unit: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("drawn_object: no layout given")
+}
+
 /// Where the game's are (main + offset).
 pub struct Addrs {
     /// Where the vtables of what is drawn have draw, and those methods: a model's, and that of what draws a model many
@@ -19,21 +48,6 @@ pub struct Addrs {
 
 /// What is drawn and is no model (the ground).
 pub const GROUND: u64 = 1;
-
-/// A drawn model's unit. A draw context's command buffer, and NVN's of that.
-const DRAWN_UNIT: u64 = 0x8;
-const CONTEXT_BUFFER: u64 = 0x20;
-const BUFFER_NVN: u64 = 0xb8;
-/// A PreActor's model slot, that's model where it is loaded.
-const PRE_ACTOR_SLOT: u64 = 0x28;
-const SLOT_MODEL: u64 = 0x8;
-const SLOT_FLAGS: u64 = 0x3c;
-const SLOT_LOADED: u32 = 1 << 17;
-/// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
-const ACTOR_COMPONENTS: u64 = 0x228;
-const MODEL_COMPONENT: u64 = 0x8;
-const METHOD_MODEL: u64 = 0xe8;
-const MODEL_UNIT: u64 = 0x258;
 
 /// The draw methods swapped for ours while what is drawn is named.
 struct Methods {
@@ -78,12 +92,12 @@ pub fn name(on: bool) {
 }
 
 unsafe extern "C" fn draw_model(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {
-    let unit = read_u64(drawn + DRAWN_UNIT).unwrap_or(0);
+    let unit = read_u64(drawn + l().drawn_unit).unwrap_or(0);
     draw(unit, MODEL_DRAW.load(Ordering::Relaxed), [drawn, context, shape, flags])
 }
 
 unsafe extern "C" fn draw_copies(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {
-    let model = read_u64(drawn + DRAWN_UNIT).filter(|&m| read_u64(m) == Some(MODEL_CLASS.load(Ordering::Relaxed) as u64));
+    let model = read_u64(drawn + l().drawn_unit).filter(|&m| read_u64(m) == Some(MODEL_CLASS.load(Ordering::Relaxed) as u64));
     if let Some(m) = model {
         COPIED.lock().unwrap().get_or_insert_with(HashSet::new).insert(m);
     }
@@ -91,7 +105,7 @@ unsafe extern "C" fn draw_copies(drawn: u64, context: u64, shape: u64, flags: u6
 }
 
 unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
-    let buffer = read_u64(args[1] + CONTEXT_BUFFER).and_then(|w| read_u64(w + BUFFER_NVN)).unwrap_or(0) as usize;
+    let buffer = read_u64(args[1] + l().context_buffer).and_then(|w| read_u64(w + l().buffer_nvn)).unwrap_or(0) as usize;
     crate::nvn::api::record_object(buffer, object);
     let done = crate::guest::call(method, &args);
     crate::nvn::api::record_object(buffer, 0);
@@ -102,15 +116,15 @@ unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
 pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
     let stand_in = move || {
-        let slot = some(pre_actor + PRE_ACTOR_SLOT)?;
-        (read_u32(slot + SLOT_FLAGS)? & SLOT_LOADED != 0).then(|| some(some(slot + SLOT_MODEL)?))?
+        let slot = some(pre_actor + l().pre_actor_slot)?;
+        (read_u32(slot + l().slot_flags)? & l().slot_loaded != 0).then(|| some(some(slot + l().slot_model)?))?
     };
     let own = move || {
-        let component = some(some(super::pre_actor::actor(pre_actor)? + ACTOR_COMPONENTS)? + MODEL_COMPONENT)?;
-        let method = some(some(component)? + METHOD_MODEL).filter(|&m| readable_exec(m as usize))?;
+        let component = some(some(super::pre_actor::actor(pre_actor)? + l().actor_components)? + l().model_component)?;
+        let method = some(some(component)? + l().method_model).filter(|&m| readable_exec(m as usize))?;
         // SAFETY: a live actor's component, its own method.
         let model = unsafe { crate::guest::call(method as usize, &[component]) };
-        (model != 0).then(|| some(model + MODEL_UNIT))?
+        (model != 0).then(|| some(model + l().model_unit))?
     };
     [stand_in(), own()].into_iter().flatten()
 }

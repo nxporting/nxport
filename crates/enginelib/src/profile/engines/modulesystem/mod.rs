@@ -33,4 +33,4 @@ pub mod stand_in;
 #[cfg(nx_native)]
 pub mod starting;
 #[cfg(nx_native)]
-mod time_rate;
+pub mod time_rate;
