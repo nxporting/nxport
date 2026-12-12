@@ -117,6 +117,43 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // primitive models. PreActorMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::stand_in::set_layout(crate::profile::engines::modulesystem::stand_in::Layout {
+        pre_actor_slot: 0x28,
+        pre_actor_instance_first: 0x30,
+        pre_actor_instance_second: 0x38,
+        pre_actor_group: 0xac,
+        no_group: 0xffff,
+        slot_model: 0x8,
+        slot_flags: 0x3c,
+        slot_loaded: 1 << 17,
+        handle_instance: 0x8,
+        instance_matrix: 0x30,
+        instance_scale: 0x60,
+        instance_flags: 0x90,
+        instance_shown: 1 << 0,
+        instance_moved: 1 << 1,
+        model_instanced: 0x40,
+        model_unit: 0x58,
+        unit_size: 0xc,
+        model_flags: 0x354,
+        model_method_place: 0x2a8,
+        drawn_flags: 0x8,
+        drawn_shown: 1 << 0,
+        instance_block: 0x10,
+        instance_slot: 0x92,
+        instance_row: 0x7a,
+        block_memory: 0x78,
+        block_slot_size: 0x38,
+        block_slots: 0x40,
+        block_buffers: 0x42,
+        block_method_alignment: 0x20,
+        instanced_list: 0x10,
+        instanced_count: 0x22,
+        instance_pre_actor: 0x18,
+        unit_center: 0x0,
+
+    });
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::pre_actor::install(crate::profile::engines::modulesystem::pre_actor::Layout {
         mgr_group_count: 0xa8,
         mgr_groups: 0xb0,
