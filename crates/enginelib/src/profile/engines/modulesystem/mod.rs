@@ -6,6 +6,8 @@ mod actor_category;
 #[cfg(nx_native)]
 mod actor_pack;
 #[cfg(nx_native)]
+pub mod ares;
+#[cfg(nx_native)]
 pub mod banc_primitive;
 #[cfg(nx_native)]
 pub mod debug_draw;

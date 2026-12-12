@@ -1,32 +1,12 @@
 // An actor type's pack: its parameter files, whose values they take from their $parent's where they have none of their own.
 
-use std::sync::OnceLock;
-
+use super::ares::Handle;
 use crate::editor::formats::byml::{self, Byml};
-use crate::editor::formats::sarc::Sarc;
-use crate::editor::formats::zstd_dict;
 
-/// Reads a game file by its RomFS path.
-pub type Files<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
-
+/// An actor type's pack, loaded (on the game's main thread).
 pub struct ActorPack {
     name: String,
-    sarc: Sarc,
-}
-
-/// The running game's files, a mod's in place of its own (host file reads: not on a render thread).
-pub fn game_file(rel: &str) -> Option<Vec<u8>> {
-    let path = crate::horizon::fs::resolve_to_file(&format!("content:/{rel}"))?;
-    std::fs::read(path).ok()
-}
-
-/// A pack of the game's.
-pub fn pack(path: &str, files: Files) -> Option<Sarc> {
-    static DICTIONARY: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-    let dictionary = DICTIONARY
-        .get_or_init(|| zstd_dict::load_dictionaries(&files("Pack/ZsDic.pack.zs")?).ok()?.remove("pack.zsdic"))
-        .as_ref()?;
-    Sarc::parse(zstd_dict::decompress_with_dict(&files(path)?, dictionary).ok()?).ok()
+    pack: Handle,
 }
 
 /// A reference ("?Component/X.bgyml" or "Work/Component/X.gyml") as the path of the binary file in a pack.
@@ -40,12 +20,14 @@ pub fn file(reference: &str) -> String {
 }
 
 impl ActorPack {
-    pub fn open(name: &str, files: Files) -> Option<ActorPack> {
-        Some(ActorPack { name: name.to_string(), sarc: pack(&format!("Pack/Actor/{name}.pack.zs"), files)? })
+    pub fn open(name: &str) -> Option<ActorPack> {
+        let pack = Handle::load(&format!("Pack/Actor/{name}.pack"))?;
+        pack.archive()?;
+        Some(ActorPack { name: name.to_string(), pack })
     }
 
     pub fn doc(&self, path: &str) -> Option<Byml> {
-        byml::parse(self.sarc.get(path)?).ok()
+        byml::parse(self.pack.archive()?.get_file(path)?).ok()
     }
 
     /// The path of the actor type's own parameters.

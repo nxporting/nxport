@@ -128,37 +128,36 @@ pub fn show(on: bool) {
     SHOW.store(on, Ordering::Relaxed);
 }
 
-/// Has the game list the spawned actors twice a second while those with a primitive model are shown. Reading an actor
-/// type's pack the first time is a file read: kept off the game's threads.
+/// Has the game list the spawned actors with a primitive model twice a second while they are shown, as part of its frame.
 fn start_refresh() {
     static STARTED: AtomicBool = AtomicBool::new(false);
-    if STARTED.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let spawn = std::thread::Builder::new().name("editor-primitives".into()).spawn(|| loop {
-        if SHOW.load(Ordering::Relaxed) {
-            let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-            let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
-            let mgr = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0);
-            let (to, from) = std::sync::mpsc::channel();
-            crate::editor::game_thread::post(move || {
-                let _ = to.send(mgr.map(pre_actor::spawned).unwrap_or_default());
-            });
-            // The game's answer, or nothing once it runs no more.
-            let Ok(spawned) = from.recv() else { return };
-            let list: Vec<(u64, u64, Arc<Primitive>)> = spawned
-                .into_iter()
-                .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
-                .collect();
-            // Swapped, so the old list is freed after the lock: drawing waits on it.
-            let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(500));
-    });
-    if let Err(e) = spawn {
-        println!("[!] Debug drawing: {e}");
+    if !STARTED.swap(true, Ordering::Relaxed) {
+        crate::editor::game_thread::each_frame(refresh);
     }
 }
+
+fn refresh() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    if !SHOW.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|t| t.elapsed() < REFRESH_EVERY) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+    let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
+    let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
+    let list: Vec<(u64, u64, Arc<Primitive>)> = pre_actor::spawned(mgr)
+        .into_iter()
+        .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
+        .collect();
+    // Swapped, so the old list is freed after the lock: drawing waits on it.
+    let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
+}
+
+const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): in the world's layer, binds the view's frame buffer as
 /// gsys::ModelRenderContext::bindDefaultFrameBuffer does (the buffer's bind, then the step's viewport), then draws.

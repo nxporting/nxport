@@ -424,6 +424,25 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         fill_in: 0x245e8f8,
     });
     #[cfg(nx_native)]
+    {
+        use crate::profile::engines::modulesystem::ares;
+        ares::set_layout(ares::Layout {
+            resource_data: 0x8,
+            resource_size: 0x10,
+            arg_size: 0x68,
+            arg_fill: &[(0x8, &[1, 1, 1]), (0x18, &[0, 1, 1, 1, 0, 1, 1, 1, 1])],
+            arg_name: 0x10,
+            arg_alignment: 0x24,
+            arg_heap: 0x60,
+        });
+        ares::install(ares::Addrs { load: 0x77e3c8, release: 0x77dd18, archive: 0x1130de0, arg_vtable: 0x462c3a8, arg_heap: 0x462ae10 });
+        crate::profile::libs::sead_archive_res::set_layout(crate::profile::libs::sead_archive_res::Layout {
+            get_file: 0x30,
+            try_get_file_path: 0x40,
+            file_count: 0x38,
+        });
+    }
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::starting::install(0x462ab30);
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::main_view::install(base, mem_space, crate::profile::engines::modulesystem::main_view::Addrs {

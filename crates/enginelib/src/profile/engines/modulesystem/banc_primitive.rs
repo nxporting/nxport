@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use super::actor_pack::{file, game_file, ActorPack, Files};
+use super::actor_pack::{file, ActorPack};
 use crate::editor::formats::byml::Byml;
 
 pub type Vec3 = [f32; 3];
@@ -34,13 +34,13 @@ const PRIMITIVE_KEY: &str = "BancPrimitiveModelComponentRef";
 static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Primitive>>>>> = OnceLock::new();
 
 /// The primitive model of actor type `name`, None if the editor showed it some other way (or its pack is unreadable).
-/// Reads the actor's pack the first time (host file reads: not on a render thread).
+/// Loads the actor's pack the first time: on the game's main thread.
 pub fn lookup(name: &str) -> Option<Arc<Primitive>> {
     let cache = CACHE.get_or_init(Default::default);
     if let Some(p) = cache.lock().unwrap().get(name) {
         return p.clone();
     }
-    let p = read(name, &game_file).map(Arc::new);
+    let p = read(name).map(Arc::new);
     cache.lock().unwrap().insert(name.to_string(), p.clone());
     p
 }
@@ -50,9 +50,9 @@ pub fn known(name: &str) -> bool {
     CACHE.get().is_some_and(|c| c.lock().unwrap().contains_key(name))
 }
 
-/// An actor type's primitive model from its pack; `files` reads a RomFS-relative game file.
-fn read(name: &str, files: Files) -> Option<Primitive> {
-    let pack = ActorPack::open(name, files)?;
+/// An actor type's primitive model from its pack.
+fn read(name: &str) -> Option<Primitive> {
+    let pack = ActorPack::open(name)?;
     let component = |k: &'static str| move |d: &Byml| d.get("Components").and_then(|c| c.get(k)).cloned();
     let Some(Byml::String(model)) = pack.inherited(pack.actor(), &component(PRIMITIVE_KEY)) else { return None };
     let model = model.rsplit('/').next().unwrap_or(&model).split('.').next().unwrap_or_default().to_string();
@@ -132,31 +132,4 @@ fn shape_param(d: &Byml) -> Vec<Shape> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Primitive models and shapes of a few actor types, read from the game's packs (the RomFS of the dump NXPORT_TEST_GAME_DIR
-    /// names). Skipped without game data.
-    #[test]
-    fn primitives_from_packs_when_present() {
-        let Some(romfs) = crate::editor::test_romfs() else { return };
-        let files = |rel: &str| std::fs::read(format!("{romfs}/{rel}")).ok();
-        let p = read("NavMeshCutBoxArea", &files).expect("a primitive model");
-        assert_eq!(p.model, "NavMeshCutBoxArea");
-        assert_eq!(p.shapes, vec![Shape::Box { min: [-0.5; 3], max: [0.5; 3] }]);
-        let p = read("NavMeshCutCylinderArea", &files).expect("a primitive model");
-        assert_eq!(p.shapes, vec![Shape::Cylinder { a: [0.0, 2.0, 0.0], b: [0.0; 3], radius: 1.0 }]);
-        // Through the $parent chain.
-        let p = read("ForbidAutoPlacementAreaOnlySphere", &files).expect("an inherited primitive model");
-        assert_eq!(p.model, "ForbidAutoPlacementArea_Sphere");
-        assert!(matches!(p.shapes.as_slice(), [Shape::Sphere { .. }]), "{:?}", p.shapes);
-        // Not one the editor showed as a primitive.
-        assert!(read("Area", &files).is_none());
-        for name in ["Anchor_Sphere", "LowGravityAreaBox", "Miasma_Sphere_5", "HawkSafeArea"] {
-            eprintln!("[primitive] {name}: {:?}", read(name, &files));
-        }
-    }
 }
