@@ -117,7 +117,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // primitive models. PlacementMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::main_view::set_layout(crate::profile::engines::modulesystem::main_view::Layout {
+    crate::profile::engines::modulesystem::editor::main_view::set_layout(crate::profile::engines::modulesystem::editor::main_view::Layout {
         context_frame: 0x28,
         frame_scene: 0x1ec0,
         scene_views: 0x8,
@@ -500,7 +500,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(0x462ab30);
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::main_view::install(base, mem_space, crate::profile::engines::modulesystem::main_view::Addrs {
+    crate::profile::engines::modulesystem::editor::main_view::install(base, mem_space, crate::profile::engines::modulesystem::editor::main_view::Addrs {
         pass: 0x96e6fc,
         call: 0x9529fc,
     });

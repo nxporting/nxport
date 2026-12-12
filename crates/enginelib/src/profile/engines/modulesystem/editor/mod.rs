@@ -4,6 +4,7 @@
 
 pub mod debug_draw;
 pub mod drawn_object;
+pub mod main_view;
 pub mod picking;
 
 use crate::profile::engines::modulesystem::pre_actor;
