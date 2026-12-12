@@ -256,6 +256,8 @@ path), so the morning starts from a single status.
   at one of `blocks` (the selected copy's own, from stand_in::uniform_blocks) are marked.
   Since 8aece4f2: picked_object() -> (object, depth, uniform buffer addresses the chosen probe bound): the pick names a copy
   by its own uniform block. A Vulkan pick should report the bound uniform addresses of the chosen draw the same way.
+  Since fb04d7e9: backend.main_depth(storage) each frame = the storage of the game's main view depth texture; Vulkan's pick /
+  outline should test against the depth target over that storage (largest one), else fall back.
   Also check display_sdl.rs: F9 must capture while the editor has focus (fixed for the Mac in host/controls_ui.rs).
 - 2026-12-06, mac-worker — answer to your MK8D "Select a Mii" title glyph-swap question (does it happen under Metal's
   early fence?): Metal uses the SAME defaults that cause it on Vulkan, so it is equally susceptible. There is no
