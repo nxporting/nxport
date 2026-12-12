@@ -45,6 +45,41 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Where the game's picture is shown while the editor has focus: its Game window, as fractions of the window (x, y,
+/// width, height from the top left). The game renders at that area's shape and is presented into it.
+static PICTURE_AREA: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+/// The game picture's area while the editor has focus; None for the whole window.
+pub fn picture_area() -> Option<[f32; 4]> {
+    if !is_active() {
+        return None;
+    }
+    *PICTURE_AREA.lock().ok()?
+}
+
+/// The editor's Game window now covers `area` (fractions of the window).
+pub(crate) fn set_picture_area(area: Option<[f32; 4]>) {
+    if let Ok(mut a) = PICTURE_AREA.lock() {
+        *a = area.filter(|a| a[2] > 0.0 && a[3] > 0.0);
+    }
+}
+
+/// `area` (pixels: x, y, width, height) narrowed to a picture of shape `aspect`, centred. A picture within 1% of the
+/// area's shape fills it: fitted, it would leave a bar of a pixel or so.
+pub fn fit(area: [f32; 4], aspect: f32) -> [f32; 4] {
+    let [x, y, w, h] = area;
+    if (w / h / aspect - 1.0).abs() < 0.01 {
+        return area;
+    }
+    if w / h > aspect {
+        let fw = h * aspect;
+        [x + (w - fw) / 2.0, y, fw, h]
+    } else {
+        let fh = w / aspect;
+        [x, y + (h - fh) / 2.0, w, fh]
+    }
+}
+
 /// Whether a drag of the mouse from where it is now steers what the game's picture shows: the game view then hides it.
 static STEERS: AtomicBool = AtomicBool::new(false);
 
@@ -70,6 +105,7 @@ pub fn toggle() -> bool {
         push_input(InputEvent::Mods { shift: false, ctrl: false, alt: false, sup: false });
     } else {
         session::leave();
+        set_picture_area(None);
     }
     next
 }
@@ -189,4 +225,17 @@ pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
         s.push(c as char);
     }
     (!s.is_empty()).then_some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn a_picture_of_one_shape_is_centred_in_its_area() {
+        assert_eq!(fit([0.0, 0.0, 200.0, 100.0], 1.0), [50.0, 0.0, 100.0, 100.0]);
+        assert_eq!(fit([10.0, 20.0, 100.0, 200.0], 1.0), [10.0, 70.0, 100.0, 100.0]);
+        assert_eq!(fit([0.0, 0.0, 160.0, 90.0], 16.0 / 9.0), [0.0, 0.0, 160.0, 90.0]);
+        assert_eq!(fit([0.0, 0.0, 1001.0, 1000.0], 1.0), [0.0, 0.0, 1001.0, 1000.0]);
+    }
 }

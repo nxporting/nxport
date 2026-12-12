@@ -270,11 +270,15 @@ impl GameView {
         ((p.x - x0) / w, 1.0 - (p.y - y0) / h)
     }
 
-    /// Where the game's picture is in the view: its corner, width and height.
+    /// Where the game's picture is in the view: its corner, width and height. While the editor shows the game in its
+    /// Game window, what is drawn fills the view (host/display.rs content_size_changed).
     fn picture(&self) -> Option<(f64, f64, f64, f64)> {
         let b = self.bounds();
         if b.size.width <= 0.0 || b.size.height <= 0.0 {
             return None;
+        }
+        if crate::editor::picture_area().is_some() {
+            return Some((0.0, 0.0, b.size.width, b.size.height));
         }
         let a = crate::profile::rendered_aspect().unwrap_or(16.0 / 9.0);
         let (w, h) = if b.size.width > b.size.height * a {

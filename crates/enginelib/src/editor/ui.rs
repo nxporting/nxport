@@ -30,6 +30,7 @@ struct Keys {
     actor: WindowKey,
     fileov: WindowKey,
     tools: WindowKey,
+    game: WindowKey,
 }
 
 fn keys() -> &'static Keys {
@@ -41,10 +42,16 @@ fn keys() -> &'static Keys {
         actor: WindowKey::new("ed_selected", "Selected").unwrap(),
         fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
         tools: WindowKey::new("ed_tools", "Tools").unwrap(),
+        game: WindowKey::new("ed_game", "Game").unwrap(),
     })
 }
 
 struct State {
+    /// The Game window at the last frame: its area (pixels: x, y, width, height), whether the mouse is over it, and
+    /// whether it was docked (None before its first frame).
+    game: [f32; 4],
+    game_hovered: bool,
+    game_docked: Option<bool>,
     show_outliner: bool,
     show_props: bool,
     show_inspector: bool,
@@ -97,6 +104,9 @@ fn windows_file() -> Option<PathBuf> {
 impl Default for State {
     fn default() -> Self {
         let mut state = State {
+            game: [0.0; 4],
+            game_hovered: false,
+            game_docked: None,
             show_outliner: false,
             show_props: false,
             show_inspector: true,
@@ -206,7 +216,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     }
 
     super::session::update();
-    st.camera.update(ui);
+    st.camera.update(ui, st.game, st.game_hovered);
     handles(ui, st);
     click_select(ui, st, &project);
 
@@ -293,8 +303,8 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         ui.text_disabled(&st.status);
     });
 
-    // Dockspace over the viewport; the game shows through the empty central node. Default split applied only when a
-    // layout doesn't already exist (so the user's own docking sticks within the session).
+    // Dockspace over the viewport, the Game window in its central node. The default split is applied only when no layout
+    // exists (the user's own docking sticks), or when the Game window is not docked: a layout from before it had one.
     let layout = DockLayout::split(
         DockSplit::Down,
         0.06,
@@ -307,15 +317,20 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 DockSplit::Right,
                 0.28,
                 DockLayout::tabs([&k.actor, &k.props]),
-                DockLayout::Tabs(Vec::new()), // empty central node (passthrough: the game shows here)
+                DockLayout::tabs([&k.game]),
             ),
         ),
     );
+    // The dockspace paints the panels' background over all of it, leaving a hole only for an empty central node: with
+    // the Game window there it would cover the picture. The panels draw their own backgrounds.
+    let clear = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.0]);
     let _ = ui
         .dockspace()
         .flags(DockNodeFlags::PASSTHRU_CENTRAL_NODE)
-        .layout(&layout, DockLayoutApply::IfMissing)
+        .layout(&layout, if st.game_docked == Some(false) { DockLayoutApply::Replace } else { DockLayoutApply::IfMissing })
         .build();
+    drop(clear);
+    game_window(ui, st, &k.game);
 
     if st.show_outliner {
         ui.window(&k.outliner).build(|| outliner(ui, st));
@@ -336,6 +351,29 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     st.remember_windows();
 }
 
+/// The Game window: where the game's picture is, as Blender's 3D view is an area of its own. The game renders at its shape
+/// and is presented into it (present.rs); what the mouse does over it goes to the game.
+fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
+    use imgui::{WindowClass, WindowClassDockNodeFlags, WindowFlags};
+    let class = WindowClass::new(ui.get_id("ed_game_class"))
+        .dock_node_flags_override_set(WindowClassDockNodeFlags::NO_TAB_BAR | WindowClassDockNodeFlags::NO_UNDOCKING);
+    ui.set_next_window_class(&class);
+    let flags = WindowFlags::NO_BACKGROUND | WindowFlags::NO_SCROLLBAR | WindowFlags::NO_SCROLL_WITH_MOUSE;
+    // The picture runs to the window's edges.
+    let padding = ui.push_style_var(imgui::StyleVar::WindowPadding([0.0, 0.0]));
+    ui.window(key).flags(flags).build(|| {
+        let ([x, y], [w, h]) = (ui.cursor_screen_pos(), ui.content_region_avail());
+        st.game = [x, y, w, h];
+        st.game_hovered = ui.is_window_hovered();
+        st.game_docked = Some(ui.is_window_docked());
+    });
+    drop(padding);
+    let [dw, dh] = ui.io().display_size();
+    let [x, y, w, h] = st.game;
+    let docked = st.game_docked == Some(true) && dw > 0.0 && dh > 0.0;
+    super::set_picture_area(docked.then_some([x / dw, y / dh, w / dw, h / dh]));
+}
+
 /// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.
 const ARROWS: [[f32; 4]; 3] = [[1.0, 0.25, 0.25, 1.0], [0.3, 0.9, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]];
 const ARROW_HELD: [f32; 4] = [1.0, 0.85, 0.2, 1.0];
@@ -346,7 +384,13 @@ fn handles(ui: &Ui, st: &mut State) {
     let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
     let (Some(view), Some((hash, now))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();
-    let (size, mouse) = (io.display_size(), io.mouse_pos());
+    // In the Game window's picture (none yet before the window's first frame).
+    let [gx, gy, gw, gh] = st.game;
+    if gw <= 0.0 || gh <= 0.0 {
+        return st.gizmo.let_go();
+    }
+    let (size, mouse) = ([gw, gh], [io.mouse_pos()[0] - gx, io.mouse_pos()[1] - gy]);
+    let on_screen = |p: [f32; 2]| [p[0] + gx, p[1] + gy];
     if !ui.is_mouse_down(MouseButton::Left) {
         st.gizmo.let_go();
     }
@@ -357,22 +401,22 @@ fn handles(ui: &Ui, st: &mut State) {
             }
         }
     }
-    if ui.is_mouse_clicked(MouseButton::Left) && !io.want_capture_mouse() && !io.key_alt() {
+    if ui.is_mouse_clicked(MouseButton::Left) && st.game_hovered && !io.key_alt() {
         st.gizmo.press(&view, size, &now, mouse);
     }
     if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
         st.document.set(hash, to, true);
     }
     let draw = ui.get_background_draw_list();
-    let over = !io.want_capture_mouse() || st.gizmo.dragging();
+    let over = st.game_hovered || st.gizmo.dragging();
     let turning = st.gizmo.mode == Mode::Turn;
     for (handle, color) in st.gizmo.handles(&view, size, &now, mouse).into_iter().zip(ARROWS) {
         let Some(h) = handle else { continue };
         let (color, thick) = if h.held && over { (ARROW_HELD, 5.0) } else { (color, 3.0) };
         for l in h.line.windows(2) {
-            draw.add_line(l[0], l[1], color).thickness(thick).build();
+            draw.add_line(on_screen(l[0]), on_screen(l[1]), color).thickness(thick).build();
         }
-        if let Some(&end) = h.line.last().filter(|_| !turning) {
+        if let Some(end) = h.line.last().filter(|_| !turning).map(|&e| on_screen(e)) {
             if st.gizmo.mode == Mode::Size {
                 let corner = |by: f32| [end[0] + by, end[1] + by];
                 draw.add_rect(corner(-5.0), corner(5.0), color).filled(true).build();
@@ -406,13 +450,13 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     let at = io.mouse_pos();
     if ui.is_mouse_clicked(MouseButton::Left) {
         // With Option held a drag moves a camera.
-        st.pressed = (!io.want_capture_mouse() && !io.key_alt() && !st.gizmo.dragging()).then_some(at);
+        st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging()).then_some(at);
     }
     if ui.is_mouse_released(MouseButton::Left) {
         let pressed = st.pressed.take().filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < CLICK);
-        let [w, h] = io.display_size();
+        let [x, y, w, h] = st.game;
         if pressed.is_some() && w > 0.0 && h > 0.0 {
-            backend::with(|b| b.pick([at[0] / w * 2.0 - 1.0, 1.0 - at[1] / h * 2.0]));
+            backend::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
         }
     }
 }
@@ -432,16 +476,16 @@ impl Camera {
     const NEW: Camera = Camera { fly: true, load_around: true, freeze: true, on: false, speed: 1.0 };
 
     /// Moves the free camera while it is on.
-    fn update(&mut self, ui: &Ui) {
+    fn update(&mut self, ui: &Ui, game: [f32; 4], hovered: bool) {
         let on = backend::with(|b| [b.free_camera(), b.debug_camera()].contains(&Some(true))).unwrap_or(false);
         if on {
             // While it steers, the mouse stays where it is.
             let (a, b) = (std::mem::take(&mut *STEERED.lock().unwrap()), ui.io().mouse_delta());
             let by = [a[0] + b[0], a[1] + b[1]];
-            let hint = if self.fly { self.flown(ui, by) } else { self.dragged(ui, by) };
-            let [w, h] = ui.io().display_size();
+            let hint = if self.fly { self.flown(ui, by, hovered) } else { self.dragged(ui, by, hovered) };
+            let [x, y, w, h] = game;
             let [tw, _] = ui.calc_text_size(hint);
-            ui.get_foreground_draw_list().add_text([(w - tw) * 0.5, h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
+            ui.get_foreground_draw_list().add_text([x + (w - tw) * 0.5, y + h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
             backend::with(|b| b.load_around_camera(self.load_around));
             backend::with(|b| b.freeze(self.freeze));
         } else if self.on {
@@ -449,12 +493,12 @@ impl Camera {
             backend::with(|b| b.load_around_camera(false));
             backend::with(|b| b.freeze(false));
         }
-        super::set_steers(on && !ui.io().want_capture_mouse());
+        super::set_steers(on && hovered);
         self.on = on;
     }
 
     /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
-    fn flown(&mut self, ui: &Ui, dragged: [f32; 2]) -> &'static str {
+    fn flown(&mut self, ui: &Ui, dragged: [f32; 2], hovered: bool) -> &'static str {
         let io = ui.io();
         let mut flight = backend::Flight::default();
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
@@ -463,7 +507,7 @@ impl Camera {
             flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
             flight.rise = axis(Key::E, Key::Q);
         }
-        if !io.want_capture_mouse() {
+        if hovered {
             if ui.is_mouse_down(MouseButton::Right) {
                 let [x, y] = dragged;
                 flight.turn = [x * TURN, -y * TURN];
@@ -480,10 +524,10 @@ impl Camera {
     /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for
     /// trackpads), pans; the wheel goes nearer or farther. With Option held, the drags agl's debug camera takes: left
     /// rotates, middle pans, and right, or left and middle together, go nearer or farther.
-    fn dragged(&mut self, ui: &Ui, [x, y]: [f32; 2]) -> &'static str {
+    fn dragged(&mut self, ui: &Ui, [x, y]: [f32; 2], hovered: bool) -> &'static str {
         backend::with(|b| b.fly_camera(None));
         let io = ui.io();
-        if !io.want_capture_mouse() {
+        if hovered {
             use backend::CameraDrag::{Dolly, Pan, Rotate};
             let drag = |what, by| backend::with(|b| b.drag_camera(what, by));
             let (across, wheel) = (io.mouse_wheel_h(), io.mouse_wheel());

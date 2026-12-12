@@ -256,13 +256,17 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 } else {
                     (src.width() as u64, src.height() as u64)
                 };
-                static CONTENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                 #[cfg(target_os = "macos")]
-                if crate::host::display::follow_window_shape(layer) {
-                    CONTENT.store(0, Ordering::Relaxed);
-                }
-                if CONTENT.swap(w << 32 | h, Ordering::Relaxed) != w << 32 | h {
+                {
+                    crate::host::display::follow_window_shape(layer);
                     crate::host::display::content_size_changed(layer, w as f64, h as f64);
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    static CONTENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    if CONTENT.swap(w << 32 | h, Ordering::Relaxed) != w << 32 | h {
+                        crate::host::display::content_size_changed(layer, w as f64, h as f64);
+                    }
                 }
             }
             // Display link: the drawable for the next refresh it scheduled (and when that is); else the layer's.
@@ -291,19 +295,24 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 };
                 d
             };
+            // While the editor has focus the picture goes into its Game window; the rest is under its panels.
+            let area = crate::editor::picture_area();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             unsafe {
                 let att = pass.colorAttachments().objectAtIndexedSubscript(0);
                 att.setTexture(Some(&drawable.texture()));
-                att.setLoadAction(MTLLoadAction::DontCare);
+                if area.is_some() {
+                    att.setLoadAction(MTLLoadAction::Clear);
+                    att.setClearColor(MTLClearColor { red: 0.1, green: 0.1, blue: 0.1, alpha: 1.0 });
+                } else {
+                    att.setLoadAction(MTLLoadAction::DontCare);
+                }
                 att.setStoreAction(MTLStoreAction::Store);
             }
             let Some(cb) = g.queue.commandBuffer() else {
                 return;
             };
             if let Some(enc) = cb.renderCommandEncoderWithDescriptor(&pass) {
-                enc.setRenderPipelineState(&g.blit);
-                unsafe { enc.setFragmentTexture_atIndex(Some(&src), 0) };
                 let tw = src.width() as f32;
                 let th = src.height() as f32;
                 let (cx, cy, cw, ch) = if crop[2] > 0 && crop[3] > 0 {
@@ -316,6 +325,15 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 } else {
                     (0.0, 0.0, tw, th)
                 };
+                if let Some([fx, fy, fw, fh]) = area {
+                    // The game renders at the area's shape; until it follows (or if it cannot), its picture is fitted in.
+                    let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
+                    let shape = crate::config::display_aspect().map_or(cw / ch, |a| a as f32);
+                    let [x, y, w, h] = crate::editor::fit([fx * dw, fy * dh, fw * dw, fh * dh], shape).map(f64::from);
+                    enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
+                }
+                enc.setRenderPipelineState(&g.blit);
+                unsafe { enc.setFragmentTexture_atIndex(Some(&src), 0) };
                 let is_lower_left = crate::nvn::api::window_origin_mode() == 0;
                 let crop_uv: [f32; 4] = if is_lower_left {
                     // NVN LOWER_LEFT window origin (Kirby; TotK uses UPPER_LEFT): rendering keeps the Switch's memory row order

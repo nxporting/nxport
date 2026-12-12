@@ -366,11 +366,21 @@ pub fn run_main_thread() -> ! {
     std::process::exit(0);
 }
 
-/// The game presents a new size (metal::present): the drawable takes it; kCAGravityResizeAspect fits it into the window.
+/// The size the game presents (metal::present, at every present): the drawable takes it and kCAGravityResizeAspect fits
+/// it into the window. While the editor shows the game in its Game window, the drawable is the window itself (in points,
+/// the editor's units): the editor's panels are laid out over the whole window and the picture is drawn into the Game
+/// window's area.
 pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64) {
-    // A game rendering at another screen shape (config::display_aspect) still draws a 16:9 image: present it widened.
-    let w = crate::config::display_aspect().map_or(w, |a| (h * a).round());
-    layer.setDrawableSize(NSSize::new(w, h));
+    let size = if crate::editor::picture_area().is_some() {
+        layer.bounds().size
+    } else {
+        // A game rendering at another screen shape (config::display_aspect) still draws a 16:9 image: present it widened.
+        NSSize::new(crate::config::display_aspect().map_or(w, |a| (h * a).round()), h)
+    };
+    let now = layer.drawableSize();
+    if size.width >= 1.0 && size.height >= 1.0 && (now.width != size.width || now.height != size.height) {
+        layer.setDrawableSize(size);
+    }
 }
 
 static WINDOW_ASPECT: AtomicU64 = AtomicU64::new(0);
@@ -402,7 +412,9 @@ pub fn follow_window_shape(layer: &CAMetalLayer) -> bool {
         }
     }
     WINDOW_ASPECT.store(a.to_bits(), Ordering::Relaxed);
-    crate::host::live::screen_shape(a)
+    // While the editor has focus the game is shown in its Game window: it renders at that window's shape.
+    let shown = crate::editor::picture_area().map_or(a, |[_, _, w, h]| a * (w / h) as f64);
+    crate::host::live::screen_shape(shown)
 }
 
 static LAYER_PTR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
