@@ -223,6 +223,15 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Place a placed actor somewhere else (queued for the game's main thread).
     fn set_transform(&self, _id: u64, _hash: u64, _transform: Transform) {}
+    /// A file of the game's (its RomFS path, without ".zs"), as the game loads it: a mod's in place of its own,
+    /// decompressed. On the game's main thread.
+    fn file(&self, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
+    /// A file in one of the game's archives, loaded as `file` loads.
+    fn file_in_archive(&self, _archive: &str, _path: &str) -> Option<Vec<u8>> {
+        None
+    }
     /// Has the game make room for `size` bytes when it loads the file `path` (as its resource size table names it), at
     /// least. Returns whether it will.
     fn allow_file_size(&self, _path: &str, _size: u32) -> bool {

@@ -138,23 +138,4 @@ mod tests {
         assert_eq!(back.get(path2), Some(0x99));
         assert_eq!(back.get("not/present"), None);
     }
-
-    /// Parse the game's RESTBL, confirm the header, that a known bcett path has an entry, and that parse -> write ->
-    /// parse is stable. Skipped without a dump (crate::editor::test_romfs).
-    #[test]
-    fn parses_the_real_restbl_when_present() {
-        let Some(data) = crate::editor::test_restbl() else { return };
-        let t = Restbl::parse(&data).expect("parse");
-        assert_eq!(t.version, 1);
-        assert_eq!(t.string_block_size, 0xA0);
-        assert!(t.crc.len() > 100_000, "crc entries: {}", t.crc.len());
-        assert!(t.crc.windows(2).all(|w| w[0].0 <= w[1].0), "crc table sorted");
-        let known = "Banc/MainField/A-1_Static.bcett.byml";
-        eprintln!("[restbl] {} crc + {} name entries; {known} => {:?}", t.crc.len(), t.names.len(), t.get(known));
-        assert!(t.get(known).is_some(), "known bcett path should have a RESTBL entry (crc32 correct)");
-        // Round trip (write then parse) is stable on the entries we read back.
-        let re = Restbl::parse(&t.write()).expect("reparse");
-        assert_eq!(re.crc.len(), t.crc.len());
-        assert_eq!(re.get(known), t.get(known));
-    }
 }

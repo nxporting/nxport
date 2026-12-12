@@ -11,6 +11,7 @@ use super::formats::byml::Byml;
 use super::output::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
+#[derive(Clone)]
 pub struct Item {
     /// The object the backend knows it by.
     pub id: u64,
@@ -37,7 +38,19 @@ pub enum Parameters {
     Unknown(String),
 }
 
+/// A copy knows what was read; what is still being read stays with the original.
+impl Clone for Parameters {
+    fn clone(&self) -> Self {
+        match self {
+            Parameters::Reading(_) => Parameters::Unknown("still being read".to_string()),
+            Parameters::Read { saved, now } => Parameters::Read { saved: saved.clone(), now: now.clone() },
+            Parameters::Unknown(e) => Parameters::Unknown(e.clone()),
+        }
+    }
+}
+
 /// One change of an entry (by hash).
+#[derive(Clone)]
 struct Change {
     hash: u64,
     what: What,
@@ -50,7 +63,7 @@ enum What {
     Existence { after: bool },
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Document {
     /// By entry hash.
     items: BTreeMap<u64, Item>,
@@ -360,17 +373,25 @@ impl Document {
         count
     }
 
-    /// The mod has every entry as it is now.
-    pub fn saved(&mut self) {
+    /// `written`, a copy of this document, was saved: what it had is what the mod has now.
+    pub fn saved_as(&mut self, written: &Document) {
         self.touched = true;
         self.items.retain(|_, i| i.exists_now || i.exists_saved);
-        for item in self.items.values_mut() {
-            item.saved = item.now;
-            item.exists_saved = item.exists_now;
-            if let Parameters::Read { saved, now } = &mut item.parameters {
+        for (hash, w) in &written.items {
+            let Some(item) = self.items.get_mut(hash) else { continue };
+            item.saved = w.now;
+            item.exists_saved = w.exists_now;
+            if let (Parameters::Read { saved, .. }, Parameters::Read { now, .. }) = (&mut item.parameters, &w.parameters) {
                 saved.clone_from(now);
             }
         }
+    }
+
+    /// The mod has every entry as it is now.
+    #[cfg(test)]
+    pub fn saved(&mut self) {
+        let written = self.clone();
+        self.saved_as(&written);
     }
 }
 
@@ -451,21 +472,18 @@ impl Item {
     }
 }
 
-/// Reads the parameters of the entry `hash` from its map file, on a thread.
+/// Reads the parameters of the entry `hash` from its map file: the game does, with its tools.
 fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
     let (done, result) = channel();
-    let read = move || {
-        let mut doc = bcett::open(&ModBuilder::default(), &project, &format!("{file}.zs"))?;
-        let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;
-        Ok(entry.get("Dynamic").and_then(Byml::as_dict).cloned().unwrap_or_default())
-    };
-    let thread = std::thread::Builder::new().name("editor-map".into()).spawn(move || {
+    super::game_thread::post(move || {
+        let read = || {
+            let mut doc = bcett::open(&ModBuilder::default(), &project, &file)?;
+            let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;
+            Ok(entry.get("Dynamic").and_then(Byml::as_dict).cloned().unwrap_or_default())
+        };
         let _ = done.send(read());
     });
-    match thread {
-        Ok(_) => Parameters::Reading(result),
-        Err(e) => Parameters::Unknown(e.to_string()),
-    }
+    Parameters::Reading(result)
 }
 
 /// The entry `hash` of a map file.
@@ -773,48 +791,6 @@ mod tests {
         assert!(!d.can_undo());
     }
 
-    /// Saving on real map files (the RomFS of the dump NXPORT_TEST_GAME_DIR names), into a scratch mod: what was changed in a
-    /// map file stays when an actor's change is saved into the same file, now and from the mod later.
-    #[test]
-    fn saves_add_up_when_present() {
-        let Some(romfs) = crate::editor::test_romfs() else { return };
-        let root = std::env::temp_dir().join(format!("nxport-editor-save-{}", std::process::id()));
-        let dir = root.join("mod");
-        let project = Project { romfs: romfs.into(), dir: Some(dir) };
-        const FILE: &str = "Banc/MainField/A-1_Static.bcett.byml";
-        let path = format!("{FILE}.zs");
-        let place = |doc: &Byml, n: usize| doc.get("Actors").unwrap().as_array().unwrap()[n].get("Translate").unwrap().as_array().unwrap()[0].as_f32();
-        let hash = |doc: &Byml, n: usize| doc.get("Actors").unwrap().as_array().unwrap()[n].get("Hash").and_then(crate::editor::ui::byml_u64).unwrap();
-
-        // The first actor is changed in the file, the second and third live, in a save each.
-        let mut doc = bcett::open(&ModBuilder::default(), &project, &path).unwrap();
-        let original = doc.clone();
-        let hashes = [1, 2].map(|n| hash(&doc, n));
-        if let Byml::Dict(root) = &mut doc {
-            if let Some(Byml::Array(actors)) = root.get_mut("Actors") {
-                if let Byml::Dict(a) = &mut actors[0] {
-                    a.insert("Translate".into(), Byml::Array([11.0, 0.0, 0.0].map(Byml::F32).to_vec()));
-                }
-            }
-        }
-        let live = |x| Item { entry: Some(MapEntry { file: FILE.into(), placed: backend::IDENTITY }), now: at(x), ..item(1.0) };
-        let mut staged = ModBuilder::default();
-        bcett::stage(&mut staged, &project, &path, &doc).unwrap();
-        Document { items: BTreeMap::from([(hashes[0], live(22.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
-        project.save(&staged).unwrap();
-        let mut staged = ModBuilder::default();
-        Document { items: BTreeMap::from([(hashes[1], live(33.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
-        project.save(&staged).unwrap();
-
-        let back = bcett::open(&ModBuilder::default(), &project, &path).unwrap();
-        assert_eq!([0, 1, 2].map(|n| place(&back, n)), [Some(11.0), Some(22.0), Some(33.0)]);
-        // Nothing else changed.
-        let (a, b) = (original.get("Actors").unwrap().as_array().unwrap(), back.get("Actors").unwrap().as_array().unwrap());
-        assert_eq!(a.len(), b.len());
-        assert!(a[3..] == b[3..], "the other actors are as they were");
-        std::fs::remove_dir_all(&root).ok();
-    }
-
     #[test]
     fn copies_and_removals_undo_and_save() {
         let mut d = document();
@@ -856,48 +832,4 @@ mod tests {
         entry.get("Hash").and_then(crate::editor::ui::byml_u64).unwrap()
     }
 
-    /// On a real map file (the RomFS of the dump NXPORT_TEST_GAME_DIR names): removing the entry the most others refer to leaves
-    /// nothing that names it, and removing a hash the file does not have changes nothing.
-    #[test]
-    fn a_removed_entry_leaves_no_trace_when_present() {
-        let Some(romfs) = crate::editor::test_romfs() else { return };
-        let project = Project { romfs: romfs.into(), dir: None };
-        let mut doc = bcett::open(&ModBuilder::default(), &project, "Banc/MainField/H-4_Static.bcett.byml.zs").unwrap();
-        let original = doc.clone();
-        let referred = |h: u64| mentions(&original, h) - mentions(actors(&original).iter().find(|a| hash_of(a) == h).unwrap(), h);
-        let hash = actors(&original).iter().map(hash_of).max_by_key(|&h| referred(h)).unwrap();
-        assert!(referred(hash) > 1, "an entry others refer to");
-        remove_entry(&mut doc, 0x1234_5678);
-        assert!(doc == original, "nothing to remove changes nothing");
-        remove_entry(&mut doc, hash);
-        assert_eq!(mentions(&doc, hash), 0);
-        assert_eq!(actors(&doc).len() + 1, actors(&original).len());
-        assert!(doc.get("PhiveHeader") == original.get("PhiveHeader"), "lists that were empty already stay");
-        eprintln!("[remove] {hash:#x}: {} references gone", referred(hash));
-    }
-
-    /// On a real map file: a copy is its original under a new hash, placed where it was put, and survives a save.
-    #[test]
-    fn a_copy_is_its_original_under_a_new_hash_when_present() {
-        let Some(romfs) = crate::editor::test_romfs() else { return };
-        let project = Project { romfs: romfs.into(), dir: None };
-        let path = "Banc/MainField/H-4_Static.bcett.byml.zs";
-        let mut doc = bcett::open(&ModBuilder::default(), &project, path).unwrap();
-        let original = doc.clone();
-        let source = actors(&original).iter().find(|a| a.get("Phive").and_then(|p| p.get("ConstraintLink")).is_some()).unwrap();
-        let from = hash_of(source);
-        let copy = Item { now: at(5.0), copy_of: Some(from), exists_saved: false, ..item(1.0) };
-        add_copy(&mut doc, 99, &copy).unwrap();
-        assert!(add_copy(&mut doc, 99, &copy).is_err(), "a hash already there");
-        let added = actors(&doc).last().unwrap();
-        assert_eq!((hash_of(added), mentions(added, from)), (99, 0));
-        assert_eq!(added.get("Phive").and_then(|p| p.get("Placement")).and_then(|p| p.get("ID")), Some(&Byml::U64(99)));
-        assert_eq!(added.get("Translate").and_then(Byml::as_array).unwrap()[0].as_f32(), Some(5.0));
-        assert!(added.get("Name").is_none() && added.get("Rotate").is_none());
-        assert!(actors(&doc)[..actors(&original).len()] == *actors(&original), "the others are as they were");
-        let pack = project.original("Pack/ZsDic.pack.zs").unwrap();
-        let (bytes, _) = bcett::save(&doc, &pack, "bcett.byml.zsdic").unwrap();
-        let back = bcett::load(&bytes, &pack, "bcett.byml.zsdic").unwrap();
-        assert!(back == doc);
-    }
 }

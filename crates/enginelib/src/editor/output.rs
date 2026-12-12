@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Default)]
 pub struct ModBuilder {
     files: BTreeMap<String, Vec<u8>>,
+    /// What files of the game's were made from, as edited (RomFS path without ".zs" to its bytes): kept with the mod, in
+    /// its source folder, so it is edited again from them.
+    sources: BTreeMap<String, Vec<u8>>,
 }
 
 impl ModBuilder {
@@ -26,6 +29,7 @@ impl ModBuilder {
 
     pub fn clear(&mut self) {
         self.files.clear();
+        self.sources.clear();
     }
 
     /// A file accumulated so far.
@@ -33,9 +37,18 @@ impl ModBuilder {
         self.files.get(rel).map(Vec::as_slice)
     }
 
+    /// Adds or replaces what the game's file `path` (RomFS-relative, without ".zs") is made from.
+    pub fn set_source(&mut self, path: &str, bytes: Vec<u8>) {
+        self.sources.insert(source_name(path), bytes);
+    }
+
+    pub fn source(&self, path: &str) -> Option<&[u8]> {
+        self.sources.get(&source_name(path)).map(Vec::as_slice)
+    }
+
     /// Write the accumulated files into `dir`, keeping the others there. Returns `dir`.
     pub fn add_to(&self, dir: &Path) -> Result<PathBuf, String> {
-        for (rel, bytes) in &self.files {
+        for (rel, bytes) in self.files.iter().chain(&self.sources) {
             let path = dir.join(rel);
             let parent = path.parent().ok_or_else(|| format!("invalid path '{rel}'"))?;
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -66,11 +79,6 @@ impl Project {
         Project { romfs: crate::game::romfs().to_path_buf(), dir: root.map(|r| r.join(sanitize(name))) }
     }
 
-    /// One of the game's RomFS files.
-    pub fn original(&self, rel: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.romfs.join(rel.trim_start_matches('/'))).ok()
-    }
-
     /// Where saves are kept: what the mod becomes at the next start, and what it was before the last.
     fn saves(&self) -> Option<PathBuf> {
         let dir = self.dir.as_ref()?;
@@ -95,14 +103,15 @@ impl Project {
         Some(self.saves()?.join("shown"))
     }
 
-    /// A RomFS file as an edit starts from it: as in `staged`, else as saved, else as the mod has it, else the game's.
-    pub fn base(&self, staged: &ModBuilder, rel: &str) -> Option<Vec<u8>> {
-        let in_mod = format!("romfs/{}", rel.trim_start_matches('/'));
+    /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as staged, else as saved, else as the
+    /// game loads it (a mod's, else its own). The game's load is on its main thread.
+    pub fn base(&self, staged: &ModBuilder, path: &str) -> Option<Vec<u8>> {
+        let path = game_path(path);
         staged
-            .get(&in_mod)
+            .source(path)
             .map(<[u8]>::to_vec)
-            .or_else(|| std::fs::read(self.newest()?.join(in_mod)).ok())
-            .or_else(|| self.original(rel))
+            .or_else(|| std::fs::read(self.newest()?.join(source_name(path))).ok())
+            .or_else(|| super::backend::with(|b| b.file(path)).flatten())
     }
 
     /// The game's resource size table (its name has the game's version), as a RomFS path.
@@ -147,6 +156,17 @@ impl Project {
 }
 
 const NO_MODS: &str = "no mod directory is configured for this game";
+
+/// A game file's path as the game loads it: RomFS-relative, without ".zs".
+pub fn game_path(path: &str) -> &str {
+    let path = path.trim_start_matches('/');
+    path.strip_suffix(".zs").unwrap_or(path)
+}
+
+/// Where in a mod the source of the game's file `path` is.
+fn source_name(path: &str) -> String {
+    format!("source/{}", game_path(path))
+}
 
 /// Puts what the editor saved into its mods under `root`, a directory mods are loaded from.
 pub fn start(root: &Path) {
@@ -239,6 +259,7 @@ mod tests {
         let save = |f: &str, v: u8| {
             let mut b = ModBuilder::default();
             b.set(format!("romfs/{f}"), vec![v]);
+            b.set_source(f, vec![v]);
             project.save(&b).unwrap();
         };
 

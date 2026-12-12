@@ -75,6 +75,8 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
+    /// What the game is doing for the File plane (it loads and saves the map files): its answer, when it has one.
+    pending: Option<std::sync::mpsc::Receiver<Done>>,
     journal: Journal,
     gizmo: Gizmo,
     camera: Camera,
@@ -118,6 +120,7 @@ impl Default for State {
             pressed: None,
             insp_split: 0.6,
             document: Document::default(),
+            pending: None,
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             camera: Camera::NEW,
@@ -181,6 +184,7 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         st.document.finish_drag();
     }
     st.document.update();
+    st.take_done();
     let project = Project::current(&st.mod_name);
     if let Err(e) = st.journal.update(&mut st.document, &project) {
         st.status = format!("Changes are not kept: {e}");
@@ -904,25 +908,49 @@ pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
 // Map (bcett) state logic — drives the validated File-plane pipeline (editor::bcett).
 // ---------------------------------------------------------------------------
 
+/// What the game did for the File plane.
+enum Done {
+    /// A map file opened (its path), with what was staged then.
+    Opened(String, Result<(Byml, ModBuilder), String>),
+    /// What was saved (the document as written), and the map files the running game could not be given.
+    Saved(Result<(Document, Vec<String>), String>),
+}
+
 impl State {
     fn load(&mut self) {
-        // What was changed in the file loaded before is still to be saved.
-        if let Err(e) = self.stage_map() {
-            self.status = format!("Not loaded: {e}");
-            return;
-        }
         self.read_map(self.path.clone());
-        self.selected = (!self.actors.is_empty()).then_some(0);
     }
 
-    /// Reads the map file `path`, as it is to be saved.
+    /// Has the game read the map file `path`, as it is to be saved; what was changed in the one loaded before is staged
+    /// first, as it is still to be saved.
     fn read_map(&mut self, path: String) {
-        self.doc = None;
-        self.doc_changed = false;
-        self.actors.clear();
-        self.loaded_sel = None;
-        match bcett::open(&self.out, &Project::current(&self.mod_name), &path) {
-            Ok(doc) => {
+        if self.pending.is_some() {
+            return;
+        }
+        let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
+        let (mut out, project) = (self.out.clone(), Project::current(&self.mod_name));
+        let (done, answer) = std::sync::mpsc::channel();
+        super::game_thread::post(move || {
+            let opened = (|| {
+                if let Some((file, doc)) = &changed {
+                    bcett::stage(&mut out, &project, file, doc).map_err(|e| format!("Not loaded: {e}"))?;
+                }
+                Ok((bcett::open(&out, &project, &path).map_err(|e| format!("load failed: {e}"))?, out))
+            })();
+            let _ = done.send(Done::Opened(path, opened));
+        });
+        self.pending = Some(answer);
+    }
+
+    /// Takes in what the game has done.
+    fn take_done(&mut self) {
+        let Some(done) = self.pending.as_ref().and_then(|p| p.try_recv().ok()) else { return };
+        self.pending = None;
+        match done {
+            Done::Opened(path, Ok((doc, out))) => {
+                self.out = out;
+                self.doc_changed = false;
+                self.loaded_sel = None;
                 self.actors = doc
                     .get("Actors")
                     .and_then(Byml::as_array)
@@ -938,10 +966,25 @@ impl State {
                             .collect()
                     })
                     .unwrap_or_default();
+                self.selected = (!self.actors.is_empty()).then_some(0);
                 self.doc = Some(doc);
                 self.doc_path = path;
             }
-            Err(e) => self.status = format!("load failed: {e}"),
+            Done::Opened(_, Err(e)) => self.status = e,
+            Done::Saved(Ok((written, missing))) => {
+                self.out.clear();
+                self.doc_changed = false;
+                self.document.saved_as(&written);
+                self.status = if missing.is_empty() {
+                    "Saved.".to_string()
+                } else {
+                    format!("Saved, but the running game was not given {}.", missing.join(", "))
+                };
+                if self.doc.is_some() {
+                    self.read_map(self.doc_path.clone());
+                }
+            }
+            Done::Saved(Err(e)) => self.status = format!("Not saved: {e}"),
         }
     }
 
@@ -997,49 +1040,39 @@ impl State {
         self.doc_changed = true;
     }
 
-    /// Adds the loaded map file to the output mod, if it was changed.
-    fn stage_map(&mut self) -> Result<(), String> {
-        let Some(doc) = self.doc.as_ref().filter(|_| self.doc_changed) else { return Ok(()) };
-        bcett::stage(&mut self.out, &Project::current(&self.mod_name), &self.doc_path, doc)?;
-        self.doc_changed = false;
-        Ok(())
-    }
-
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
         self.document.unsaved() + self.doc_changed as usize + self.out.len()
     }
 
-    /// Writes everything changed into the mod.
+    /// Has the game write everything changed into the mod.
     fn save(&mut self) {
-        self.status = match self.write_mod() {
-            Ok(missing) if missing.is_empty() => "Saved.".to_string(),
-            Ok(missing) => format!("Saved, but the running game was not given {}.", missing.join(", ")),
-            Err(e) => format!("Not saved: {e}"),
-        };
-    }
-
-    /// Returns the map files the running game could not be given.
-    fn write_mod(&mut self) -> Result<Vec<String>, String> {
         if self.unsaved() == 0 {
-            return Err("nothing was changed".to_string());
+            self.status = "Not saved: nothing was changed".to_string();
+            return;
         }
-        // The map file first: the actors' changes go into it where it is theirs.
-        self.stage_map()?;
-        // In a copy: an actor's change that could not be written can still be undone.
-        let mut out = self.out.clone();
-        let project = Project::current(&self.mod_name);
-        self.document.stage(&mut out, &project)?;
-        project.save(&out)?;
-        let missing = bcett::show(&project, &out, &|file, size| {
-            backend::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
+        if self.pending.is_some() {
+            return;
+        }
+        let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
+        let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
+        let (done, answer) = std::sync::mpsc::channel();
+        super::game_thread::post(move || {
+            let saved = (|| {
+                // The map file first: the actors' changes go into it where it is theirs.
+                if let Some((file, doc)) = &changed {
+                    bcett::stage(&mut out, &project, file, doc)?;
+                }
+                document.stage(&mut out, &project)?;
+                project.save(&out)?;
+                let missing = bcett::show(&project, &out, &|file, size| {
+                    backend::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
+                });
+                Ok((document, missing))
+            })();
+            let _ = done.send(Done::Saved(saved));
         });
-        self.out.clear();
-        self.document.saved();
-        if self.doc.is_some() {
-            self.read_map(self.doc_path.clone());
-        }
-        Ok(missing)
+        self.pending = Some(answer);
     }
 }
 

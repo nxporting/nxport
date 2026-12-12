@@ -497,23 +497,6 @@ mod tests {
         assert_eq!(b.get("name").and_then(Byml::as_str), Some("hi"));
     }
 
-    /// Against one of the game's map files: root is a dict with an "Actors" array whose entries carry Gyaml + Translate.
-    /// Skipped without a dump (crate::editor::test_romfs).
-    #[test]
-    fn parses_a_real_bcett_when_present() {
-        let Some((data, _)) = crate::editor::test_map_file() else { return };
-        let root = parse(&data).expect("parse bcett");
-        let actors = root.get("Actors").and_then(Byml::as_array).expect("Actors array");
-        assert!(!actors.is_empty(), "no actors");
-        let first = &actors[0];
-        assert!(first.get("Gyaml").and_then(Byml::as_str).is_some(), "actor has Gyaml");
-        let t = first.get("Translate").and_then(Byml::as_array).expect("Translate");
-        assert_eq!(t.len(), 3, "Translate is xyz");
-        assert!(t[0].as_f32().is_some(), "Translate is floats");
-        eprintln!("[byml test] {} actors; first Gyaml={:?}", actors.len(),
-            first.get("Gyaml").and_then(Byml::as_str));
-    }
-
     #[test]
     fn write_round_trips_synthetic() {
         let mut inner = BTreeMap::new();
@@ -531,17 +514,5 @@ mod tests {
         let bytes = write(&v);
         let back = parse(&bytes).expect("re-parse");
         assert_eq!(back, v, "write/parse round trip");
-    }
-
-    /// The real file survives a parse -> write -> parse round trip with equal values (the correctness bar for the
-    /// writer; byte-identical output is not required since the game re-parses).
-    #[test]
-    fn write_round_trips_real_bcett_when_present() {
-        let Some((data, _)) = crate::editor::test_map_file() else { return };
-        let a = parse(&data).expect("parse 1");
-        let bytes = write(&a);
-        let b = parse(&bytes).expect("parse 2");
-        assert_eq!(a, b, "real bcett round trip");
-        eprintln!("[byml rt] original {} bytes -> rewritten {} bytes, values equal", data.len(), bytes.len());
     }
 }

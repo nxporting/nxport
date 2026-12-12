@@ -169,6 +169,14 @@ impl GameEditorBackend for ModuleSystemEditor {
         out
     }
 
+    fn file(&self, path: &str) -> Option<Vec<u8>> {
+        Some(super::ares::Handle::load(path)?.data().to_vec())
+    }
+
+    fn file_in_archive(&self, archive: &str, path: &str) -> Option<Vec<u8>> {
+        Some(super::ares::Handle::load(archive)?.archive()?.get_file(path)?.to_vec())
+    }
+
     fn allow_file_size(&self, path: &str, size: u32) -> bool {
         let Some(table) = Self::global(self.addrs.resource_mgr).and_then(|m| read_u64(m + l().resource_sizes)) else {
             return false;
