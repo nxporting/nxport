@@ -376,6 +376,17 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     crate::host::display::screen_shape();
 }
 
+/// The camera's controls, centred under the Game window's picture, on one line: smaller wherever it would not fit.
+fn camera_hint(ui: &Ui, [x, y, w, h]: [f32; 4], hint: &str) {
+    const MARGIN: f32 = 12.0;
+    let room = (w - 2.0 * MARGIN).max(1.0);
+    let [line, height] = ui.calc_text_size(hint);
+    let scale = (room / line).min(1.0);
+    let at = [x + (w - line * scale) * 0.5, y + h - MARGIN - height * scale];
+    let size = ui.current_font_size() * scale;
+    ui.get_foreground_draw_list().add_text_with_font(ui.current_font(), size, at, [1.0, 1.0, 1.0, 0.8], hint, 0.0, None);
+}
+
 /// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.
 const ARROWS: [[f32; 4]; 3] = [[1.0, 0.25, 0.25, 1.0], [0.3, 0.9, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]];
 const ARROW_HELD: [f32; 4] = [1.0, 0.85, 0.2, 1.0];
@@ -485,9 +496,7 @@ impl Camera {
             let (a, b) = (std::mem::take(&mut *STEERED.lock().unwrap()), ui.io().mouse_delta());
             let by = [a[0] + b[0], a[1] + b[1]];
             let hint = if self.fly { self.flown(ui, by, hovered) } else { self.dragged(ui, by, hovered) };
-            let [x, y, w, h] = game;
-            let [tw, _] = ui.calc_text_size(hint);
-            ui.get_foreground_draw_list().add_text([x + (w - tw) * 0.5, y + h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
+            camera_hint(ui, game, hint);
             backend::with(|b| b.load_around_camera(self.load_around));
             backend::with(|b| b.freeze(self.freeze));
         } else if self.on {
