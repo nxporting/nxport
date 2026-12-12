@@ -139,12 +139,11 @@ mod tests {
         assert_eq!(back.get("not/present"), None);
     }
 
-    /// Parse the real decompressed RESTBL (NXPORT_RESTBL), confirm the header, that a known bcett path has an entry,
-    /// and that parse -> write -> parse is stable. Skipped without game data.
+    /// Parse the game's RESTBL, confirm the header, that a known bcett path has an entry, and that parse -> write ->
+    /// parse is stable. Skipped without a dump (crate::editor::test_romfs).
     #[test]
     fn parses_the_real_restbl_when_present() {
-        let Ok(path) = std::env::var("NXPORT_RESTBL") else { return };
-        let data = std::fs::read(path).expect("read");
+        let Some(data) = crate::editor::test_restbl() else { return };
         let t = Restbl::parse(&data).expect("parse");
         assert_eq!(t.version, 1);
         assert_eq!(t.string_block_size, 0xA0);

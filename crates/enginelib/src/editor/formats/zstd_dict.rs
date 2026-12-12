@@ -75,15 +75,11 @@ mod tests {
         assert_eq!(decompress(&z).expect("decompress"), data);
     }
 
-    /// With the game's bcett dictionary, round-trips a decompressed bcett (compress -> decompress -> equal). Gated on
-    /// NXPORT_ZSDIC (the raw bcett.byml.zsdic) + NXPORT_BYML_TEST (a decompressed bcett); skipped without game data.
+    /// With the game's bcett dictionary, round-trips one of its map files (compress -> decompress -> equal). Skipped
+    /// without a dump (crate::editor::test_romfs).
     #[test]
     fn dict_round_trip_when_present() {
-        let (Ok(dic), Ok(byml)) = (std::env::var("NXPORT_ZSDIC"), std::env::var("NXPORT_BYML_TEST")) else {
-            return;
-        };
-        let dict = std::fs::read(dic).expect("dict");
-        let data = std::fs::read(byml).expect("byml");
+        let Some((data, dict)) = crate::editor::test_map_file() else { return };
         let z = compress_with_dict(&data, &dict, LEVEL).expect("compress");
         assert_eq!(decompress_with_dict(&z, &dict).expect("decompress"), data);
     }

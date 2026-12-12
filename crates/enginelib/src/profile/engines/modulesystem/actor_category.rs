@@ -84,11 +84,11 @@ fn groups(files: Files) -> Vec<Group> {
 mod tests {
     use super::*;
 
-    /// The groups and a few actor types' ones, read from the game's packs (NXPORT_TOTK_ROMFS = a TotK RomFS folder).
+    /// The groups and a few actor types' ones, read from the game's packs (the RomFS of the dump NXPORT_TEST_GAME_DIR names).
     /// Skipped without game data.
     #[test]
     fn groups_from_packs_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let files = |rel: &str| std::fs::read(format!("{romfs}/{rel}")).ok();
         let groups = groups(&files);
         eprintln!("{groups:#?}");

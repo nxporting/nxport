@@ -497,12 +497,11 @@ mod tests {
         assert_eq!(b.get("name").and_then(Byml::as_str), Some("hi"));
     }
 
-    /// Against a real game file when NXPORT_BYML_TEST points to a decompressed bcett: root is a dict with an "Actors"
-    /// array whose entries carry Gyaml + Translate. Skipped unless the env var is set (no game data in the repo).
+    /// Against one of the game's map files: root is a dict with an "Actors" array whose entries carry Gyaml + Translate.
+    /// Skipped without a dump (crate::editor::test_romfs).
     #[test]
     fn parses_a_real_bcett_when_present() {
-        let Ok(path) = std::env::var("NXPORT_BYML_TEST") else { return };
-        let data = std::fs::read(&path).expect("read test file");
+        let Some((data, _)) = crate::editor::test_map_file() else { return };
         let root = parse(&data).expect("parse bcett");
         let actors = root.get("Actors").and_then(Byml::as_array).expect("Actors array");
         assert!(!actors.is_empty(), "no actors");
@@ -538,8 +537,7 @@ mod tests {
     /// writer; byte-identical output is not required since the game re-parses).
     #[test]
     fn write_round_trips_real_bcett_when_present() {
-        let Ok(path) = std::env::var("NXPORT_BYML_TEST") else { return };
-        let data = std::fs::read(&path).expect("read");
+        let Some((data, _)) = crate::editor::test_map_file() else { return };
         let a = parse(&data).expect("parse 1");
         let bytes = write(&a);
         let b = parse(&bytes).expect("parse 2");

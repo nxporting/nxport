@@ -773,11 +773,11 @@ mod tests {
         assert!(!d.can_undo());
     }
 
-    /// Saving on real map files (NXPORT_TOTK_ROMFS = a TotK RomFS directory), into a scratch mod: what was changed in a
+    /// Saving on real map files (the RomFS of the dump NXPORT_TEST_GAME_DIR names), into a scratch mod: what was changed in a
     /// map file stays when an actor's change is saved into the same file, now and from the mod later.
     #[test]
     fn saves_add_up_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let root = std::env::temp_dir().join(format!("nxport-editor-save-{}", std::process::id()));
         let dir = root.join("mod");
         let project = Project { romfs: romfs.into(), dir: Some(dir) };
@@ -856,11 +856,11 @@ mod tests {
         entry.get("Hash").and_then(crate::editor::ui::byml_u64).unwrap()
     }
 
-    /// On a real map file (NXPORT_TOTK_ROMFS = a TotK RomFS directory): removing the entry the most others refer to leaves
+    /// On a real map file (the RomFS of the dump NXPORT_TEST_GAME_DIR names): removing the entry the most others refer to leaves
     /// nothing that names it, and removing a hash the file does not have changes nothing.
     #[test]
     fn a_removed_entry_leaves_no_trace_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let project = Project { romfs: romfs.into(), dir: None };
         let mut doc = bcett::open(&ModBuilder::default(), &project, "Banc/MainField/H-4_Static.bcett.byml.zs").unwrap();
         let original = doc.clone();
@@ -879,7 +879,7 @@ mod tests {
     /// On a real map file: a copy is its original under a new hash, placed where it was put, and survives a save.
     #[test]
     fn a_copy_is_its_original_under_a_new_hash_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let project = Project { romfs: romfs.into(), dir: None };
         let path = "Banc/MainField/H-4_Static.bcett.byml.zs";
         let mut doc = bcett::open(&ModBuilder::default(), &project, path).unwrap();

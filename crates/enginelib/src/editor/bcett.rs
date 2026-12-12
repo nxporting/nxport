@@ -110,12 +110,12 @@ pub fn export_mod(
 mod tests {
     use super::*;
 
-    /// End-to-end on real compressed game files (NXPORT_TOTK_ROMFS = a TotK RomFS dir): load A-1_Static.bcett.byml.zs,
+    /// End-to-end on real compressed game files (crate::editor::test_romfs): load A-1_Static.bcett.byml.zs,
     /// move the first actor, save, reload — and confirm the edit survived the whole BYML+zstd+dictionary round trip.
     /// Skipped without game data.
     #[test]
     fn edit_move_actor_round_trip_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let pack = std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).expect("ZsDic");
         let file = std::fs::read(format!("{romfs}/Banc/MainField/A-1_Static.bcett.byml.zs")).expect("bcett");
 
@@ -149,7 +149,7 @@ mod tests {
     /// survives the BYML+zstd round trip, and the actor's other Dynamic params are left intact. Gated on game data.
     #[test]
     fn edit_dynamic_param_round_trip_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let pack = std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).expect("ZsDic");
         let file = std::fs::read(format!("{romfs}/Banc/MainField/A-1_Static.bcett.byml.zs")).expect("bcett");
         let mut doc = load(&file, &pack, "bcett.byml.zsdic").expect("load");
@@ -202,10 +202,10 @@ mod tests {
     }
 
     /// Full "Save as a mod": edit, export_mod (bcett + updated RESTBL), write the mod folder to disk, then read both
-    /// files back and confirm the edit and the bumped RESTBL entry. Gated on NXPORT_TOTK_ROMFS.
+    /// files back and confirm the edit and the bumped RESTBL entry. Skipped without a dump (crate::editor::test_romfs).
     #[test]
     fn export_mod_writes_a_loadable_mod_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let pack = std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).expect("ZsDic");
         let bcett_zs_path = "Banc/MainField/A-1_Static.bcett.byml.zs";
         let bcett_res = "Banc/MainField/A-1_Static.bcett.byml";
@@ -248,10 +248,10 @@ mod tests {
     }
 
     /// Map files written again read back the same and, with the same nodes written once, are no bigger than the game's
-    /// (NXPORT_TOTK_ROMFS).
+    /// (crate::editor::test_romfs).
     #[test]
     fn rewritten_files_are_no_bigger_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let dicts = zstd_dict::load_dictionaries(&std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).unwrap()).unwrap();
         for file in ["I-7_Static", "I-7_Dynamic", "H-7_Static", "H-7_Dynamic", "Cave/Well_0049_GroupSet_000_Dynamic"] {
             let zs = std::fs::read(format!("{romfs}/Banc/MainField/{file}.bcett.byml.zs")).unwrap();

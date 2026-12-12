@@ -193,3 +193,32 @@ pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
 }
 
 
+
+/// For the tests that read the game's own files: the RomFS of the dump NXPORT_TEST_GAME_DIR names (as guest/nso.rs's
+/// test), none without one.
+#[cfg(test)]
+pub(crate) fn test_romfs() -> Option<String> {
+    let dir = std::env::var_os("NXPORT_TEST_GAME_DIR")?;
+    let romfs = std::path::Path::new(&dir).join("RomFS");
+    romfs.is_dir().then(|| romfs.display().to_string())
+}
+
+/// A map file of that dump, decompressed with the game's dictionaries, and the dictionary it was compressed with.
+#[cfg(test)]
+pub(crate) fn test_map_file() -> Option<(Vec<u8>, Vec<u8>)> {
+    const FILE: &str = "Banc/MainField/A-1_Static.bcett.byml.zs";
+    let romfs = test_romfs()?;
+    let dicts = formats::zstd_dict::load_dictionaries(&std::fs::read(format!("{romfs}/Pack/ZsDic.pack.zs")).ok()?).ok()?;
+    let dict = dicts.get(formats::zstd_dict::dict_name_for(FILE))?.clone();
+    let data = formats::zstd_dict::decompress_with_dict(&std::fs::read(format!("{romfs}/{FILE}")).ok()?, &dict).ok()?;
+    Some((data, dict))
+}
+
+/// That dump's resource size table, decompressed.
+#[cfg(test)]
+pub(crate) fn test_restbl() -> Option<Vec<u8>> {
+    let romfs = test_romfs()?;
+    let dir = std::fs::read_dir(format!("{romfs}/System/Resource")).ok()?;
+    let file = dir.flatten().map(|e| e.path()).find(|p| p.to_string_lossy().ends_with(".rsizetable.zs"))?;
+    formats::zstd_dict::decompress(&std::fs::read(file).ok()?).ok()
+}

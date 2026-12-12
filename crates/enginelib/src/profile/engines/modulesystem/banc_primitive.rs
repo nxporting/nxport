@@ -138,11 +138,11 @@ fn shape_param(d: &Byml) -> Vec<Shape> {
 mod tests {
     use super::*;
 
-    /// Primitive models and shapes of a few actor types, read from the game's packs (NXPORT_TOTK_ROMFS = a TotK RomFS
-    /// folder). Skipped without game data.
+    /// Primitive models and shapes of a few actor types, read from the game's packs (the RomFS of the dump NXPORT_TEST_GAME_DIR
+    /// names). Skipped without game data.
     #[test]
     fn primitives_from_packs_when_present() {
-        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let Some(romfs) = crate::editor::test_romfs() else { return };
         let files = |rel: &str| std::fs::read(format!("{romfs}/{rel}")).ok();
         let p = read("NavMeshCutBoxArea", &files).expect("a primitive model");
         assert_eq!(p.model, "NavMeshCutBoxArea");
