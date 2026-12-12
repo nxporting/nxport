@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pre_actor, pre_actor_renderer, starting};
+use super::engine::actor::actor_mgr;
+use super::{pre_actor, pre_actor_renderer};
 use crate::editor::backend::{rotation_matrix, Transform};
 use crate::editor::read_u64;
 
@@ -293,9 +294,9 @@ pub fn put_all_back(mgr: u64) {
     for s in pre_actor::listed(mgr, None) {
         let Some(p) = pre_actor::read(s.pre_actor) else { continue };
         let off = (0..3).map(|k| (s.position[k] - p.transform.position[k]).powi(2)).sum::<f32>().sqrt();
-        if off > WANDERED && starting::awake(s.pre_actor) {
+        if off > WANDERED && actor_mgr::awake(s.pre_actor) {
             pre_actor::set_transform(s.pre_actor, &p.transform);
-            starting::moved(s.pre_actor);
+            actor_mgr::moved(s.pre_actor);
             count += 1;
         }
     }
@@ -308,14 +309,14 @@ pub fn place(hash: u64, to: &Transform) {
     let pre_actor = ADDRS.get().and_then(mgr).and_then(|m| find(m, hash));
     if let Some(pre_actor) = pre_actor {
         pre_actor::set_transform(pre_actor, to);
-        starting::moved(pre_actor);
+        actor_mgr::moved(pre_actor);
     }
 }
 
 /// An entry was moved. Has it drawn where it is, should the world stand still.
 pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
     edit(hash, |e| e.place = Some(*to));
-    starting::moved(pre_actor);
+    actor_mgr::moved(pre_actor);
 }
 
 /// The game loads an entry of a map file: it gets what the editor has made of it. On any of the game's threads.

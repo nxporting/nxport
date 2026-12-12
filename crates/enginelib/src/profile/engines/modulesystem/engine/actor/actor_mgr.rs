@@ -6,18 +6,22 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::engine::system::pause_mgr;
-use super::pre_actor;
+use crate::profile::engines::modulesystem::engine::system::pause_mgr;
+use crate::profile::engines::modulesystem::pre_actor;
 use crate::editor::{read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
+    /// ActorMgr's lists of the actors about to change state.
+    pub lists: [u64; 3],
     pub list_node: u64,
     /// An actor: its state, its pause groups (hashes of their names), and its PreActor.
     pub state: u64,
     pub state_made: u32,
     pub pre_actor: u64,
     pub state_awake: u32,
+    /// An actor's pause groups (hashes of their names).
+    pub pause_groups: [u64; 2],
 }
 
 static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
@@ -28,12 +32,9 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("starting: no layout given")
+    LAYOUT.get().expect("actor_mgr: no layout given")
 }
 
-/// ActorMgr's lists of the actors that are about to change state, and where a list has its nodes in them.
-const LISTS: [u64; 3] = [0x3c0, 0x3d8, 0x3f0];
-const PAUSE_GROUPS: [u64; 2] = [0x3f4, 0x3f8];
 /// More than there ever are.
 const MAX: usize = 4096;
 
@@ -113,7 +114,7 @@ fn take_out(taken_out: &mut BTreeMap<u64, TakenOut>, actor: u64, pre_actor: u64,
         t.moved |= moved;
         return;
     }
-    if let [Some(a), Some(b)] = PAUSE_GROUPS.map(|at| read_u32(actor + at)) {
+    if let [Some(a), Some(b)] = l().pause_groups.map(|at| read_u32(actor + at)) {
         set_groups(actor, [0; 2]);
         taken_out.insert(actor, TakenOut { pre_actor, groups: [a, b], moved });
     }
@@ -124,7 +125,7 @@ fn is(actor: u64, pre_actor: u64) -> bool {
 }
 
 fn set_groups(actor: u64, groups: [u32; 2]) {
-    for (at, group) in PAUSE_GROUPS.into_iter().zip(groups) {
+    for (at, group) in l().pause_groups.into_iter().zip(groups) {
         write_u32(actor + at, group);
     }
 }
@@ -135,7 +136,7 @@ fn changing() -> Vec<u64> {
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
     let mgr = MGR.get().and_then(|&m| read_u64(base + m as u64)).and_then(read_u64).filter(|&m| m != 0);
     let Some(mgr) = mgr else { return found };
-    for list in LISTS.map(|at| mgr + at) {
+    for list in l().lists.map(|at| mgr + at) {
         let Some(at) = read_u32(list + l().list_node) else { continue };
         let mut node = read_u64(list);
         while let Some(n) = node.filter(|&n| n != 0 && n != list && found.len() < MAX) {

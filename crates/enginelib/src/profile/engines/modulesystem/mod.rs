@@ -23,6 +23,4 @@ pub mod pre_actor_renderer;
 #[cfg(nx_native)]
 pub mod reference_position;
 #[cfg(nx_native)]
-pub mod starting;
-#[cfg(nx_native)]
 pub mod terrain;

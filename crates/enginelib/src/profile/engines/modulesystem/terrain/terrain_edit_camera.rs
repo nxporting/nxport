@@ -119,7 +119,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);
     if crate::editor::is_active() {
-        crate::profile::engines::modulesystem::starting::goes_on(*((component + l().component_actor) as *const u64));
+        crate::profile::engines::modulesystem::engine::actor::actor_mgr::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
         scene

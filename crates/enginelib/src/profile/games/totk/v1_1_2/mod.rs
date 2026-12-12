@@ -236,12 +236,14 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         extra: 3,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::starting::set_layout(crate::profile::engines::modulesystem::starting::Layout {
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::set_layout(crate::profile::engines::modulesystem::engine::actor::actor_mgr::Layout {
         list_node: 0x14,
         state: 0x24,
         state_made: 3,
         pre_actor: 0x370,
         state_awake: 4,
+        lists: [0x3c0, 0x3d8, 0x3f0],
+        pause_groups: [0x3f4, 0x3f8],
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::framework::sp_step_rate::set_layout(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Layout {
@@ -446,7 +448,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
     }
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::starting::install(0x462ab30);
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(0x462ab30);
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::main_view::install(base, mem_space, crate::profile::engines::modulesystem::main_view::Addrs {
         pass: 0x96e6fc,
