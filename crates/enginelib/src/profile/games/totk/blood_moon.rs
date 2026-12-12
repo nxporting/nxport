@@ -20,13 +20,13 @@ static IS_NIGHT: AtomicUsize = AtomicUsize::new(0);
 /// `method`: where the world's vtable has IsBloodyMoonNight, which is main+`is_night`.
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, method: usize, is_night: usize) {
-    let slot = (base + method) as *mut usize;
-    if std::ptr::read(slot) != base + is_night {
-        println!("[!] Blood moons: main+{method:#x} is not IsBloodyMoonNight");
-        return;
+    match crate::guest::hook::Override::new(base, mem_space, method, is_night, crate::hle!(is_blood_moon_night(_, _, _))) {
+        Ok(o) => {
+            IS_NIGHT.store(o.own, Ordering::Relaxed);
+            o.set(true);
+        }
+        Err(e) => println!("[!] Blood moons: main+{method:#x}: {e} (not IsBloodyMoonNight)"),
     }
-    IS_NIGHT.store(base + is_night, Ordering::Relaxed);
-    std::ptr::write(slot, mem_space.make_hle_trampoline(crate::hle!(is_blood_moon_night(_, _, _))) as usize);
 }
 
 #[cfg(nx_runtime)]

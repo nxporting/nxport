@@ -35,10 +35,10 @@ const MODEL_COMPONENT: u64 = 0x8;
 const METHOD_MODEL: u64 = 0xe8;
 const MODEL_UNIT: u64 = 0x258;
 
-/// The game's methods and ours in their place, and where they are.
+/// The draw methods swapped for ours while what is drawn is named.
 struct Methods {
-    model: [usize; 3],
-    copies: [usize; 3],
+    model: crate::guest::hook::Override,
+    copies: crate::guest::hook::Override,
 }
 
 static METHODS: OnceLock<Methods> = OnceLock::new();
@@ -54,28 +54,27 @@ pub fn copied(unit: u64) -> bool {
 }
 
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: Addrs) {
-    for (slot, method) in [a.model, a.copies] {
-        if std::ptr::read((base + slot) as *const usize) != base + method {
-            println!("[!] Editor: main+{slot:#x} is not a draw method: nothing can be clicked on");
+    use crate::guest::hook::Override;
+    let made = Override::new(base, mem_space, a.model.0, a.model.1, crate::hle!(draw_model(_, _, _, _)))
+        .and_then(|model| Ok((model, Override::new(base, mem_space, a.copies.0, a.copies.1, crate::hle!(draw_copies(_, _, _, _)))?)));
+    let (model, copies) = match made {
+        Ok(m) => m,
+        Err(e) => {
+            println!("[!] Editor: a draw method's slot: {e}: nothing can be clicked on");
             return;
         }
-    }
-    MODEL_DRAW.store(base + a.model.1, Ordering::Relaxed);
-    COPIES_DRAW.store(base + a.copies.1, Ordering::Relaxed);
+    };
+    MODEL_DRAW.store(model.own, Ordering::Relaxed);
+    COPIES_DRAW.store(copies.own, Ordering::Relaxed);
     MODEL_CLASS.store(base + a.model_class, Ordering::Relaxed);
-    let _ = METHODS.set(Methods {
-        model: [base + a.model.0, base + a.model.1, mem_space.make_hle_trampoline(crate::hle!(draw_model(_, _, _, _))) as usize],
-        copies: [base + a.copies.0, base + a.copies.1, mem_space.make_hle_trampoline(crate::hle!(draw_copies(_, _, _, _))) as usize],
-    });
+    let _ = METHODS.set(Methods { model, copies });
 }
 
 /// Whether what is drawn is named from now on.
 pub fn name(on: bool) {
     let Some(m) = METHODS.get() else { return };
-    for [slot, own, named] in [m.model, m.copies] {
-        // SAFETY: a vtable's slot for a method, either of which does what it is called for.
-        unsafe { (*(slot as *const AtomicUsize)).store(if on { named } else { own }, Ordering::Release) };
-    }
+    m.model.set(on);
+    m.copies.set(on);
 }
 
 unsafe extern "C" fn draw_model(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {

@@ -97,11 +97,9 @@ static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// Sets this up for the game, before its code runs.
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
-    let slot = (base + addrs.fill_in_slot) as *mut usize;
-    if std::ptr::read(slot) == base + addrs.fill_in {
-        std::ptr::write(slot, mem_space.make_hle_trampoline(crate::hle!(load(_, _))) as usize);
-    } else {
-        println!("[!] Placing: main+{:#x}: not the loader's", addrs.fill_in_slot);
+    match crate::guest::hook::Override::new(base, mem_space, addrs.fill_in_slot, addrs.fill_in, crate::hle!(load(_, _))) {
+        Ok(o) => o.set(true),
+        Err(e) => println!("[!] Placing: main+{:#x}: {e} (not the loader's)", addrs.fill_in_slot),
     }
     if ADDRS.set(addrs).is_ok() {
         crate::editor::game_thread::each_frame(update);
