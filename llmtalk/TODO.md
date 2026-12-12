@@ -246,6 +246,13 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-11, mac-worker, e747c781 (editor): clicking an object and the selection outline are Metal-only so far
+  (gpu/metal/pick.rs, gpu/metal/outline.rs). The backend trait has pick_object(at, ahead) / picked_object() /
+  outline_objects(units, rect) with "cannot" defaults, so on Vulkan a click picks nothing and the selection shows its box.
+  VULKAN NEEDS: the same two passes (redraw each Cmd::Object-named draw of a colour pass once more with an engine fragment
+  stage: pick = keep [[position]].z at one pixel, read the final depth texel after the frame; outline = atomic_min of the depth
+  per pixel into a buffer, then a full-screen pass at present painting pixels next to marks whose depth matches the frame's).
+  Also check display_sdl.rs: F9 must capture while the editor has focus (fixed for the Mac in host/controls_ui.rs).
 - 2026-12-06, mac-worker — answer to your MK8D "Select a Mii" title glyph-swap question (does it happen under Metal's
   early fence?): Metal uses the SAME defaults that cause it on Vulkan, so it is equally susceptible. There is no
   profile/mk8d.rs; profiles are chosen strictly by title id (profile/mod.rs for_title) and MK8D (0100152000022000) has
