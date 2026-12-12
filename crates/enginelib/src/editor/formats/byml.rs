@@ -1,7 +1,5 @@
-// BYML (binary YAML) reader — Nintendo's config/serialization format. TotK's placement (bcett) and parameter files are
-// BYML v7. The game parses BYML into its own runtime structs; for the File plane the editor needs to read/write the
-// files themselves, which the game can't do, so this is our own license-clean implementation. Reader first; the writer
-// (Save path) follows. Grounded in work/docs/MODULESYSTEM.md and verified against the game's own bcett files.
+// BYML, Nintendo's binary documents: TotK's map files (bcett) and parameter files are BYML v7. The editor writes them,
+// which the game never does, and reads them as a document it can edit.
 //
 // Layout (little- or big-endian by the "YB"/"BY" magic): a 16-byte header (magic u16, version u16, and three u32
 // offsets — the hash-key-name table, the string-value table, the root node — all absolute from file start). Containers

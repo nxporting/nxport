@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crate::editor::formats::restbl::crc32;
+use crate::profile::libs::sead_hash_crc32::calc_hash;
 use crate::guest::nso::Nso;
 
 /// How the editor presents one parameter.
@@ -29,7 +29,7 @@ pub fn lookup(hash: u32) -> ParamText {
             out.max = out.max.or(max);
         }
     }
-    if let Some(&(_, label, min, max)) = FALLBACK.iter().find(|(name, ..)| crc32(name.as_bytes()) == hash) {
+    if let Some(&(_, label, min, max)) = FALLBACK.iter().find(|(name, ..)| calc_hash(name.as_bytes()) == hash) {
         out.label.get_or_insert_with(|| label.to_string());
         out.min = out.min.or(min);
         out.max = out.max.or(max);
@@ -81,7 +81,7 @@ fn from_main(path: &Path) -> HashMap<u32, (String, String)> {
     };
     let mut counts: HashMap<u32, HashMap<(String, String), u32>> = HashMap::new();
     for (name, label, meta) in constructor_calls(&nso) {
-        *counts.entry(crc32(name.as_bytes())).or_default().entry((label, meta)).or_default() += 1;
+        *counts.entry(calc_hash(name.as_bytes())).or_default().entry((label, meta)).or_default() += 1;
     }
     // A parameter constructed in several places keeps its most common label (and a meta, where any call has one).
     println!("[editor] parameter labels: {} from {} ({} ms)", counts.len(), path.display(), started.elapsed().as_millis());

@@ -1,24 +1,13 @@
-// RESTBL (Resource Size Table / RSTB) reader + writer. TotK pre-allocates each resource's buffer from this table, so
-// any mod that changes a file's decompressed size (or adds a file) MUST update the matching entry or the game
-// under-allocates and crashes. Our own license-clean implementation; the game only reads it.
+// The resource size table (RESTBL). The game makes each file's buffer as large as this table says, so a file the
+// editor makes larger (or adds) needs its entry raised, or the game crashes loading it. The game only reads the table;
+// the editor writes it.
 //
 // Format (decompressed; the shipped file is zstd-compressed with the generic dictionary). Verified against
 // System/Resource/ResourceSizeTable.Product.112: header "RESTBL" (6) + version u32 (1) + string_block_size u32 (0xA0)
 // + crc_count u32 + name_count u32; then crc_count entries {u32 CRC32(path), u32 size} sorted by CRC32 (binary
 // searched); then name_count entries {char name[string_block_size], u32 size} for paths kept by name (collisions).
 
-/// Standard IEEE/zlib CRC-32, over the resource path (e.g. "Banc/MainField/A-1_Static.bcett.byml", no .zs).
-pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &b in data {
-        crc ^= b as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
+use crate::profile::libs::sead_hash_crc32::calc_hash;
 
 pub struct Restbl {
     pub version: u32,
@@ -64,7 +53,7 @@ impl Restbl {
         if let Some((_, s)) = self.names.iter().find(|(n, _)| n == path) {
             return Some(*s);
         }
-        let key = crc32(path.as_bytes());
+        let key = calc_hash(path.as_bytes());
         self.crc.binary_search_by_key(&key, |&(c, _)| c).ok().map(|i| self.crc[i].1)
     }
 
@@ -76,7 +65,7 @@ impl Restbl {
             e.1 = size;
             return;
         }
-        let key = crc32(path.as_bytes());
+        let key = calc_hash(path.as_bytes());
         match self.crc.binary_search_by_key(&key, |&(c, _)| c) {
             Ok(i) => self.crc[i].1 = size,
             Err(i) => {
@@ -116,13 +105,6 @@ impl Restbl {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn crc32_matches_zlib_known_values() {
-        assert_eq!(crc32(b""), 0);
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926); // the standard CRC-32 check value
-        assert_eq!(crc32(b"a"), 0xE8B7_BE43);
-    }
 
     #[test]
     fn round_trips_a_handmade_restbl() {

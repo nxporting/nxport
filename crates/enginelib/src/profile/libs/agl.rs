@@ -6,10 +6,10 @@
 // whose link is ParameterBase+0x10 (next). This module reads those three accessors' definitions straight from the
 // live vtable (they are leaf const/addr returns) and reads/writes the value at the address ptr() yields -- i.e. the
 // game-defined field, at the game-defined type. Nothing here is a hardcoded layout guess: the type, the value offset
-// and the size all come from the object's own vtable. ABI recovered and validated on TotK (work/re/hostio_findings.md).
+// and the size all come from the object's own vtable.
 //
-// This is the game-operations layer: no imgui/host/std::fs. It expresses reads/writes as guest-memory operations, so
-// it ports to a hardware subsdk unchanged (work/docs/EDITOR_PLAN.md "Portability boundary").
+// No imgui, host or std::fs here: reads and writes are guest-memory operations, so this builds unchanged into a patch
+// the game loads itself.
 
 use crate::editor::{read_u32, read_u64, readable_exec};
 
@@ -150,7 +150,7 @@ fn name_dict() -> &'static std::collections::HashMap<u32, String> {
                 }
                 let tok = &bytes[start..i];
                 if (2..=63).contains(&tok.len()) {
-                    m.entry(crate::editor::formats::restbl::crc32(tok))
+                    m.entry(crate::profile::libs::sead_hash_crc32::calc_hash(tok))
                         .or_insert_with(|| String::from_utf8_lossy(tok).into_owned());
                 }
             } else {

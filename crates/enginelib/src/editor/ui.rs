@@ -1,6 +1,6 @@
 // The editor's Dear ImGui side: a docking workspace drawn into the overlay's context on the Presentation Thread (so
 // panels dock around the game, which shows through the dockspace's passthrough central node), the queued input applied
-// to that context, and the panels themselves. See mod.rs for the portable core; work/docs/EDITOR_PLAN.md for the plan.
+// to that context, and the panels themselves. The portable core is in mod.rs.
 //
 // Layout: a menu bar (File / Edit / View), then a dockspace over the viewport with a default split: Outliner on the left,
 // Properties and Actor on the right, the game in the centre. Outliner and Properties edit a map file; Inspector lists

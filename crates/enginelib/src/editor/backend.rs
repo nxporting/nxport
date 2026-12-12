@@ -1,10 +1,9 @@
 // The host-free "game operations" layer: how the editor reaches the running game's editable objects. The active game
 // profile provides a GameEditorBackend; the editor UI (host side) talks only to this trait, and this trait talks only
-// to the game (guest memory / guest calls, via RE'd addresses) — never to imgui/host/std::fs. That boundary is what
-// keeps the editor convertible to a guest/exefs patch later (work/docs/EDITOR_PLAN.md "Portability boundary").
+// to the game (guest memory and guest calls) — never to imgui, the host or std::fs, so the editor can also be built as a
+// patch the game loads itself.
 //
-// The game shipped its editor reflection (sead::hostio genMessage / agl ObjectResource) mostly intact; a backend reads
-// the live objects those describe. See work/docs/EDITOR_PLAN.md "P1 RE findings".
+// The game kept the objects its editor reflected (sead::hostio, agl's ObjectResource); a backend reads them live.
 
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
@@ -32,7 +31,7 @@ pub struct Folder {
     pub known_as: Option<String>,
 }
 
-/// One editable field of an object. Read-only for now; writing comes with live-apply (P2).
+/// One field of an object.
 pub struct Field {
     pub name: String,
     /// What the game's editor called the field, where known.
@@ -42,7 +41,7 @@ pub struct Field {
     pub value: FieldValue,
 }
 
-// Variants are filled in as object types gain editable fields (P1/P2); some are not constructed by a backend yet.
+// Not every backend makes every kind.
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum FieldValue {

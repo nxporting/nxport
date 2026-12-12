@@ -183,7 +183,7 @@ impl GameEditorBackend for ModuleSystemEditor {
             return false;
         };
         let (Some(count), Some(sizes)) = (read_u32(table + l().sizes_count), read_u64(table + l().sizes)) else { return false };
-        let hash = crate::editor::formats::restbl::crc32(path.as_bytes());
+        let hash = crate::profile::libs::sead_hash_crc32::calc_hash(path.as_bytes());
         // Sorted by hash.
         let (mut from, mut to) = (0, count as u64);
         while from < to {
