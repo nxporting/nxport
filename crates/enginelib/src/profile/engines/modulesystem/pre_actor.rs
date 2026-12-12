@@ -44,13 +44,12 @@ const RECORD_RING_START: u64 = 0x2a4;
 const RECORD_RING_COUNT: u64 = 0x2a8;
 const RING_STRIDE: u64 = 0x10;
 
-const PAGE: u64 = 0x4000;
-
-/// A PreActor whose actor exists.
+/// A PreActor, its actor type's name, and where it is (its actor, while that exists).
 pub struct Spawned {
     pub pre_actor: u64,
     pub hash: u64,
     pub type_name: String,
+    pub position: [f32; 3],
 }
 
 /// What the game holds about a PreActor and its actor.
@@ -87,34 +86,46 @@ pub fn actor(pre_actor: u64) -> Option<u64> {
     (read_u64(actor + ACTOR_PRE_ACTOR)? == pre_actor).then_some(actor)
 }
 
+/// Whether a PreActor's actor is one: what it was is marked by the lowest bits once it has gone for good.
+fn is_pointer(actor: u64) -> bool {
+    actor != 0 && actor & 7 == 0
+}
+
+/// An actor type's name.
+/// # Safety
+/// `of_type` is one, or null.
+unsafe fn type_name(of_type: u64) -> String {
+    if of_type == 0 {
+        return "?".into();
+    }
+    std::ffi::CStr::from_ptr((of_type + TYPE_NAME) as *const std::ffi::c_char).to_string_lossy().into_owned()
+}
+
 /// The PreActors whose actors exist now, sorted by actor type.
 pub fn spawned(mgr: u64) -> Vec<Spawned> {
+    listed(mgr, None)
+}
+
+/// The PreActors whose actors exist now and, with `near` (a position and a distance), all others there (the bodies of
+/// houses: the game draws those without an actor), sorted by actor type. On the game's thread, where none of them goes
+/// meanwhile.
+pub fn listed(mgr: u64, near: Option<([f32; 3], f32)>) -> Vec<Spawned> {
     let mut out = Vec::new();
-    for (first, room) in arrays(mgr) {
-        let end = first + room * PRE_ACTOR_SIZE;
-        let mut checked = first; // readable below here
-        let mut pre_actor = first;
-        while pre_actor < end {
-            // Most entries are not spawned: check memory a page at a time, and read those directly.
-            if pre_actor + PRE_ACTOR_SIZE > checked {
-                let to = (pre_actor + PAGE).min(end);
-                checked = if readable(pre_actor, to - pre_actor) { to } else { pre_actor + PRE_ACTOR_SIZE };
-                if checked != to && !readable(pre_actor, PRE_ACTOR_SIZE) {
-                    pre_actor += PRE_ACTOR_SIZE;
-                    continue;
-                }
+    walk(mgr, |pre_actor, hash| {
+        // SAFETY: a PreActor in use, whose type is for good, and its actor.
+        unsafe {
+            let at = *((pre_actor + PRE_ACTOR_POSITION) as *const [f32; 3]);
+            let actor = *((pre_actor + PRE_ACTOR_ACTOR) as *const u64);
+            let lives = is_pointer(actor) && *((actor + ACTOR_PRE_ACTOR) as *const u64) == pre_actor;
+            let here = || near.is_some_and(|(p, far)| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f32>() <= far * far);
+            if lives || here() {
+                let position = if lives { *((actor + ACTOR_POSITION) as *const [f32; 3]) } else { at };
+                let of_type = *((pre_actor + PRE_ACTOR_TYPE) as *const u64);
+                out.push(Spawned { pre_actor, hash, type_name: type_name(of_type), position });
             }
-            // SAFETY: the check above covers the pre_actor.
-            let (hash, has_actor) = unsafe {
-                (*((pre_actor + PRE_ACTOR_HASH) as *const u64), *((pre_actor + PRE_ACTOR_ACTOR) as *const u64) != 0)
-            };
-            if hash != NO_HASH && has_actor && actor(pre_actor).is_some() {
-                let type_name = read_u64(pre_actor + PRE_ACTOR_TYPE).and_then(|t| read_cstr(t + TYPE_NAME, 64));
-                out.push(Spawned { pre_actor, hash, type_name: type_name.unwrap_or_else(|| "?".into()) });
-            }
-            pre_actor += PRE_ACTOR_SIZE;
         }
-    }
+        false
+    });
     out.sort_by(|a, b| a.type_name.cmp(&b.type_name));
     out
 }
@@ -123,21 +134,8 @@ pub fn spawned(mgr: u64) -> Vec<Spawned> {
 pub fn spawned_one(pre_actor: u64) -> Option<Spawned> {
     let hash = read_u64(pre_actor + PRE_ACTOR_HASH).filter(|&h| h != NO_HASH)?;
     let type_name = read_u64(pre_actor + PRE_ACTOR_TYPE).and_then(|t| read_cstr(t + TYPE_NAME, 64))?;
-    Some(Spawned { pre_actor, hash, type_name })
-}
-
-/// What tells the map files loaded now from others: of each group, where its PreActors are, how many it has, and the first
-/// one's hash (the game uses a group's room again for another map file).
-pub fn groups(mgr: u64) -> Vec<(u64, u32, u64)> {
-    let count = read_u32(mgr + MGR_GROUP_COUNT).unwrap_or(0).min(4096) as u64;
-    let Some(groups) = read_u64(mgr + MGR_GROUPS) else { return Vec::new() };
-    (0..count)
-        .filter_map(|i| {
-            let group = groups + i * GROUP_STRIDE;
-            let first = read_u64(group + GROUP_PRE_ACTORS).filter(|&a| a != 0)?;
-            Some((first, read_u32(group + GROUP_USED)?, read_u64(first + PRE_ACTOR_HASH).unwrap_or(NO_HASH)))
-        })
-        .collect()
+    let p = read(pre_actor)?;
+    Some(Spawned { pre_actor, hash, type_name, position: p.position.unwrap_or(p.transform.position) })
 }
 
 /// The PreActor of the entry `hash` of a loaded map file.
@@ -152,35 +150,18 @@ pub fn find(mgr: u64, hash: u64) -> Option<u64> {
     found
 }
 
-/// The PreActors (and their hashes) of those of the entries `hashes` that are in the loaded map files.
-pub fn find_all(mgr: u64, hashes: &[u64]) -> Vec<(u64, u64)> {
-    let mut found = Vec::new();
-    walk(mgr, |pre_actor, h| {
-        if hashes.contains(&h) {
-            found.push((pre_actor, h));
-        }
-        false
-    });
-    found
-}
-
-/// Goes through the PreActors of the loaded map files with their hashes, until `stop`.
+/// Goes through the PreActors of the loaded map files with their hashes, until `stop`. On the game's thread.
 fn walk(mgr: u64, mut stop: impl FnMut(u64, u64) -> bool) {
     for (first, room) in arrays(mgr) {
-        let end = first + room * PRE_ACTOR_SIZE;
-        let mut from = first;
-        while from < end {
-            let to = (from + PAGE).min(end);
-            if readable(from, to - from) {
-                for p in (from..to).step_by(PRE_ACTOR_SIZE as usize) {
-                    // SAFETY: the check above covers the whole page's worth.
-                    let hash = unsafe { *((p + PRE_ACTOR_HASH) as *const u64) };
-                    if hash != NO_HASH && stop(p, hash) {
-                        return;
-                    }
-                }
+        if !readable(first, room * PRE_ACTOR_SIZE) {
+            continue;
+        }
+        for pre_actor in (first..first + room * PRE_ACTOR_SIZE).step_by(PRE_ACTOR_SIZE as usize) {
+            // SAFETY: the check above covers it.
+            let hash = unsafe { *((pre_actor + PRE_ACTOR_HASH) as *const u64) };
+            if hash != NO_HASH && stop(pre_actor, hash) {
+                return;
             }
-            from = to;
         }
     }
 }

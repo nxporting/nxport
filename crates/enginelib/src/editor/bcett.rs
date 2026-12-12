@@ -47,6 +47,36 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     export_mod(staged, doc, path, path.strip_suffix(".zs").unwrap_or(path), &pack, &table, &sizes)
 }
 
+/// Gives the running game the map files in `staged`, for when it loads them again: an area come back to is as saved. `allow`
+/// has the game make room for a file of a size (the game's table of them is read at the start). Returns the files it
+/// did not.
+pub fn show(project: &Project, staged: &ModBuilder, allow: &dyn Fn(&str, u32) -> bool) -> Vec<String> {
+    let sizes = || -> Option<restbl::Restbl> {
+        let zs = staged.get(&format!("romfs/{}", project.size_table()?))?;
+        restbl::Restbl::parse(&zstd_dict::decompress(zs).ok()?).ok()
+    };
+    let (sizes, dir) = (sizes(), project.shown());
+    let mut later = Vec::new();
+    for path in staged.paths().filter(|p| p.ends_with(".bcett.byml.zs")) {
+        let file = path.strip_prefix("romfs/").and_then(|p| p.strip_suffix(".zs")).unwrap_or(path);
+        let shown = || -> Option<()> {
+            if !allow(file, sizes.as_ref()?.get(file)?) {
+                return None;
+            }
+            // In one step: the game may be loading it.
+            let to = dir.as_ref()?.join(path);
+            let new = to.with_extension("new");
+            std::fs::create_dir_all(to.parent()?).ok()?;
+            std::fs::write(&new, staged.get(path)?).ok()?;
+            std::fs::rename(&new, &to).ok()
+        };
+        if shown().is_none() {
+            later.push(file.to_string());
+        }
+    }
+    later
+}
+
 /// Assemble a complete, loadable mod for an edited bcett: the recompressed placement file plus an updated RESTBL (so
 /// the game allocates enough for the new decompressed size). Paths are RomFS-relative (no leading slash). `zs_name`/
 /// `restbl` identify the .zs resource names the game requests (without .zs) for the RESTBL CRC. Over-allocation is

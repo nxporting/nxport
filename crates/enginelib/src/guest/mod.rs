@@ -7,6 +7,8 @@ pub mod cheats;
 pub mod dirty_track;
 pub mod exec;
 #[cfg(nx_runtime)]
+pub mod hook;
+#[cfg(nx_runtime)]
 pub mod loader;
 #[cfg(nx_runtime)]
 pub mod mod_patches;

@@ -153,6 +153,16 @@ unsafe fn vert_plus(p: usize) {
     *f.add(3) = tan;
 }
 
+/// The field of view (degrees) that Vert+ makes `fovy` of, for a projection of the aspect `aspect`.
+pub fn asked_fovy(fovy: f32, aspect: f32) -> f32 {
+    let a = ASPECT.load(Ordering::Relaxed);
+    if a == 0 || f32::from_bits(a) >= SIXTEEN_NINTHS || aspect.to_bits() != a {
+        return fovy;
+    }
+    let tan = (fovy.to_radians() / 2.0).tan() / (SIXTEEN_NINTHS / f32::from_bits(a));
+    2.0 * tan.atan().to_degrees()
+}
+
 /// `fdiv s0, s0, s1` and the projection in x8 taking the result: the screen's aspect once set, else width / height.
 /// Returns `this` (x0, kept for the caller).
 pub unsafe extern "C" fn view_ratio(this: usize, proj: usize, w: f32, h: f32) -> usize {

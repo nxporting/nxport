@@ -1,6 +1,7 @@
 // Starting actors, and drawing them where they were moved, while the world stands still. An actor whose pause group a pause
 // stops is made, but is neither started nor drawn until that ends; and it is drawn where it was, wherever it is put. Those
-// that wait to be started are taken out of their groups until they are, and those moved for a moment.
+// that wait to be started are taken out of their groups until they are, and those moved until time runs again: it all but
+// stands still for them too (time_rate.rs).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -19,16 +20,18 @@ const PRE_ACTOR: u64 = 0x370;
 /// More than there ever are.
 const MAX: usize = 4096;
 
-/// An actor taken out of its pause groups: its PreActor, the groups, and for how many frames more where it has started.
+const STATE_AWAKE: u32 = 4;
+
+/// An actor taken out of its pause groups: its PreActor, the groups, and whether it was moved.
 struct TakenOut {
     pre_actor: u64,
     groups: [u32; 2],
-    frames: u32,
+    moved: bool,
 }
 
 static TAKEN_OUT: Mutex<BTreeMap<u64, TakenOut>> = Mutex::new(BTreeMap::new());
-/// For how many frames an actor that was moved runs.
-const MOVED_FRAMES: u32 = 2;
+/// Actors that go on, with their PreActors.
+static GO_ON: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
 /// Points at the static pointer to ActorMgr (main + offset).
 static MGR: OnceLock<usize> = OnceLock::new();
 
@@ -39,7 +42,7 @@ pub fn install(mgr: usize) {
     }
 }
 
-/// Between two frames.
+/// Each frame.
 fn update() {
     let mut taken_out = TAKEN_OUT.lock().unwrap();
     let paused = pause::asked();
@@ -47,37 +50,57 @@ fn update() {
         if !is(actor, t.pre_actor) {
             return false;
         }
-        let runs = paused && (t.frames > 0 || read_u32(actor + STATE) == Some(STATE_MADE));
-        t.frames = t.frames.saturating_sub(1);
+        let runs = paused && (t.moved || read_u32(actor + STATE) == Some(STATE_MADE));
         if !runs {
             set_groups(actor, t.groups);
         }
         runs
     });
+    let mut go_on = GO_ON.lock().unwrap();
     if !paused {
-        return;
+        // Those that still want to say so again.
+        return go_on.clear();
+    }
+    go_on.retain(|&actor, &mut pre_actor| is(actor, pre_actor));
+    for (&actor, &pre_actor) in go_on.iter() {
+        take_out(&mut taken_out, actor, pre_actor, true);
     }
     for actor in changing() {
         let Some(pre_actor) = read_u64(actor + PRE_ACTOR).filter(|&p| p != 0 && is(actor, p)) else { continue };
         if read_u32(actor + STATE) == Some(STATE_MADE) {
-            take_out(&mut taken_out, actor, pre_actor, 0);
+            take_out(&mut taken_out, actor, pre_actor, false);
         }
     }
 }
 
-/// Runs the actor of a PreActor that was moved for a moment, should the world stand still.
+/// Has an actor go on, should the world stand still. Its own update says so each time, before.
+/// # Safety
+/// `actor` is a live one.
+pub unsafe fn goes_on(actor: u64) {
+    GO_ON.lock().unwrap().insert(actor, *((actor + PRE_ACTOR) as *const u64));
+}
+
+/// Whether a PreActor's actor is there and awake.
+pub fn awake(pre_actor: u64) -> bool {
+    pre_actor::actor(pre_actor).is_some_and(|a| read_u32(a + STATE) == Some(STATE_AWAKE))
+}
+
+/// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.
 pub fn moved(pre_actor: u64) {
-    if let Some(actor) = pre_actor::actor(pre_actor).filter(|_| pause::asked()) {
-        take_out(&mut TAKEN_OUT.lock().unwrap(), actor, pre_actor, MOVED_FRAMES);
+    let Some(actor) = pre_actor::actor(pre_actor).filter(|_| awake(pre_actor)) else { return };
+    if pause::asked() {
+        take_out(&mut TAKEN_OUT.lock().unwrap(), actor, pre_actor, true);
     }
 }
 
-fn take_out(taken_out: &mut BTreeMap<u64, TakenOut>, actor: u64, pre_actor: u64, frames: u32) {
+fn take_out(taken_out: &mut BTreeMap<u64, TakenOut>, actor: u64, pre_actor: u64, moved: bool) {
     if let Some(t) = taken_out.get_mut(&actor) {
-        t.frames = t.frames.max(frames);
-    } else if let [Some(a), Some(b)] = PAUSE_GROUPS.map(|at| read_u32(actor + at)) {
+        t.moved |= moved;
+        return;
+    }
+    if let [Some(a), Some(b)] = PAUSE_GROUPS.map(|at| read_u32(actor + at)) {
         set_groups(actor, [0; 2]);
-        taken_out.insert(actor, TakenOut { pre_actor, groups: [a, b], frames });
+        taken_out.insert(actor, TakenOut { pre_actor, groups: [a, b], moved });
     }
 }
 

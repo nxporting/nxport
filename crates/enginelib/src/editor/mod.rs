@@ -17,6 +17,8 @@ pub mod bcett;
 pub mod formats;
 pub mod game_thread;
 pub mod output;
+pub mod session;
+
 
 // The editor's one host-coupled piece: the Dear ImGui panels (drawn by host/overlay.rs at present). Everything else in
 // this module is host-free (no imgui/host/std::fs beyond ModBuilder's writes) so it can convert to a guest/exefs patch
@@ -27,6 +29,10 @@ pub mod ui;
 mod actor_panel;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod document;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod gizmo;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod journal;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use ui::{apply_input, render};
 
@@ -40,6 +46,17 @@ pub fn is_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
+/// Whether a drag of the mouse from where it is now steers what the game's picture shows: the game view then hides it.
+static STEERS: AtomicBool = AtomicBool::new(false);
+
+pub fn steers() -> bool {
+    STEERS.load(Ordering::Relaxed)
+}
+
+pub fn set_steers(on: bool) {
+    STEERS.store(on, Ordering::Relaxed);
+}
+
 /// Toggle editor focus; returns the new state. Host-free: the caller (the game view) drops any held game keys so the
 /// game does not see one stuck across the handover.
 pub fn toggle() -> bool {
@@ -47,13 +64,13 @@ pub fn toggle() -> bool {
     ACTIVE.store(next, Ordering::Relaxed);
     drain_input();
     if next {
+        session::enter();
         // What was held when the editor last had focus, it did not see let go.
         (0..128).for_each(|code| push_input(InputEvent::Key(code, false)));
         (0..3).for_each(|button| push_input(InputEvent::MouseButton(button, false)));
         push_input(InputEvent::Mods { shift: false, ctrl: false, alt: false, sup: false });
     } else {
-        backend::with(|b| b.fly_camera(None));
-        backend::with(|b| b.freeze(false));
+        session::leave();
     }
     next
 }
@@ -66,6 +83,8 @@ pub enum InputEvent {
     MousePos(f32, f32),
     /// Button 0 = left, 1 = right, 2 = middle/other; down or up.
     MouseButton(u8, bool),
+    /// Mouse movement while it steers (hidden, where it was), as fractions of the rendered picture.
+    MouseSteer(f32, f32),
     /// Wheel delta in lines (x, y).
     MouseWheel(f32, f32),
     /// A key by its macOS virtual key code; down or up.

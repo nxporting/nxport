@@ -4,6 +4,8 @@
 #[cfg(nx_native)]
 pub mod agl;
 #[cfg(nx_native)]
+pub mod agl_camera_control;
+#[cfg(nx_native)]
 pub mod agl_debug_camera;
 #[cfg(nx_native)]
 pub mod agl_dev_tools;

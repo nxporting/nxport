@@ -59,6 +59,16 @@ pub(crate) struct State {
     pub(crate) rasterizer_discard: bool,
     /// SAMPLES_PASSED occlusion queries (nvnCommandBufferResetCounter / ReportCounter counter 1).
     pub(super) occl: Occlusion,
+    /// The object the game draws (Cmd::Object), 0 where it names none.
+    pub(super) object: u64,
+    /// The place of the picture whose object is looked for, and whether the draw being made is of it.
+    pub(super) pick: Option<pick::Pick>,
+    pub(super) pick_probes: bool,
+    /// The outline of what the editor has selected (metal/outline.rs): what is drawn of it, whether the draw being made
+    /// marks it, and where the marks go.
+    pub(super) outline: Option<outline::Outline>,
+    pub(super) outline_probes: bool,
+    pub(super) outline_mask: Option<outline::Masks>,
     /// TIMESTAMP reports recorded into the command buffer being built: (address, before any GPU work in it); see
     /// gpu_timestamps.
     pub(crate) ts_pending: Vec<(u64, bool)>,
@@ -540,6 +550,12 @@ impl Default for State {
             render_enabled: true,
             rasterizer_discard: false,
             occl: Occlusion::default(),
+            object: 0,
+            pick: None,
+            pick_probes: false,
+            outline: None,
+            outline_probes: false,
+            outline_mask: None,
             point_size: 1.0,
             blend_states: [0; 8],
             color_state: 1,

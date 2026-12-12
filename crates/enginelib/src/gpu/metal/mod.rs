@@ -39,6 +39,8 @@ pub use fence::*;
 mod inflight;
 pub use inflight::*;
 mod occlusion;
+mod outline;
+mod pick;
 pub(crate) use occlusion::*;
 mod submit;
 pub use submit::*;

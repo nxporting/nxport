@@ -2,9 +2,9 @@
 // panels dock around the game, which shows through the dockspace's passthrough central node), the queued input applied
 // to that context, and the panels themselves. See mod.rs for the portable core; work/docs/EDITOR_PLAN.md for the plan.
 //
-// Layout: a menu bar (File / View), then a dockspace over the viewport with a default split — Outliner on the left,
-// Properties on the right, the game in the centre. The Map panels edit a stage's placement (bcett) through the
-// File-plane pipeline (editor::bcett); Inspector (live objects via the backend) and File Override are extra panels.
+// Layout: a menu bar (File / Edit / View), then a dockspace over the viewport with a default split: Outliner on the left,
+// Properties and Actor on the right, the game in the centre. Outliner and Properties edit a map file; Inspector lists
+// the live objects (through the backend), and Actor edits the one selected there (through the Document).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -16,8 +16,10 @@ use super::actor_panel;
 use super::backend::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
+use super::gizmo::{Gizmo, Mode};
+use super::journal::Journal;
 use super::formats::byml::Byml;
-use super::output::{ModBuilder, Project};
+use super::output::{ModBuilder, Project, DEFAULT_MOD};
 use super::InputEvent;
 
 /// The docking window keys (stable ids), created once.
@@ -27,16 +29,18 @@ struct Keys {
     inspector: WindowKey,
     actor: WindowKey,
     fileov: WindowKey,
+    tools: WindowKey,
 }
 
 fn keys() -> &'static Keys {
     static K: OnceLock<Keys> = OnceLock::new();
     K.get_or_init(|| Keys {
-        outliner: WindowKey::new("ed_outliner", "Outliner").unwrap(),
-        props: WindowKey::new("ed_props", "Properties").unwrap(),
-        inspector: WindowKey::new("ed_inspector", "Inspector").unwrap(),
-        actor: WindowKey::new("ed_actor", "Actor").unwrap(),
+        outliner: WindowKey::new("ed_map_file", "Map file").unwrap(),
+        props: WindowKey::new("ed_map_entry", "Map file entry").unwrap(),
+        inspector: WindowKey::new("ed_world", "World").unwrap(),
+        actor: WindowKey::new("ed_selected", "Selected").unwrap(),
         fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
+        tools: WindowKey::new("ed_tools", "Tools").unwrap(),
     })
 }
 
@@ -66,24 +70,35 @@ struct State {
     /// The selected object's id.
     insp_sel: Option<u64>,
     insp_filter: String,
+    /// Where the mouse was pressed in the game's picture, for a click there.
+    pressed: Option<[f32; 2]>,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
+    journal: Journal,
+    gizmo: Gizmo,
     camera: Camera,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     // File Override.
     fo_target: String,
     fo_source: String,
+    /// The open windows, as remembered.
+    open_saved: Vec<&'static str>,
+}
+
+/// Where the open windows are remembered, for every game.
+fn windows_file() -> Option<PathBuf> {
+    Some(crate::config::support_dir()?.join("editor_windows2.txt"))
 }
 
 impl Default for State {
     fn default() -> Self {
-        State {
-            show_outliner: true,
-            show_props: true,
-            show_inspector: false,
-            show_actor: false,
+        let mut state = State {
+            show_outliner: false,
+            show_props: false,
+            show_inspector: true,
+            show_actor: true,
             show_fileov: false,
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
@@ -95,17 +110,57 @@ impl Default for State {
             loaded_sel: None,
             srt: [[0.0; 3]; 3],
             out: ModBuilder::default(),
-            mod_name: "nxport-editor".to_string(),
+            mod_name: DEFAULT_MOD.to_string(),
             status: String::new(),
             insp: Arc::default(),
             insp_sel: None,
             insp_filter: String::new(),
+            pressed: None,
             insp_split: 0.6,
             document: Document::default(),
+            journal: Journal::default(),
+            gizmo: Gizmo::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
+            open_saved: Vec::new(),
+        };
+        if let Some(text) = windows_file().and_then(|f| std::fs::read_to_string(f).ok()) {
+            for (name, open) in state.windows() {
+                *open = text.lines().any(|l| l == name);
+            }
+        }
+        state.open_saved = state.open_windows();
+        state
+    }
+}
+
+impl State {
+    fn windows(&mut self) -> [(&'static str, &mut bool); 5] {
+        [
+            ("Map file", &mut self.show_outliner),
+            ("Map file entry", &mut self.show_props),
+            ("World", &mut self.show_inspector),
+            ("Selected", &mut self.show_actor),
+            ("File Override", &mut self.show_fileov),
+        ]
+    }
+
+    fn open_windows(&mut self) -> Vec<&'static str> {
+        self.windows().into_iter().filter(|(_, open)| **open).map(|(name, _)| name).collect()
+    }
+
+    /// Remembers which windows are open, when that changed.
+    fn remember_windows(&mut self) {
+        let open = self.open_windows();
+        if open != self.open_saved {
+            if let Some(file) = windows_file() {
+                if let Err(e) = std::fs::write(&file, open.join("\n")) {
+                    self.status = format!("{}: {e}", file.display());
+                }
+            }
+            self.open_saved = open;
         }
     }
 }
@@ -122,10 +177,16 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     let st = &mut *guard;
 
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
-    if !ui.is_any_item_active() {
+    if !ui.is_any_item_active() && !st.gizmo.dragging() {
         st.document.finish_drag();
     }
     st.document.update();
+    let project = Project::current(&st.mod_name);
+    if let Err(e) = st.journal.update(&mut st.document, &project) {
+        st.status = format!("Changes are not kept: {e}");
+    }
+    let selected = st.document.selected().map(|(hash, item)| (item.id, hash));
+    backend::with(|b| b.mark_selected(selected));
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
@@ -140,12 +201,31 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
         }
     }
 
+    super::session::update();
     st.camera.update(ui);
+    handles(ui, st);
+    click_select(ui, st, &project);
 
     ui.main_menu_bar(|| {
         ui.menu("File", || {
             if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
                 st.save();
+            }
+            if st.journal.left() > 0 {
+                ui.separator();
+                let count = st.journal.left();
+                if ui.menu_item(format!("Restore {count} changes from the last time")) {
+                    st.status = match st.journal.restore(&mut st.document, &project) {
+                        Ok(n) => format!("{n} changes restored."),
+                        Err(e) => format!("Changes are not kept: {e}"),
+                    };
+                }
+                if ui.menu_item("Throw them away") {
+                    if let Err(e) = st.journal.discard() {
+                        st.status = e;
+                    }
+                }
+                ui.separator();
             }
             if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() > 0) {
                 st.out.clear();
@@ -160,17 +240,17 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             }
         });
         ui.menu("View", || {
-            if ui.menu_item("Outliner") {
-                st.show_outliner = !st.show_outliner;
-            }
-            if ui.menu_item("Properties") {
-                st.show_props = !st.show_props;
-            }
-            if ui.menu_item("Inspector (live)") {
+            if ui.menu_item("World") {
                 st.show_inspector = !st.show_inspector;
             }
-            if ui.menu_item("Actor (live)") {
+            if ui.menu_item("Selected") {
                 st.show_actor = !st.show_actor;
+            }
+            if ui.menu_item("Map file") {
+                st.show_outliner = !st.show_outliner;
+            }
+            if ui.menu_item("Map file entry") {
+                st.show_props = !st.show_props;
             }
             if ui.menu_item("File Override") {
                 st.show_fileov = !st.show_fileov;
@@ -180,6 +260,11 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
                     backend::with(|b| b.set_free_camera(on));
                 }
+                if let Some(mut on) = backend::with(|b| b.debug_camera()).flatten() {
+                    if ui.menu_item_toggle_no_shortcut("Debug camera", &mut on, true) {
+                        backend::with(|b| b.set_debug_camera(on));
+                    }
+                }
                 ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
                 ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
                 ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
@@ -187,6 +272,12 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
                     backend::with(|b| b.show_primitives(on));
+                }
+            }
+            for s in backend::with(|b| b.switches()).unwrap_or_default() {
+                let mut on = (s.get)();
+                if ui.menu_item_toggle_no_shortcut(s.label, &mut on, true) {
+                    (s.set)(on);
                 }
             }
         });
@@ -201,14 +292,19 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     // Dockspace over the viewport; the game shows through the empty central node. Default split applied only when a
     // layout doesn't already exist (so the user's own docking sticks within the session).
     let layout = DockLayout::split(
-        DockSplit::Left,
-        0.22,
-        DockLayout::tabs([&k.outliner]),
+        DockSplit::Down,
+        0.06,
+        DockLayout::tabs([&k.tools]),
         DockLayout::split(
-            DockSplit::Right,
-            0.30,
-            DockLayout::tabs([&k.props, &k.actor]),
-            DockLayout::Tabs(Vec::new()), // empty central node (passthrough: the game shows here)
+            DockSplit::Left,
+            0.22,
+            DockLayout::tabs([&k.inspector, &k.outliner]),
+            DockLayout::split(
+                DockSplit::Right,
+                0.28,
+                DockLayout::tabs([&k.actor, &k.props]),
+                DockLayout::Tabs(Vec::new()), // empty central node (passthrough: the game shows here)
+            ),
         ),
     );
     let _ = ui
@@ -232,6 +328,89 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
     if st.show_fileov {
         ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
     }
+    ui.window(&k.tools).build(|| tools(ui, st));
+    st.remember_windows();
+}
+
+/// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.
+const ARROWS: [[f32; 4]; 3] = [[1.0, 0.25, 0.25, 1.0], [0.3, 0.9, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]];
+const ARROW_HELD: [f32; 4] = [1.0, 0.85, 0.2, 1.0];
+
+/// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike).
+fn handles(ui: &Ui, st: &mut State) {
+    let view = backend::with(|b| b.view()).flatten();
+    let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
+    let (Some(view), Some((hash, now))) = (view, selected) else { return st.gizmo.let_go() };
+    let io = ui.io();
+    let (size, mouse) = (io.display_size(), io.mouse_pos());
+    if !ui.is_mouse_down(MouseButton::Left) {
+        st.gizmo.let_go();
+    }
+    if !io.want_text_input() {
+        for (key, mode) in [(Key::Key1, Mode::Move), (Key::Key2, Mode::Turn), (Key::Key3, Mode::Size)] {
+            if ui.is_key_pressed(key) {
+                st.gizmo.set_mode(mode);
+            }
+        }
+    }
+    if ui.is_mouse_clicked(MouseButton::Left) && !io.want_capture_mouse() && !io.key_alt() {
+        st.gizmo.press(&view, size, &now, mouse);
+    }
+    if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
+        st.document.set(hash, to, true);
+    }
+    let draw = ui.get_background_draw_list();
+    let over = !io.want_capture_mouse() || st.gizmo.dragging();
+    let turning = st.gizmo.mode == Mode::Turn;
+    for (handle, color) in st.gizmo.handles(&view, size, &now, mouse).into_iter().zip(ARROWS) {
+        let Some(h) = handle else { continue };
+        let (color, thick) = if h.held && over { (ARROW_HELD, 5.0) } else { (color, 3.0) };
+        for l in h.line.windows(2) {
+            draw.add_line(l[0], l[1], color).thickness(thick).build();
+        }
+        if let Some(&end) = h.line.last().filter(|_| !turning) {
+            if st.gizmo.mode == Mode::Size {
+                let corner = |by: f32| [end[0] + by, end[1] + by];
+                draw.add_rect(corner(-5.0), corner(5.0), color).filled(true).build();
+            } else {
+                draw.add_circle(end, 6.0, color).filled(true).build();
+            }
+        }
+    }
+}
+
+/// How far the mouse may move in a click (pixels).
+const CLICK: f32 = 4.0;
+
+/// A click in the game's picture selects what is there; where there is nothing, nothing any more.
+fn click_select(ui: &Ui, st: &mut State, project: &Project) {
+    match backend::with(|b| b.picked()).flatten() {
+        Some(Some(id)) => {
+            let live = backend::live_objects();
+            let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
+            st.document.select(id, label, project);
+            st.insp_sel = Some(id);
+            st.show_actor = true;
+        }
+        Some(None) => {
+            st.document.deselect();
+            st.insp_sel = None;
+        }
+        None => {}
+    }
+    let io = ui.io();
+    let at = io.mouse_pos();
+    if ui.is_mouse_clicked(MouseButton::Left) {
+        // With Option held a drag moves a camera.
+        st.pressed = (!io.want_capture_mouse() && !io.key_alt() && !st.gizmo.dragging()).then_some(at);
+    }
+    if ui.is_mouse_released(MouseButton::Left) {
+        let pressed = st.pressed.take().filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < CLICK);
+        let [w, h] = io.display_size();
+        if pressed.is_some() && w > 0.0 && h > 0.0 {
+            backend::with(|b| b.pick([at[0] / w * 2.0 - 1.0, 1.0 - at[1] / h * 2.0]));
+        }
+    }
 }
 
 /// How the free camera is moved, whether the game loads the world around it, and whether the world stands still meanwhile.
@@ -241,18 +420,21 @@ struct Camera {
     freeze: bool,
     /// It was on at the last frame.
     on: bool,
-    /// Frames of changing the flying speed still to come, up (positive) or down.
-    faster: f32,
+    /// How many times as fast it flies.
+    speed: f32,
 }
 
 impl Camera {
-    const NEW: Camera = Camera { fly: true, load_around: true, freeze: true, on: false, faster: 0.0 };
+    const NEW: Camera = Camera { fly: true, load_around: true, freeze: true, on: false, speed: 1.0 };
 
     /// Moves the free camera while it is on.
     fn update(&mut self, ui: &Ui) {
-        let on = backend::with(|b| b.free_camera()).flatten() == Some(true);
+        let on = backend::with(|b| [b.free_camera(), b.debug_camera()].contains(&Some(true))).unwrap_or(false);
         if on {
-            let hint = if self.fly { self.flown(ui) } else { self.dragged(ui) };
+            // While it steers, the mouse stays where it is.
+            let (a, b) = (std::mem::take(&mut *STEERED.lock().unwrap()), ui.io().mouse_delta());
+            let by = [a[0] + b[0], a[1] + b[1]];
+            let hint = if self.fly { self.flown(ui, by) } else { self.dragged(ui, by) };
             let [w, h] = ui.io().display_size();
             let [tw, _] = ui.calc_text_size(hint);
             ui.get_foreground_draw_list().add_text([(w - tw) * 0.5, h - 30.0], [1.0, 1.0, 1.0, 0.8], hint);
@@ -263,32 +445,30 @@ impl Camera {
             backend::with(|b| b.load_around_camera(false));
             backend::with(|b| b.freeze(false));
         }
+        super::set_steers(on && !ui.io().want_capture_mouse());
         self.on = on;
     }
 
     /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
-    fn flown(&mut self, ui: &Ui) -> &'static str {
+    fn flown(&mut self, ui: &Ui, dragged: [f32; 2]) -> &'static str {
         let io = ui.io();
         let mut flight = backend::Flight::default();
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
             let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
-            let by = if io.key_shift() { FAST } else { 1.0 };
-            flight.go = [axis(Key::D, Key::A) * by, axis(Key::W, Key::S) * by];
+            flight.fast = io.key_shift();
+            flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
             flight.rise = axis(Key::E, Key::Q);
         }
         if !io.want_capture_mouse() {
             if ui.is_mouse_down(MouseButton::Right) {
-                let [x, y] = io.mouse_delta();
+                let [x, y] = dragged;
                 flight.turn = [x * TURN, -y * TURN];
             }
-            self.faster += io.mouse_wheel() * FASTER_FRAMES;
+            let wheel = io.mouse_wheel();
+            let [slowest, fastest] = SPEEDS;
+            self.speed = (self.speed * FASTER.powf(wheel)).clamp(slowest, fastest);
         }
-        if self.faster.abs() >= 1.0 {
-            flight.faster = self.faster.signum();
-            self.faster -= flight.faster;
-        } else {
-            self.faster = 0.0;
-        }
+        flight.speed = self.speed;
         backend::with(|b| b.fly_camera(Some(flight)));
         "Free camera: right drag looks around, W A S D moves, Q E down and up, Shift faster, scroll sets the speed"
     }
@@ -296,7 +476,7 @@ impl Camera {
     /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for
     /// trackpads), pans; the wheel goes nearer or farther. With Option held, the drags agl's debug camera takes: left
     /// rotates, middle pans, and right, or left and middle together, go nearer or farther.
-    fn dragged(&mut self, ui: &Ui) -> &'static str {
+    fn dragged(&mut self, ui: &Ui, [x, y]: [f32; 2]) -> &'static str {
         backend::with(|b| b.fly_camera(None));
         let io = ui.io();
         if !io.want_capture_mouse() {
@@ -308,7 +488,6 @@ impl Camera {
             } else if wheel != 0.0 {
                 drag(Dolly, [0.0, wheel * WHEEL]);
             }
-            let [x, y] = io.mouse_delta();
             let held = |b| ui.is_mouse_down(b);
             let buttons = (io.key_alt(), held(MouseButton::Left), held(MouseButton::Middle), held(MouseButton::Right));
             let what = match buttons {
@@ -326,12 +505,13 @@ impl Camera {
     }
 }
 
+/// How far the mouse has steered since the last frame.
+static STEERED: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
 /// How far a stick is held for a pixel of a drag (it turns the camera a hundredth of a radian).
 const TURN: f32 = 0.3;
-/// How far the stick is held with Shift: that much farther than it goes.
-const FAST: f32 = 4.0;
-/// How long a notch of the wheel changes the speed.
-const FASTER_FRAMES: f32 = 6.0;
+/// How many times as fast a step of the wheel makes the flying, and how slow and fast it may get.
+const FASTER: f32 = 1.15;
+const SPEEDS: [f32; 2] = [0.2, 32.0];
 /// The drag a notch of the wheel is, nearer or farther.
 const WHEEL: f32 = 20.0;
 /// And panning: a trackpad's scroll as a drag as long (controls_ui counts 40 points as a notch).
@@ -365,7 +545,7 @@ fn outliner(ui: &Ui, st: &mut State) {
 
 fn properties(ui: &Ui, st: &mut State) {
     let Some(sel) = st.selected else {
-        ui.text_disabled("Select an actor in the Outliner.");
+        ui.text_disabled("Select an entry in the Map file window.");
         return;
     };
     if st.loaded_sel != Some(sel) {
@@ -407,10 +587,46 @@ fn properties(ui: &Ui, st: &mut State) {
     }
 }
 
+/// The tools along the bottom: what the handles do, and how the world is held.
+fn tools(ui: &Ui, st: &mut State) {
+    for (label, mode, key) in [("Move", Mode::Move, "1"), ("Turn", Mode::Turn, "2"), ("Size", Mode::Size, "3")] {
+        if ui.radio_button_bool(format!("{label} ({key})"), st.gizmo.mode == mode) {
+            st.gizmo.set_mode(mode);
+        }
+        ui.same_line();
+    }
+    ui.text_disabled("|");
+    ui.same_line();
+    if backend::with(|b| b.free_camera()).flatten().is_some() {
+        ui.checkbox("Freeze time", &mut st.camera.freeze);
+        ui.same_line();
+    }
+    if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
+        if ui.checkbox("Show areas", &mut on) {
+            backend::with(|b| b.show_primitives(on));
+        }
+    }
+}
+
 fn inspector_panel(ui: &Ui, st: &mut State) {
     if !backend::is_registered() {
         ui.text_disabled("No live backend for this game yet.");
         return;
+    }
+    // What was changed since the last save, to go back to.
+    let changed: Vec<(u64, String)> = st.document.changed_items().map(|i| (i.id, i.label.clone())).collect();
+    if !changed.is_empty() {
+        if let Some(_node) = ui.tree_node(format!("Changed ({})###changed", changed.len())) {
+            let project = Project::current(&st.mod_name);
+            for (id, label) in &changed {
+                if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
+                    st.insp_sel = Some(*id);
+                    st.document.select(*id, label, &project);
+                    st.show_actor = true;
+                }
+            }
+        }
+        ui.separator();
     }
     let live = backend::live_objects();
     if !Arc::ptr_eq(&live, &st.insp) {
@@ -446,12 +662,12 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
         return;
     }
-    ui.input_text("Filter##insp", &mut st.insp_filter).hint("name…").build();
+    ui.input_text("Find##insp", &mut st.insp_filter).hint("name…").build();
     let needle = st.insp_filter.to_lowercase();
     let named = |o: &&backend::EditorObject| {
         needle.is_empty()
             || o.label.to_lowercase().contains(&needle)
-            || o.path.iter().any(|f| f.name.to_lowercase().contains(&needle))
+            || o.path.iter().flat_map(|f| f.known_as.iter().chain([&f.name])).any(|n| n.to_lowercase().contains(&needle))
     };
     let shown: Vec<&backend::EditorObject> = st.insp.iter().filter(named).collect();
     let before = st.insp_sel;
@@ -528,7 +744,12 @@ fn object_tree(ui: &Ui, objs: &[&backend::EditorObject], depth: usize, open: boo
             ui.set_next_item_open(true);
         }
         // The id leaves the count out: a folder stays open when it changes.
-        let node = ui.tree_node(format!("{}{} ({})###{}", icon_pad(ui, &folder.icon), folder.name, end - i, folder.name));
+        let pad = icon_pad(ui, &folder.icon);
+        let name = match &folder.known_as {
+            Some(known_as) => format!("{known_as}, {}", folder.name),
+            None => folder.name.clone(),
+        };
+        let node = ui.tree_node(format!("{pad}{name} ({})###{}", end - i, folder.name));
         draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
         if let Some(_node) = node {
             object_tree(ui, &objs[i..end], depth + 1, open, sel);
@@ -792,12 +1013,14 @@ impl State {
     /// Writes everything changed into the mod.
     fn save(&mut self) {
         self.status = match self.write_mod() {
-            Ok(dir) => format!("Saved to {}. Loads when the game is started again.", dir.display()),
+            Ok(missing) if missing.is_empty() => "Saved.".to_string(),
+            Ok(missing) => format!("Saved, but the running game was not given {}.", missing.join(", ")),
             Err(e) => format!("Not saved: {e}"),
         };
     }
 
-    fn write_mod(&mut self) -> Result<PathBuf, String> {
+    /// Returns the map files the running game could not be given.
+    fn write_mod(&mut self) -> Result<Vec<String>, String> {
         if self.unsaved() == 0 {
             return Err("nothing was changed".to_string());
         }
@@ -807,13 +1030,16 @@ impl State {
         let mut out = self.out.clone();
         let project = Project::current(&self.mod_name);
         self.document.stage(&mut out, &project)?;
-        let dir = project.write(&out)?;
+        project.save(&out)?;
+        let missing = bcett::show(&project, &out, &|file, size| {
+            backend::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
+        });
         self.out.clear();
         self.document.saved();
         if self.doc.is_some() {
             self.read_map(self.doc_path.clone());
         }
-        Ok(dir)
+        Ok(missing)
     }
 }
 
@@ -835,6 +1061,11 @@ pub fn apply_input(io: &mut Io) {
                     _ => MouseButton::Middle,
                 };
                 io.add_mouse_button_event(btn, down);
+            }
+            InputEvent::MouseSteer(x, y) => {
+                let [w, h] = io.display_size();
+                let mut steered = STEERED.lock().unwrap();
+                *steered = [steered[0] + x * w, steered[1] + y * h];
             }
             InputEvent::MouseWheel(x, y) => io.add_mouse_wheel_event([x, y]),
             InputEvent::Key(code, down) => {
@@ -861,6 +1092,9 @@ pub fn apply_input(io: &mut Io) {
 fn key_for(code: u16) -> Option<Key> {
     Some(match code {
         48 => Key::Tab,
+        18 => Key::Key1,
+        19 => Key::Key2,
+        20 => Key::Key3,
         123 => Key::LeftArrow,
         124 => Key::RightArrow,
         125 => Key::DownArrow,

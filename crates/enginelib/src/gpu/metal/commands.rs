@@ -362,8 +362,14 @@ impl Gfx {
                         st.occl.draws_seen += 1;
                     }
                     if gfx_mode() >= GfxMode::Draws || gfx_mode() == GfxMode::Dry {
+                        if st.pick.is_some() {
+                            self.pick_draw(st, |g, st| g.draw_arrays(st, cb, *mode, *first, *count, 0, 1));
+                        }
                         let t = (*caller != 0).then(std::time::Instant::now);
                         self.draw_arrays(st, cb, *mode, *first, *count, 0, 1);
+                        if st.outline.is_some() {
+                            self.outline_draw(st, |g, st| g.draw_arrays(st, cb, *mode, *first, *count, 0, 1));
+                        }
                         if let Some(t) = t {
                             crate::nvn::cmd::note_draw_time(*caller, t.elapsed().as_nanos() as u64)
                         }
@@ -383,8 +389,14 @@ impl Gfx {
                         st.occl.draws_seen += 1;
                     }
                     if gfx_mode() >= GfxMode::Draws || gfx_mode() == GfxMode::Dry {
+                        if st.pick.is_some() {
+                            self.pick_draw(st, |g, st| g.draw_arrays(st, cb, *mode, *first, *count, *base_instance, *instances));
+                        }
                         let t = (*caller != 0).then(std::time::Instant::now);
                         self.draw_arrays(st, cb, *mode, *first, *count, *base_instance, *instances);
+                        if st.outline.is_some() {
+                            self.outline_draw(st, |g, st| g.draw_arrays(st, cb, *mode, *first, *count, *base_instance, *instances));
+                        }
                         if let Some(t) = t {
                             crate::nvn::cmd::note_draw_time(*caller, t.elapsed().as_nanos() as u64)
                         }
@@ -404,6 +416,9 @@ impl Gfx {
                         st.occl.draws_seen += 1;
                     }
                     if gfx_mode() >= GfxMode::Draws || gfx_mode() == GfxMode::Dry {
+                        if st.pick.is_some() {
+                            self.pick_draw(st, |g, st| g.draw_elements(st, cb, *mode, *index_type, *count, *index_addr, *base_vertex, 0, 1));
+                        }
                         let t = (*caller != 0).then(std::time::Instant::now);
                         self.draw_elements(
                             st,
@@ -416,6 +431,9 @@ impl Gfx {
                             0,
                             1,
                         );
+                        if st.outline.is_some() {
+                            self.outline_draw(st, |g, st| g.draw_elements(st, cb, *mode, *index_type, *count, *index_addr, *base_vertex, 0, 1));
+                        }
                         if let Some(t) = t {
                             crate::nvn::cmd::note_draw_time(*caller, t.elapsed().as_nanos() as u64)
                         }
@@ -437,6 +455,9 @@ impl Gfx {
                         st.occl.draws_seen += 1;
                     }
                     if gfx_mode() >= GfxMode::Draws || gfx_mode() == GfxMode::Dry {
+                        if st.pick.is_some() {
+                            self.pick_draw(st, |g, st| g.draw_elements(st, cb, *mode, *index_type, *count, *index_addr, *base_vertex, *base_instance, *instances));
+                        }
                         let t = (*caller != 0).then(std::time::Instant::now);
                         self.draw_elements(
                             st,
@@ -449,6 +470,9 @@ impl Gfx {
                             *base_instance,
                             *instances,
                         );
+                        if st.outline.is_some() {
+                            self.outline_draw(st, |g, st| g.draw_elements(st, cb, *mode, *index_type, *count, *index_addr, *base_vertex, *base_instance, *instances));
+                        }
                         if let Some(t) = t {
                             crate::nvn::cmd::note_draw_time(*caller, t.elapsed().as_nanos() as u64)
                         }
@@ -646,6 +670,7 @@ impl Gfx {
                 Cmd::SetDepthClamp(on) => {
                     st.depth_clamp = *on;
                 }
+                Cmd::Object(o) => st.object = *o,
                 Cmd::SetRasterizerDiscard(on) => {
                     st.rasterizer_discard = *on;
                 }

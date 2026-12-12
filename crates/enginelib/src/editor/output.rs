@@ -45,7 +45,12 @@ impl ModBuilder {
     }
 }
 
-/// The game being edited and the mod its changes go to.
+/// The mod the editor writes unless told otherwise.
+pub const DEFAULT_MOD: &str = "nxport-editor";
+
+/// The game being edited and the mod its changes go to. What is saved is kept beside the mod, in a folder of its own,
+/// and becomes the mod at the next start: the running game's files do not change under it, and the mod as it was is kept.
+/// The map files saved are given to the running game too (bcett::show).
 #[derive(Clone)]
 pub struct Project {
     pub romfs: PathBuf,
@@ -66,13 +71,37 @@ impl Project {
         std::fs::read(self.romfs.join(rel.trim_start_matches('/'))).ok()
     }
 
-    /// A RomFS file as an edit starts from it: as in `staged`, else as the mod has it, else the game's.
+    /// Where saves are kept: what the mod becomes at the next start, and what it was before the last.
+    fn saves(&self) -> Option<PathBuf> {
+        let dir = self.dir.as_ref()?;
+        Some(dir.with_file_name(format!(".{}", dir.file_name()?.to_string_lossy())))
+    }
+
+    /// Where what is not saved is kept.
+    pub fn unsaved(&self) -> Option<PathBuf> {
+        self.saves()
+    }
+
+    fn next(&self) -> Option<PathBuf> {
+        Some(self.saves()?.join("next"))
+    }
+
+    fn previous(&self) -> Option<PathBuf> {
+        Some(self.saves()?.join("previous"))
+    }
+
+    /// What the running game is given of the saves, in place of the mod's and its own files.
+    pub fn shown(&self) -> Option<PathBuf> {
+        Some(self.saves()?.join("shown"))
+    }
+
+    /// A RomFS file as an edit starts from it: as in `staged`, else as saved, else as the mod has it, else the game's.
     pub fn base(&self, staged: &ModBuilder, rel: &str) -> Option<Vec<u8>> {
         let in_mod = format!("romfs/{}", rel.trim_start_matches('/'));
         staged
             .get(&in_mod)
             .map(<[u8]>::to_vec)
-            .or_else(|| std::fs::read(self.dir.as_ref()?.join(in_mod)).ok())
+            .or_else(|| std::fs::read(self.newest()?.join(in_mod)).ok())
             .or_else(|| self.original(rel))
     }
 
@@ -86,10 +115,82 @@ impl Project {
             .map(|name| format!("System/Resource/{name}"))
     }
 
-    /// Writes `staged` into the mod. Returns its folder.
-    pub fn write(&self, staged: &ModBuilder) -> Result<PathBuf, String> {
-        staged.add_to(self.dir.as_ref().ok_or("no mod directory is configured for this game")?)
+    /// The mod as last saved.
+    fn newest(&self) -> Option<PathBuf> {
+        self.next().filter(|n| n.is_dir()).or_else(|| self.dir.clone())
     }
+
+    /// Saves the mod with `staged` in it, whole or not at all.
+    pub fn save(&self, staged: &ModBuilder) -> Result<(), String> {
+        let (from, next) = (self.newest().ok_or(NO_MODS)?, self.next().ok_or(NO_MODS)?);
+        let building = next.with_file_name("building");
+        remove_dir(&building)?;
+        std::fs::create_dir_all(building.join("romfs")).map_err(|e| format!("{}: {e}", building.display()))?;
+        copy_dir(&from, &building)?;
+        staged.add_to(&building)?;
+        remove_dir(&next)?;
+        rename(&building, &next)
+    }
+
+    /// Puts what was saved into the mod. At the start, before the mods are looked for.
+    fn start(&self) -> Result<(), String> {
+        let (Some(dir), Some(next), Some(previous)) = (&self.dir, self.next(), self.previous()) else { return Ok(()) };
+        if !next.is_dir() {
+            return Ok(());
+        }
+        if dir.is_dir() {
+            remove_dir(&previous)?;
+            rename(dir, &previous)?;
+        }
+        rename(&next, dir)
+    }
+}
+
+const NO_MODS: &str = "no mod directory is configured for this game";
+
+/// Puts what the editor saved into its mods under `root`, a directory mods are loaded from.
+pub fn start(root: &Path) {
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = name.strip_prefix('.').filter(|_| e.path().is_dir()) else { continue };
+        let project = Project { romfs: PathBuf::new(), dir: Some(root.join(name)) };
+        if let Some(shown) = project.shown() {
+            let _ = remove_dir(&shown);
+        }
+        if !e.path().join("next").is_dir() {
+            continue;
+        }
+        match project.start() {
+            Ok(()) => println!("[+] Editor: the last save is in '{name}'"),
+            Err(e) => println!("[!] Editor: the last save is not in '{name}': {e}"),
+        }
+    }
+}
+
+fn remove_dir(dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", dir.display())),
+        _ => Ok(()),
+    }
+}
+
+fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// Copies what is in `from`, if it exists, into `to`.
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    let Ok(entries) = std::fs::read_dir(from) else { return Ok(()) };
+    for e in entries.flatten() {
+        let (from, to) = (e.path(), to.join(e.file_name()));
+        if from.is_dir() {
+            std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+            copy_dir(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// A file-system-safe folder name.
@@ -125,6 +226,43 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("romfs/Pack/Actor/Foo.bin")).unwrap(), vec![1, 2, 3]);
         assert_eq!(std::fs::read(dir.join("exefs/subsdk9")).unwrap(), vec![7]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What is saved is in the mod after the next start, not before.
+    #[test]
+    fn saves_are_in_the_mod_at_the_next_start() {
+        let root = std::env::temp_dir().join(format!("nxport-editor-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let project = Project { romfs: root.join("game"), dir: Some(root.join("edits")) };
+        let in_mod = |f: &str| std::fs::read(root.join("edits/romfs").join(f)).ok();
+        let save = |f: &str, v: u8| {
+            let mut b = ModBuilder::default();
+            b.set(format!("romfs/{f}"), vec![v]);
+            project.save(&b).unwrap();
+        };
+
+        save("a", 1);
+        save("b", 2);
+        assert_eq!((in_mod("a"), in_mod("b")), (None, None));
+        assert_eq!(project.base(&ModBuilder::default(), "a"), Some(vec![1]));
+        start(&root);
+        assert_eq!((in_mod("a"), in_mod("b")), (Some(vec![1]), Some(vec![2])));
+
+        // The mod as it was is kept.
+        save("a", 6);
+        start(&root);
+        assert_eq!((in_mod("a"), in_mod("b")), (Some(vec![6]), Some(vec![2])));
+        assert_eq!(std::fs::read(root.join(".edits/previous/romfs/a")).ok(), Some(vec![1]));
+
+        // A start cut short between its two steps is finished by the next.
+        save("a", 7);
+        std::fs::remove_dir_all(root.join(".edits/previous")).unwrap();
+        std::fs::rename(root.join("edits"), root.join(".edits/previous")).unwrap();
+        start(&root);
+        assert_eq!(in_mod("a"), Some(vec![7]));
+        assert_eq!(std::fs::read(root.join(".edits/previous/romfs/a")).ok(), Some(vec![6]));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

@@ -67,6 +67,27 @@ fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
     Some((model, instances))
 }
 
+/// A model's bounding sphere, of its own space: what it is placed by has it.
+const UNIT_CENTER: u64 = 0x0;
+
+/// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
+pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
+    let Some(p) = super::pre_actor::read(pre_actor) else { return Vec::new() };
+    let t = p.transform;
+    let at = p.position.unwrap_or(t.position);
+    let r = rotation_matrix(t.rotation);
+    let of = |model: u64| {
+        let unit = read_u64(model + MODEL_UNIT).filter(|&u| u != 0 && readable(u, UNIT_SIZE + 4))?;
+        // SAFETY: checked to be readable.
+        let [x, y, z, size] = unsafe { *((unit + UNIT_CENTER) as *const [f32; 4]) };
+        let c = [x * t.scale[0], y * t.scale[1], z * t.scale[2]];
+        let center = [0, 1, 2].map(|k| at[k] + r[k * 3] * c[0] + r[k * 3 + 1] * c[1] + r[k * 3 + 2] * c[2]);
+        let radius = size * t.scale.into_iter().fold(0.0, f32::max);
+        (radius.is_finite() && radius > 0.0 && center.iter().all(|v| v.is_finite())).then_some((center, radius))
+    };
+    super::drawn_object::units(pre_actor).filter_map(of).collect()
+}
+
 /// Draws the PreActor where it is placed now. On the game's main thread.
 pub fn place(pre_actor: u64) {
     if read_u32(pre_actor + PRE_ACTOR_GROUP).is_none_or(|g| g & 0xffff != NO_GROUP) {

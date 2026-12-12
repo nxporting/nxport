@@ -28,16 +28,29 @@ pub struct Addrs {
     /// Static pointer to BancModule.
     pub banc_module: usize,
     pub pause: super::pause::Addrs,
-    /// Pointer to the static pointer to the actor system.
-    pub actor_system: usize,
+    /// Static pointer to the resource manager.
+    pub resource_mgr: usize,
+    /// What the player knows an actor type as.
+    pub known_as: fn(&str) -> Option<String>,
+    /// What the game has to switch on and off.
+    pub switches: &'static [crate::editor::backend::Switch],
 }
 
 /// Scene slot table of the slot owner.
 const SLOT_COUNT: u64 = 0x40;
 const SLOT_ARRAY: u64 = 0x48;
 const SLOT_STRIDE: u64 = 0x60;
+/// How far from the camera objects without an actor are listed.
+const LIST_DISTANCE: f32 = 200.0;
+/// How many times as fast the free camera flies in a hurry.
+const FAST: f32 = 4.0;
 /// gsys::ModelScene embeds its agl::env::EnvObjMgr here.
 const SCENE_ENV_OBJ_MGR: u64 = 0x4390;
+
+/// The resource manager's table of the memory each file needs: how many, and for each the CRC32 of its path and the size.
+const RESOURCE_SIZES: u64 = 0x5f0;
+const SIZES_COUNT: u64 = 0x8;
+const SIZES: u64 = 0x10;
 
 pub struct ModuleSystemEditor {
     addrs: Addrs,
@@ -97,9 +110,9 @@ impl GameEditorBackend for ModuleSystemEditor {
         let icon_names = Self::base() + self.addrs.env_icon_names as u64;
         let mut out = Vec::new();
         for (slot, scene) in self.scenes() {
-            let scene_folder = Folder { name: format!("scene {slot}"), icon: None };
+            let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
             for folder in agl::env_tree(scene + SCENE_ENV_OBJ_MGR, type_info, icon_names) {
-                let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()) };
+                let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
                 for (label, id) in folder.objs {
                     out.push(EditorObject {
                         id,
@@ -111,10 +124,11 @@ impl GameEditorBackend for ModuleSystemEditor {
                 }
             }
         }
-        let actors = Folder { name: "actors".to_string(), icon: None };
+        let actors = Folder { name: "actors".to_string(), icon: None, known_as: None };
+        let near = super::editor_camera::eye().map(|eye| (eye, LIST_DISTANCE));
         let mut placed: Vec<_> = self
             .pre_actor_mgr()
-            .map(pre_actor::spawned)
+            .map(|m| pre_actor::listed(m, near))
             .unwrap_or_default()
             .into_iter()
             .chain(super::placing::all().into_iter().filter_map(pre_actor::spawned_one))
@@ -124,21 +138,45 @@ impl GameEditorBackend for ModuleSystemEditor {
         placed.sort_by_key(|(group, _)| group.map_or(usize::MAX, |g| g.0));
         for (group, s) in placed {
             // Where it is tells the actors of a type apart.
-            let Some(p) = pre_actor::read(s.pre_actor) else { continue };
-            let of_type = Folder { name: s.type_name, icon: None };
-            let [x, y, z] = p.position.unwrap_or(p.transform.position);
+            let known_as = (self.addrs.known_as)(&s.type_name);
+            let of_type = Folder { name: s.type_name, icon: None, known_as };
+            let [x, y, z] = s.position;
             out.push(EditorObject {
                 id: s.pre_actor,
                 kind: "Actor",
                 label: format!("{x:.0}, {y:.0}, {z:.0}"),
                 path: match group {
-                    Some((_, group)) => vec![actors.clone(), Folder { name: group.to_string(), icon: None }, of_type],
+                    Some((_, group)) => vec![actors.clone(), Folder { name: group.to_string(), icon: None, known_as: None }, of_type],
                     None => vec![actors.clone(), of_type],
                 },
                 icon: None,
             });
         }
         out
+    }
+
+    fn allow_file_size(&self, path: &str, size: u32) -> bool {
+        let Some(table) = Self::global(self.addrs.resource_mgr).and_then(|m| read_u64(m + RESOURCE_SIZES)) else {
+            return false;
+        };
+        let (Some(count), Some(sizes)) = (read_u32(table + SIZES_COUNT), read_u64(table + SIZES)) else { return false };
+        let hash = crate::editor::formats::restbl::crc32(path.as_bytes());
+        // Sorted by hash.
+        let (mut from, mut to) = (0, count as u64);
+        while from < to {
+            let middle = (from + to) / 2;
+            let at = sizes + middle * 8;
+            let Some(h) = read_u32(at) else { return false };
+            if h == hash {
+                return read_u32(at + 4).is_some_and(|now| now >= size) || crate::editor::write_u32(at + 4, size);
+            }
+            if h < hash {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        false
     }
 
     fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
@@ -160,30 +198,72 @@ impl GameEditorBackend for ModuleSystemEditor {
         super::debug_draw::show(on);
     }
 
+    fn mark_selected(&self, actor: Option<(u64, u64)>) {
+        super::debug_draw::select(actor);
+    }
+
     fn free_camera(&self) -> Option<bool> {
-        agl_debug_camera::state()
+        super::editor_camera::state()
     }
 
     fn set_free_camera(&self, on: bool) {
-        crate::editor::game_thread::post(move || agl_debug_camera::set_state(on));
+        crate::editor::game_thread::post_between_frames(move || super::editor_camera::set(on));
+    }
+
+    fn debug_camera(&self) -> Option<bool> {
+        agl_debug_camera::state()
+    }
+
+    fn set_debug_camera(&self, on: bool) {
+        crate::editor::game_thread::post_between_frames(move || agl_debug_camera::set_state(on));
+    }
+
+    fn switches(&self) -> &'static [crate::editor::backend::Switch] {
+        self.addrs.switches
     }
 
     fn fly_camera(&self, flight: Option<Flight>) {
-        use agl_debug_camera::{hold, ControlType, Held};
-        crate::editor::game_thread::post(move || match flight {
-            Some(Flight { turn, go, rise, faster }) => hold(ControlType::Fly, Held { turn, go, rise, away: faster }),
+        use crate::profile::libs::agl_camera_control::{hold, ControlType, Held};
+        crate::editor::game_thread::post_between_frames(move || match flight {
+            Some(Flight { turn, go, rise, speed, fast }) => {
+                let speed = if fast { speed * FAST } else { speed };
+                hold(ControlType::Fly, Held { turn, go, rise, away: 0.0, speed })
+            }
             None => hold(ControlType::Orbit, Held::default()),
         });
     }
 
     fn load_around_camera(&self, on: bool) {
-        let owner = Self::base() + self.addrs.actor_system as u64;
-        let eye = super::debug_draw::camera_position().filter(|_| on);
-        crate::editor::game_thread::post(move || super::reference_position::set_extra(owner, eye));
+        crate::editor::game_thread::post(move || super::reference_position::set(on.then(super::editor_camera::eye).flatten()));
     }
 
     fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
         crate::editor::game_thread::post(move || super::placing::add(from, hash, &transform));
+    }
+
+    fn place_entry(&self, hash: u64, transform: Transform) {
+        crate::editor::game_thread::post(move || super::placing::place(hash, &transform));
+    }
+
+    fn view(&self) -> Option<crate::editor::backend::View> {
+        super::editor_camera::view()
+    }
+
+    fn put_all_back(&self) {
+        let mgr = self.addrs.pre_actor_mgr;
+        crate::editor::game_thread::post(move || {
+            if let Some(mgr) = Self::global(mgr) {
+                super::placing::put_all_back(mgr);
+            }
+        });
+    }
+
+    fn pick(&self, at: [f32; 2]) {
+        crate::editor::game_thread::post(move || super::picking::pick(at));
+    }
+
+    fn picked(&self) -> Option<Option<u64>> {
+        super::picking::picked()
     }
 
     fn take_out_entry(&self, hash: u64) {
@@ -206,12 +286,17 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {
+        use crate::profile::libs::agl_camera_control::Drag;
         let what = match what {
-            CameraDrag::Pan => agl_debug_camera::Drag::Pan,
-            CameraDrag::Rotate => agl_debug_camera::Drag::Rotate,
-            CameraDrag::Dolly => agl_debug_camera::Drag::Dolly,
+            CameraDrag::Pan => Drag::Pan,
+            CameraDrag::Rotate => Drag::Rotate,
+            CameraDrag::Dolly => Drag::Dolly,
         };
-        crate::editor::game_thread::post(move || agl_debug_camera::drag(what, by));
+        // The debug camera is seen from before the free camera.
+        crate::editor::game_thread::post_between_frames(move || match agl_debug_camera::state() {
+            Some(true) => agl_debug_camera::drag(what, by),
+            _ => super::editor_camera::drag(what, by),
+        });
     }
 
     fn apply_env_set(&self, scene: u64, index: u32) {

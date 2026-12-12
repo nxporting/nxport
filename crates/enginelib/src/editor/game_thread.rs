@@ -1,6 +1,6 @@
-// Work the editor asks the game to do. Game code expects to run on a game thread (its thread-local state, its heaps),
-// so the editor queues it here and the game's main thread runs it between two frames of its main loop, the way
-// requests from the development tools were served on the game's own thread. The game's profile calls run_pending there.
+// Work the editor asks the game to do. Game code expects to run on a game thread (its thread-local state, its heaps), so
+// the editor queues it here, and the game runs it once a frame where its development tools ran: the game's profile calls
+// run_pending there.
 
 use std::sync::Mutex;
 
@@ -8,7 +8,7 @@ type Job = Box<dyn FnOnce() + Send>;
 
 static QUEUE: Mutex<Vec<Job>> = Mutex::new(Vec::new());
 
-/// Queue `job` for the game's main thread.
+/// Queue `job` for the game.
 pub fn post(job: impl FnOnce() + Send + 'static) {
     if let Ok(mut q) = QUEUE.lock() {
         q.push(Box::new(job));
@@ -17,14 +17,14 @@ pub fn post(job: impl FnOnce() + Send + 'static) {
 
 static EACH_FRAME: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 
-/// Has the game's main thread run `f` between every two frames, after the queued jobs.
+/// Has the game run `f` every frame, after the queued jobs.
 pub fn each_frame(f: fn()) {
     if let Ok(mut all) = EACH_FRAME.lock() {
         all.push(f);
     }
 }
 
-/// Runs the queued jobs. Called on the game's main thread, between two frames.
+/// Runs the queued jobs. Called by the game, once a frame.
 pub fn run_pending() {
     let jobs = match QUEUE.lock() {
         Ok(mut q) => std::mem::take(&mut *q),
@@ -34,6 +34,36 @@ pub fn run_pending() {
         job();
     }
     let each = EACH_FRAME.lock().map(|e| e.clone()).unwrap_or_default();
+    for f in each {
+        f();
+    }
+}
+
+static BETWEEN: Mutex<(Vec<Job>, Vec<fn()>)> = Mutex::new((Vec::new(), Vec::new()));
+
+/// Queue `job` for the game's main thread, between two frames: what is drawn from meanwhile must not change.
+pub fn post_between_frames(job: impl FnOnce() + Send + 'static) {
+    if let Ok(mut b) = BETWEEN.lock() {
+        b.0.push(Box::new(job));
+    }
+}
+
+/// Has the game's main thread run `f` between every two frames, after the jobs queued for then.
+pub fn between_frames(f: fn()) {
+    if let Ok(mut b) = BETWEEN.lock() {
+        b.1.push(f);
+    }
+}
+
+/// Runs what is to run between two frames. Called by the game's main thread then.
+pub fn run_between_frames() {
+    let (jobs, each) = match BETWEEN.lock() {
+        Ok(mut b) => (std::mem::take(&mut b.0), b.1.clone()),
+        Err(_) => return,
+    };
+    for job in jobs {
+        job();
+    }
     for f in each {
         f();
     }

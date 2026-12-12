@@ -7,6 +7,7 @@
 // validated now (byml against real game files); unused-until-wired warnings are expected meanwhile.
 #![allow(dead_code)]
 
+pub mod aamp;
 pub mod byml;
 pub mod restbl;
 pub mod sarc;

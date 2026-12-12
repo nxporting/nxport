@@ -94,7 +94,16 @@ define_class!(
                     input::clear_keys();
                     if on {
                         hold_mouse(false);
+                    } else {
+                        steer(false);
                     }
+                }
+                return;
+            }
+            // F9 captures in the editor too (space is the editor's there).
+            if code == KEY_F9 && crate::editor::is_active() {
+                if !repeat {
+                    request_capture();
                 }
                 return;
             }
@@ -218,6 +227,10 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
             if crate::editor::is_active() {
+                // A trackpad goes on scrolling by itself after it is let go: not where it steers.
+                if crate::editor::steers() && event.momentumPhase().0 != 0 {
+                    return;
+                }
                 let k = if event.hasPreciseScrollingDeltas() { 1.0 / 40.0 } else { 1.0 };
                 crate::editor::push_input(crate::editor::InputEvent::MouseWheel(
                     (event.scrollingDeltaX() * k) as f32,
@@ -253,9 +266,15 @@ impl GameView {
     /// side from the top left (the view is not flipped: y grows upwards).
     fn game_position(&self, event: &NSEvent) -> (f64, f64) {
         let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        let Some((x0, y0, w, h)) = self.picture() else { return (0.0, 0.0) };
+        ((p.x - x0) / w, 1.0 - (p.y - y0) / h)
+    }
+
+    /// Where the game's picture is in the view: its corner, width and height.
+    fn picture(&self) -> Option<(f64, f64, f64, f64)> {
         let b = self.bounds();
         if b.size.width <= 0.0 || b.size.height <= 0.0 {
-            return (0.0, 0.0);
+            return None;
         }
         let a = crate::profile::rendered_aspect().unwrap_or(16.0 / 9.0);
         let (w, h) = if b.size.width > b.size.height * a {
@@ -263,8 +282,7 @@ impl GameView {
         } else {
             (b.size.width, b.size.width / a)
         };
-        let (x0, y0) = ((b.size.width - w) / 2.0, (b.size.height - h) / 2.0);
-        ((p.x - x0) / w, 1.0 - (p.y - y0) / h)
+        Some(((b.size.width - w) / 2.0, (b.size.height - h) / 2.0, w, h))
     }
 
     fn held() -> bool {
@@ -275,7 +293,13 @@ impl GameView {
     /// button drags.
     fn motion(&self, event: &NSEvent, left: bool) {
         if crate::editor::is_active() {
-            self.editor_mouse_pos(event);
+            match self.picture().filter(|_| STEERING.load(std::sync::atomic::Ordering::Relaxed)) {
+                Some((_, _, w, h)) => crate::editor::push_input(crate::editor::InputEvent::MouseSteer(
+                    (event.deltaX() / w) as f32,
+                    (event.deltaY() / h) as f32,
+                )),
+                None => self.editor_mouse_pos(event),
+            }
             return;
         }
         if direct_mouse() {
@@ -300,6 +324,9 @@ impl GameView {
                 _ => 2,
             };
             crate::editor::push_input(crate::editor::InputEvent::MouseButton(b, down));
+            // The left button steers with Option only.
+            let option = event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Option);
+            steer(down && crate::editor::steers() && (b != 0 || option));
             return;
         }
         let Some(bit) = mouse_bit(event.buttonNumber()) else { return };
@@ -352,6 +379,24 @@ impl GameView {
     fn editor_mouse_pos(&self, event: &NSEvent) {
         let (x, y) = self.game_position(event);
         crate::editor::push_input(crate::editor::InputEvent::MousePos(x as f32, y as f32));
+    }
+}
+
+static STEERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// While the mouse steers in the editor, hides the cursor and keeps it where it is.
+fn steer(on: bool) {
+    if STEERING.swap(on, std::sync::atomic::Ordering::Relaxed) == on {
+        return;
+    }
+    // SAFETY: on the main thread; hides and shows are balanced.
+    unsafe {
+        CGAssociateMouseAndMouseCursorPosition(!on as _);
+        if on {
+            let _: () = msg_send![objc2::class!(NSCursor), hide];
+        } else {
+            let _: () = msg_send![objc2::class!(NSCursor), unhide];
+        }
     }
 }
 

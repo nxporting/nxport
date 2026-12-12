@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pause, pre_actor, stand_in, starting};
+use super::{pre_actor, stand_in, starting};
 use crate::editor::backend::{rotation_matrix, Transform};
-use crate::editor::{read_u32, read_u64};
+use crate::editor::read_u64;
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
@@ -28,7 +28,10 @@ pub struct Addrs {
     pub show: usize,
     /// Actor: requestDelete(reason)
     pub delete_actor: usize,
-    pub pause: pause::Addrs,
+    /// Where the delegate with which the map files' loader fills a PreActor in has its function, and that: (the delegate,
+    /// the PreActor)
+    pub fill_in_slot: usize,
+    pub fill_in: usize,
 }
 
 /// A PreActor's fields an entry's copy takes from it: its SRTHash, its parameters and physics in the map file,
@@ -45,22 +48,12 @@ const TYPE_NAME: u64 = 0x14;
 /// PreActor flags: taken out; any reason it is not shown for.
 const FLAG_TAKEN_OUT: u32 = 1 << 23;
 const FLAGS_HIDDEN: u32 = 0x80_0783;
+/// One of the flags the loader gives it of its entry.
+const FLAG_OF_ENTRY: u32 = 1 << 28;
 /// No map file's group.
 const NO_GROUP: u64 = 0xffff_ffff;
 /// What PlacementMgr asks for an actor with.
 const REQUEST: [u64; 6] = [0, 0, 0, 0, 0, 1];
-/// An actor's state, and from when on it is drawn.
-const ACTOR_STATE: u64 = 0x24;
-const STATE_DRAWN: u32 = 4;
-
-/// Frames a new actor is waited for, at most; and before the world is let go for it, as houses need.
-const COMING_FRAMES: u32 = 600;
-const LET_GO_AFTER: u32 = 30;
-/// Frames between two looks for what the map files now have.
-const LOOK_EVERY: u32 = 60;
-/// How many looks the groups are given after they last changed.
-const LOOKS: u32 = 10;
-
 /// Where a PreActor of no group is in the list of those in use; nothing once the game has let go of it.
 const PRE_ACTOR_IN_USE: u64 = 0x100;
 
@@ -91,28 +84,25 @@ impl Added {
 
 struct World {
     added: Vec<Added>,
-    /// New PreActors (with their hashes) whose actors are still being made, and for how many frames.
-    coming: Vec<(u64, u64, u32)>,
     /// What was changed, by the entries' hashes.
     edits: BTreeMap<u64, Edit>,
-    /// The map files' groups at the last look, and how many more looks to take at them: they fill up over a while.
-    groups: Vec<(u64, u32, u64)>,
-    looks: u32,
-    frame: u32,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
     added: Vec::new(),
-    coming: Vec::new(),
     edits: BTreeMap::new(),
-    groups: Vec::new(),
-    looks: 0,
-    frame: 0,
 });
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
 
-/// Sets this up for the running game.
-pub fn install(addrs: Addrs) {
+/// Sets this up for the game, before its code runs.
+#[cfg(nx_runtime)]
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
+    let slot = (base + addrs.fill_in_slot) as *mut usize;
+    if std::ptr::read(slot) == base + addrs.fill_in {
+        std::ptr::write(slot, mem_space.make_hle_trampoline(crate::hle!(load(_, _))) as usize);
+    } else {
+        println!("[!] Placing: main+{:#x}: not the loader's", addrs.fill_in_slot);
+    }
     if ADDRS.set(addrs).is_ok() {
         crate::editor::game_thread::each_frame(update);
     }
@@ -181,9 +171,7 @@ fn make(from_hash: u64, hash: u64, t: &Transform) {
         added
     };
     if pre_actor != 0 {
-        let mut w = WORLD.lock().unwrap();
-        w.added.push(Added { pre_actor, hash, from, from_hash });
-        w.coming.push((pre_actor, hash, 0));
+        WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from, from_hash });
     }
 }
 
@@ -205,6 +193,8 @@ unsafe extern "C" fn fill_in(this: *const FillIn, pre_actor: u64) {
     *((pre_actor + PRE_ACTOR_ROTATION) as *mut [f32; 9]) = rotation_matrix(t.rotation);
     *((pre_actor + PRE_ACTOR_SCALE) as *mut [f32; 3]) = t.scale;
     *((pre_actor + PRE_ACTOR_HASH) as *mut u64) = *hash;
+    let of_entry = flags(*from).load(std::sync::atomic::Ordering::SeqCst) & FLAG_OF_ENTRY;
+    flags(pre_actor).fetch_or(of_entry, std::sync::atomic::Ordering::SeqCst);
 }
 
 unsafe fn flags<'a>(pre_actor: u64) -> &'a std::sync::atomic::AtomicU32 {
@@ -270,7 +260,35 @@ fn show(hash: u64) {
         let how = [0u32; 2];
         crate::guest::call(base() + a.ask_spawn, &[pre_actor, how.as_ptr() as u64]);
     }
-    WORLD.lock().unwrap().coming.push((pre_actor, hash, 0));
+}
+
+/// How far from its place an actor has wandered off (metres).
+const WANDERED: f32 = 0.1;
+
+/// Puts the actors that have wandered from where the map files place them back. Those that sleep stay: the game keeps
+/// their places itself.
+pub fn put_all_back(mgr: u64) {
+    let mut count = 0;
+    for s in pre_actor::listed(mgr, None) {
+        let Some(p) = pre_actor::read(s.pre_actor) else { continue };
+        let off = (0..3).map(|k| (s.position[k] - p.transform.position[k]).powi(2)).sum::<f32>().sqrt();
+        if off > WANDERED && starting::awake(s.pre_actor) {
+            pre_actor::set_transform(s.pre_actor, &p.transform);
+            starting::moved(s.pre_actor);
+            count += 1;
+        }
+    }
+    println!("[+] Editor: {count} objects put back in their places");
+}
+
+/// Places an entry, now or once its map file is loaded.
+pub fn place(hash: u64, to: &Transform) {
+    edit(hash, |e| e.place = Some(*to));
+    let pre_actor = ADDRS.get().and_then(mgr).and_then(|m| find(m, hash));
+    if let Some(pre_actor) = pre_actor {
+        pre_actor::set_transform(pre_actor, to);
+        starting::moved(pre_actor);
+    }
 }
 
 /// An entry was moved. Has it drawn where it is, should the world stand still.
@@ -279,103 +297,81 @@ pub fn moved(pre_actor: u64, hash: u64, to: &Transform) {
     starting::moved(pre_actor);
 }
 
-/// Between two frames: while the world stands still, lets it go where an actor just made will not start otherwise; and removes the copies that the map files have now loaded themselves, or whose originals' files have gone.
+/// The loader's delegate: the entry it has read, and where its map file is placed (a 3x4 matrix, by rows). An entry: where
+/// it is, its angles and scale, and its hash.
+const DELEGATE_ENTRY: u64 = 0x18;
+const DELEGATE_PLACED: u64 = 0x20;
+const ENTRY_POSITION: u64 = 0x0;
+const ENTRY_ROTATION: u64 = 0xc;
+const ENTRY_SCALE: u64 = 0x18;
+const ENTRY_HASH: u64 = 0x38;
+
+/// The game loads an entry of a map file: it gets what the editor has made of it. On any of the game's threads.
+#[cfg(nx_runtime)]
+unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
+    let Some(a) = ADDRS.get() else { return };
+    let entry = *((delegate + DELEGATE_ENTRY) as *const u64);
+    let hash = *((entry + ENTRY_HASH) as *const u64);
+    let (edit, copied) = {
+        let w = WORLD.lock().unwrap();
+        (w.edits.get(&hash).copied(), w.edits.values().any(|e| e.copy_of == Some(hash)))
+    };
+    let placed = *(*((delegate + DELEGATE_PLACED) as *const u64) as *const [f32; 12]);
+    if let Some(t) = edit.and_then(|e| e.place).and_then(|t| t.relative_to(&placed)) {
+        *((entry + ENTRY_POSITION) as *mut [f32; 3]) = t.position;
+        *((entry + ENTRY_ROTATION) as *mut [f32; 3]) = t.rotation;
+        *((entry + ENTRY_SCALE) as *mut [f32; 3]) = t.scale;
+    }
+    crate::guest::call(base() + a.fill_in, &[delegate, pre_actor]);
+    if edit.is_some_and(|e| e.out) {
+        flags(pre_actor).fetch_or(FLAG_TAKEN_OUT, std::sync::atomic::Ordering::SeqCst);
+    }
+    if edit.is_some() || copied {
+        crate::editor::game_thread::post(move || loaded(hash));
+    }
+}
+
+/// An entry that was changed, or copied, was loaded.
+fn loaded(hash: u64) {
+    let Some(a) = ADDRS.get() else { return };
+    let Some(mgr) = mgr(a) else { return };
+    // One added, and saved since.
+    if let Some(pre_actor) = added(hash) {
+        WORLD.lock().unwrap().added.retain(|x| x.hash != hash);
+        remove_added(a, mgr, pre_actor);
+    }
+    let edits = WORLD.lock().unwrap().edits.clone();
+    if edits.get(&hash).is_some_and(|e| e.out) {
+        hide(hash);
+    }
+    copy(mgr, hash, &edits);
+}
+
+/// Adds the copies of an entry, and theirs.
+fn copy(mgr: u64, from: u64, edits: &BTreeMap<u64, Edit>) {
+    for (&hash, edit) in edits.iter().filter(|(_, e)| e.copy_of == Some(from)) {
+        if let (Some(place), false) = (edit.place, edit.out) {
+            if added(hash).is_none() && pre_actor::find(mgr, hash).is_none() {
+                make(from, hash, &place);
+                copy(mgr, hash, edits);
+            }
+        }
+    }
+}
+
+/// Each frame: removes the copies whose originals' map files have gone.
 fn update() {
     let Some(a) = ADDRS.get() else { return };
     let mut gone = Vec::new();
-    let mut placed = Vec::new();
-    let (look, let_go);
-    {
-        let mut w = WORLD.lock().unwrap();
-        w.frame = w.frame.wrapping_add(1);
-        look = w.frame % LOOK_EVERY == 0 && !w.edits.is_empty();
-        let mut unfinished = false;
-        w.coming.retain_mut(|(pre_actor, hash, frames)| {
-            *frames += 1;
-            let state = pre_actor::actor(*pre_actor).and_then(|x| read_u32(x + ACTOR_STATE));
-            let drawn = state.is_some_and(|s| s >= STATE_DRAWN);
-            if drawn && is(*pre_actor, *hash) {
-                placed.push((*pre_actor, *hash));
-            }
-            let wait = !drawn && is(*pre_actor, *hash) && *frames < COMING_FRAMES;
-            unfinished |= wait && state.is_some() && *frames > LET_GO_AFTER;
-            wait
-        });
-        let_go = unfinished;
-        w.added.retain(|x| {
-            let keep = x.lives() && is(x.from, x.from_hash);
-            if !keep && x.lives() {
-                gone.push(x.pre_actor);
-            }
-            keep
-        });
-    }
-    pause::hold_off(a.pause, let_go);
+    WORLD.lock().unwrap().added.retain(|x| {
+        let keep = x.lives() && is(x.from, x.from_hash);
+        if !keep && x.lives() {
+            gone.push(x.pre_actor);
+        }
+        keep
+    });
     let Some(mgr) = mgr(a) else { return };
-    if look {
-        look_over(mgr, &mut gone);
-    }
     for pre_actor in gone {
         remove_added(a, mgr, pre_actor);
     }
-    // Standing still again, what came is where it was placed, not where it has fallen to meanwhile.
-    if pause::asked() {
-        for (pre_actor, hash) in placed {
-            if let Some(p) = pre_actor::read(pre_actor).filter(|p| p.hash == hash) {
-                pre_actor::set_transform(pre_actor, &p.transform);
-            }
-        }
-    }
-}
-
-/// Where the loaded map files have changed, makes of their entries what the editor has; `gone` gets the copies they have
-/// now loaded themselves.
-fn look_over(mgr: u64, gone: &mut Vec<u64>) {
-    let groups = pre_actor::groups(mgr);
-    let edits = {
-        let mut w = WORLD.lock().unwrap();
-        if w.groups != groups {
-            w.groups = groups;
-            w.looks = LOOKS;
-        }
-        if w.looks == 0 {
-            return;
-        }
-        w.looks -= 1;
-        w.edits.clone()
-    };
-    let mut hashes: Vec<u64> = edits.keys().copied().collect();
-    hashes.extend(edits.values().filter_map(|e| e.copy_of));
-    let found: BTreeMap<u64, u64> = pre_actor::find_all(mgr, &hashes).into_iter().map(|(p, h)| (h, p)).collect();
-    for (&hash, edit) in &edits {
-        let Some(&pre_actor) = found.get(&hash) else {
-            if let (Some(from), Some(place), false) = (edit.copy_of, edit.place, edit.out) {
-                if added(hash).is_none() && (found.contains_key(&from) || added(from).is_some()) {
-                    make(from, hash, &place);
-                }
-            }
-            continue;
-        };
-        let mut w = WORLD.lock().unwrap();
-        gone.extend(w.added.iter().filter(|x| x.hash == hash).map(|x| x.pre_actor));
-        w.added.retain(|x| x.hash != hash);
-        drop(w);
-        let is_out = read_u32(pre_actor + PRE_ACTOR_FLAGS).is_some_and(|f| f & FLAG_TAKEN_OUT != 0);
-        if edit.out && !is_out {
-            hide(hash);
-        }
-        let elsewhere = |to: &Transform| pre_actor::read(pre_actor).is_some_and(|p| !same_place(&p.transform, to));
-        if let Some(to) = edit.place.filter(|to| !edit.out && elsewhere(to)) {
-            pre_actor::set_transform(pre_actor, &to);
-            starting::moved(pre_actor);
-        }
-    }
-}
-
-/// Whether two transforms are the same, but for what reading angles back out of a matrix makes of them.
-fn same_place(a: &Transform, b: &Transform) -> bool {
-    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
-    near(&a.position, &b.position)
-        && near(&a.scale, &b.scale)
-        && near(&rotation_matrix(a.rotation), &rotation_matrix(b.rotation))
 }

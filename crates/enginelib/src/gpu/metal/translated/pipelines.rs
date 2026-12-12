@@ -513,6 +513,10 @@ pub(crate) fn record_pipeline(
     blends: &[u64; 8],
     tiny: bool,
 ) {
+    // The engine's own pick stage is no pipeline of the game's.
+    if fs.is_some_and(|f| f.entry == super::pick::ENTRY) {
+        return;
+    }
     let (colors, depth, samples) = p.nvn_targets;
     // The formats a list entry gives back must be the ones drawn with, or listed pipelines are never the drawn ones.
     let derived = (colors.map(|(t, v)| target_pf(t, v)), target_pf(depth.0, depth.1));

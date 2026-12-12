@@ -2,7 +2,8 @@
 // scene's lighting, sky and translucent passes) it calls gsys::ModelScene::drawDebug, whose body retail builds leave
 // empty. In development builds it bound the view's default frame buffer and ran the scene's debug drawers. It is filled
 // in again here: the view's buffer (colour and depth) is bound as gsys binds it, then the actors the map editor showed as
-// primitive models (banc_primitive) are drawn as wire shapes through agl's DevTools, so the scene hides them.
+// primitive models (banc_primitive) are drawn as wire shapes through agl's DevTools, so the scene hides them, and the
+// axes of the one selected in the editor, and a box around it, over everything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,12 @@ const PROJECTION_MATRIX: u64 = 0xc;
 const DRAW_DISTANCE: f32 = 200.0;
 const COLOR: dev::Color = [0.2, 0.9, 1.0, 1.0];
 const LINE_WIDTH: f32 = 1.5;
+/// The selected actor's axes.
+const AXIS_LENGTH: f32 = 2.0;
+const AXIS_WIDTH: f32 = 3.0;
+/// And its box.
+const SELECTED_COLOR: dev::Color = [1.0, 0.75, 0.1, 1.0];
+const SELECTED_WIDTH: f32 = 2.5;
 /// Segments of a drawn circle.
 const CIRCLE: usize = 24;
 
@@ -65,11 +72,16 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
-/// The world camera's position, as last drawn.
-static EYE: Mutex<Option<Vec3>> = Mutex::new(None);
+/// The selected PreActor and its hash.
+static SELECTED: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
-pub fn camera_position() -> Option<Vec3> {
-    *EYE.lock().unwrap()
+pub fn selected() -> Option<(u64, u64)> {
+    *SELECTED.lock().unwrap()
+}
+
+/// Marks the PreActor `selected` (and its hash) with its axes and box while the editor has focus.
+pub fn select(selected: Option<(u64, u64)>) {
+    *SELECTED.lock().unwrap() = selected;
 }
 
 /// Fills in gsys::ModelScene::drawDebug.
@@ -77,7 +89,7 @@ pub fn camera_position() -> Option<Vec3> {
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
     let site = addrs.draw_debug;
     let _ = ADDRS.set(addrs);
-    if let Err(e) = crate::profile::games::totk::frame_time::replace_with_call(
+    if let Err(e) = crate::guest::hook::replace_with_call(
         base,
         mem_space,
         site,
@@ -103,8 +115,8 @@ pub fn show(on: bool) {
     SHOW.store(on, Ordering::Relaxed);
 }
 
-/// Lists the spawned actors with a primitive model twice a second while they are shown. Reading an actor type's pack
-/// the first time is a file read: kept off the game's threads.
+/// Has the game list the spawned actors twice a second while those with a primitive model are shown. Reading an actor
+/// type's pack the first time is a file read: kept off the game's threads.
 fn start_refresh() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if STARTED.swap(true, Ordering::Relaxed) {
@@ -115,9 +127,13 @@ fn start_refresh() {
             let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
             let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
             let mgr = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0);
-            let list: Vec<(u64, u64, Arc<Primitive>)> = mgr
-                .map(pre_actor::spawned)
-                .unwrap_or_default()
+            let (to, from) = std::sync::mpsc::channel();
+            crate::editor::game_thread::post(move || {
+                let _ = to.send(mgr.map(pre_actor::spawned).unwrap_or_default());
+            });
+            // The game's answer, or nothing once it runs no more.
+            let Ok(spawned) = from.recv() else { return };
+            let list: Vec<(u64, u64, Arc<Primitive>)> = spawned
                 .into_iter()
                 .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
                 .collect();
@@ -134,10 +150,9 @@ fn start_refresh() {
 /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): in the world's layer, binds the view's frame buffer as
 /// gsys::ModelRenderContext::bindDefaultFrameBuffer does (the buffer's bind, then the step's viewport), then draws.
 pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
-    if crate::editor::is_active() {
-        note_camera(info);
-    }
-    if !SHOW.load(Ordering::Relaxed) {
+    let show = SHOW.load(Ordering::Relaxed);
+    let selected = SELECTED.lock().unwrap().filter(|_| crate::editor::is_active());
+    if !show && selected.is_none() {
         return;
     }
     let Some(a) = ADDRS.get() else { return };
@@ -168,21 +183,51 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     let Some(fb) = read_u64(context + CONTEXT_FRAME_BUFFER).filter(|&b| b != 0) else { return };
     let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + RENDER_BUFFER_BIND)) else { return };
     let list = SHOWN.lock().unwrap();
-    if list.is_empty() {
+    let list = if show { &list[..] } else { &[] };
+    if list.is_empty() && selected.is_none() {
         return;
     }
     crate::guest::call(bind as usize, &[fb, ctx]);
     crate::guest::call(base as usize + a.viewport_apply, &[viewport, ctx, fb]);
-    draw_primitives(ctx, camera, projection, &list);
+    if !list.is_empty() {
+        draw_primitives(ctx, camera, projection, list);
+    }
+    if let Some((pre_actor, hash)) = selected {
+        draw_axes(ctx, camera, projection, pre_actor, hash);
+    }
     // The final image step samples the buffer.
     crate::guest::call(base as usize + a.barrier_targets, &[fb, ctx]);
+}
+
+unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {
+    let placed = pre_actor::placement(pre_actor, hash);
+    let bounds = super::picking::selected_bounds(hash);
+    if placed.is_none() && bounds.is_none() {
+        return;
+    }
+    let view = (camera + CAMERA_MATRIX) as *const [f32; 12];
+    let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
+    if !dev::apply_line_state(ctx, true) || !dev::begin_draw_imm(ctx, view, proj) {
+        return;
+    }
+    // A box where the one selected has no outline (metal/outline.rs): a handle, or a backend without outlines.
+    if let Some(b) = bounds.filter(|_| !super::picking::outlined()) {
+        dev::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
+    }
+    let Some((pos, rot, _)) = placed else { return };
+    let mut world = [0.0f32; 12];
+    for r in 0..3 {
+        world[r * 4..r * 4 + 3].copy_from_slice(&rot[r * 3..r * 3 + 3]);
+        world[r * 4 + 3] = pos[r];
+    }
+    dev::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
 }
 
 unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)]) {
     let view_mtx = *((camera + CAMERA_MATRIX) as *const [f32; 12]);
     let eye = *((camera + CAMERA_POSITION) as *const Vec3);
     let proj = (projection + PROJECTION_MATRIX) as *const [f32; 16];
-    if !dev::apply_line_state(ctx) {
+    if !dev::apply_line_state(ctx, false) {
         return;
     }
     for (pre_actor, hash, primitive) in list.iter() {
@@ -289,15 +334,4 @@ fn perpendicular(axis: Vec3) -> (Vec3, Vec3) {
     let other = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
     let u = normalize(cross(n, other));
     (u, cross(n, u))
-}
-
-/// Keeps the position of the camera that draws the world's layer.
-unsafe fn note_camera(info: u64) {
-    let layer = read_u64(info + INFO_LAYER).unwrap_or(0);
-    if read_u64(layer + LAYER_NAME).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
-        return;
-    }
-    if let Some(camera) = read_u64(info + INFO_CAMERA).filter(|&c| c != 0) {
-        *EYE.lock().unwrap() = Some(*((camera + CAMERA_POSITION) as *const Vec3));
-    }
 }

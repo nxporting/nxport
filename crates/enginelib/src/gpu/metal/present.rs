@@ -222,6 +222,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
             // command buffers in commit order, so the present buffer (committed directly below) could otherwise overtake
             // the rendering it shows.
             st.issuer.sync();
+            g.pick_frame_end(&mut st);
             pass_prof::on_present(&g.device, presented_frames());
             report_cmd_time();
             if rt_writeback_enabled() {
@@ -230,6 +231,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
             let Some(t) = (unsafe { g.texture(&mut st.tc, nvn_tex) }) else {
                 return;
             };
+            g.outline_paint(&mut st, &t);
             let (pf, twin) = metal_format(
                 unsafe { tex_info(nvn_tex) }
                     .map(|(_, t)| t.format)

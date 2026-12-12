@@ -1,11 +1,11 @@
-// agl's debug camera: every layer can be drawn from a camera of its own, which a drag of the mouse moves, in place of the
-// game's; or a controller, which turns it about what it looks at or flies it. Retail games keep it, but a layer gets its debug camera only where agl was given a debug heap, which
-// development builds made. Here agl is given one.
+// agl's debug camera: every layer can be drawn from a camera of its own in place of the game's, which goes on as it was.
+// A drag of the mouse or a controller moves it (agl_camera_control). Retail games keep it, but a layer gets its debug
+// camera only where agl was given a debug heap, which development builds made. Here agl is given one.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::{read_u32, read_u64, write_u32};
+use super::agl_camera_control::{self as control, Drag};
+use crate::editor::{read_f32, read_u32, read_u64, write_u32};
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
@@ -19,8 +19,8 @@ pub struct Addrs {
     pub renderer: usize,
     /// agl::lyr::Renderer::changeDebugCameraState(state)
     pub change_state: usize,
-    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly)
-    pub drag: usize,
+    /// The field of view the game asked for (degrees), of one as it is drawn and its aspect: where the profile widens it.
+    pub asked_fovy: fn(f32, f32) -> f32,
 }
 
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
@@ -48,50 +48,14 @@ const LAYER_DEBUG: u64 = 0x1f0;
 const FLAG_PRINT_CAMERA: u32 = 1 << 13;
 const FLAG_DEBUG_CAMERA: u32 = 1 << 16;
 const FLAG_MOVABLE: u32 = 1 << 17;
-/// The debug camera in a layer's debug information.
+const LAYER_PROJECTION: u64 = 0x80;
+/// The debug camera in a layer's debug information, and what its projection is made from: copies of the game's, made when
+/// the camera is switched on.
 const DEBUG_CAMERA: u64 = 0x98;
-
-/// The sead::Controller the debug cameras are moved with, which development builds gave the renderer: what the renderer
-/// reads of it are the buttons held and the sticks.
-static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80];
-const BUTTONS_HELD: usize = 0x114;
-const LEFT_STICK: usize = 0x120;
-const RIGHT_STICK: usize = 0x128;
-/// Buttons: the camera rises, sinks; nearer to what it looks at, farther (flying: slower, faster).
-const BUTTON_RISE: u32 = 1 << 0;
-const BUTTON_SINK: u32 = 1 << 1;
-const BUTTON_NEARER: u32 = 1 << 3;
-const BUTTON_FARTHER: u32 = 1 << 4;
-
-/// agl::utl::DevTools::CameraControlType: what the controller does to the cameras.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum ControlType {
-    /// Turns them about what they look at.
-    Orbit = 0,
-    /// Turns them where they are, and flies.
-    Fly = 1,
-}
-
-/// What the controller is held at.
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub struct Held {
-    /// The left stick turns the cameras (x right, y up).
-    pub turn: [f32; 2],
-    /// The right stick moves them (x right, y ahead).
-    pub go: [f32; 2],
-    /// Rises (positive) or sinks.
-    pub rise: f32,
-    /// Farther from what they look at (positive), or nearer.
-    pub away: f32,
-}
-
-/// What a drag does to the camera.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Drag {
-    Pan,
-    Rotate,
-    Dolly,
-}
+const DEBUG_FOVY: u64 = 0x150;
+const DEBUG_ASPECT: u64 = 0x15c;
+/// sead::PerspectiveProjection: its aspect.
+const PROJECTION_ASPECT: u64 = 0xb0;
 
 /// Gives agl a debug heap.
 #[cfg(nx_runtime)]
@@ -101,7 +65,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     if ADDRS.set(addrs).is_err() {
         return;
     }
-    if let Err(e) = crate::profile::games::totk::frame_time::replace_with_call(
+    if let Err(e) = crate::guest::hook::replace_with_call(
         base,
         mem_space,
         site,
@@ -111,6 +75,24 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         crate::hle!(initialize(_)),
     ) {
         println!("[!] Debug camera: main+{site:#x}: {e}");
+        return;
+    }
+    crate::editor::game_thread::each_frame(follow_aspect);
+    crate::editor::game_thread::each_frame(give_controller);
+}
+
+/// Gives the debug cameras the aspects the game's have now: the window's shape changes while they are on.
+fn follow_aspect() {
+    let Some(r) = renderer().filter(|r| read_u32(r + STATE).is_some_and(|s| s != 0)) else { return };
+    for l in layers(r) {
+        if read_u32(l + LAYER_FLAGS).is_none_or(|f| f & FLAG_MOVABLE == 0) {
+            continue;
+        }
+        let (Some(projection), Some(debug)) = (read_u64(l + LAYER_PROJECTION), read_u64(l + LAYER_DEBUG)) else { continue };
+        let Some(aspect) = read_u32(projection + PROJECTION_ASPECT) else { continue };
+        if (0.1..10.0).contains(&f32::from_bits(aspect)) && read_u32(debug + DEBUG_ASPECT) != Some(aspect) {
+            write_u32(debug + DEBUG_ASPECT, aspect);
+        }
     }
 }
 
@@ -161,14 +143,23 @@ pub fn set_state(on: bool) {
     if layers.is_empty() {
         return;
     }
-    for l in layers {
+    for l in &layers {
         if let Some(f) = read_u32(l + LAYER_FLAGS).filter(|f| f & FLAG_PRINT_CAMERA != 0) {
             write_u32(l + LAYER_FLAGS, f & !FLAG_PRINT_CAMERA);
         }
     }
     let base = crate::guest::exec::crash_handler::get_guest_base();
+    let was = read_u32(r + STATE);
     // SAFETY: the live renderer, on the thread that runs it.
     unsafe { crate::guest::call(base + a.change_state, &[r, on as u64]) };
+    if !on || was != Some(0) {
+        return;
+    }
+    for debug in layers.iter().filter_map(|l| read_u64(l + LAYER_DEBUG)) {
+        if let (Some(fovy), Some(aspect)) = (read_f32(debug + DEBUG_FOVY), read_f32(debug + DEBUG_ASPECT)) {
+            write_u32(debug + DEBUG_FOVY, (a.asked_fovy)(fovy, aspect).to_bits());
+        }
+    }
 }
 
 /// The cameras that can be moved.
@@ -181,23 +172,10 @@ fn movable(renderer: u64) -> Vec<u64> {
         .collect()
 }
 
-/// Holds the controller as `held`, with the control type `control`. On the game's main thread.
-pub fn hold(control: ControlType, held: Held) {
-    let Some(r) = renderer() else { return };
-    let set = |at: usize, v: u32| CONTROLLER_STATE[at / 4].store(v, Ordering::Relaxed);
-    let pressed = |on: bool, button| if on { button } else { 0 };
-    set(
-        BUTTONS_HELD,
-        pressed(held.rise > 0.0, BUTTON_RISE)
-            | pressed(held.rise < 0.0, BUTTON_SINK)
-            | pressed(held.away < 0.0, BUTTON_NEARER)
-            | pressed(held.away > 0.0, BUTTON_FARTHER),
-    );
-    for (stick, [x, y]) in [(LEFT_STICK, held.turn), (RIGHT_STICK, held.go)] {
-        set(stick, x.to_bits());
-        set(stick + 4, y.to_bits());
-    }
-    let controller = CONTROLLER_STATE.as_ptr() as u64;
+/// Between two frames: the controller is the renderer's, to move the debug cameras with.
+fn give_controller() {
+    let Some(r) = renderer().filter(|r| read_u32(r + STATE).is_some_and(|s| s != 0)) else { return };
+    let controller = control::controller();
     if read_u64(r + CONTROLLER) != Some(controller) {
         write_u32(r + CONTROLLER, controller as u32);
         write_u32(r + CONTROLLER + 4, (controller >> 32) as u32);
@@ -205,17 +183,13 @@ pub fn hold(control: ControlType, held: Held) {
     if let Some(f) = read_u32(r + FLAGS).filter(|f| f & FLAG_CONTROL_TYPES == 0) {
         write_u32(r + FLAGS, f | FLAG_CONTROL_TYPES);
     }
-    write_u32(r + CONTROL_TYPE, control as u32);
+    write_u32(r + CONTROL_TYPE, control::held_as() as u32);
 }
 
 /// Moves the debug cameras by a drag of (x right, y up). On the game's main thread.
 pub fn drag(what: Drag, by: [f32; 2]) {
-    let (Some(a), Some(r)) = (ADDRS.get(), renderer()) else { return };
-    let base = crate::guest::exec::crash_handler::get_guest_base();
-    let amount = |w| if what == w { 1.0 } else { 0.0 };
-    let amounts = [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)];
+    let Some(r) = renderer() else { return };
     for camera in movable(r) {
-        // SAFETY: a live layer's camera, on the thread that runs it.
-        unsafe { crate::guest::call_with_f32s(base + a.drag, &[camera, by.as_ptr() as u64], &amounts) };
+        control::drag(camera, what, by);
     }
 }

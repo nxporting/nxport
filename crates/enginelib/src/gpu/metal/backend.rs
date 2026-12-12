@@ -57,6 +57,27 @@ impl Backend for Metal {
         super::presented_frames()
     }
 
+    fn pick_object(&self, at: [f32; 2], ahead: u64) -> bool {
+        let Some(g) = super::GFX.get() else { return false };
+        g.state.lock().unwrap().pick = Some(super::pick::Pick::new(at, ahead));
+        true
+    }
+
+    fn picked_object(&self) -> Option<(u64, f32)> {
+        super::GFX.get()?.picked()
+    }
+
+    fn outline_objects(&self, objects: Vec<u64>, rect: Option<[f32; 4]>) -> bool {
+        let Some(g) = super::GFX.get() else { return false };
+        let mut st = g.state.lock().unwrap();
+        match st.outline.as_mut() {
+            _ if objects.is_empty() => st.outline = None,
+            Some(o) => (o.objects, o.rect) = (objects, rect),
+            None => st.outline = Some(super::outline::Outline::new(objects, rect)),
+        }
+        true
+    }
+
     fn early_fence_holds(&self, page: usize) -> bool {
         super::fence_guard::holds(page)
     }

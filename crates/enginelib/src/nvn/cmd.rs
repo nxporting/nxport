@@ -73,6 +73,8 @@ impl std::fmt::Debug for AttribState {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
+    /// The object drawn from here on (the engine's own; 0: none).
+    Object(u64),
     SetRenderTargets {
         colors: Vec<RtRef>,
         depth: Option<Box<RtRef>>,

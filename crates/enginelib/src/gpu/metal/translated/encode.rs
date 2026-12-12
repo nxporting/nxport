@@ -193,7 +193,9 @@ impl Gfx {
                     // Still compiling: skipped only where the pass's targets are drawn every frame (the next frame draws
                     // it); a target drawn now and then (an icon, a cloud or fog layer made once) may never be drawn again,
                     // so its draw waits.
-                    if matches!(r, AsyncPipe::Pending) && !p.targets_recur {
+                    // The pixel an object is looked for at waits too: it is drawn on one frame only (metal/pick.rs).
+                    let once = fs.is_some_and(|f| f.entry == super::pick::ENTRY);
+                    if matches!(r, AsyncPipe::Pending) && (!p.targets_recur || once) {
                         r = async_pipeline_wait(key.as_slice());
                     }
                     match r {

@@ -267,11 +267,11 @@ pub unsafe extern "C" fn ground_carry(obj: usize) -> f32 {
     *((obj + 0x28) as *const f32) * *((obj + 0x38) as *const f32)
 }
 
-/// Replaces the controllers' hold-timer step (frames at 30 fps): the last step time_step took. The game's main loop gets
-/// here between two frames, so the editor's work for the game runs first.
+/// Replaces the controllers' hold-timer step (frames at 30 fps): the last step time_step took. The game's main loop
+/// gets here between two frames.
 pub unsafe extern "C" fn input_step(dest: usize) {
     #[cfg(nx_native)]
-    crate::editor::game_thread::run_pending();
+    crate::editor::game_thread::run_between_frames();
     if dest == 0 {
         return;
     }
@@ -295,34 +295,6 @@ unsafe fn patch(base: usize, site: usize, from: u32, to: u32, what: &str) -> boo
     }
 }
 
-/// Replaces `expected` at main+`at` with `code`, whose word `call` (BL or B) gets the offset of a trampoline for `hle_fn`.
-#[cfg(nx_runtime)]
-pub(crate) unsafe fn replace_with_call(
-    base: usize,
-    mem_space: &mut crate::guest::loader::GuestMemorySpace,
-    at: usize,
-    expected: &[u32],
-    mut code: Vec<u32>,
-    call: usize,
-    hle_fn: *const (),
-) -> Result<(), &'static str> {
-    let site = (base + at) as *mut u32;
-    if (0..expected.len()).any(|k| std::ptr::read(site.add(k)) != expected[k]) {
-        return Err("unexpected code");
-    }
-    let tramp = mem_space.make_hle_trampoline(hle_fn) as usize;
-    let d = tramp as i64 - (site as usize + call * 4) as i64;
-    if d.abs() >= 1 << 27 {
-        return Err("the trampoline is out of branch range");
-    }
-    code[call] |= (d >> 2) as u32 & 0x03ff_ffff;
-    for (k, w) in code.iter().enumerate() {
-        std::ptr::write(site.add(k), *w);
-    }
-    crate::platform::os::flush_icache(site as usize, code.len() * 4);
-    Ok(())
-}
-
 /// Branches the step computation to time_step (x0 = the timer, w1 = the interval, as it receives them), and the
 /// controllers' hold-timer step to input_step (x0 = where it goes).
 #[cfg(nx_runtime)]
@@ -338,7 +310,7 @@ unsafe fn install_time_step(base: usize, mem_space: &mut crate::guest::loader::G
         NOP,
         NOP,
     ];
-    replace_with_call(base, mem_space, s.step, &s.step_code, step, 1, crate::hle!(time_step(_, _)))
+    crate::guest::hook::replace_with_call(base, mem_space, s.step, &s.step_code, step, 1, crate::hle!(time_step(_, _)))
         .map_err(|e| format!("main+{:#x}: {e}", s.step))?;
     let input = vec![
         NOP,
@@ -350,7 +322,7 @@ unsafe fn install_time_step(base: usize, mem_space: &mut crate::guest::loader::G
         s.input_code[4], // add x0, x19, #0x290 (the next call's argument)
         NOP,
     ];
-    replace_with_call(base, mem_space, s.input, &s.input_code, input, 5, crate::hle!(input_step(_)))
+    crate::guest::hook::replace_with_call(base, mem_space, s.input, &s.input_code, input, 5, crate::hle!(input_step(_)))
         .map_err(|e| format!("main+{:#x}: {e}", s.input))
 }
 
@@ -367,7 +339,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     if let Some((at, field)) = s.camera_rate {
         CAMERA_FIELD.store(field as u64, Ordering::Relaxed);
         // b <camera_rate trampoline>: it returns to the getter's caller.
-        match replace_with_call(base, mem_space, at, &camera_rate_code(field), vec![B, NOP], 0, crate::hle!(camera_rate(_))) {
+        match crate::guest::hook::replace_with_call(base, mem_space, at, &camera_rate_code(field), vec![B, NOP], 0, crate::hle!(camera_rate(_))) {
             Ok(()) => println!("[+] Camera rate: scaled to the frame's step"),
             Err(e) => println!("[!] Camera rate: main+{at:#x}: {e}; not scaled"),
         }
@@ -419,7 +391,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
             0x1e21_2000, // fcmp s0, s1
             NOP,
         ];
-        match replace_with_call(base, mem_space, at, &ground_carry_code(ldr_obj), carry, 2, crate::hle!(ground_carry(_))) {
+        match crate::guest::hook::replace_with_call(base, mem_space, at, &ground_carry_code(ldr_obj), carry, 2, crate::hle!(ground_carry(_))) {
             Ok(()) => println!("[+] Ground carry: Link keeps moving platforms' velocity at any frame rate"),
             Err(e) => println!("[!] Ground carry: main+{at:#x}: {e}; not patched"),
         }
@@ -516,7 +488,7 @@ unsafe fn install_rotate_check(
         0x1e20_400c, // fmov s12, s0
     ];
     let hle = crate::hle!(rotate_check(_, _, _));
-    match replace_with_call(base, mem_space, at, &rotate_entry_code(at, normalize), code, 2, hle) {
+    match crate::guest::hook::replace_with_call(base, mem_space, at, &rotate_entry_code(at, normalize), code, 2, hle) {
         Ok(()) => {
             std::ptr::write((base + fdiv) as *mut u32, FDIV_S12_S0_S12);
             crate::platform::os::flush_icache(base + fdiv, 4);

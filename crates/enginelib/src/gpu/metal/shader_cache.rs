@@ -136,6 +136,34 @@ pub struct CachedStage {
 }
 
 impl CachedStage {
+    /// A fragment stage of the engine's own, which binds nothing of the game's.
+    pub(crate) fn fragment_of_engine(entry: &str) -> Self {
+        CachedStage {
+            kind: StageKind::Fragment,
+            entry: entry.to_string(),
+            code_end: 0,
+            attrs: Vec::new(),
+            colors: Vec::new(),
+            varyings: Vec::new(),
+            cbuffers: Vec::new(),
+            cbuf_extent: Vec::new(),
+            textures: Vec::new(),
+            images: Vec::new(),
+            sbuffers: Vec::new(),
+            sb_readonly: Vec::new(),
+            cbuf_limits: false,
+            texture_heap: false,
+            tiny_samplers: false,
+            tiny_kernel: false,
+            tiny_implicit: None,
+            tiny_clears: false,
+            batch_cbufs: None,
+            args: None,
+            local_size: [0; 3],
+            fs_effects: OnceLock::new(),
+        }
+    }
+
     /// Bytes of the constant buffer at Metal index `binding` the stage can read: its literal-offset extent, else `max`.
     pub fn cbuf_read_len(&self, binding: u32, max: usize) -> usize {
         self.cbuf_extent

@@ -256,6 +256,12 @@ impl Gfx {
 
     /// Called before each draw in the open encoder: starts counting into a fresh slot if needed.
     pub(super) fn occl_before_draw(&self, st: &mut State) {
+        if st.pick_probes {
+            return self.pick_record(st);
+        }
+        if st.outline_probes {
+            return self.outline_record(st);
+        }
         if !st.occl.counting || st.occl.cur.is_some() {
             return;
         }

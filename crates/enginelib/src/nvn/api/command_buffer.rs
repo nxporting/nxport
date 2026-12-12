@@ -1164,6 +1164,16 @@ pub(crate) unsafe fn record_typed(name: &'static str, cmd: usize, typed: crate::
     (*cmd).command_used += command_cost(name);
 }
 
+/// Records the object drawn from here on (Cmd::Object), which the game's command memory knows nothing of.
+pub(crate) unsafe fn record_object(cmd: usize, object: u64) {
+    let typed = crate::nvn::cmd::Cmd::Object(object);
+    let cmd = cmd as *const NvnCommandBuffer;
+    if !cmd.is_null() && (*cmd).ops != 0 {
+        let ops = &mut *((*cmd).ops as *mut Vec<RecordedNvnCommand>);
+        ops.push(RecordedNvnCommand { name: "object", typed: Some(typed), args: None });
+    }
+}
+
 /// The command memory a recorded command takes (GetCommandMemoryUsed). Games size buffers by it and record into them
 /// later, so a command must always cost the same: the driver's size where the game's SDK layer has it, else 32 (a
 /// guess, far above the driver's sizes for binds: with it Breath of the Wild 1.0.0 overflows its actor heaps).

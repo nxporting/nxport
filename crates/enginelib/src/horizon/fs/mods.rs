@@ -62,6 +62,9 @@ pub fn discover_mods(root: &Path, title: Option<u64>) -> Vec<(String, PathBuf)> 
     }
     let mut out = Vec::new();
     for (name, path) in sorted_dirs(root) {
+        if name.starts_with('.') {
+            continue;
+        }
         if let (Some(t), Some(game)) = (title_dir(&name), title) {
             if t != game {
                 println!("[!] Mods: '{name}' is for another program, not this game ({game:016X}); skipped");
@@ -287,6 +290,11 @@ pub fn mods() -> &'static [(String, PathBuf)] {
         if crate::settings::get().files.no_mods {
             return Vec::new();
         }
+        // What the editor saved last time.
+        #[cfg(nx_native)]
+        if let Some(root) = mod_roots().first() {
+            crate::editor::output::start(root);
+        }
         let mut v = all_mods();
         let disabled = &crate::settings::get().files.disabled_mods;
         v.retain(|(name, _)| {
@@ -371,6 +379,11 @@ pub(crate) fn mod_romfs_layers() -> &'static [RomfsLayer] {
     static LAYERS: std::sync::OnceLock<Vec<RomfsLayer>> = std::sync::OnceLock::new();
     LAYERS.get_or_init(|| {
         let mut v = Vec::new();
+        // What the editor saves while the game runs.
+        #[cfg(nx_native)]
+        if let Some(dir) = crate::editor::output::Project::current(crate::editor::output::DEFAULT_MOD).shown() {
+            v.push(RomfsLayer::Dir(dir.join("romfs")));
+        }
         for (name, dir) in mods() {
             let root = mod_subdir(dir, "romfs");
             if root.is_dir() {

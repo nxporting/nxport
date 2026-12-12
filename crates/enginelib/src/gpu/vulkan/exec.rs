@@ -1391,6 +1391,7 @@ impl Ctx {
                 }
             }
             Cmd::SetDepthClamp(e) => self.st.depth_clamp = *e,
+            Cmd::Object(_) => {}
             Cmd::SetRasterizerDiscard(e) => self.st.rasterizer_discard = *e,
             Cmd::SetPrimitiveRestart { enable, index } => self.st.prim_restart = enable.then_some(*index),
             Cmd::SetPolygonOffset { factor, units, clamp } => self.st.polygon_offset = (*factor, *units, *clamp),

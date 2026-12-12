@@ -1,6 +1,6 @@
-// What the editor has changed: every map entry it has touched, the selected one, and the changes in order, for undo and
-// redo. The windows show it and change entries through it; it has the game apply each change and stages them for a mod's
-// copies of the map files.
+// What the editor has changed: every map entry it has touched, added or removed, the selected one, and the changes in order,
+// for undo and redo. The windows show it and change entries through it; it has the game apply each change and stages them
+// for a mod's copies of the map files.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -20,6 +20,11 @@ pub struct Item {
     pub saved: Transform,
     pub now: Transform,
     pub parameters: Parameters,
+    /// Whether the entry is in the mod's map file, and whether it is in the document now.
+    pub exists_saved: bool,
+    pub exists_now: bool,
+    /// The entry a new one was copied from (in the same map file).
+    pub copy_of: Option<u64>,
 }
 
 /// A map entry's parameters of its own (its Dynamic dictionary), by name.
@@ -42,6 +47,7 @@ struct Change {
 enum What {
     Placement { before: Transform, after: Transform },
     Parameter { name: String, before: Byml, after: Byml },
+    Existence { after: bool },
 }
 
 #[derive(Default)]
@@ -54,6 +60,8 @@ pub struct Document {
     done: usize,
     /// The last change is a drag that goes on: more of it extends that change.
     dragging: bool,
+    /// Something changed since `take_touched`.
+    touched: bool,
 }
 
 impl Document {
@@ -70,11 +78,28 @@ impl Document {
                 Some(e) => read_parameters(project.clone(), e.file.clone(), actor.hash),
                 None => Parameters::Unknown("its map file was not found".to_string()),
             };
-            Item { id, label: label.to_string(), entry, original: t, saved: t, now: t, parameters }
+            Item {
+                id,
+                label: label.to_string(),
+                entry,
+                original: t,
+                saved: t,
+                now: t,
+                parameters,
+                exists_saved: true,
+                exists_now: true,
+                copy_of: None,
+            }
         });
         // The entry's map file may have been loaded again since, elsewhere.
         item.id = id;
         self.selected = Some(actor.hash);
+    }
+
+    /// Nothing is selected any more.
+    pub fn deselect(&mut self) {
+        self.finish_drag();
+        self.selected = None;
     }
 
     /// The selected entry: its hash and item.
@@ -120,6 +145,58 @@ impl Document {
         self.put(hash, name, to);
     }
 
+    /// Adds a copy of the entry `hash` at the same place, in the same map file, and selects it. Returns its hash.
+    pub fn duplicate(&mut self, hash: u64) -> Option<u64> {
+        self.finish_drag();
+        let item = self.items.get(&hash).filter(|i| i.exists_now)?;
+        let copy = (0..).map(|n| new_hash(hash, n)).find(|h| !self.items.contains_key(h))?;
+        // A copy of a copy not saved yet is made from the entry in the file, as the first copy is.
+        let from = item.copy_of.filter(|_| !item.exists_saved).unwrap_or(hash);
+        let parameters = match &item.parameters {
+            Parameters::Read { now, .. } => Parameters::Read { saved: now.clone(), now: now.clone() },
+            _ => Parameters::Unknown("as the original's".to_string()),
+        };
+        let item = Item {
+            id: 0,
+            label: format!("copy of {}", item.label),
+            entry: item.entry.clone(),
+            original: item.now,
+            saved: item.now,
+            now: item.now,
+            parameters,
+            exists_saved: false,
+            exists_now: false,
+            copy_of: Some(from),
+        };
+        self.items.insert(copy, item);
+        self.changed(copy, What::Existence { after: true });
+        self.exist(copy, true);
+        Some(copy)
+    }
+
+    /// Takes the entry `hash` out of its map file, and everything there that refers to it.
+    pub fn remove(&mut self, hash: u64) {
+        self.finish_drag();
+        if self.items.get(&hash).is_some_and(|i| i.exists_now) {
+            self.changed(hash, What::Existence { after: false });
+            self.exist(hash, false);
+        }
+    }
+
+    fn exist(&mut self, hash: u64, now: bool) {
+        self.touched = true;
+        if let Some(item) = self.items.get_mut(&hash) {
+            item.exists_now = now;
+            let (from, at) = (item.copy_of, item.now);
+            backend::with(|b| match (now, from) {
+                (false, _) => b.take_out_entry(hash),
+                (true, Some(from)) => b.add_entry(from, hash, at),
+                (true, None) => b.put_back_entry(hash),
+            });
+        }
+        self.selected = Some(hash);
+    }
+
     fn changed(&mut self, hash: u64, what: What) {
         self.changes.truncate(self.done);
         self.changes.push(Change { hash, what });
@@ -154,6 +231,7 @@ impl Document {
         match self.changes[self.done].what.clone() {
             What::Placement { before, .. } => self.place(hash, before),
             What::Parameter { name, before, .. } => self.put(hash, &name, before),
+            What::Existence { after } => self.exist(hash, !after),
         }
         self.selected = Some(hash);
     }
@@ -168,12 +246,14 @@ impl Document {
         match self.changes[self.done].what.clone() {
             What::Placement { after, .. } => self.place(hash, after),
             What::Parameter { name, after, .. } => self.put(hash, &name, after),
+            What::Existence { after } => self.exist(hash, after),
         }
         self.done += 1;
         self.selected = Some(hash);
     }
 
     fn place(&mut self, hash: u64, to: Transform) {
+        self.touched = true;
         let Some(item) = self.items.get_mut(&hash) else { return };
         item.now = to;
         let id = item.id;
@@ -181,6 +261,7 @@ impl Document {
     }
 
     fn put(&mut self, hash: u64, name: &str, to: Byml) {
+        self.touched = true;
         if let Some(Parameters::Read { now, .. }) = self.items.get_mut(&hash).map(|i| &mut i.parameters) {
             now.insert(name.to_string(), to);
         }
@@ -188,7 +269,11 @@ impl Document {
 
     /// Takes in what was read since.
     pub fn update(&mut self) {
-        for item in self.items.values_mut() {
+        for (&hash, item) in &mut self.items {
+            if item.copy_of.is_some() {
+                // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
+                item.id = backend::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
+            }
             let Parameters::Reading(result) = &item.parameters else { continue };
             item.parameters = match result.try_recv() {
                 Ok(Ok(d)) => Parameters::Read { saved: d.clone(), now: d },
@@ -199,33 +284,89 @@ impl Document {
         }
     }
 
+    /// The entries the mod does not have as they are now.
+    pub fn changed_items(&self) -> impl Iterator<Item = &Item> {
+        self.items.values().filter(|i| i.changed())
+    }
+
     /// How many entries the mod does not have as they are now.
     pub fn unsaved(&self) -> usize {
         self.items.values().filter(|i| i.changed()).count()
     }
 
-    /// Adds the placements changed since the last save to `staged`, in its copies of their map files.
+    /// Adds what changed since the last save to `staged`, in its copies of the map files: placements and parameters,
+    /// entries added, and entries removed with everything that refers to them in both files of their area.
     pub fn stage(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
-        let mut files: BTreeMap<&str, Vec<(u64, &Item)>> = BTreeMap::new();
+        let mut files: BTreeMap<String, Vec<(u64, &Item)>> = BTreeMap::new();
         for (&hash, item) in self.items.iter().filter(|(_, i)| i.changed()) {
             let entry = item.entry.as_ref().ok_or_else(|| format!("the map file of {} was not found", item.label))?;
-            files.entry(&entry.file).or_default().push((hash, item));
+            files.entry(entry.file.clone()).or_default().push((hash, item));
+            if item.exists_saved && !item.exists_now {
+                if let Some(other) = other_half(&entry.file) {
+                    files.entry(other).or_default();
+                }
+            }
         }
+        let removed: Vec<u64> =
+            self.items.iter().filter(|(_, i)| i.exists_saved && !i.exists_now).map(|(&h, _)| h).collect();
         for (file, items) in files {
             let path = format!("{file}.zs");
             let mut doc = bcett::open(staged, project, &path)?;
-            for (hash, item) in items {
-                apply(&mut doc, hash, item).map_err(|e| format!("{} {e} {path}", item.label))?;
+            for &(hash, item) in &items {
+                if item.exists_saved && item.exists_now {
+                    apply(&mut doc, hash, item).map_err(|e| format!("{} {e} {path}", item.label))?;
+                }
+            }
+            // Copies before removals: an entry copied and then removed is copied as it was.
+            for &(hash, item) in items.iter().filter(|(_, i)| !i.exists_saved && i.exists_now) {
+                add_copy(&mut doc, hash, item).map_err(|e| format!("{} {e} {path}", item.label))?;
+            }
+            for &hash in &removed {
+                remove_entry(&mut doc, hash);
             }
             bcett::stage(staged, project, &path, &doc)?;
         }
         Ok(())
     }
 
+    /// Whether something changed since the last call, but for a drag that goes on.
+    pub fn take_touched(&mut self) -> bool {
+        !self.dragging && std::mem::take(&mut self.touched)
+    }
+
+    /// What the mod does not have, to be taken in again by `unpack`.
+    pub fn pack(&self) -> Byml {
+        Byml::Array(self.items.iter().filter(|(_, i)| i.changed()).map(|(&hash, i)| i.pack(hash)).collect())
+    }
+
+    /// Takes in what `pack` gave, and has the game show it. Returns how much of it there was.
+    pub fn unpack(&mut self, packed: &Byml, project: &Project) -> usize {
+        self.finish_drag();
+        let mut items: Vec<(u64, Item)> =
+            packed.as_array().unwrap_or_default().iter().filter_map(|b| Item::unpack(b, project)).collect();
+        // What others are copies of comes first.
+        items.sort_by_key(|(_, i)| i.copy_of.is_some());
+        items.retain(|(hash, _)| !self.items.contains_key(hash));
+        let count = items.len();
+        for (hash, item) in items {
+            backend::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved)) {
+                (false, _) => b.take_out_entry(hash),
+                (true, Some(from)) => b.add_entry(from, hash, item.now),
+                (true, None) => b.place_entry(hash, item.now),
+            });
+            self.items.insert(hash, item);
+        }
+        self.touched = true;
+        count
+    }
+
     /// The mod has every entry as it is now.
     pub fn saved(&mut self) {
+        self.touched = true;
+        self.items.retain(|_, i| i.exists_now || i.exists_saved);
         for item in self.items.values_mut() {
             item.saved = item.now;
+            item.exists_saved = item.exists_now;
             if let Parameters::Read { saved, now } = &mut item.parameters {
                 saved.clone_from(now);
             }
@@ -233,10 +374,80 @@ impl Document {
     }
 }
 
+fn pack_transform(t: &Transform) -> Byml {
+    Byml::Array([t.position, t.rotation, t.scale].concat().into_iter().map(Byml::F32).collect())
+}
+
+fn floats<const N: usize>(b: &Byml) -> Option<[f32; N]> {
+    b.as_array()?.iter().map(Byml::as_f32).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
+fn unpack_transform(b: &Byml) -> Option<Transform> {
+    let [a, b, c, d, e, f, g, h, i] = floats(b)?;
+    Some(Transform { position: [a, b, c], rotation: [d, e, f], scale: [g, h, i] })
+}
+
 impl Item {
+    fn pack(&self, hash: u64) -> Byml {
+        let mut d = BTreeMap::new();
+        let mut set = |key: &str, value| d.insert(key.to_string(), value);
+        set("Hash", Byml::U64(hash));
+        set("Label", Byml::String(self.label.clone()));
+        if let Some(e) = &self.entry {
+            set("File", Byml::String(e.file.clone()));
+            set("Placed", Byml::Array(e.placed.map(Byml::F32).to_vec()));
+        }
+        for (key, t) in [("Original", &self.original), ("Saved", &self.saved), ("Now", &self.now)] {
+            set(key, pack_transform(t));
+        }
+        set("ExistsSaved", Byml::Bool(self.exists_saved));
+        set("ExistsNow", Byml::Bool(self.exists_now));
+        if let Some(from) = self.copy_of {
+            set("CopyOf", Byml::U64(from));
+        }
+        if let Parameters::Read { saved, now } = &self.parameters {
+            set("ParametersSaved", Byml::Dict(saved.clone()));
+            set("ParametersNow", Byml::Dict(now.clone()));
+        }
+        Byml::Dict(d)
+    }
+
+    fn unpack(b: &Byml, project: &Project) -> Option<(u64, Item)> {
+        let hash = |key| b.get(key).and_then(super::ui::byml_u64);
+        let place = |key| b.get(key).and_then(unpack_transform);
+        let flag = |key| b.get(key).map(|v| matches!(v, Byml::Bool(true)));
+        let dynamic = |key| b.get(key).and_then(Byml::as_dict).cloned();
+        let of = hash("Hash")?;
+        let entry = b.get("File").and_then(Byml::as_str).and_then(|file| {
+            Some(MapEntry { file: file.to_string(), placed: b.get("Placed").and_then(floats)? })
+        });
+        let parameters = match (dynamic("ParametersSaved"), dynamic("ParametersNow"), &entry) {
+            (Some(saved), Some(now), _) => Parameters::Read { saved, now },
+            (_, _, Some(e)) if hash("CopyOf").is_none() => read_parameters(project.clone(), e.file.clone(), of),
+            _ => Parameters::Unknown("not known".to_string()),
+        };
+        let item = Item {
+            id: 0,
+            label: b.get("Label").and_then(Byml::as_str)?.to_string(),
+            entry,
+            original: place("Original")?,
+            saved: place("Saved")?,
+            now: place("Now")?,
+            parameters,
+            exists_saved: flag("ExistsSaved")?,
+            exists_now: flag("ExistsNow")?,
+            copy_of: hash("CopyOf"),
+        };
+        Some((of, item))
+    }
+
     /// Whether the mod does not have it as it is now.
     fn changed(&self) -> bool {
-        self.now != self.saved || matches!(&self.parameters, Parameters::Read { saved, now } if saved != now)
+        if self.exists_now != self.exists_saved {
+            return true;
+        }
+        self.exists_now
+            && (self.now != self.saved || matches!(&self.parameters, Parameters::Read { saved, now } if saved != now))
     }
 }
 
@@ -295,6 +506,116 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The other file of a map file's area: an area's entries are split into a _Static and a _Dynamic file.
+fn other_half(file: &str) -> Option<String> {
+    if let Some(area) = file.strip_suffix("_Static.bcett.byml") {
+        return Some(format!("{area}_Dynamic.bcett.byml"));
+    }
+    file.strip_suffix("_Dynamic.bcett.byml").map(|area| format!("{area}_Static.bcett.byml"))
+}
+
+/// A hash for a copy of the entry `from`: entry hashes are 64 random bits.
+fn new_hash(from: u64, n: u64) -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(from);
+    h.write_u64(n);
+    h.finish()
+}
+
+/// Adds the new entry `hash` to a map file: a copy of the entry it was copied from, under its own hash, where it is placed.
+fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> {
+    let from = item.copy_of.ok_or("has no original")?;
+    if find(doc, hash).is_some() {
+        return Err("has a hash already in");
+    }
+    let mut entry = find(doc, from).ok_or("has no original in")?.clone();
+    // Within its own entry the original's hash only names the entry itself (Hash, its physics IDs, its links' Src).
+    entry.values_mut().for_each(|v| rename(v, from, hash));
+    // A name is how events find one particular entry: a copy is not that entry.
+    entry.remove("Name");
+    let placed = item.entry.as_ref().map_or(backend::IDENTITY, |e| e.placed);
+    let t = item.now.relative_to(&placed).ok_or("is in a map file placed with a scale:")?;
+    entry.insert("Translate".to_string(), Byml::Array(t.position.map(Byml::F32).to_vec()));
+    // The game's files leave out a rotation of zero and a scale of one.
+    for (key, value, default) in [("Rotate", t.rotation, 0.0), ("Scale", t.scale, 1.0)] {
+        if value == [default; 3] {
+            entry.remove(key);
+        } else {
+            entry.insert(key.to_string(), Byml::Array(value.map(Byml::F32).to_vec()));
+        }
+    }
+    if let Parameters::Read { now, .. } = &item.parameters {
+        if let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") {
+            dynamic.clone_from(now);
+        }
+    }
+    let Byml::Dict(root) = doc else { return Err("is not a map file:") };
+    let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return Err("has no actors in") };
+    actors.push(Byml::Dict(entry));
+    Ok(())
+}
+
+fn rename(b: &mut Byml, from: u64, to: u64) {
+    match b {
+        Byml::U64(h) if *h == from => *h = to,
+        Byml::Array(a) => a.iter_mut().for_each(|v| rename(v, from, to)),
+        Byml::Dict(d) => d.values_mut().for_each(|v| rename(v, from, to)),
+        _ => {}
+    }
+}
+
+/// Takes the entry `hash` out of a map file, with what refers to it: links to and from it, references to it in AI groups,
+/// and its place in groups of entries.
+fn remove_entry(doc: &mut Byml, hash: u64) {
+    let Byml::Dict(root) = doc else { return };
+    for (key, value) in root.iter_mut() {
+        match value {
+            // Entries refer to it from inside (their links); only its own entry goes.
+            Byml::Array(actors) if key == "Actors" => {
+                actors.retain(|a| a.get("Hash").and_then(super::ui::byml_u64) != Some(hash));
+                for actor in actors {
+                    drop_references(actor, hash);
+                }
+            }
+            _ => {
+                drop_references(value, hash);
+            }
+        }
+    }
+}
+
+/// Removes from every list in `b` what refers to `hash`: the hash itself, or a record naming it directly. A list this leaves
+/// empty is removed with it. Returns whether anything in `b` was removed.
+fn drop_references(b: &mut Byml, hash: u64) -> bool {
+    let names = |v: &Byml| match v {
+        Byml::U64(h) => *h == hash,
+        Byml::Dict(d) => d.values().any(|v| matches!(v, Byml::U64(h) if *h == hash)),
+        _ => false,
+    };
+    let mut lost = false;
+    // Whether `v` lost something and is now an empty list.
+    let mut emptied = |v: &mut Byml| {
+        let changed = drop_references(v, hash);
+        lost |= changed;
+        changed && matches!(v, Byml::Array(inner) if inner.is_empty())
+    };
+    match b {
+        Byml::Array(a) => {
+            let count = a.len();
+            a.retain(|v| !names(v));
+            let named = a.len() != count;
+            a.retain_mut(|v| !emptied(v));
+            lost || named
+        }
+        Byml::Dict(d) => {
+            d.retain(|_, v| !emptied(v));
+            lost
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +625,18 @@ mod tests {
     }
 
     fn item(x: f32) -> Item {
-        Item { id: 0, label: String::new(), entry: None, original: at(x), saved: at(x), now: at(x), parameters: Parameters::Unknown(String::new()) }
+        Item {
+            id: 0,
+            label: String::new(),
+            entry: None,
+            original: at(x),
+            saved: at(x),
+            now: at(x),
+            parameters: Parameters::Unknown(String::new()),
+            exists_saved: true,
+            exists_now: true,
+            copy_of: None,
+        }
     }
 
     fn document() -> Document {
@@ -331,6 +663,37 @@ mod tests {
         apply(&mut doc, 7, &edit).unwrap();
         assert_eq!(read(&doc), Some(1.0));
         assert!(doc.get("Actors").unwrap().as_array().unwrap()[0].get("Scale").is_none(), "what did not change is left alone");
+    }
+
+    /// What was not saved comes through a file whole.
+    #[test]
+    fn unsaved_changes_are_taken_in_again() {
+        let dynamic = |v| Dynamic::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
+        let mut d = document();
+        d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
+        d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: backend::IDENTITY });
+        assert!(!d.take_touched());
+        d.set(7, at(5.0), true);
+        assert!(!d.take_touched(), "not in the middle of a drag");
+        d.set_parameter(7, "Drop", Byml::I32(2));
+        let copy = d.duplicate(7).unwrap();
+        d.set(copy, at(9.0), false);
+        d.remove(8);
+        assert!(d.take_touched() && !d.take_touched());
+
+        let file = super::super::formats::byml::write(&d.pack());
+        let packed = super::super::formats::byml::parse(&file).unwrap();
+        let project = Project { romfs: Default::default(), dir: None };
+        let mut again = Document::default();
+        assert_eq!(again.unpack(&packed, &project), 3);
+        assert_eq!(again.unsaved(), d.unsaved());
+        for (hash, item) in &d.items {
+            let other = &again.items[hash];
+            assert_eq!((other.now, other.saved, other.original), (item.now, item.saved, item.original));
+            assert_eq!((other.exists_now, other.exists_saved, other.copy_of), (item.exists_now, item.exists_saved, item.copy_of));
+        }
+        assert!(matches!(&again.items[&7].parameters, Parameters::Read { saved, now } if *saved == dynamic(1) && *now == dynamic(2)));
+        assert_eq!(again.unpack(&packed, &project), 0, "what is there already stays");
     }
 
     #[test]
@@ -415,8 +778,9 @@ mod tests {
     #[test]
     fn saves_add_up_when_present() {
         let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
-        let dir = std::env::temp_dir().join(format!("nxport-editor-save-{}", std::process::id()));
-        let project = Project { romfs: romfs.into(), dir: Some(dir.clone()) };
+        let root = std::env::temp_dir().join(format!("nxport-editor-save-{}", std::process::id()));
+        let dir = root.join("mod");
+        let project = Project { romfs: romfs.into(), dir: Some(dir) };
         const FILE: &str = "Banc/MainField/A-1_Static.bcett.byml";
         let path = format!("{FILE}.zs");
         let place = |doc: &Byml, n: usize| doc.get("Actors").unwrap().as_array().unwrap()[n].get("Translate").unwrap().as_array().unwrap()[0].as_f32();
@@ -437,10 +801,10 @@ mod tests {
         let mut staged = ModBuilder::default();
         bcett::stage(&mut staged, &project, &path, &doc).unwrap();
         Document { items: BTreeMap::from([(hashes[0], live(22.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
-        project.write(&staged).unwrap();
+        project.save(&staged).unwrap();
         let mut staged = ModBuilder::default();
         Document { items: BTreeMap::from([(hashes[1], live(33.0))]), ..Default::default() }.stage(&mut staged, &project).unwrap();
-        project.write(&staged).unwrap();
+        project.save(&staged).unwrap();
 
         let back = bcett::open(&ModBuilder::default(), &project, &path).unwrap();
         assert_eq!([0, 1, 2].map(|n| place(&back, n)), [Some(11.0), Some(22.0), Some(33.0)]);
@@ -448,6 +812,92 @@ mod tests {
         let (a, b) = (original.get("Actors").unwrap().as_array().unwrap(), back.get("Actors").unwrap().as_array().unwrap());
         assert_eq!(a.len(), b.len());
         assert!(a[3..] == b[3..], "the other actors are as they were");
-        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn copies_and_removals_undo_and_save() {
+        let mut d = document();
+        let copy = d.duplicate(7).unwrap();
+        assert_eq!((d.selected().map(|s| s.0), x(&d, copy), d.unsaved()), (Some(copy), 1.0, 1));
+        d.remove(8);
+        assert_eq!(d.unsaved(), 2);
+        d.undo();
+        d.undo();
+        assert_eq!(d.unsaved(), 0, "a copy taken back is nothing to save");
+        d.redo();
+        assert!(d.items[&copy].exists_now);
+        d.remove(copy);
+        assert_eq!(d.unsaved(), 0);
+        d.saved();
+        assert!(!d.items.contains_key(&copy), "a copy removed before it was saved is forgotten");
+        let copy = d.duplicate(7).unwrap();
+        let second = d.duplicate(copy).unwrap();
+        assert_eq!(d.items[&second].copy_of, Some(7), "a copy of an unsaved copy is made from the saved entry");
+        d.saved();
+        assert_eq!((d.items[&copy].exists_saved, d.unsaved()), (true, 0));
+    }
+
+    /// The number of times `hash` is anywhere in `b`.
+    fn mentions(b: &Byml, hash: u64) -> usize {
+        match b {
+            Byml::U64(h) => usize::from(*h == hash),
+            Byml::Array(a) => a.iter().map(|v| mentions(v, hash)).sum(),
+            Byml::Dict(d) => d.values().map(|v| mentions(v, hash)).sum(),
+            _ => 0,
+        }
+    }
+
+    fn actors(doc: &Byml) -> &[Byml] {
+        doc.get("Actors").and_then(Byml::as_array).unwrap()
+    }
+
+    fn hash_of(entry: &Byml) -> u64 {
+        entry.get("Hash").and_then(crate::editor::ui::byml_u64).unwrap()
+    }
+
+    /// On a real map file (NXPORT_TOTK_ROMFS = a TotK RomFS directory): removing the entry the most others refer to leaves
+    /// nothing that names it, and removing a hash the file does not have changes nothing.
+    #[test]
+    fn a_removed_entry_leaves_no_trace_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let project = Project { romfs: romfs.into(), dir: None };
+        let mut doc = bcett::open(&ModBuilder::default(), &project, "Banc/MainField/H-4_Static.bcett.byml.zs").unwrap();
+        let original = doc.clone();
+        let referred = |h: u64| mentions(&original, h) - mentions(actors(&original).iter().find(|a| hash_of(a) == h).unwrap(), h);
+        let hash = actors(&original).iter().map(hash_of).max_by_key(|&h| referred(h)).unwrap();
+        assert!(referred(hash) > 1, "an entry others refer to");
+        remove_entry(&mut doc, 0x1234_5678);
+        assert!(doc == original, "nothing to remove changes nothing");
+        remove_entry(&mut doc, hash);
+        assert_eq!(mentions(&doc, hash), 0);
+        assert_eq!(actors(&doc).len() + 1, actors(&original).len());
+        assert!(doc.get("PhiveHeader") == original.get("PhiveHeader"), "lists that were empty already stay");
+        eprintln!("[remove] {hash:#x}: {} references gone", referred(hash));
+    }
+
+    /// On a real map file: a copy is its original under a new hash, placed where it was put, and survives a save.
+    #[test]
+    fn a_copy_is_its_original_under_a_new_hash_when_present() {
+        let Ok(romfs) = std::env::var("NXPORT_TOTK_ROMFS") else { return };
+        let project = Project { romfs: romfs.into(), dir: None };
+        let path = "Banc/MainField/H-4_Static.bcett.byml.zs";
+        let mut doc = bcett::open(&ModBuilder::default(), &project, path).unwrap();
+        let original = doc.clone();
+        let source = actors(&original).iter().find(|a| a.get("Phive").and_then(|p| p.get("ConstraintLink")).is_some()).unwrap();
+        let from = hash_of(source);
+        let copy = Item { now: at(5.0), copy_of: Some(from), exists_saved: false, ..item(1.0) };
+        add_copy(&mut doc, 99, &copy).unwrap();
+        assert!(add_copy(&mut doc, 99, &copy).is_err(), "a hash already there");
+        let added = actors(&doc).last().unwrap();
+        assert_eq!((hash_of(added), mentions(added, from)), (99, 0));
+        assert_eq!(added.get("Phive").and_then(|p| p.get("Placement")).and_then(|p| p.get("ID")), Some(&Byml::U64(99)));
+        assert_eq!(added.get("Translate").and_then(Byml::as_array).unwrap()[0].as_f32(), Some(5.0));
+        assert!(added.get("Name").is_none() && added.get("Rotate").is_none());
+        assert!(actors(&doc)[..actors(&original).len()] == *actors(&original), "the others are as they were");
+        let pack = project.original("Pack/ZsDic.pack.zs").unwrap();
+        let (bytes, _) = bcett::save(&doc, &pack, "bcett.byml.zsdic").unwrap();
+        let back = bcett::load(&bytes, &pack, "bcett.byml.zsdic").unwrap();
+        assert!(back == doc);
     }
 }

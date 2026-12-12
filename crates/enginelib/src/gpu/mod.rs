@@ -120,6 +120,21 @@ pub trait Backend: Send + Sync {
     fn gpu_only_textures(&self, _f: &mut dyn FnMut(GpuOnlyTexture)) -> usize {
         0
     }
+    /// Looks for the object drawn at a place of the game's picture (x right, y down, from 0 to 1), of those the recorded
+    /// commands name (Cmd::Object); false if the backend cannot.
+    /// `ahead`: frames until what is recorded names its objects (lists recorded before naming began are reused).
+    fn pick_object(&self, _at: [f32; 2], _ahead: u64) -> bool {
+        false
+    }
+    /// What `pick_object` found, once it has: the object, or 0, and the depth left at the place (0 to 1, as stored).
+    fn picked_object(&self) -> Option<(u64, f32)> {
+        None
+    }
+    /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, within `rect` of the picture
+    /// (x0, y0, x1, y1 from 0 to 1, y down) if given; none: no outline. False if the backend cannot.
+    fn outline_objects(&self, _objects: Vec<u64>, _rect: Option<[f32; 4]>) -> bool {
+        false
+    }
     /// The GPU's own time for the last completed submit, in ns, where the backend measures it.
     fn last_submit_gpu_ns(&self) -> Option<u64> {
         None

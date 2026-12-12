@@ -106,9 +106,9 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     let mut failed = 0;
     for &site in sites {
         let (at, r) = match site {
-            Site::Call(at) => (at, crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, at, &[FCSEL, FMUL], vec![FCSEL, BL], 1, crate::hle!(traverse_distance(_, _)))),
-            Site::Tail(at) => (at, crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, at, &[FCSEL, FMUL, RET], vec![FCSEL, B, RET], 1, crate::hle!(traverse_distance(_, _)))),
-            Site::IntoS8(at) => (at, crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, at, &[FCMP, FCSEL, FMUL_S8], vec![BL, NOP, FMOV_S8], 0, crate::hle!(traverse_distance_or(_, _, _)))),
+            Site::Call(at) => (at, crate::guest::hook::replace_with_call(base, mem_space, at, &[FCSEL, FMUL], vec![FCSEL, BL], 1, crate::hle!(traverse_distance(_, _)))),
+            Site::Tail(at) => (at, crate::guest::hook::replace_with_call(base, mem_space, at, &[FCSEL, FMUL, RET], vec![FCSEL, B, RET], 1, crate::hle!(traverse_distance(_, _)))),
+            Site::IntoS8(at) => (at, crate::guest::hook::replace_with_call(base, mem_space, at, &[FCMP, FCSEL, FMUL_S8], vec![BL, NOP, FMOV_S8], 0, crate::hle!(traverse_distance_or(_, _, _)))),
         };
         if let Err(e) = r {
             println!("[!] Draw distance: main+{at:#x}: {e}; placed actors there keep the game's distance");
@@ -193,7 +193,7 @@ pub unsafe fn install_trees(base: usize, mem_space: &mut crate::guest::loader::G
     let at = site.at;
     let expected = [site.last, TREES_TAIL[0], TREES_TAIL[1]];
     let code = vec![site.last, B, TREES_TAIL[1]];
-    match crate::profile::games::totk::frame_time::replace_with_call(base, mem_space, at, &expected, code, 1, crate::hle!(distant_trees(_, _))) {
+    match crate::guest::hook::replace_with_call(base, mem_space, at, &expected, code, 1, crate::hle!(distant_trees(_, _))) {
         Ok(()) => println!("[+] Draw distance: the distant trees reach {}% of the game's distance", percent()),
         Err(e) => println!("[!] Draw distance: main+{at:#x}: {e}; the distant trees keep the game's distance"),
     }

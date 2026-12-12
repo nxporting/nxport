@@ -122,6 +122,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             graphics_context_apply: 0x74d980,
             begin_draw_imm: 0xdd0f6c,
             draw_line_imm: 0xd9a954,
+            draw_axis_imm: 0x21eb234,
         });
         crate::profile::engines::modulesystem::debug_draw::install(
             base,
@@ -135,6 +136,56 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_native)]
+    super::editor_hud::install(super::editor_hud::Addrs { screens: 0x462cb20, hash: 0x688b3c });
+    #[cfg(nx_native)]
+    super::npc_names::install(super::npc_names::Addrs { name_of: 0xcfe800 });
+    #[cfg(nx_native)]
+    super::weather::install(super::weather::Addrs { world: 0x462ada0, set: 0x1e0e7d0, reset: 0x1e0e8e0 });
+    #[cfg(nx_native)]
+    super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::reference_position::install(
+        base,
+        mem_space,
+        crate::profile::engines::modulesystem::reference_position::Addrs {
+            owner: 0x462b058,
+            pause: PAUSE,
+            kept: 0xb39be4,
+            kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c],
+        },
+    );
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::game_tool::install(
+        base,
+        mem_space,
+        crate::profile::engines::modulesystem::game_tool::Addrs { update: 0x28420a0 },
+    );
+    #[cfg(nx_native)]
+    crate::profile::libs::agl_camera_control::install(crate::profile::libs::agl_camera_control::Addrs {
+        control: 0x21f4b00,
+        drag: 0x21f555c,
+        speed: 0x45b8684,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::editor_camera::install(
+        base,
+        mem_space,
+        crate::profile::engines::modulesystem::editor_camera::Addrs {
+            manager: 0x462b9f0,
+            priority: 0x112714c,
+            camera_of: 0x245fd34,
+            ask_for: 0x245fb50,
+            let_go: 0x245fbdc,
+            actor: 0x3787605,
+            look_at_camera: 0x45b55a8,
+            edited: 0x6aec0c,
+            edited_code: [0xb949_4808, 0x3628_00c8, 0x3620_00a8, 0x943e_ff94],
+            pause: PAUSE,
+            camera: 2,
+            view: c"Main_3D_0",
+        },
+    );
+    #[cfg(nx_native)]
     if crate::settings::get().debug.agl_debug_heap {
         crate::profile::libs::agl_debug_camera::install(
             base,
@@ -146,20 +197,20 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 heap_create: 0x8d0944,
                 renderer: 0x47157a0,
                 change_state: 0x21fdca4,
-                drag: 0x21f555c,
+                asked_fovy: aspect::asked_fovy,
             },
         );
     }
     #[cfg(nx_native)]
     const PAUSE: crate::profile::engines::modulesystem::pause::Addrs =
-        crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28 };
+        crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28, time_rates: 0x4631410 };
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::stand_in::install(crate::profile::engines::modulesystem::stand_in::Addrs {
         place_instanced: 0x8b108c,
         drawn_model: 0x853de4,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::placing::install(crate::profile::engines::modulesystem::placing::Addrs {
+    crate::profile::engines::modulesystem::placing::install(base, mem_space, crate::profile::engines::modulesystem::placing::Addrs {
         mgr: 0x471f4a8,
         add: 0xad9714,
         let_go: 0xadca58,
@@ -169,10 +220,21 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         take_out: 0x78cff0,
         show: 0xabe4bc,
         delete_actor: 0x8126f0,
-        pause: PAUSE,
+        fill_in_slot: 0x45fd140,
+        fill_in: 0x245e8f8,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::starting::install(0x462ab30);
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::drawn_object::Addrs {
+        model: (0x45bdf40, 0x688c68),
+        copies: (0x45c2a90, 0x2a47078),
+        model_class: 0x45bd1b8,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::picking::install(crate::profile::engines::modulesystem::picking::Addrs {
+        mgr: 0x471f4a8,
+    });
     #[cfg(nx_native)]
     crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
@@ -183,7 +245,28 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             pre_actor_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
             pause: PAUSE,
-            actor_system: 0x462b058,
+            resource_mgr: 0x47160d8,
+            known_as: crate::profile::games::totk::npc_names::known_as,
+            switches: &[
+                crate::editor::backend::Switch {
+                    label: "HUD",
+                    get: super::editor_hud::shown,
+                    set: super::editor_hud::show,
+                    editing: false,
+                },
+                crate::editor::backend::Switch {
+                    label: "Weather",
+                    get: super::weather::own,
+                    set: super::weather::set_own,
+                    editing: false,
+                },
+                crate::editor::backend::Switch {
+                    label: "Blood moons",
+                    get: super::blood_moon::allowed,
+                    set: super::blood_moon::allow,
+                    editing: false,
+                },
+            ],
         },
     )));
 }

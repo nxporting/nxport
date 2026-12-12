@@ -28,6 +28,8 @@ pub struct EditorObject {
 pub struct Folder {
     pub name: String,
     pub icon: Option<String>,
+    /// What the player knows it as, where that is something else.
+    pub known_as: Option<String>,
 }
 
 /// One editable field of an object. Read-only for now; writing comes with live-apply (P2).
@@ -70,6 +72,7 @@ pub struct PlacedActor {
 
 /// The map file an entry is in (a RomFS path), and where that file is placed: a 3x4 matrix, by rows, which the places
 /// in the file are relative to (identity for most).
+#[derive(Clone)]
 pub struct MapEntry {
     pub file: String,
     pub placed: [f32; 12],
@@ -129,6 +132,45 @@ pub fn rotation_angles(m: [f32; 9]) -> [f32; 3] {
     [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
 }
 
+/// How the game's picture is seen: from where, the view's axes (right, up, back; by rows), the tangent of half its field of
+/// view up and down, and its aspect.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub eye: [f32; 3],
+    pub axes: [f32; 9],
+    pub up: f32,
+    pub aspect: f32,
+}
+
+impl View {
+    fn axis(&self, k: usize) -> [f32; 3] {
+        [self.axes[k * 3], self.axes[k * 3 + 1], self.axes[k * 3 + 2]]
+    }
+
+    pub fn ahead(&self) -> [f32; 3] {
+        self.axis(2).map(|v| -v)
+    }
+
+    /// The way from the eye through a place (x right, y down) in a picture of `size`; a metre ahead for each of its length.
+    pub fn ray(&self, [x, y]: [f32; 2], [w, h]: [f32; 2]) -> [f32; 3] {
+        let (right, up) = ((x / w * 2.0 - 1.0) * self.up * self.aspect, (1.0 - y / h * 2.0) * self.up);
+        let (r, u, a) = (self.axis(0), self.axis(1), self.ahead());
+        [0, 1, 2].map(|k| right * r[k] + up * u[k] + a[k])
+    }
+
+    /// Where a place in the world is in a picture of `size`; None behind the eye.
+    pub fn project(&self, at: [f32; 3], [w, h]: [f32; 2]) -> Option<[f32; 2]> {
+        let d = [0, 1, 2].map(|k| at[k] - self.eye[k]);
+        let on = |a: [f32; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+        let away = on(self.ahead());
+        if away < 0.1 {
+            return None;
+        }
+        let (x, y) = (on(self.axis(0)) / (away * self.up * self.aspect), on(self.axis(1)) / (away * self.up));
+        Some([(x + 1.0) / 2.0 * w, (1.0 - y) / 2.0 * h])
+    }
+}
+
 /// What flies the free camera.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Flight {
@@ -138,8 +180,19 @@ pub struct Flight {
     pub go: [f32; 2],
     /// Moves it up, or down.
     pub rise: f32,
-    /// Makes it faster, or slower.
-    pub faster: f32,
+    /// How many times as fast it goes.
+    pub speed: f32,
+    /// Several times as fast meanwhile.
+    pub fast: bool,
+}
+
+/// Something of the game's to switch on and off.
+pub struct Switch {
+    pub label: &'static str,
+    pub get: fn() -> bool,
+    pub set: fn(bool),
+    /// What it is set to once the editor is opened.
+    pub editing: bool,
 }
 
 /// What a drag does to the free camera.
@@ -170,6 +223,11 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Place a placed actor somewhere else (queued for the game's main thread).
     fn set_transform(&self, _id: u64, _hash: u64, _transform: Transform) {}
+    /// Has the game make room for `size` bytes when it loads the file `path` (as its resource size table names it), at
+    /// least. Returns whether it will.
+    fn allow_file_size(&self, _path: &str, _size: u32) -> bool {
+        false
+    }
     /// The scenes whose environment can be switched: (scene id, label, env sets by index and name, the active one).
     fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
         Vec::new()
@@ -188,12 +246,24 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Switches the free camera (queued for the game's main thread).
     fn set_free_camera(&self, _on: bool) {}
+    /// What the game has to switch on and off.
+    fn switches(&self) -> &'static [Switch] {
+        &[]
+    }
+    /// Whether the game is drawn from a debug camera, with its own going on as they were; None where it has none.
+    fn debug_camera(&self) -> Option<bool> {
+        None
+    }
+    /// Draws the game from the debug camera, or no more (queued for the game's main thread).
+    fn set_debug_camera(&self, _on: bool) {}
     /// What flies the free camera from now on, or None to fly it no more (queued for the game's main thread).
     fn fly_camera(&self, _flight: Option<Flight>) {}
     /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).
     fn load_around_camera(&self, _on: bool) {}
     /// Adds the entry `hash` to the world, a copy of the entry `from` (queued for the game's main thread).
     fn add_entry(&self, _from: u64, _hash: u64, _transform: Transform) {}
+    /// Places the entry `hash` of a map file, whether that is loaded now or later (queued for the game's main thread).
+    fn place_entry(&self, _hash: u64, _transform: Transform) {}
     /// Takes an entry out of the world (queued for the game's main thread).
     fn take_out_entry(&self, _hash: u64) {}
     /// Puts an entry of a map file that was taken out of the world back (queued for the game's main thread).
@@ -202,10 +272,24 @@ pub trait GameEditorBackend: Send + Sync {
     fn added_entry(&self, _hash: u64) -> Option<u64> {
         None
     }
+    /// How the game's picture is seen now.
+    fn view(&self) -> Option<View> {
+        None
+    }
+    /// Looks what object is at a place of the game's picture (x right, y up, from -1 to 1) (queued for the game's thread).
+    fn pick(&self, _at: [f32; 2]) {}
+    /// What `pick` found, once: an object's id, or that there is none there.
+    fn picked(&self) -> Option<Option<u64>> {
+        None
+    }
     /// Has the game's world stand still, or go on (queued for the game's main thread).
     fn freeze(&self, _on: bool) {}
+    /// Puts every placed actor that has wandered from its place back there (queued for the game's thread).
+    fn put_all_back(&self) {}
     /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
     fn drag_camera(&self, _what: CameraDrag, _by: [f32; 2]) {}
+    /// Marks the placed actor (its id and hash) as selected, in the game's view.
+    fn mark_selected(&self, _actor: Option<(u64, u64)>) {}
 }
 
 static BACKEND: OnceLock<RwLock<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();
@@ -235,33 +319,30 @@ pub fn with<R>(f: impl FnOnce(&dyn GameEditorBackend) -> R) -> Option<R> {
 /// How often the live objects are listed while something shows them.
 const LIST_EVERY: Duration = Duration::from_secs(1);
 
-static OBJECTS: Mutex<(Option<Instant>, Option<Arc<Vec<EditorObject>>>)> = Mutex::new((None, None));
+struct Listed {
+    objects: Arc<Vec<EditorObject>>,
+    at: Option<Instant>,
+    /// The game has been asked for them.
+    asked: bool,
+}
 
-/// The live objects as listed within the last second or so. Listing them walks all of the game's, so a thread does it, for
-/// as long as this keeps being called.
+static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
+
+/// The live objects as listed within the last second or so, while this keeps being called. The game lists them, as it is
+/// what changes them.
 pub fn live_objects() -> Arc<Vec<EditorObject>> {
-    let list = {
-        let Ok(mut o) = OBJECTS.lock() else { return Arc::default() };
-        o.0 = Some(Instant::now());
-        o.1.clone().unwrap_or_default()
-    };
-    static STARTED: OnceLock<()> = OnceLock::new();
-    STARTED.get_or_init(|| {
-        let listing = std::thread::Builder::new().name("editor-objects".into()).spawn(|| loop {
-            let wanted = OBJECTS.lock().is_ok_and(|o| o.0.is_some_and(|t| t.elapsed() < LIST_EVERY));
-            if wanted {
-                let list = Arc::new(with(|b| b.objects()).unwrap_or_default());
-                if let Ok(mut o) = OBJECTS.lock() {
-                    o.1 = Some(list);
-                }
+    let Ok(mut listed) = LISTED.lock() else { return Arc::default() };
+    let l = listed.get_or_insert_with(|| Listed { objects: Arc::default(), at: None, asked: false });
+    if !l.asked && l.at.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
+        l.asked = true;
+        super::game_thread::post(|| {
+            let objects = Arc::new(with(|b| b.objects()).unwrap_or_default());
+            if let Ok(mut listed) = LISTED.lock() {
+                *listed = Some(Listed { objects, at: Some(Instant::now()), asked: false });
             }
-            std::thread::sleep(LIST_EVERY);
         });
-        if let Err(e) = listing {
-            println!("[!] Editor: listing objects: {e}");
-        }
-    });
-    list
+    }
+    l.objects.clone()
 }
 
 #[cfg(test)]

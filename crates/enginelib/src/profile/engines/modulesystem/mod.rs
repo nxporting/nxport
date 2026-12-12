@@ -10,9 +10,17 @@ pub mod banc_primitive;
 #[cfg(nx_native)]
 pub mod debug_draw;
 #[cfg(nx_native)]
+pub mod drawn_object;
+#[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
+pub mod editor_camera;
+#[cfg(nx_native)]
+pub mod game_tool;
+#[cfg(nx_native)]
 pub mod pause;
+#[cfg(nx_native)]
+pub mod picking;
 #[cfg(nx_native)]
 pub mod placing;
 #[cfg(nx_native)]
@@ -23,3 +31,5 @@ pub mod reference_position;
 pub mod stand_in;
 #[cfg(nx_native)]
 pub mod starting;
+#[cfg(nx_native)]
+mod time_rate;

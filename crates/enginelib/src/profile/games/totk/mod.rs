@@ -1,12 +1,19 @@
 // Profile definition for The Legend of Zelda: Tears of the Kingdom.
 
 pub mod aspect;
+pub mod blood_moon;
 pub mod camera_angles;
 pub mod camera_ease;
+#[cfg(nx_native)]
+pub mod editor_hud;
 pub mod frame_time;
 pub mod hud;
+#[cfg(nx_native)]
+pub mod npc_names;
 pub mod options;
 pub mod ultracam;
+#[cfg(nx_native)]
+pub mod weather;
 pub mod v1_0_0;
 pub mod v1_1_2;
 
