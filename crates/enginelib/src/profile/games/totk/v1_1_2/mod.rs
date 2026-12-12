@@ -436,6 +436,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_heap: 0x60,
         });
         ares::install(ares::Addrs { load: 0x77e3c8, release: 0x77dd18, archive: 0x1130de0, arg_vtable: 0x462c3a8, arg_heap: 0x462ae10 });
+        crate::profile::engines::modulesystem::engine::rsdb::actor_table::set_layout(
+            crate::profile::engines::modulesystem::engine::rsdb::actor_table::Layout { path: "RSDB/ActorInfo.Product.112.rstbl.byml" },
+        );
         crate::profile::libs::sead_archive_res::set_layout(crate::profile::libs::sead_archive_res::Layout {
             get_file: 0x30,
             try_get_file_path: 0x40,

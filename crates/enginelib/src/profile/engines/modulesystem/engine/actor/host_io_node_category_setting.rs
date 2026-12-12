@@ -1,10 +1,8 @@
 // The groups the original editor listed actors in: a setting file retail games still have gives them, in order, with the
-// actor parameter categories in each. An actor type's category is in its parameters.
+// actor categories in each. An actor type's category is in the engine's actor table.
 
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
-use crate::profile::engines::modulesystem::actor_pack::ActorPack;
 use crate::profile::engines::modulesystem::ares::Handle;
 use crate::editor::formats::byml::{self, Byml};
 
@@ -19,37 +17,17 @@ struct Group {
     categories: Vec<String>,
 }
 
-/// The group of actor type `name`, as its place among the groups and its name. Loads the actor's pack the first time: on
-/// the game's main thread.
+/// The group of actor type `name`, as its place among the groups and its name. Loads the setting and the actor table the
+/// first time: on the game's main thread.
 pub fn group(name: &str) -> Option<(usize, &'static str)> {
     static GROUPS: OnceLock<Vec<Group>> = OnceLock::new();
-    static CATEGORIES: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-    let groups = GROUPS.get_or_init(|| groups());
-    if groups.is_empty() {
-        return None;
-    }
-    let known = CATEGORIES.get_or_init(Default::default);
-    let found = known.lock().unwrap().get(name).cloned();
-    let category = found.unwrap_or_else(|| {
-        let category = category(name);
-        known.lock().unwrap().insert(name.to_string(), category.clone());
-        category
-    })?;
-    group_of(groups, &category)
+    let groups = GROUPS.get_or_init(groups);
+    group_of(groups, crate::profile::engines::modulesystem::engine::rsdb::actor_table::category(name)?)
 }
 
 fn group_of<'a>(groups: &'a [Group], category: &str) -> Option<(usize, &'a str)> {
     let i = groups.iter().position(|g| g.categories.iter().any(|c| c == category))?;
     Some((i, &groups[i].name))
-}
-
-/// The category in an actor type's parameters.
-fn category(name: &str) -> Option<String> {
-    let pack = ActorPack::open(name)?;
-    match pack.inherited(pack.actor(), &|d| d.get("Category").cloned())? {
-        Byml::String(c) => Some(c),
-        _ => None,
-    }
 }
 
 fn groups() -> Vec<Group> {
