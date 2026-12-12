@@ -67,6 +67,12 @@ impl Backend for Metal {
         super::GFX.get()?.picked()
     }
 
+    fn main_depth(&self, storage: u64) {
+        if let Some(g) = super::GFX.get() {
+            g.state.lock().unwrap().main_depth = storage;
+        }
+    }
+
     fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>) -> bool {
         let Some(g) = super::GFX.get() else { return false };
         let mut st = g.state.lock().unwrap();

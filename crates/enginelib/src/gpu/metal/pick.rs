@@ -32,7 +32,7 @@ pub(super) struct Pick {
     probes: Vec<(u64, u64, Vec<u64>)>,
     /// Their depths, and the depth targets' at the end of the frame: (target, the place in its texels).
     depths: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
-    targets: Vec<(u64, Tex, usize, usize, [usize; 2])>,
+    targets: Vec<(u64, Tex, usize, usize, [usize; 2], u64)>,
     finals: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
     /// The last GPU work of that frame.
     serial: Option<u64>,
@@ -85,6 +85,7 @@ impl Gfx {
         let scale = st.cached_rts.as_ref().map_or(1, |c| c.scale) as f32;
         let viewport = st.viewport;
         let object = st.object;
+        let storage = depth_storage(st);
         // The uniform buffers it binds: one copy of a model drawn many times at once binds its own.
         let blocks: Vec<u64> = st.uniform_buffers.iter().map(|(_, &(at, _))| at).collect();
         let Some(p) = st.pick.as_mut() else { return };
@@ -102,7 +103,7 @@ impl Gfx {
         if !p.targets.iter().any(|t| t.0 == key) {
             let (x, y, w, h) = viewport.unwrap_or_default();
             let at = [(x as f32 + p.at[0] * w as f32) * scale, (y as f32 + p.at[1] * h as f32) * scale].map(|v| v.max(0.0) as usize);
-            p.targets.push((key, target, level, layer, at));
+            p.targets.push((key, target, level, layer, at, storage));
         }
         enc.push(issuer::Op::FBuf(buf, p.probes.len() * RECORD, DEPTH_BUFFER));
         p.probes.push((object, key, blocks));
@@ -122,7 +123,7 @@ impl Gfx {
         p.finals = self.device.newBufferWithLength_options(16 * p.targets.len(), MTLResourceOptions::StorageModeShared);
         let (Some(finals), Some(blit)) = (p.finals.clone(), cb.blitCommandEncoder()) else { return };
         blit.setLabel(Some(&NSString::from_str("pick depth")));
-        for (i, (_, t, level, layer, at)) in p.targets.iter().enumerate() {
+        for (i, (_, t, level, layer, at, _)) in p.targets.iter().enumerate() {
             let (w, h) = ((t.width() >> level).max(1), (t.height() >> level).max(1));
             let origin = MTLOrigin { x: at[0].min(w - 1), y: at[1].min(h - 1), z: 0 };
             let both = matches!(t.pixelFormat(), MTLPixelFormat::Depth32Float_Stencil8);
@@ -143,6 +144,7 @@ impl Gfx {
     /// The object seen at the place asked for (0: none) and the depth left there, once they are known.
     pub(super) fn picked(&self) -> Option<(u64, f32, Vec<u64>)> {
         let mut st = self.state.lock().unwrap();
+        let main_depth = st.main_depth;
         let p = st.pick.as_mut().filter(|p| presented_frames() > p.frame)?;
         let serial = *p.serial.get_or_insert_with(submitted_serial);
         if completed_serial() < serial {
@@ -166,10 +168,20 @@ impl Gfx {
             let (drawn, there) = (depth(i), f32::from_bits(target_depth(key)?));
             (drawn != u32::MAX).then(|| (f32::from_bits(drawn) - there).abs() / NEAR.max((1.0 - there) * NEAR_SHARE))
         };
-        // The world is drawn against one depth target most of all; reflections and the like, against others.
-        let mut keys: Vec<u64> = p.probes.iter().map(|p| p.1).collect();
-        keys.sort_unstable();
-        let main = keys.chunk_by(|a, b| a == b).max_by_key(|c| c.len()).map_or(0, |c| c[0]);
+        // The view of the world's depth target, as the game names it; until it has, the one most draws were made against
+        // (reflections and the like have others).
+        // (Smaller targets made over the same memory at other times of the frame share its storage: the largest is it.)
+        let named = p
+            .targets
+            .iter()
+            .filter(|t| main_depth != 0 && t.5 == main_depth)
+            .max_by_key(|t| t.1.width() * t.1.height())
+            .map(|t| t.0);
+        let main = named.unwrap_or_else(|| {
+            let mut keys: Vec<u64> = p.probes.iter().map(|p| p.1).collect();
+            keys.sort_unstable();
+            keys.chunk_by(|a, b| a == b).max_by_key(|c| c.len()).map_or(0, |c| c[0])
+        });
         let nearest = p
             .probes
             .iter()
@@ -184,4 +196,15 @@ impl Gfx {
             None => (0, there, Vec::new()),
         })
     }
+}
+
+/// The storage of the depth target bound now (its texture's, as recorded).
+pub(super) fn depth_storage(st: &State) -> u64 {
+    st.depth
+        .as_ref()
+        .and_then(|r| {
+            // SAFETY: a texture object the recorded commands name, resolved as they were recorded.
+            unsafe { super::tex_info(crate::nvn::api::resolve_texture_ref(r.texture, r.gen)) }.map(|(_, t)| t.storage as u64)
+        })
+        .unwrap_or(0)
 }

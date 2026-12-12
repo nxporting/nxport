@@ -11,6 +11,7 @@ pub mod banc_primitive;
 pub mod debug_draw;
 #[cfg(nx_native)]
 pub mod drawn_object;
+pub mod main_view;
 #[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]

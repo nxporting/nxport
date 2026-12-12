@@ -66,8 +66,9 @@ fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer
 /// NVN depth state: the test on, always passing, writing nothing; no stencil test.
 const DEPTH_ALWAYS: u64 = 1 | 8 << 2;
 
-/// A depth target the draws were made against: its key (translated::root_id), the texture, level and layer, its size.
-type Target = (u64, Tex, usize, usize, usize);
+/// A depth target the draws were made against: its key (translated::root_id), the texture, level and layer, its size, and
+/// the storage of the game's texture it is.
+type Target = (u64, Tex, usize, usize, usize, u64);
 
 #[derive(Default)]
 pub(super) struct Outline {
@@ -75,8 +76,8 @@ pub(super) struct Outline {
     /// one copy of a model drawn many times at once: those draws are of every copy, each binding its own block.
     pub(super) objects: Vec<u64>,
     pub(super) blocks: Vec<u64>,
-    /// The view of the world it is marked in: the largest depth target its draws were made against in the frame before
-    /// (its reflections and the like have smaller ones). The ones of this frame so far.
+    /// The view of the world it is marked in: the depth target the game names as that view's, else the largest its draws
+    /// were made against in the frame before (its reflections and the like have smaller ones). The ones of this frame so far.
     main: Option<Target>,
     targets: Vec<Target>,
     /// The size of the picture the marks are of, once something is marked this frame.
@@ -135,11 +136,12 @@ impl Gfx {
         if st.outline_mask.is_none() {
             st.outline_mask = self.outline_masks();
         }
+        let storage = super::pick::depth_storage(st);
         let (Some(masks), Some(o)) = (st.outline_mask.as_ref(), st.outline.as_mut()) else { return };
         let key = translated::root_id(&target);
         if !o.targets.iter().any(|t| t.0 == key) {
             let size = (target.width() >> level).max(1) * (target.height() >> level).max(1);
-            o.targets.push((key, target, level, layer, size));
+            o.targets.push((key, target, level, layer, size, storage));
         }
         if o.main.as_ref().is_some_and(|m| m.0 == key) {
             let size = [((x + w).max(0) as usize * scale).min(ROW), ((y + h).max(0) as usize * scale).min(ROWS)];
@@ -167,8 +169,14 @@ impl Gfx {
     pub(super) fn outline_paint(&self, st: &mut State, picture: &Tex) {
         let Some(o) = st.outline.as_mut() else { return };
         let (main, marked) = (o.main.take(), o.marked.take());
-        o.main = std::mem::take(&mut o.targets).into_iter().max_by_key(|t| t.4);
-        let (Some((_, depth, level, layer, _)), Some(size)) = (main, marked) else { return };
+        let targets = std::mem::take(&mut o.targets);
+        // (Smaller targets made over the same memory at other times of the frame share its storage: the largest is it.)
+        let named = (0..targets.len()).filter(|&i| st.main_depth != 0 && targets[i].5 == st.main_depth).max_by_key(|&i| targets[i].4);
+        o.main = match named {
+            Some(i) => targets.into_iter().nth(i),
+            None => targets.into_iter().max_by_key(|t| t.4),
+        };
+        let (Some((_, depth, level, layer, _, _)), Some(size)) = (main, marked) else { return };
         let Some(marks) = st.outline_mask.as_ref().map(|m| m.marks.clone()) else { return };
         let Some(pipeline) = self.outline_pipeline(picture.pixelFormat()) else { return };
         let depth = if level == 0 && layer == 0 {

@@ -134,6 +134,9 @@ pub trait Backend: Send + Sync {
     /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, of those draws only the ones
     /// that bind a uniform buffer at one of `blocks` if any are given (one copy of a model drawn many times at once). 
     /// (x0, y0, x1, y1 from 0 to 1, y down) if given; none: no outline. False if the backend cannot.
+    /// Where the texture of the view of the world's depth target lies (its storage), as the game names it: what is picked
+    /// and outlined is tested against that target's depth.
+    fn main_depth(&self, _storage: u64) {}
     fn outline_objects(&self, _objects: Vec<u64>, _blocks: Vec<u64>) -> bool {
         false
     }

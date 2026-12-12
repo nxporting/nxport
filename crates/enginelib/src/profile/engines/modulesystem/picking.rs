@@ -58,6 +58,10 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 
 /// Each frame: what is looked for, and the selected one's bounds, as it may move.
 fn update() {
+    // The depth target the view of the world is drawn against, as the game's view record names it.
+    if let Some(b) = crate::gpu::try_backend() {
+        b.main_depth(super::main_view::depth_storage().unwrap_or(0));
+    }
     if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
         *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
