@@ -64,19 +64,14 @@ pub(crate) fn set_picture_area(area: Option<[f32; 4]>) {
     }
 }
 
-/// `area` (pixels: x, y, width, height) narrowed to a picture of shape `aspect`, centred. A picture within 1% of the
-/// area's shape fills it: fitted, it would leave a bar of a pixel or so.
-pub fn fit(area: [f32; 4], aspect: f32) -> [f32; 4] {
-    let [x, y, w, h] = area;
-    if (w / h / aspect - 1.0).abs() < 0.01 {
-        return area;
-    }
-    if w / h > aspect {
-        let fw = h * aspect;
-        [x + (w - fw) / 2.0, y, fw, h]
+/// How much of a picture of shape `picture` an area of shape `area` shows when the picture covers it (width and height,
+/// as shares of the picture's): its middle, as much as fits. The picture is drawn at a shape the area had a frame before
+/// (or, for a game that cannot follow, at its own), so the area is always filled, with no bars and nothing stretched.
+pub fn cover(area: f32, picture: f32) -> [f32; 2] {
+    if area > picture {
+        [1.0, picture / area]
     } else {
-        let fh = w / aspect;
-        [x, y + (h - fh) / 2.0, w, fh]
+        [area / picture, 1.0]
     }
 }
 
@@ -229,13 +224,12 @@ pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::fit;
+    use super::cover;
 
     #[test]
-    fn a_picture_of_one_shape_is_centred_in_its_area() {
-        assert_eq!(fit([0.0, 0.0, 200.0, 100.0], 1.0), [50.0, 0.0, 100.0, 100.0]);
-        assert_eq!(fit([10.0, 20.0, 100.0, 200.0], 1.0), [10.0, 70.0, 100.0, 100.0]);
-        assert_eq!(fit([0.0, 0.0, 160.0, 90.0], 16.0 / 9.0), [0.0, 0.0, 160.0, 90.0]);
-        assert_eq!(fit([0.0, 0.0, 1001.0, 1000.0], 1.0), [0.0, 0.0, 1001.0, 1000.0]);
+    fn a_picture_covers_its_area() {
+        assert_eq!(cover(2.0, 1.0), [1.0, 0.5]);
+        assert_eq!(cover(0.5, 1.0), [0.5, 1.0]);
+        assert_eq!(cover(1.0, 1.0), [1.0, 1.0]);
     }
 }

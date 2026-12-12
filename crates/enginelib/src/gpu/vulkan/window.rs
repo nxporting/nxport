@@ -179,7 +179,7 @@ impl Window {
         if self.content != (cw as u32, ch as u32) {
             self.content = (cw as u32, ch as u32);
             let l = &*(self.handle as *const objc2_quartz_core::CAMetalLayer);
-            crate::host::display::content_size_changed(l, cw as f64, ch as f64);
+            crate::host::display::content_size_changed(l, cw as f64, ch as f64, crate::config::display_aspect());
         }
         // The window was resized (or the VSync or low-latency setting changed).
         let caps = s.surface.get_physical_device_surface_capabilities(dev.pdev, self.surface);

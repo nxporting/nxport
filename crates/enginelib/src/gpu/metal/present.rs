@@ -248,6 +248,8 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         };
         pass_graph::at_present(presented_frames() + 1, &src);
         if let Some(layer) = g.layer.get().filter(|_| gfx_mode() != GfxMode::Dry) {
+            // The aspect this picture was drawn at, when the game renders at another screen shape.
+            let shape = crate::profile::presented_aspect();
             // The drawable (and on iOS the letterboxed layer) follows the shape the game presents: mods render other aspect
             // ratios (UltraCam at the iPhone's 19.5:9).
             {
@@ -259,7 +261,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 #[cfg(target_os = "macos")]
                 {
                     crate::host::display::follow_window_shape(layer);
-                    crate::host::display::content_size_changed(layer, w as f64, h as f64);
+                    crate::host::display::content_size_changed(layer, w as f64, h as f64, shape);
                 }
                 #[cfg(not(target_os = "macos"))]
                 {
@@ -325,11 +327,13 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 } else {
                     (0.0, 0.0, tw, th)
                 };
+                // The editor's Game window: the picture covers it (the game renders at its shape a frame later).
+                let mut shown = [1.0f32, 1.0];
                 if let Some([fx, fy, fw, fh]) = area {
-                    // The game renders at the area's shape; until it follows (or if it cannot), its picture is fitted in.
                     let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
-                    let shape = crate::config::display_aspect().map_or(cw / ch, |a| a as f32);
-                    let [x, y, w, h] = crate::editor::fit([fx * dw, fy * dh, fw * dw, fh * dh], shape).map(f64::from);
+                    let [x, y, w, h] = [fx * dw, fy * dh, fw * dw, fh * dh];
+                    shown = crate::editor::cover(w / h, shape.map_or(cw / ch, |a| a as f32));
+                    let [x, y, w, h] = [x, y, w, h].map(f64::from);
                     enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
                 }
                 enc.setRenderPipelineState(&g.blit);
@@ -346,6 +350,13 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     // Screen top (in.uv.y = 0) maps to cy / th; screen bottom (in.uv.y = 1) maps to (cy + ch) / th.
                     [cx / tw, cy / th, cw / tw, ch / th]
                 };
+                let [sx, sy] = shown;
+                let crop_uv = [
+                    crop_uv[0] + crop_uv[2] * (1.0 - sx) / 2.0,
+                    crop_uv[1] + crop_uv[3] * (1.0 - sy) / 2.0,
+                    crop_uv[2] * sx,
+                    crop_uv[3] * sy,
+                ];
                 unsafe {
                     enc.setFragmentBytes_length_atIndex(
                         std::ptr::NonNull::from(&crop_uv).cast(),

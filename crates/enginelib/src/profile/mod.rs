@@ -397,6 +397,15 @@ pub fn rendered_aspect() -> Option<f64> {
     }
 }
 
+/// Called once at each present: the aspect the picture being presented was drawn at (rendered_aspect, where the profile
+/// does not know how far the game's drawing runs behind).
+pub fn presented_aspect() -> Option<f64> {
+    match active().kind {
+        GameKind::TotK => totk::aspect::presented_aspect(),
+        _ => rendered_aspect(),
+    }
+}
+
 /// The size the game renders its 3D scene at (resolution scaling's size classes), where its profile knows how to read
 /// it. None: unknown, so nothing scales.
 pub fn scene_size() -> Option<(u32, u32)> {

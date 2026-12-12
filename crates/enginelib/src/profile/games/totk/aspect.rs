@@ -90,6 +90,16 @@ pub fn rendered_aspect() -> Option<f64> {
     (bits != 0).then(|| f32::from_bits(bits) as f64)
 }
 
+/// The aspect the frame presented next is drawn at (f32 bits): a frame's cameras update while the previous frame is drawn,
+/// so an aspect set between two presents shows from the second of them on.
+static DRAWN: AtomicU32 = AtomicU32::new(0);
+
+/// At each present: the aspect the picture being presented was drawn at, once one is set.
+pub fn presented_aspect() -> Option<f64> {
+    let bits = DRAWN.swap(ASPECT.load(Ordering::Relaxed), Ordering::Relaxed);
+    (bits != 0).then(|| f32::from_bits(bits) as f64)
+}
+
 /// Changes the aspect the game renders at (the hooks follow it from their next call). No-op if not installed.
 pub fn set_aspect(aspect: f64) {
     if !INSTALLED.load(Ordering::Relaxed) {

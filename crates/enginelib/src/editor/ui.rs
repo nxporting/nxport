@@ -372,6 +372,8 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     let [x, y, w, h] = st.game;
     let docked = st.game_docked == Some(true) && dw > 0.0 && dh > 0.0;
     super::set_picture_area(docked.then_some([x / dw, y / dh, w / dw, h / dh]));
+    #[cfg(target_os = "macos")]
+    crate::host::display::screen_shape();
 }
 
 /// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.

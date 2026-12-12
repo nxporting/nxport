@@ -370,12 +370,13 @@ pub fn run_main_thread() -> ! {
 /// it into the window. While the editor shows the game in its Game window, the drawable is the window itself (in points,
 /// the editor's units): the editor's panels are laid out over the whole window and the picture is drawn into the Game
 /// window's area.
-pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64) {
+/// `shape`: the aspect the picture was drawn at when the game renders at another screen shape (it still draws a 16:9
+/// image, presented widened).
+pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64, shape: Option<f64>) {
     let size = if crate::editor::picture_area().is_some() {
         layer.bounds().size
     } else {
-        // A game rendering at another screen shape (config::display_aspect) still draws a 16:9 image: present it widened.
-        NSSize::new(crate::config::display_aspect().map_or(w, |a| (h * a).round()), h)
+        NSSize::new(shape.map_or(w, |a| (h * a).round()), h)
     };
     let now = layer.drawableSize();
     if size.width >= 1.0 && size.height >= 1.0 && (now.width != size.width || now.height != size.height) {
@@ -412,7 +413,13 @@ pub fn follow_window_shape(layer: &CAMetalLayer) -> bool {
         }
     }
     WINDOW_ASPECT.store(a.to_bits(), Ordering::Relaxed);
-    // While the editor has focus the game is shown in its Game window: it renders at that window's shape.
+    screen_shape()
+}
+
+/// The shape the game's picture is shown at, passed on to the game: the window's, or while the editor has focus its Game
+/// window's. The editor passes it on as soon as it lays out its windows (the game's cameras take it two presents later).
+pub fn screen_shape() -> bool {
+    let Some(a) = current_window_aspect() else { return false };
     let shown = crate::editor::picture_area().map_or(a, |[_, _, w, h]| a * (w / h) as f64);
     crate::host::live::screen_shape(shown)
 }
