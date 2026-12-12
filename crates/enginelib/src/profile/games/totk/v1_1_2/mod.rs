@@ -117,6 +117,16 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // primitive models. PreActorMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::main_view::set_layout(crate::profile::engines::modulesystem::main_view::Layout {
+        context_frame: 0x28,
+        frame_scene: 0x1ec0,
+        scene_views: 0x8,
+        scene_records: 0x10,
+        record_depth: 0x420,
+        place_offset: 0x0,
+        place_pool: 0x8,
+    });
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::placing::set_layout(crate::profile::engines::modulesystem::placing::Layout {
         pre_actor_type: 0x18,
         pre_actor_actor: 0x20,

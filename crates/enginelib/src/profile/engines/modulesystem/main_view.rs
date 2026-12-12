@@ -5,22 +5,36 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::editor::{read_u32, read_u64};
 
+/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
+pub struct Layout {
+    /// A draw context's frame, and that's scene; a scene's view records (count, array); a view record's depth target.
+    pub context_frame: u64,
+    pub frame_scene: u64,
+    pub scene_views: u64,
+    pub scene_records: u64,
+    pub record_depth: u64,
+    /// A texture's place: its offset in the memory pool (low 32 bits), and that NVNmemoryPool.
+    pub place_offset: u64,
+    pub place_pool: u64,
+}
+
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+
+pub fn set_layout(layout: Layout) {
+    let _ = LAYOUT.set(layout);
+}
+
+/// The layout given; asked for only by what the profile set up after giving it.
+fn l() -> &'static Layout {
+    LAYOUT.get().expect("main_view: no layout given")
+}
+
 /// Where the game's are (main + offset).
 pub struct Addrs {
     /// The deferred view pass, main+`pass`(this, w, view, ctx), and the one place that calls it.
     pub pass: usize,
     pub call: usize,
 }
-
-/// A draw context's frame, and that's scene; a scene's view records (count, array); a view record's depth target.
-const CONTEXT_FRAME: u64 = 0x28;
-const FRAME_SCENE: u64 = 0x1ec0;
-const SCENE_VIEWS: u64 = 0x8;
-const SCENE_RECORDS: u64 = 0x10;
-const RECORD_DEPTH: u64 = 0x420;
-/// A texture's place: its offset in the memory pool (low 32 bits), and that NVNmemoryPool.
-const PLACE_OFFSET: u64 = 0x0;
-const PLACE_POOL: u64 = 0x8;
 
 static PASS: AtomicUsize = AtomicUsize::new(0);
 /// Where the texture of view 0's depth target is, as of the last frame: its storage.
@@ -44,12 +58,12 @@ pub fn depth_storage() -> Option<u64> {
 #[cfg(nx_runtime)]
 unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
     if view as u32 == 0 {
-        let record = read_u64(ctx + CONTEXT_FRAME).and_then(|f| read_u64(f + FRAME_SCENE)).and_then(|scene| {
-            (read_u32(scene + SCENE_VIEWS)? > 0).then_some(())?;
-            read_u64(scene + SCENE_RECORDS)
+        let record = read_u64(ctx + l().context_frame).and_then(|f| read_u64(f + l().frame_scene)).and_then(|scene| {
+            (read_u32(scene + l().scene_views)? > 0).then_some(())?;
+            read_u64(scene + l().scene_records)
         });
-        let place = record.map(|r| r + RECORD_DEPTH);
-        let (offset, pool) = (place.and_then(|p| read_u64(p + PLACE_OFFSET)), place.and_then(|p| read_u64(p + PLACE_POOL)).filter(|&p| p != 0));
+        let place = record.map(|r| r + l().record_depth);
+        let (offset, pool) = (place.and_then(|p| read_u64(p + l().place_offset)), place.and_then(|p| read_u64(p + l().place_pool)).filter(|&p| p != 0));
         if let (Some(offset), Some(pool)) = (offset, pool) {
             // SAFETY: the NVNmemoryPool the game placed the texture in.
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
