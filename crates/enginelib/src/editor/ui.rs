@@ -844,7 +844,6 @@ fn fmt_scalar(b: &Byml) -> String {
         Byml::Binary(b) => format!("<{} bytes>", b.len()),
         Byml::Array(a) => format!("[{} items]", a.len()),
         Byml::Dict(m) => format!("{{{} fields}}", m.len()),
-        Byml::HashArray(a) => format!("[{} hashed]", a.len()),
     }
 }
 
