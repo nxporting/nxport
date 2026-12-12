@@ -15,10 +15,6 @@ pub struct Layout {
     /// The group it moves with, if any.
     pub pre_actor_group: u64,
     pub no_group: u32,
-    /// A model slot: the model, once it is loaded.
-    pub slot_model: u64,
-    pub slot_flags: u64,
-    pub slot_loaded: u32,
     /// What a PreActor has of its instance: the PreActor, the instance.
     pub handle_instance: u64,
     /// An instance: its matrix (3x4, by rows), its scale, its flags: shown, and moved.
@@ -72,7 +68,7 @@ fn l() -> &'static Layout {
 pub struct Addrs {
     /// Places one of a model drawn many times: (instance, unit, what it is drawn with, flag, float size)
     pub place_instanced: usize,
-    /// A model slot's model, if it is drawn.
+    /// A model slot's model, once it is loaded and may be drawn (0 before).
     pub drawn_model: usize,
 }
 
@@ -82,13 +78,18 @@ pub fn install(addrs: Addrs) {
     let _ = ADDRS.set(addrs);
 }
 
-/// A PreActor's model and instances.
-fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
+/// The model a PreActor is drawn with, once it is loaded: the game's own query of its model slot.
+pub fn model(pre_actor: u64) -> Option<u64> {
+    let a = ADDRS.get()?;
     let slot = read_u64(pre_actor + l().pre_actor_slot).filter(|&s| s != 0)?;
-    if read_u32(slot + l().slot_flags)? & l().slot_loaded == 0 {
-        return None;
-    }
-    let model = read_u64(read_u64(slot + l().slot_model)?).filter(|&m| m != 0)?;
+    let base = crate::guest::exec::crash_handler::get_guest_base();
+    // SAFETY: the game's query of a live slot; it only reads.
+    Some(unsafe { crate::guest::call(base + a.drawn_model, &[slot]) }).filter(|&m| m != 0)
+}
+
+/// A PreActor's model and instances, once its model is loaded.
+fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
+    let model = model(pre_actor)?;
     let instances = [l().pre_actor_instance_first, l().pre_actor_instance_second]
         .into_iter()
         .filter_map(|at| {
@@ -190,15 +191,9 @@ pub fn place(pre_actor: u64) {
 
 /// Draws the PreActor's model, or no more, before the game comes round to it. On the game's main thread.
 pub fn show(pre_actor: u64, on: bool) {
-    let (Some(a), Some((_, instances))) = (ADDRS.get(), drawn(pre_actor)) else { return };
-    let base = crate::guest::exec::crash_handler::get_guest_base();
-    let Some(slot) = read_u64(pre_actor + l().pre_actor_slot) else { return };
+    let Some((model, instances)) = drawn(pre_actor) else { return };
     // SAFETY: as in place.
     unsafe {
-        let model = crate::guest::call(base + a.drawn_model, &[slot]);
-        if model == 0 {
-            return;
-        }
         for instance in instances {
             let flags = (instance + l().instance_flags) as *mut u16;
             *flags = if on { *flags | l().instance_shown } else { *flags & !l().instance_shown };

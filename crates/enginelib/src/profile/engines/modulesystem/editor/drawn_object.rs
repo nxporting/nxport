@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::editor::{read_u32, read_u64, readable_exec};
+use crate::editor::{read_u64, readable_exec};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -13,11 +13,6 @@ pub struct Layout {
     pub drawn_unit: u64,
     pub context_buffer: u64,
     pub buffer_nvn: u64,
-    /// A PreActor's model slot, that's model where it is loaded.
-    pub pre_actor_slot: u64,
-    pub slot_model: u64,
-    pub slot_flags: u64,
-    pub slot_loaded: u32,
     /// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
     pub actor_components: u64,
     pub model_component: u64,
@@ -115,10 +110,7 @@ unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
 /// The units a PreActor and its actor, if any, are drawn with. On the game's thread.
 pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
-    let rendered = move || {
-        let slot = some(pre_actor + l().pre_actor_slot)?;
-        (read_u32(slot + l().slot_flags)? & l().slot_loaded != 0).then(|| some(some(slot + l().slot_model)?))?
-    };
+    let rendered = move || crate::profile::engines::modulesystem::pre_actor_renderer::model(pre_actor);
     let own = move || {
         let component = some(some(crate::profile::engines::modulesystem::pre_actor::actor(pre_actor)? + l().actor_components)? + l().model_component)?;
         let method = some(some(component)? + l().method_model).filter(|&m| readable_exec(m as usize))?;
