@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use crate::editor::backend::rotation_matrix;
-use crate::editor::{read_f32, read_u32, read_u64, write_u32};
+use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -119,7 +119,7 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
     let mut out = Vec::new();
     for instance in instances {
         let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0) else { continue };
-        let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::editor::readable_exec(m as usize)) else { continue };
+        let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { continue };
         // SAFETY: a live uniform block's own method.
         let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
         let (Some(memory), Some(size), Some(slots), Some(buffers)) = (
@@ -174,7 +174,7 @@ pub fn place(pre_actor: u64) {
             *((instance + l().instance_flags) as *mut u16) |= l().instance_moved;
             if instanced == 0 {
                 let method = read_u64(model).and_then(|v| read_u64(v + l().model_method_place));
-                if let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) {
+                if let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) {
                     let args = [model, matrix.as_ptr() as u64, instance + l().instance_scale];
                     crate::guest::call(method as usize, &args);
                 }

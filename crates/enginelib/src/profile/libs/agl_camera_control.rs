@@ -114,7 +114,7 @@ pub fn hold(as_what: ControlType, held: Held) {
             | pressed(held.away > 0.0, l().button_farther),
     );
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-    crate::editor::write_u32(base + a.speed as u64, held.speed.to_bits());
+    crate::guest::memory::write_u32(base + a.speed as u64, held.speed.to_bits());
     // The speed is the turns' too.
     let turn = held.turn.map(|t| t / held.speed);
     for (stick, [x, y]) in [(l().left_stick, turn), (l().right_stick, held.go)] {

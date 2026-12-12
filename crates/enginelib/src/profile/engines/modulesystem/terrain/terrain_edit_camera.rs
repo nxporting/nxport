@@ -6,7 +6,7 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::{read_u64, readable_exec};
+use crate::guest::memory::{read_u64, readable_exec};
 use crate::profile::libs::agl_camera_control::{self as control, ControlType, Drag};
 use crate::profile::libs::agl_debug_camera;
 

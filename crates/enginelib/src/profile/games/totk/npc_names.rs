@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::editor::readable;
+use crate::guest::memory::readable;
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {

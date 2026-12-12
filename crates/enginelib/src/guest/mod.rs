@@ -10,6 +10,7 @@ pub mod exec;
 pub mod hook;
 #[cfg(nx_runtime)]
 pub mod loader;
+pub mod memory;
 #[cfg(nx_runtime)]
 pub mod mod_patches;
 #[cfg(nx_runtime)]

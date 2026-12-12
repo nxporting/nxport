@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use super::engine::actor::actor_mgr;
 use super::{pre_actor, pre_actor_renderer};
 use crate::editor::backend::{rotation_matrix, Transform};
-use crate::editor::read_u64;
+use crate::guest::memory::read_u64;
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {

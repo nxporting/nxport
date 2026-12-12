@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::editor::{read_u32, read_u64};
+use crate::guest::memory::{read_u32, read_u64};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {

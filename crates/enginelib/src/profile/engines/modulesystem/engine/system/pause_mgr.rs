@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{read_u32, read_u64, readable_exec};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {

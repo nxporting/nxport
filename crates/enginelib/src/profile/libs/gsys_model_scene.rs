@@ -5,7 +5,7 @@
 
 use std::sync::Mutex;
 
-use crate::editor::{read_cstr, read_u32, read_u64};
+use crate::guest::memory::{read_cstr, read_u32, read_u64};
 
 /// Where a version of the libraries keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {

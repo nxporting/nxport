@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::pre_actor;
-use crate::editor::read_u64;
+use crate::guest::memory::read_u64;
 use crate::profile::libs::agl_dev_tools as dev;
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.

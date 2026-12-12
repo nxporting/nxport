@@ -7,7 +7,7 @@ pub mod zs_dic;
 
 use std::sync::OnceLock;
 
-use crate::editor::read_u64;
+use crate::guest::memory::read_u64;
 
 /// Where the game's are (main + offset), given by the game's profile.
 pub struct Addrs {
@@ -104,7 +104,7 @@ impl Handle {
     }
 
     fn size(&self, l: &Layout) -> usize {
-        crate::editor::read_u32(self.resource + l.resource_size).unwrap_or(0) as usize
+        crate::guest::memory::read_u32(self.resource + l.resource_size).unwrap_or(0) as usize
     }
 
     /// The file as an archive, if it is one.

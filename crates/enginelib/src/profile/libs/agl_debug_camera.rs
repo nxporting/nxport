@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use super::agl_camera_control::{self as control, Drag};
-use crate::editor::{read_f32, read_u32, read_u64, write_u32};
+use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {

@@ -3,7 +3,7 @@
 // sleeps far away, the game draws the PreActor in its place.
 
 use crate::editor::backend::{rotation_angles, rotation_matrix, MapEntry, Transform};
-use crate::editor::{read_cstr, read_u32, read_u64, write_f32};
+use crate::guest::memory::{read_cstr, read_u32, read_u64, write_f32};
 
 /// The hash of an unused PreActor.
 const NO_HASH: u64 = u64::MAX;
@@ -223,7 +223,7 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
     }
     let Some(actor) = actor(pre_actor) else { return crate::profile::engines::modulesystem::pre_actor_renderer::place(pre_actor) };
     let method = read_u64(actor).and_then(|vtable| read_u64(vtable + l().actor_method_replace * 8));
-    let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
+    let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { return };
     // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them out
     // of its per-frame work) and their model and collision stay behind.
     // SAFETY: a live actor's own method, on the thread that runs actors.

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::{drawn_object, pre_actor};
-use crate::editor::read_u64;
+use crate::guest::memory::read_u64;
 
 /// Where the game's are (main + offset).
 pub struct Addrs {

@@ -1,7 +1,7 @@
 // Nintendo's gsys scene library, as far as the editor reads it: a model scene's environment (gsys::ModelSceneEnv) and
 // the env sets it can switch between, each a named combination of environment parameter files.
 
-use crate::editor::{read_cstr, read_u32, read_u64};
+use crate::guest::memory::{read_cstr, read_u32, read_u64};
 
 /// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
 pub struct Layout {

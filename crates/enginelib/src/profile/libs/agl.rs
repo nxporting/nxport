@@ -5,7 +5,7 @@
 // ParameterList (ParameterBase::next). The three accessors are leaf functions returning a constant or this + an offset,
 // so their values are taken from the instructions their vtable slots point at.
 
-use crate::editor::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{read_u32, read_u64, readable_exec};
 
 /// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
 pub struct Layout {
@@ -204,7 +204,7 @@ pub fn read_value(node: u64) -> Option<ParamValue> {
         ParamType::String32 | ParamType::String64 => {
             // sead::FixedSafeString<N>: the string's start pointer, then its u32 buffer size, then the inline buffer.
             let cap = (read_u32(a + 8)? as usize).min(if s.ty == ParamType::String32 { 32 } else { 64 });
-            ParamValue::Text(crate::editor::read_cstr(read_u64(a)?, cap).unwrap_or_default())
+            ParamValue::Text(crate::guest::memory::read_cstr(read_u64(a)?, cap).unwrap_or_default())
         }
         ParamType::Other(e) => ParamValue::Other(e),
     })
@@ -272,11 +272,11 @@ pub fn child_objs(list: u64) -> Vec<u64> {
 }
 
 pub fn list_name(list: u64) -> Option<String> {
-    read_u64(list + l().list_name).and_then(|p| crate::editor::read_cstr(p, 128))
+    read_u64(list + l().list_name).and_then(|p| crate::guest::memory::read_cstr(p, 128))
 }
 
 pub fn obj_name(obj: u64) -> Option<String> {
-    read_u64(obj + l().obj_name).and_then(|p| crate::editor::read_cstr(p, 128))
+    read_u64(obj + l().obj_name).and_then(|p| crate::guest::memory::read_cstr(p, 128))
 }
 
 /// The icon EnvObjMgr::initialize gives every type list.
@@ -299,11 +299,11 @@ pub fn env_tree(mgr: u64, type_info: u64, icon_names: u64) -> Vec<EnvFolder> {
         .map(|list| {
             let info = read_u32(list + l().env_type_list_index).map(|t| type_info + t as u64 * l().env_type_info_stride);
             let type_name =
-                info.and_then(read_u64).and_then(|p| crate::editor::read_cstr(p, 64)).unwrap_or_default();
+                info.and_then(read_u64).and_then(|p| crate::guest::memory::read_cstr(p, 64)).unwrap_or_default();
             let obj_icon = info
                 .and_then(|i| read_u32(i + l().env_type_info_icon))
                 .and_then(|k| read_u64(icon_names + k as u64 * 8))
-                .and_then(|p| crate::editor::read_cstr(p, 32));
+                .and_then(|p| crate::guest::memory::read_cstr(p, 32));
             let objs = child_objs(list)
                 .into_iter()
                 .enumerate()

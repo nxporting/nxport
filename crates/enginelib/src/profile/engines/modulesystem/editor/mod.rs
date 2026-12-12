@@ -15,7 +15,7 @@ use crate::profile::libs::agl_debug_camera;
 use crate::editor::backend::{
     CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
 };
-use crate::editor::{read_u32, read_u64};
+use crate::guest::memory::{read_u32, read_u64};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
@@ -193,7 +193,7 @@ impl GameEditorBackend for ModuleSystemEditor {
             let at = sizes + middle * 8;
             let Some(h) = read_u32(at) else { return false };
             if h == hash {
-                return read_u32(at + 4).is_some_and(|now| now >= size) || crate::editor::write_u32(at + 4, size);
+                return read_u32(at + 4).is_some_and(|now| now >= size) || crate::guest::memory::write_u32(at + 4, size);
             }
             if h < hash {
                 from = middle + 1;

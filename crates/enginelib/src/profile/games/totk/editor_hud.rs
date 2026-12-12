@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::editor::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{read_u32, read_u64, readable_exec};
 
 /// The screens the scripts name.
 const SCREENS: [&std::ffi::CStr; 28] = [

@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 use std::sync::OnceLock;
 
-use crate::editor::{read_u32, read_u64};
+use crate::guest::memory::{read_u32, read_u64};
 
 /// Where a version of sead keeps what this reads, given by the game's profile: the methods (vtable offsets) and the count.
 pub struct Layout {

@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use crate::editor::read_u64;
+use crate::guest::memory::read_u64;
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {

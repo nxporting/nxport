@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::profile::engines::modulesystem::engine::system::pause_mgr;
 use crate::profile::engines::modulesystem::pre_actor;
-use crate::editor::{read_u32, read_u64, write_u32};
+use crate::guest::memory::{read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
