@@ -57,9 +57,9 @@ impl Backend for Metal {
         super::presented_frames()
     }
 
-    fn pick_object(&self, at: [f32; 2], ahead: u64) -> bool {
+    fn pick_object(&self, at: [f32; 2], named_from: u64) -> bool {
         let Some(g) = super::GFX.get() else { return false };
-        g.state.lock().unwrap().pick = Some(super::pick::Pick::new(at, ahead));
+        g.state.lock().unwrap().pick = Some(super::pick::Pick::new(at, named_from));
         true
     }
 

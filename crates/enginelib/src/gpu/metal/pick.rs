@@ -26,8 +26,10 @@ const DEPTH_UNTOUCHED: u64 = 1 | 8 << 2;
 pub(super) struct Pick {
     /// The place: x right, y down, from 0 to 1.
     at: [f32; 2],
-    /// The frame looked at.
+    /// The frame looked at, the frame naming began, and whether this one drew from a list recorded before.
     frame: u64,
+    named_from: u64,
+    unnamed: bool,
     /// The draws made of it: their object and the depth target they are of.
     probes: Vec<(u64, u64, Vec<u64>)>,
     /// Their depths, and the depth targets' at the end of the frame: (target, the place in its texels).
@@ -39,8 +41,9 @@ pub(super) struct Pick {
 }
 
 impl Pick {
-    pub(super) fn new(at: [f32; 2], ahead: u64) -> Self {
-        Pick { at, frame: presented_frames() + ahead.max(1), probes: Vec::new(), depths: None, targets: Vec::new(), finals: None, serial: None }
+    pub(super) fn new(at: [f32; 2], named_from: u64) -> Self {
+        let frame = presented_frames() + 1;
+        Pick { at, frame, named_from, unnamed: false, probes: Vec::new(), depths: None, targets: Vec::new(), finals: None, serial: None }
     }
 }
 
@@ -60,6 +63,15 @@ impl Gfx {
     /// Before a draw: draws the pixel looked at with `draw` (with our fragment stage, see plan_draw) and keeps its depth.
     pub(super) fn pick_draw(&self, st: &mut State, draw: impl FnOnce(&Self, &mut State)) {
         let Some((x, y, w, h)) = st.viewport else { return };
+        // A view of the world (colours and depth) drawn from a submitted list recorded before naming began (or in the frame
+        // it began, maybe before).
+        let world = !st.colors.is_empty() && st.depth.is_some();
+        if world && st.pick.as_ref().is_some_and(|p| p.frame == presented_frames() && st.list_recorded <= p.named_from) {
+            if let Some(p) = st.pick.as_mut() {
+                p.unnamed = true;
+            }
+            return;
+        }
         let Some(p) = st.pick.as_ref().filter(|p| p.frame == presented_frames()) else { return };
         // The views of the world have colours and depth; its shadows no colours.
         if st.object == 0 || st.colors.is_empty() || st.depth.is_none() {
@@ -111,6 +123,12 @@ impl Gfx {
 
     /// At the end of the frame looked at: the depth at the place in the depth targets its draws were made against.
     pub(super) fn pick_frame_end(&self, st: &mut State) {
+        // A frame that drew from a list recorded before naming began: the next one is looked at instead.
+        if let Some(p) = st.pick.as_mut().filter(|p| p.frame == presented_frames() && p.unnamed) {
+            (p.frame, p.unnamed) = (p.frame + 1, false);
+            (p.probes, p.targets, p.depths) = (Vec::new(), Vec::new(), None);
+            return;
+        }
         if !st.pick.as_ref().is_some_and(|p| p.frame == presented_frames() && !p.targets.is_empty()) {
             return;
         }

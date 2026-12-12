@@ -122,8 +122,9 @@ pub trait Backend: Send + Sync {
     }
     /// Looks for the object drawn at a place of the game's picture (x right, y down, from 0 to 1), of those the recorded
     /// commands name (Cmd::Object); false if the backend cannot.
-    /// `ahead`: frames until what is recorded names its objects (lists recorded before naming began are reused).
-    fn pick_object(&self, _at: [f32; 2], _ahead: u64) -> bool {
+    /// `named_from`: the frame naming began; lists recorded before it (the game reuses lists) name no objects, so a frame
+    /// that draws from one is not looked at.
+    fn pick_object(&self, _at: [f32; 2], _named_from: u64) -> bool {
         false
     }
     /// What `pick_object` found, once it has: the object, or 0, the depth left at the place (0 to 1, as stored), and the

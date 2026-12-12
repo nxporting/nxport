@@ -36,9 +36,8 @@ static SELECTED: Mutex<Option<(u64, Bounds)>> = Mutex::new(None);
 static PICKING: AtomicBool = AtomicBool::new(false);
 static OUTLINED: AtomicBool = AtomicBool::new(false);
 static NAMED: AtomicBool = AtomicBool::new(false);
-/// The frame naming began, and how many frames until every list in use was recorded since (the game reuses lists).
+/// The frame naming began.
 static NAMED_AT: AtomicU64 = AtomicU64::new(0);
-const LISTS_AHEAD: u64 = 3;
 
 pub fn install(addrs: Addrs) {
     if ADDRS.set(addrs).is_ok() {
@@ -107,8 +106,7 @@ pub fn picked() -> Option<Option<u64>> {
 pub fn pick(at: [f32; 2]) {
     let Some(backend) = crate::gpu::try_backend() else { return };
     set_named(true);
-    let since = backend.presented_frames().saturating_sub(NAMED_AT.load(Ordering::Relaxed));
-    if backend.pick_object([(at[0] + 1.0) / 2.0, (1.0 - at[1]) / 2.0], LISTS_AHEAD.saturating_sub(since)) {
+    if backend.pick_object([(at[0] + 1.0) / 2.0, (1.0 - at[1]) / 2.0], NAMED_AT.load(Ordering::Relaxed)) {
         PICKING.store(true, Ordering::Relaxed);
         *LOOKED_AT.lock().unwrap() = at;
     }

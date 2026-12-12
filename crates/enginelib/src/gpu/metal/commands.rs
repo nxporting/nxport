@@ -33,6 +33,9 @@ impl Gfx {
         let replay_log = replay_log_enabled();
         let tracing = tracing_frame();
         let list_old = list.recorded_frame < presented_frames();
+        if depth == 0 {
+            st.list_recorded = list.recorded_frame;
+        }
         let Some(mut cur) = st.cur_cb.clone() else {
             return;
         };

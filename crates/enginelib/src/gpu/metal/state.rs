@@ -63,6 +63,9 @@ pub(crate) struct State {
     pub(super) object: u64,
     /// The place of the picture whose object is looked for, and whether the draw being made is of it.
     pub(super) pick: Option<pick::Pick>,
+    /// The frame the submitted command list being run was recorded in (the lists it calls may be older: the game records
+    /// a draw's commands once and calls them from the lists it records each frame).
+    pub(super) list_recorded: u64,
     pub(super) pick_probes: bool,
     /// The outline of what the editor has selected (metal/outline.rs): what is drawn of it, whether the draw being made
     /// marks it, and where the marks go.
@@ -554,6 +557,7 @@ impl Default for State {
             occl: Occlusion::default(),
             object: 0,
             pick: None,
+            list_recorded: 0,
             pick_probes: false,
             outline: None,
             outline_probes: false,
