@@ -54,7 +54,7 @@ static MGR: OnceLock<usize> = OnceLock::new();
 /// Sets this up for the running game.
 pub fn install(mgr: usize) {
     if MGR.set(mgr).is_ok() {
-        crate::editor::game_thread::each_frame(update);
+        crate::profile::game_thread::each_frame(update);
     }
 }
 

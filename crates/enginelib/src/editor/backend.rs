@@ -326,7 +326,7 @@ pub fn live_objects() -> Arc<Vec<EditorObject>> {
     let l = listed.get_or_insert_with(|| Listed { objects: Arc::default(), at: None, asked: false });
     if !l.asked && l.at.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
         l.asked = true;
-        super::game_thread::post(|| {
+        crate::profile::game_thread::post(|| {
             let objects = Arc::new(with(|b| b.objects()).unwrap_or_default());
             if let Ok(mut listed) = LISTED.lock() {
                 *listed = Some(Listed { objects, at: Some(Instant::now()), asked: false });

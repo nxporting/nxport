@@ -92,7 +92,7 @@ pub fn show(on: bool) {
 fn start_refresh() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
-        crate::editor::game_thread::each_frame(refresh);
+        crate::profile::game_thread::each_frame(refresh);
     }
 }
 

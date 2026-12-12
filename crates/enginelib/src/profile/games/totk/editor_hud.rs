@@ -68,7 +68,7 @@ static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 pub fn install(addrs: Addrs, layout: Layout) {
     if ADDRS.set((addrs, layout)).is_ok() {
-        crate::editor::game_thread::each_frame(update);
+        crate::profile::game_thread::each_frame(update);
     }
 }
 

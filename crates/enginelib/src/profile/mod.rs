@@ -5,6 +5,7 @@
 // libs/: libraries games link across engines; frame_step: the real-time step games' frame-time hooks share.
 pub mod engines;
 pub mod frame_step;
+pub mod game_thread;
 pub mod games;
 pub mod libs;
 
@@ -417,7 +418,7 @@ pub fn debug_camera() -> Option<bool> {
 /// Draws the game from agl's debug camera, or no more (between two frames, on the game's main thread).
 pub fn set_debug_camera(on: bool) {
     #[cfg(nx_native)]
-    crate::editor::game_thread::post_between_frames(move || libs::agl_debug_camera::set_state(on));
+    crate::profile::game_thread::post_between_frames(move || libs::agl_debug_camera::set_state(on));
     #[cfg(not(nx_native))]
     let _ = on;
 }

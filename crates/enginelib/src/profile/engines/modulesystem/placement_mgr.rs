@@ -126,7 +126,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         Err(e) => println!("[!] Placing: main+{:#x}: {e} (not the loader's)", addrs.fill_in_slot),
     }
     if ADDRS.set(addrs).is_ok() {
-        crate::editor::game_thread::each_frame(update);
+        crate::profile::game_thread::each_frame(update);
     }
 }
 
@@ -340,7 +340,7 @@ unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
         flags(pre_actor).fetch_or(l().flag_taken_out, std::sync::atomic::Ordering::SeqCst);
     }
     if edit.is_some() || copied {
-        crate::editor::game_thread::post(move || loaded(hash));
+        crate::profile::game_thread::post(move || loaded(hash));
     }
 }
 

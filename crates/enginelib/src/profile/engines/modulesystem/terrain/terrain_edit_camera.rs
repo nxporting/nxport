@@ -111,7 +111,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         println!("[!] Editor camera: main+{site:#x}: {e}");
     }
     if ADDRS.set(addrs).is_ok() {
-        crate::editor::game_thread::between_frames(update);
+        crate::profile::game_thread::between_frames(update);
     }
 }
 

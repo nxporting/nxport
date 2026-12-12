@@ -19,5 +19,5 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 
 #[cfg(nx_runtime)]
 unsafe extern "C" fn update(_module: u64, _context: u64) {
-    crate::editor::game_thread::run_pending();
+    crate::profile::game_thread::run_pending();
 }

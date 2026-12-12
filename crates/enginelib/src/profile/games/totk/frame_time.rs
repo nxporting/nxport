@@ -271,7 +271,7 @@ pub unsafe extern "C" fn ground_carry(obj: usize) -> f32 {
 /// gets here between two frames.
 pub unsafe extern "C" fn input_step(dest: usize) {
     #[cfg(nx_native)]
-    crate::editor::game_thread::run_between_frames();
+    crate::profile::game_thread::run_between_frames();
     if dest == 0 {
         return;
     }

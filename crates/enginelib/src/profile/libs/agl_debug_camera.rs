@@ -90,8 +90,8 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         println!("[!] Debug camera: main+{site:#x}: {e}");
         return;
     }
-    crate::editor::game_thread::each_frame(follow_aspect);
-    crate::editor::game_thread::each_frame(give_controller);
+    crate::profile::game_thread::each_frame(follow_aspect);
+    crate::profile::game_thread::each_frame(give_controller);
 }
 
 /// Gives the debug cameras the aspects the game's have now: the window's shape changes while they are on.

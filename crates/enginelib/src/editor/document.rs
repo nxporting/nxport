@@ -483,7 +483,7 @@ impl Item {
 /// Reads the fields of the entry `hash` from its map file: the game does, with its tools.
 fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
     let (done, result) = channel();
-    super::game_thread::post(move || {
+    crate::profile::game_thread::post(move || {
         let read = || {
             let mut doc = bcett::open(&ModBuilder::default(), &project, &file)?;
             let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;

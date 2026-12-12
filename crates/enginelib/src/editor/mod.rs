@@ -14,7 +14,6 @@ pub mod backend;
 #[cfg(nx_native)]
 pub mod bcett;
 pub mod byml;
-pub mod game_thread;
 pub mod output;
 pub mod session;
 

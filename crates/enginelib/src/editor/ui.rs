@@ -1013,7 +1013,7 @@ impl State {
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
         let (mut out, project) = (self.out.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
-        super::game_thread::post(move || {
+        crate::profile::game_thread::post(move || {
             let opened = (|| {
                 if let Some((file, doc)) = &changed {
                     bcett::stage(&mut out, &project, file, doc).map_err(|e| format!("Not loaded: {e}"))?;
@@ -1140,7 +1140,7 @@ impl State {
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
-        super::game_thread::post(move || {
+        crate::profile::game_thread::post(move || {
             let saved = (|| {
                 // The map file first: the actors' changes go into it where it is theirs.
                 if let Some((file, doc)) = &changed {

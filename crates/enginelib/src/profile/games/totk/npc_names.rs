@@ -45,7 +45,7 @@ pub fn known_as(name: &str) -> Option<String> {
     }
     names.insert(name.to_string(), None);
     let name = name.to_string();
-    crate::editor::game_thread::post(move || {
+    crate::profile::game_thread::post(move || {
         let known = ask(a, &name);
         if let Some(names) = NAMES.lock().unwrap().as_mut() {
             names.insert(name, known);

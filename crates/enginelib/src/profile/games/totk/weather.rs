@@ -24,7 +24,7 @@ static SET: AtomicBool = AtomicBool::new(false);
 
 pub fn install(addrs: Addrs) {
     if ADDRS.set(addrs).is_ok() {
-        crate::editor::game_thread::each_frame(update);
+        crate::profile::game_thread::each_frame(update);
     }
 }
 

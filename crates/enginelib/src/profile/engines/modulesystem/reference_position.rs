@@ -62,7 +62,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         return;
     }
     if ADDRS.set(addrs).is_ok() {
-        crate::editor::game_thread::each_frame(update);
+        crate::profile::game_thread::each_frame(update);
     }
 }
 
