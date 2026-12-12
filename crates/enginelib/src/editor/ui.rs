@@ -18,7 +18,7 @@ use super::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode};
 use super::journal::Journal;
-use super::bake::byml::Byml;
+use super::byml::Byml;
 use super::output::{ModBuilder, Project, DEFAULT_MOD};
 use super::InputEvent;
 
@@ -274,11 +274,6 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
                 if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
                     backend::with(|b| b.set_free_camera(on));
                 }
-                if let Some(mut on) = backend::with(|b| b.debug_camera()).flatten() {
-                    if ui.menu_item_toggle_no_shortcut("Debug camera", &mut on, true) {
-                        backend::with(|b| b.set_debug_camera(on));
-                    }
-                }
                 ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
                 ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
                 ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
@@ -286,12 +281,6 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
                 if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
                     backend::with(|b| b.show_primitives(on));
-                }
-            }
-            for s in backend::with(|b| b.switches()).unwrap_or_default() {
-                let mut on = (s.get)();
-                if ui.menu_item_toggle_no_shortcut(s.label, &mut on, true) {
-                    (s.set)(on);
                 }
             }
         });
@@ -376,7 +365,8 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     crate::host::display::screen_shape();
 }
 
-/// The camera's controls, centred under the Game window's picture, on one line: smaller wherever it would not fit.
+/// The camera's controls, centred under the Game window's picture, on one line: smaller wherever it would not fit, and not
+/// at all where it would be less than a pixel tall.
 fn camera_hint(ui: &Ui, [x, y, w, h]: [f32; 4], hint: &str) {
     const MARGIN: f32 = 12.0;
     let room = (w - 2.0 * MARGIN).max(1.0);
@@ -384,7 +374,10 @@ fn camera_hint(ui: &Ui, [x, y, w, h]: [f32; 4], hint: &str) {
     let scale = (room / line).min(1.0);
     let at = [x + (w - line * scale) * 0.5, y + h - MARGIN - height * scale];
     let size = ui.current_font_size() * scale;
-    ui.get_foreground_draw_list().add_text_with_font(ui.current_font(), size, at, [1.0, 1.0, 1.0, 0.8], hint, 0.0, None);
+    // Below a pixel nothing can be read (and Dear ImGui takes no font of size 0).
+    if size >= 1.0 {
+        ui.get_foreground_draw_list().add_text_with_font(ui.current_font(), size, at, [1.0, 1.0, 1.0, 0.8], hint, 0.0, None);
+    }
 }
 
 /// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.
@@ -490,7 +483,7 @@ impl Camera {
 
     /// Moves the free camera while it is on.
     fn update(&mut self, ui: &Ui, game: [f32; 4], hovered: bool) {
-        let on = backend::with(|b| [b.free_camera(), b.debug_camera()].contains(&Some(true))).unwrap_or(false);
+        let on = backend::with(|b| b.free_camera()).flatten() == Some(true) || crate::profile::debug_camera() == Some(true);
         if on {
             // While it steers, the mouse stays where it is.
             let (a, b) = (std::mem::take(&mut *STEERED.lock().unwrap()), ui.io().mouse_delta());

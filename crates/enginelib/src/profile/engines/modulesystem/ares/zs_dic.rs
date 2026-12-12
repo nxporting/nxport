@@ -1,4 +1,5 @@
-// zstd compression of the files the editor gives the game: with the dictionary the game reads such files with, or none.
+// ZsDic (Pack/ZsDic.pack): the zstd dictionaries the resource system decompresses its files with; files compressed with
+// them, as the development tools packed them.
 
 /// The level the editor compresses at. The game decompresses any level.
 pub const LEVEL: i32 = 16;

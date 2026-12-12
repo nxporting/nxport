@@ -183,15 +183,6 @@ pub struct Flight {
     pub fast: bool,
 }
 
-/// Something of the game's to switch on and off.
-pub struct Switch {
-    pub label: &'static str,
-    pub get: fn() -> bool,
-    pub set: fn(bool),
-    /// What it is set to once the editor is opened.
-    pub editing: bool,
-}
-
 /// What a drag does to the free camera.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CameraDrag {
@@ -252,16 +243,6 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Switches the free camera (queued for the game's main thread).
     fn set_free_camera(&self, _on: bool) {}
-    /// What the game has to switch on and off.
-    fn switches(&self) -> &'static [Switch] {
-        &[]
-    }
-    /// Whether the game is drawn from a debug camera, with its own going on as they were; None where it has none.
-    fn debug_camera(&self) -> Option<bool> {
-        None
-    }
-    /// Draws the game from the debug camera, or no more (queued for the game's main thread).
-    fn set_debug_camera(&self, _on: bool) {}
     /// What flies the free camera from now on, or None to fly it no more (queued for the game's main thread).
     fn fly_camera(&self, _flight: Option<Flight>) {}
     /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).

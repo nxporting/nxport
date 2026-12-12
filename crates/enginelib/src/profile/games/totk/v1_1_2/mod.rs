@@ -542,26 +542,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             pause: PAUSE,
             resource_mgr: 0x47160d8,
             known_as: crate::profile::games::totk::npc_names::known_as,
-            switches: &[
-                crate::editor::backend::Switch {
-                    label: "HUD",
-                    get: super::editor_hud::shown,
-                    set: super::editor_hud::show,
-                    editing: false,
-                },
-                crate::editor::backend::Switch {
-                    label: "Weather",
-                    get: super::weather::own,
-                    set: super::weather::set_own,
-                    editing: false,
-                },
-                crate::editor::backend::Switch {
-                    label: "Blood moons",
-                    get: super::blood_moon::allowed,
-                    set: super::blood_moon::allow,
-                    editing: false,
-                },
-            ],
         },
     )));
 }

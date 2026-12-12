@@ -19,6 +19,14 @@ pub mod v1_1_2;
 
 pub use options::{Options, OptionsPatch};
 
+/// The development switches: the HUD, the weather and blood moons as the game's own would have them.
+#[cfg(nx_native)]
+pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
+    crate::profile::Switch { label: "HUD", get: editor_hud::shown, set: editor_hud::show, editing: false },
+    crate::profile::Switch { label: "Weather", get: weather::own, set: weather::set_own, editing: false },
+    crate::profile::Switch { label: "Blood moons", get: blood_moon::allowed, set: blood_moon::allow, editing: false },
+];
+
 use crate::profile::{GameKind, GameProfile, TOTK_TITLE_ID};
 
 fn options() -> crate::settings::SettingsPatch {

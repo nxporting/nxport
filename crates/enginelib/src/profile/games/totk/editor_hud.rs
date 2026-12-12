@@ -62,8 +62,8 @@ static ADDRS: OnceLock<(Addrs, Layout)> = OnceLock::new();
 fn l() -> &'static Layout {
     &ADDRS.get().expect("editor_hud: not installed").1
 }
-/// Whether the HUD stays while the editor is used, and the screens hidden now.
-static SHOWN: AtomicBool = AtomicBool::new(false);
+/// Whether the HUD is shown (the game's own way), and the screens hidden now.
+static SHOWN: AtomicBool = AtomicBool::new(true);
 static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 pub fn install(addrs: Addrs, layout: Layout) {
@@ -83,7 +83,7 @@ pub fn show(on: bool) {
 /// Each frame: a script may have shown them again.
 fn update() {
     let mut hidden = HIDDEN.lock().unwrap();
-    let hide = crate::editor::is_active() && !shown();
+    let hide = !shown();
     if !hide && hidden.is_empty() {
         return;
     }

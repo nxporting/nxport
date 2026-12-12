@@ -62,8 +62,6 @@ pub struct Addrs {
     pub resource_mgr: usize,
     /// What the player knows an actor type as.
     pub known_as: fn(&str) -> Option<String>,
-    /// What the game has to switch on and off.
-    pub switches: &'static [crate::editor::backend::Switch],
 }
 
 /// How far from the camera objects without an actor are listed.
@@ -235,18 +233,6 @@ impl GameEditorBackend for ModuleSystemEditor {
 
     fn set_free_camera(&self, on: bool) {
         crate::editor::game_thread::post_between_frames(move || crate::profile::engines::modulesystem::terrain::terrain_edit_camera::set(on));
-    }
-
-    fn debug_camera(&self) -> Option<bool> {
-        agl_debug_camera::state()
-    }
-
-    fn set_debug_camera(&self, on: bool) {
-        crate::editor::game_thread::post_between_frames(move || agl_debug_camera::set_state(on));
-    }
-
-    fn switches(&self) -> &'static [crate::editor::backend::Switch] {
-        self.addrs.switches
     }
 
     fn fly_camera(&self, flight: Option<Flight>) {

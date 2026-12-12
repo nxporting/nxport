@@ -1,6 +1,6 @@
-// The resource size table (RESTBL). The game makes each file's buffer as large as this table says, so a file the
-// editor makes larger (or adds) needs its entry raised, or the game crashes loading it. The game only reads the table;
-// the editor writes it.
+// ResourceSizeTable (System/Resource/ResourceSizeTable.Product.<version>.rsizetable): the resource system makes each
+// file's buffer as large as this table says, so a file made larger (or added) needs its entry raised, or the game fails
+// loading it. The game only reads the table; it is written here as the development tools wrote it.
 //
 // Format (decompressed; the shipped file is zstd-compressed with the generic dictionary): header "RESTBL" (6) +
 // version u32 (1) + string_block_size u32 (0xA0)
@@ -9,7 +9,7 @@
 
 use crate::profile::libs::sead_hash_crc32::calc_hash;
 
-pub struct Restbl {
+pub struct ResourceSizeTable {
     pub version: u32,
     pub string_block_size: usize,
     /// (CRC32 of path, size), sorted by CRC32.
@@ -20,8 +20,8 @@ pub struct Restbl {
 
 type R<T> = Result<T, String>;
 
-impl Restbl {
-    pub fn parse(d: &[u8]) -> R<Restbl> {
+impl ResourceSizeTable {
+    pub fn parse(d: &[u8]) -> R<ResourceSizeTable> {
         if d.len() < 0x16 || &d[0..6] != b"RESTBL" {
             return Err("not a RESTBL".into());
         }
@@ -45,7 +45,7 @@ impl Restbl {
             names.push((String::from_utf8_lossy(&raw[..end]).into_owned(), rd(p + sbs)?));
             p += sbs + 4;
         }
-        Ok(Restbl { version, string_block_size: sbs, crc, names })
+        Ok(ResourceSizeTable { version, string_block_size: sbs, crc, names })
     }
 
     /// The recorded size for a resource path, if present (name table first, then the CRC table).
@@ -108,13 +108,13 @@ mod tests {
 
     #[test]
     fn round_trips_a_handmade_restbl() {
-        let mut t = Restbl { version: 1, string_block_size: 0xA0, crc: Vec::new(), names: Vec::new() };
+        let mut t = ResourceSizeTable { version: 1, string_block_size: 0xA0, crc: Vec::new(), names: Vec::new() };
         t.set("Banc/MainField/A-1_Static.bcett.byml", 0x1234);
         t.set("Pack/Actor/Foo.pack", 0x40);
         let path2 = "A/Very/Long/Name/Kept/By/Name.bin";
         t.names.push((path2.to_string(), 0x99));
         let bytes = t.write();
-        let back = Restbl::parse(&bytes).expect("parse");
+        let back = ResourceSizeTable::parse(&bytes).expect("parse");
         assert_eq!(back.get("Banc/MainField/A-1_Static.bcett.byml"), Some(0x1234));
         assert_eq!(back.get("Pack/Actor/Foo.pack"), Some(0x40));
         assert_eq!(back.get(path2), Some(0x99));

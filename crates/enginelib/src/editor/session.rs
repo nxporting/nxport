@@ -26,7 +26,7 @@ pub fn enter() {
     if s.open {
         return;
     }
-    let switches = backend::with(|b| b.switches()).unwrap_or_default();
+    let switches = crate::profile::debug_switches();
     s.before = switches.iter().map(|w| (w.get)()).collect();
     let chosen = s.chosen.clone().filter(|c| c.len() == switches.len());
     let chosen = chosen.unwrap_or_else(|| switches.iter().map(|w| w.editing).collect());
@@ -42,7 +42,7 @@ pub fn leave() {
     if !s.open {
         return;
     }
-    let switches = backend::with(|b| b.switches()).unwrap_or_default();
+    let switches = crate::profile::debug_switches();
     s.chosen = Some(switches.iter().map(|w| (w.get)()).collect());
     for (w, &on) in switches.iter().zip(&s.before) {
         (w.set)(on);
@@ -56,8 +56,8 @@ pub fn leave() {
         if b.free_camera() == Some(true) {
             b.set_free_camera(false);
         }
-        if b.debug_camera() == Some(true) {
-            b.set_debug_camera(false);
+        if crate::profile::debug_camera() == Some(true) {
+            crate::profile::set_debug_camera(false);
         }
     });
 }

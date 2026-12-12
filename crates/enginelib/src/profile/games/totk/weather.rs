@@ -18,8 +18,8 @@ pub struct Addrs {
 const FINE: u64 = 0;
 
 static ADDRS: OnceLock<Addrs> = OnceLock::new();
-/// Whether the weather is the game's while the editor is used, and whether it is set now.
-static OWN: AtomicBool = AtomicBool::new(false);
+/// Whether the weather is the game's own (else fine), and whether fine weather is set now.
+static OWN: AtomicBool = AtomicBool::new(true);
 static SET: AtomicBool = AtomicBool::new(false);
 
 pub fn install(addrs: Addrs) {
@@ -38,7 +38,7 @@ pub fn set_own(on: bool) {
 
 /// Between two frames.
 fn update() {
-    let fine = crate::editor::is_active() && !own();
+    let fine = !own();
     if fine == SET.load(Ordering::Relaxed) {
         return;
     }

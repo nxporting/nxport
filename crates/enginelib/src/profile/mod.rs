@@ -388,6 +388,40 @@ pub fn real_time() -> bool {
     }
 }
 
+/// One of the title's development switches: what the game's own debug features turn on and off.
+pub struct Switch {
+    pub label: &'static str,
+    pub get: fn() -> bool,
+    pub set: fn(bool),
+    /// What edit mode sets it to.
+    pub editing: bool,
+}
+
+/// The title's development switches (the menu bar's Debug menu; edit mode sets them too).
+pub fn debug_switches() -> &'static [Switch] {
+    match active().kind {
+        #[cfg(nx_native)]
+        GameKind::TotK => totk::DEBUG_SWITCHES,
+        _ => &[],
+    }
+}
+
+/// Whether the game is drawn from agl's debug camera; None where the game has none.
+pub fn debug_camera() -> Option<bool> {
+    #[cfg(nx_native)]
+    return libs::agl_debug_camera::state();
+    #[cfg(not(nx_native))]
+    None
+}
+
+/// Draws the game from agl's debug camera, or no more (between two frames, on the game's main thread).
+pub fn set_debug_camera(on: bool) {
+    #[cfg(nx_native)]
+    crate::editor::game_thread::post_between_frames(move || libs::agl_debug_camera::set_state(on));
+    #[cfg(not(nx_native))]
+    let _ = on;
+}
+
 /// The aspect the game renders at when a profile patch changed it from the game's own (the screen shape asked for).
 pub fn rendered_aspect() -> Option<f64> {
     match active().kind {

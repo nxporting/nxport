@@ -2,6 +2,9 @@
 // place of the game's), decompresses it with the dictionary it was compressed with, and keeps it while any handle holds
 // it, and a while after.
 
+pub mod resource_size_table;
+pub mod zs_dic;
+
 use std::sync::OnceLock;
 
 use crate::editor::read_u64;

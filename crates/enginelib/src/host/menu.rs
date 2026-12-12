@@ -10,6 +10,7 @@
 //   Audio     audren / audout output on the host's device
 //   Input     hid: the controller layout the title sees, vibration, the touch screen, the key and controller bindings
 //   <title>   the running title's own code and data: nxport's patches for it, its mods and cheats, its save data
+//   Debug     the title's development switches: its debug camera, and what edit mode sets (HUD, weather, ...)
 //   Tools     diagnostics
 //
 // Switches apply at once and are kept in the game's settings file (host/live.rs, config::remember).
@@ -79,6 +80,9 @@ pub mod id {
     pub const CHEAT: u16 = 3000;
     /// + the field of view in percent (Breath of the Wild).
     pub const FIELD_OF_VIEW: u16 = 4100;
+    /// Debug > the debug camera; + the switch's index in the game's (editor::backend switches).
+    pub const DEBUG_CAMERA: u16 = 4290;
+    pub const DEBUG: u16 = 4300;
 }
 
 pub const LIMITS: [u32; 5] = [30, 60, 90, 120, 144];
@@ -273,8 +277,26 @@ pub fn bar() -> Vec<Entry> {
             ],
         ),
         sub(title_label(), title),
-        sub("Tools", vec![item("Capture Frame History", id::CAPTURE), item("Open Log", id::LOG)]),
     ]
+    .into_iter()
+    .chain(debug())
+    .chain([sub("Tools", vec![item("Capture Frame History", id::CAPTURE), item("Open Log", id::LOG)])])
+    .collect()
+}
+
+/// The title's development switches, where its profile has any.
+fn debug() -> Option<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    if crate::profile::debug_camera().is_some() {
+        entries.push(item("Debug Camera", id::DEBUG_CAMERA));
+    }
+    entries.extend(crate::profile::debug_switches().iter().enumerate().map(|(i, s)| item(s.label, id::DEBUG + i as u16)));
+    (!entries.is_empty()).then(|| sub("Debug", entries))
+}
+
+/// The title's switch a Debug item is.
+fn switch_of(cmd: u16) -> Option<&'static crate::profile::Switch> {
+    crate::profile::debug_switches().get(cmd.checked_sub(id::DEBUG)? as usize)
 }
 
 /// Every command id in `entries`, submenus included (a host refreshing check marks and labels as a menu opens).
@@ -515,6 +537,8 @@ pub fn checked(cmd: u16) -> Option<bool> {
         }
         id::MOUSE_LOOK => live::mouse_look(),
         id::EXACT_MOUSE_AIM => live::exact_mouse_aim(),
+        id::DEBUG_CAMERA => crate::profile::debug_camera() == Some(true),
+        c if switch_of(c).is_some() => (switch_of(c).unwrap().get)(),
         c if mod_of(c).is_some() => mod_enabled(&mod_of(c).unwrap()),
         c if cheat_of(c).is_some() => {
             let (f, n) = cheat_of(c).unwrap();
@@ -668,6 +692,11 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         id::MOUSE_LOOK => live::set_mouse_look(!live::mouse_look()),
         id::EXACT_MOUSE_AIM => live::set_exact_mouse_aim(!live::exact_mouse_aim()),
+        id::DEBUG_CAMERA => crate::profile::set_debug_camera(crate::profile::debug_camera() != Some(true)),
+        c if switch_of(c).is_some() => {
+            let s = switch_of(c).unwrap();
+            (s.set)(!(s.get)());
+        }
         id::SAVE_FOLDER => open(crate::settings::get().files.save_dir.clone().or_else(|| crate::profile::data_subdir("save"))),
         id::CAPTURE => {
             crate::gpu::history::request();
