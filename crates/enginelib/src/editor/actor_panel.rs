@@ -4,7 +4,7 @@ use dear_imgui_rs::Ui;
 
 use super::backend;
 use super::document::{Document, Parameters};
-use super::ui::dynamic_widget;
+use super::ui::field_widget;
 
 pub fn draw(ui: &Ui, doc: &mut Document) {
     let Some((hash, item)) = doc.selected() else {
@@ -63,12 +63,12 @@ pub fn draw(ui: &Ui, doc: &mut Document) {
     match &item.parameters {
         Parameters::Reading(_) => ui.text_disabled("Reading its map file..."),
         Parameters::Unknown(why) => ui.text_disabled(format!("Parameters: {why}")),
-        Parameters::Read { now, .. } if now.is_empty() => ui.text_disabled("No parameters of its own."),
+        Parameters::Read { now, .. } if now.is_empty() => ui.text_disabled("No fields of its own."),
         Parameters::Read { now, .. } => {
-            ui.text_disabled("Parameters (take effect when the area is loaded again)");
+            ui.text_disabled("Fields (take effect when the area is loaded again)");
             let _width = ui.push_item_width(-160.0);
             for (name, value) in now {
-                if let Some(to) = dynamic_widget(ui, name, value) {
+                if let Some(to) = field_widget(ui, name, value) {
                     edited = Some((name.clone(), to));
                 }
             }

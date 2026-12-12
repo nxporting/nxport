@@ -28,13 +28,17 @@ pub struct Item {
     pub copy_of: Option<u64>,
 }
 
-/// A map entry's parameters of its own (its Dynamic dictionary), by name.
-pub type Dynamic = BTreeMap<String, Byml>;
+/// A map entry's fields of its own, by name: all it holds but what names it (Hash, SRTHash, Gyaml) and its place
+/// (Translate, Rotate, Scale), which the document keeps apart.
+pub type Fields = BTreeMap<String, Byml>;
+
+/// The fields that name an entry or place it.
+const NOT_FIELDS: [&str; 6] = ["Hash", "SRTHash", "Gyaml", "Translate", "Rotate", "Scale"];
 
 /// What is known of a map entry's parameters: reading its map file takes a while.
 pub enum Parameters {
-    Reading(Receiver<Result<Dynamic, String>>),
-    Read { saved: Dynamic, now: Dynamic },
+    Reading(Receiver<Result<Fields, String>>),
+    Read { saved: Fields, now: Fields },
     Unknown(String),
 }
 
@@ -427,8 +431,8 @@ impl Item {
             set("CopyOf", Byml::U64(from));
         }
         if let Parameters::Read { saved, now } = &self.parameters {
-            set("ParametersSaved", Byml::Dict(saved.clone()));
-            set("ParametersNow", Byml::Dict(now.clone()));
+            set("FieldsSaved", Byml::Dict(saved.clone()));
+            set("FieldsNow", Byml::Dict(now.clone()));
         }
         Byml::Dict(d)
     }
@@ -437,12 +441,16 @@ impl Item {
         let hash = |key| b.get(key).and_then(super::ui::byml_u64);
         let place = |key| b.get(key).and_then(unpack_transform);
         let flag = |key| b.get(key).map(|v| matches!(v, Byml::Bool(true)));
-        let dynamic = |key| b.get(key).and_then(Byml::as_dict).cloned();
+        let dict = |key| b.get(key).and_then(Byml::as_dict).cloned();
+        // Older files kept only the Dynamic dictionary, as Parameters*.
+        let fields = |key, older| {
+            dict(key).or_else(|| dict(older).map(|d| Fields::from([("Dynamic".to_string(), Byml::Dict(d))])))
+        };
         let of = hash("Hash")?;
         let entry = b.get("File").and_then(Byml::as_str).and_then(|file| {
             Some(MapEntry { file: file.to_string(), placed: b.get("Placed").and_then(floats)? })
         });
-        let parameters = match (dynamic("ParametersSaved"), dynamic("ParametersNow"), &entry) {
+        let parameters = match (fields("FieldsSaved", "ParametersSaved"), fields("FieldsNow", "ParametersNow"), &entry) {
             (Some(saved), Some(now), _) => Parameters::Read { saved, now },
             (_, _, Some(e)) if hash("CopyOf").is_none() => read_parameters(project.clone(), e.file.clone(), of),
             _ => Parameters::Unknown("not known".to_string()),
@@ -472,14 +480,14 @@ impl Item {
     }
 }
 
-/// Reads the parameters of the entry `hash` from its map file: the game does, with its tools.
+/// Reads the fields of the entry `hash` from its map file: the game does, with its tools.
 fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
     let (done, result) = channel();
     super::game_thread::post(move || {
         let read = || {
             let mut doc = bcett::open(&ModBuilder::default(), &project, &file)?;
             let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;
-            Ok(entry.get("Dynamic").and_then(Byml::as_dict).cloned().unwrap_or_default())
+            Ok(entry.iter().filter(|(k, _)| !NOT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
         };
         let _ = done.send(read());
     });
@@ -514,11 +522,8 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
         }
     }
     if let Parameters::Read { saved, now } = &edit.parameters {
-        if saved != now {
-            let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") else { return Err("has no parameters in") };
-            for (name, value) in now.iter().filter(|(n, v)| saved.get(*n) != Some(*v)) {
-                dynamic.insert(name.clone(), value.clone());
-            }
+        for (name, value) in now.iter().filter(|(n, v)| saved.get(*n) != Some(*v)) {
+            entry.insert(name.clone(), value.clone());
         }
     }
     Ok(())
@@ -563,9 +568,12 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
             entry.insert(key.to_string(), Byml::Array(value.map(Byml::F32).to_vec()));
         }
     }
+    // Its fields as edited, with the original's hash named as its own (the name stays the original's).
     if let Parameters::Read { now, .. } = &item.parameters {
-        if let Some(Byml::Dict(dynamic)) = entry.get_mut("Dynamic") {
-            dynamic.clone_from(now);
+        for (name, value) in now.iter().filter(|(n, _)| n.as_str() != "Name") {
+            let mut value = value.clone();
+            rename(&mut value, from, hash);
+            entry.insert(name.clone(), value);
         }
     }
     let Byml::Dict(root) = doc else { return Err("is not a map file:") };
@@ -686,7 +694,7 @@ mod tests {
     /// What was not saved comes through a file whole.
     #[test]
     fn unsaved_changes_are_taken_in_again() {
-        let dynamic = |v| Dynamic::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
+        let dynamic = |v| Fields::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
         let mut d = document();
         d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
         d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: backend::IDENTITY });
@@ -756,26 +764,28 @@ mod tests {
 
     #[test]
     fn parameters_undo_and_save() {
-        let dynamic = |v| Dynamic::from([("Drop".to_string(), Byml::I32(v)), ("Other".to_string(), Byml::Bool(true))]);
+        let dynamic = |v| Byml::Dict(BTreeMap::from([("Drop".to_string(), Byml::I32(v)), ("Other".to_string(), Byml::Bool(true))]));
+        let fields = |v| Fields::from([("Dynamic".to_string(), dynamic(v)), ("IsForceActive".to_string(), Byml::Bool(false))]);
         let mut d = document();
-        d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
+        d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: fields(1), now: fields(1) };
         let drop = |d: &Document| match &d.items[&7].parameters {
-            Parameters::Read { now, .. } => now["Drop"].clone(),
+            Parameters::Read { now, .. } => now["Dynamic"].clone(),
             _ => panic!(),
         };
         d.set(7, at(5.0), true);
-        d.set_parameter(7, "Drop", Byml::I32(2));
-        d.set_parameter(7, "Drop", Byml::I32(23));
+        d.set_parameter(7, "Dynamic", dynamic(2));
+        d.set_parameter(7, "Dynamic", dynamic(23));
         assert_eq!(d.unsaved(), 1);
         d.undo();
-        assert_eq!((drop(&d), x(&d, 7)), (Byml::I32(1), 5.0));
+        assert_eq!((drop(&d), x(&d, 7)), (dynamic(1), 5.0));
         d.redo();
-        assert_eq!(drop(&d), Byml::I32(23));
+        assert_eq!(drop(&d), dynamic(23));
 
-        let entry = BTreeMap::from([("Hash".to_string(), Byml::U64(7)), ("Dynamic".to_string(), Byml::Dict(dynamic(1)))]);
+        let entry = BTreeMap::from([("Hash".to_string(), Byml::U64(7)), ("Dynamic".to_string(), dynamic(1))]);
         let mut doc = Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(vec![Byml::Dict(entry)]))]));
         apply(&mut doc, 7, &d.items[&7]).unwrap();
-        assert!(find(&mut doc, 7).unwrap().get("Dynamic") == Some(&Byml::Dict(dynamic(23))));
+        assert!(find(&mut doc, 7).unwrap().get("Dynamic") == Some(&dynamic(23)));
+        assert!(find(&mut doc, 7).unwrap().get("IsForceActive").is_none(), "unchanged fields stay as the file has them");
         d.saved();
         assert_eq!(d.unsaved(), 0);
     }

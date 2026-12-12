@@ -907,6 +907,42 @@ fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
     ui.drag_float3(label, v)
 }
 
+/// An editable widget for one field of a map entry: a branch for a dictionary or a list (other than a 3-float vector),
+/// holding a widget for each of its values; returns the field's new value iff the user changed something in it.
+pub(super) fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
+    let vector = |a: &[Byml]| a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_)));
+    match val {
+        Byml::Dict(d) => {
+            let _id = ui.push_id(key);
+            let _open = ui.tree_node(format!("{key} ({})", d.len()))?;
+            let mut out = None;
+            for (k, v) in d {
+                if let Some(to) = field_widget(ui, k, v) {
+                    let mut d = d.clone();
+                    d.insert(k.clone(), to);
+                    out = Some(Byml::Dict(d));
+                }
+            }
+            out
+        }
+        Byml::Array(a) if !vector(a) => {
+            let _id = ui.push_id(key);
+            let _open = ui.tree_node(format!("{key} [{}]", a.len()))?;
+            let mut out = None;
+            for (i, v) in a.iter().enumerate() {
+                let _id = ui.push_id(i as i32);
+                if let Some(to) = field_widget(ui, &i.to_string(), v) {
+                    let mut a = a.to_vec();
+                    a[i] = to;
+                    out = Some(Byml::Array(a));
+                }
+            }
+            out
+        }
+        _ => dynamic_widget(ui, key, val),
+    }
+}
+
 /// An editable widget for one Dynamic parameter, by its BYML type; returns the new value iff the user changed it.
 /// Scalars namespace their widget id with `##dyn` (so the visible label stays the key); nested values are read-only.
 pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
