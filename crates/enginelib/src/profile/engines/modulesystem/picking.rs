@@ -16,6 +16,9 @@ pub struct Addrs {
 
 /// How far what is seen may be, and how big one with neither body nor model is marked (metres each way).
 const FAR: f32 = 10000.0;
+/// How far from the place clicked the one drawn there is looked for (metres), before all in sight: most objects reach less
+/// than the first from where they are placed.
+const AROUND: [f32; 2] = [100.0, 1000.0];
 const HANDLE: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,15 +129,25 @@ fn of_drawn(unit: u64, depth: f32) -> Option<u64> {
     }
     let mgr = read_u64((crate::guest::exec::crash_handler::get_guest_base() + ADDRS.get()?.mgr) as u64)?;
     let (from, along) = super::editor_camera::ray(*LOOKED_AT.lock().unwrap())?;
-    let owners: Vec<u64> = pre_actor::listed(mgr, Some((from, FAR)))
-        .into_iter()
-        .map(|s| s.pre_actor)
-        .filter(|&p| drawn_object::units(p).any(|u| u == unit))
-        .collect();
     let clicked = super::editor_camera::depth_range().map(|range| {
         let far = super::editor_camera::distance_of(depth, range);
         [0, 1, 2].map(|k| from[k] + along[k] * far)
     });
+    // Those drawn with the model: a model drawn many times at once lists them; else they are looked for around the place
+    // clicked, further each time (asking each of the ~120,000 PreActors for its models takes ~200 ms), then among all in sight.
+    let owners_within = |around: [f32; 3], far: f32| -> Vec<u64> {
+        pre_actor::listed(mgr, Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
+    };
+    let mut owners = if drawn_object::copied(unit) { super::stand_in::copies_of(unit) } else { Vec::new() };
+    for far in AROUND {
+        if !owners.is_empty() {
+            break;
+        }
+        owners = clicked.map(|at| owners_within(at, far)).unwrap_or_default();
+    }
+    if owners.is_empty() {
+        owners = owners_within(from, FAR);
+    }
     let off = |p: u64| {
         let (center, radius) = super::stand_in::spheres(p).first().copied().or_else(|| Some((pre_actor::spawned_one(p)?.position, 1.0)))?;
         Some(match clicked {

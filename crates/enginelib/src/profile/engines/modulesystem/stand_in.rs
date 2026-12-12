@@ -80,6 +80,23 @@ const BLOCK_SLOTS: u64 = 0x40;
 const BLOCK_BUFFERS: u64 = 0x42;
 const BLOCK_METHOD_ALIGNMENT: u64 = 0x20;
 
+/// A model's block of what it is drawn many times at once with: its instances (array and count); an instance's PreActor.
+const INSTANCED_LIST: u64 = 0x10;
+const INSTANCED_COUNT: u64 = 0x22;
+const INSTANCE_PRE_ACTOR: u64 = 0x18;
+
+/// The PreActors a model drawn many times at once is drawn for: its instances' own.
+pub fn copies_of(model: u64) -> Vec<u64> {
+    let Some(block) = read_u64(model + MODEL_INSTANCED).filter(|&b| b != 0 && readable(b, INSTANCED_COUNT + 2)) else { return Vec::new() };
+    let (Some(list), Some(count)) = (read_u64(block + INSTANCED_LIST), read_u32(block + INSTANCED_COUNT).map(|v| v as u16 as u64)) else {
+        return Vec::new();
+    };
+    (0..count)
+        .filter_map(|k| read_u64(list + k * 8))
+        .filter_map(|instance| read_u64(instance + INSTANCE_PRE_ACTOR).filter(|&p| p != 0))
+        .collect()
+}
+
 /// Where the uniform blocks a PreActor's own instances are drawn with lie, in every buffer: a model drawn many times at
 /// once binds each instance's own before drawing it (main+0x887400), so its draws of this PreActor are those that bind one.
 pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
