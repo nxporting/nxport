@@ -11,16 +11,14 @@ struct Session {
     open: bool,
     /// The free camera is still to be switched on: there may be none yet.
     camera: bool,
-    /// Frames yet, with it, until everything is put in its place: the world is to stand still by then.
-    place_in: Option<u32>,
+    /// Everything is still to be put in its place, once the world stands still (else what wandered off would wander again).
+    place: bool,
     /// The game's switches as they were before, and as they were left in edit mode the last time.
     before: Vec<bool>,
     chosen: Option<Vec<bool>>,
 }
 
-const PLACE_AFTER: u32 = 10;
-
-static SESSION: Mutex<Session> = Mutex::new(Session { open: false, camera: false, place_in: None, before: Vec::new(), chosen: None });
+static SESSION: Mutex<Session> = Mutex::new(Session { open: false, camera: false, place: false, before: Vec::new(), chosen: None });
 
 /// The editor was opened.
 pub fn enter() {
@@ -35,7 +33,7 @@ pub fn enter() {
     for (w, on) in switches.iter().zip(chosen) {
         (w.set)(on);
     }
-    (s.open, s.camera, s.place_in) = (true, true, Some(PLACE_AFTER));
+    (s.open, s.camera, s.place) = (true, true, true);
 }
 
 /// The editor was closed.
@@ -49,7 +47,7 @@ pub fn leave() {
     for (w, &on) in switches.iter().zip(&s.before) {
         (w.set)(on);
     }
-    (s.open, s.camera, s.place_in) = (false, false, None);
+    (s.open, s.camera, s.place) = (false, false, false);
     backend::with(|b| {
         b.fly_camera(None);
         b.load_around_camera(false);
@@ -77,10 +75,8 @@ pub fn update() {
             None => {}
         }
     }
-    if let Some(frames) = s.place_in.filter(|_| backend::with(|b| b.free_camera()).flatten() == Some(true)) {
-        s.place_in = frames.checked_sub(1);
-        if frames == 0 {
-            backend::with(|b| b.put_all_back());
-        }
+    if s.place && backend::with(|b| b.frozen()).flatten() == Some(true) {
+        s.place = false;
+        backend::with(|b| b.put_all_back());
     }
 }

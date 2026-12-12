@@ -290,6 +290,10 @@ pub trait GameEditorBackend: Send + Sync {
     }
     /// Has the game's world stand still, or go on (queued for the game's main thread).
     fn freeze(&self, _on: bool) {}
+    /// Whether the game's world stands still now; None if the game has no way to hold it.
+    fn frozen(&self) -> Option<bool> {
+        None
+    }
     /// Puts every placed actor that has wandered from its place back there (queued for the game's thread).
     fn put_all_back(&self) {}
     /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).

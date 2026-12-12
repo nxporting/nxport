@@ -305,6 +305,10 @@ impl GameEditorBackend for ModuleSystemEditor {
         crate::profile::engines::modulesystem::placement_mgr::added(hash)
     }
 
+    fn frozen(&self) -> Option<bool> {
+        Some(crate::profile::engines::modulesystem::engine::system::pause_mgr::asked())
+    }
+
     fn freeze(&self, on: bool) {
         let addrs = self.addrs.pause;
         if crate::profile::engines::modulesystem::engine::system::pause_mgr::want(on) {
