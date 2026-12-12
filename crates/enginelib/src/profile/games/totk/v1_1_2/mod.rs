@@ -111,10 +111,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // Register the in-engine editor's game-reading backend. Scene slots: the static the scene setup fills
     // (slot 0 "Master_Field", slot 1 "UI"); EnvObj type info: the table EnvObj::registClass fills; icon names: the
     // table EnvObj::initialize_ tags objects from; env sets: what the scene setup and the environment's reload call to
-    // switch a scene's environment; PreActorMgr: what loading a map file spawns its entries through;
+    // switch a scene's environment; PlacementMgr: what loading a map file spawns its entries through;
     // BancModule: the game's map file loader.
     // The scene's debug drawing (gsys::ModelScene::drawDebug, empty in retail) through agl's DevTools: the map editor's
-    // primitive models. PreActorMgr: as for the editor below.
+    // primitive models. PlacementMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::main_view::set_layout(crate::profile::engines::modulesystem::main_view::Layout {
@@ -127,7 +127,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         place_pool: 0x8,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::placing::set_layout(crate::profile::engines::modulesystem::placing::Layout {
+    crate::profile::engines::modulesystem::placement_mgr::set_layout(crate::profile::engines::modulesystem::placement_mgr::Layout {
         pre_actor_type: 0x18,
         pre_actor_actor: 0x20,
         pre_actor_position: 0x40,
@@ -169,7 +169,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         b: 0x1400_0000,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor_camera::set_layout(crate::profile::engines::modulesystem::editor_camera::Layout {
+    crate::profile::engines::modulesystem::terrain::terrain_edit_camera::set_layout(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::Layout {
         priority_editor: 10,
         priority_let_go: 100,
         priority_give_back: 50,
@@ -204,7 +204,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         model_unit: 0x258,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::pause::set_layout(crate::profile::engines::modulesystem::pause::Layout {
+    crate::profile::engines::modulesystem::engine::system::pause_mgr::set_layout(crate::profile::engines::modulesystem::engine::system::pause_mgr::Layout {
         type_count: 0x0,
         types: 0x8,
         things: 0x10,
@@ -244,12 +244,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         state_awake: 4,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::time_rate::set_layout(crate::profile::engines::modulesystem::time_rate::Layout {
+    crate::profile::engines::modulesystem::engine::framework::sp_step_rate::set_layout(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Layout {
         type_count: 0x8,
         types: 0x10,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::stand_in::set_layout(crate::profile::engines::modulesystem::stand_in::Layout {
+    crate::profile::engines::modulesystem::pre_actor_renderer::set_layout(crate::profile::engines::modulesystem::pre_actor_renderer::Layout {
         pre_actor_slot: 0x28,
         pre_actor_instance_first: 0x30,
         pre_actor_instance_second: 0x38,
@@ -331,7 +331,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 draw_debug: 0x222570c,
                 viewport_apply: 0x74474c,
                 barrier_targets: 0xc26458,
-                pre_actor_mgr: 0x471f4a8,
+                placement_mgr: 0x471f4a8,
             },
         );
     }
@@ -355,10 +355,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         },
     );
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::game_tool::install(
+    crate::profile::engines::modulesystem::engine::module::game_tool_module::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::game_tool::Addrs { update: 0x28420a0 },
+        crate::profile::engines::modulesystem::engine::module::game_tool_module::Addrs { update: 0x28420a0 },
     );
     #[cfg(nx_native)]
     crate::profile::libs::agl_camera_control::install(crate::profile::libs::agl_camera_control::Addrs {
@@ -367,10 +367,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         speed: 0x45b8684,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor_camera::install(
+    crate::profile::engines::modulesystem::terrain::terrain_edit_camera::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::editor_camera::Addrs {
+        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::Addrs {
             manager: 0x462b9f0,
             priority: 0x112714c,
             camera_of: 0x245fd34,
@@ -402,15 +402,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_native)]
-    const PAUSE: crate::profile::engines::modulesystem::pause::Addrs =
-        crate::profile::engines::modulesystem::pause::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28, time_rates: 0x4631410 };
+    const PAUSE: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs =
+        crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28, time_rates: 0x4631410 };
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::stand_in::install(crate::profile::engines::modulesystem::stand_in::Addrs {
+    crate::profile::engines::modulesystem::pre_actor_renderer::install(crate::profile::engines::modulesystem::pre_actor_renderer::Addrs {
         place_instanced: 0x8b108c,
         drawn_model: 0x853de4,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::placing::install(base, mem_space, crate::profile::engines::modulesystem::placing::Addrs {
+    crate::profile::engines::modulesystem::placement_mgr::install(base, mem_space, crate::profile::engines::modulesystem::placement_mgr::Addrs {
         mgr: 0x471f4a8,
         add: 0xad9714,
         let_go: 0xadca58,
@@ -466,7 +466,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             env_type_info: 0x4714040,
             env_icon_names: 0x45b7178,
             apply_env_set: 0x11828d4,
-            pre_actor_mgr: 0x471f4a8,
+            placement_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
             pause: PAUSE,
             resource_mgr: 0x47160d8,

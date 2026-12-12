@@ -8,8 +8,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::banc_primitive::{self, Primitive, Shape, Vec3};
-use super::pre_actor;
+use crate::profile::engines::modulesystem::banc_primitive::{self, Primitive, Shape, Vec3};
+use crate::profile::engines::modulesystem::pre_actor;
 use crate::editor::{read_cstr, read_u64};
 use crate::profile::libs::agl_dev_tools as dev;
 
@@ -76,8 +76,8 @@ pub struct Addrs {
     pub viewport_apply: usize,
     /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
     pub barrier_targets: usize,
-    /// Static pointer to PreActorMgr.
-    pub pre_actor_mgr: usize,
+    /// Static pointer to PlacementMgr.
+    pub placement_mgr: usize,
 }
 
 static ADDRS: std::sync::OnceLock<Addrs> = std::sync::OnceLock::new();
@@ -147,7 +147,7 @@ fn refresh() {
     }
     *last = Some(std::time::Instant::now());
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-    let off = ADDRS.get().map_or(0, |a| a.pre_actor_mgr) as u64;
+    let off = ADDRS.get().map_or(0, |a| a.placement_mgr) as u64;
     let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
     let list: Vec<(u64, u64, Arc<Primitive>)> = pre_actor::spawned(mgr)
         .into_iter()
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
 
 unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {
     let placed = pre_actor::placement(pre_actor, hash);
-    let bounds = super::picking::selected_bounds(hash);
+    let bounds = crate::profile::engines::modulesystem::picking::selected_bounds(hash);
     if placed.is_none() && bounds.is_none() {
         return;
     }
@@ -223,7 +223,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         return;
     }
     // A box where the one selected has no outline (metal/outline.rs): a handle, or a backend without outlines.
-    if let Some(b) = bounds.filter(|_| !super::picking::outlined()) {
+    if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::picking::outlined()) {
         dev::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
     }
     let Some((pos, rot, _)) = placed else { return };

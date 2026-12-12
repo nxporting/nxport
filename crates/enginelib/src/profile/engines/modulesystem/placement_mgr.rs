@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pre_actor, stand_in, starting};
+use super::{pre_actor, pre_actor_renderer, starting};
 use crate::editor::backend::{rotation_matrix, Transform};
 use crate::editor::read_u64;
 
@@ -47,14 +47,14 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("placing: no layout given")
+    LAYOUT.get().expect("placement_mgr: no layout given")
 }
 
 /// Where the game's functions are (main + offset).
 pub struct Addrs {
-    /// Static pointer to PreActorMgr.
+    /// Static pointer to PlacementMgr.
     pub mgr: usize,
-    /// PreActorMgr's add: (mgr, group, const SafeString& type, delegate that fills it in, int* index, ready)
+    /// PlacementMgr's add: (mgr, group, const SafeString& type, delegate that fills it in, int* index, ready)
     pub add: usize,
     /// Lets go of an added PreActor that has no actor: (PreActor), then (mgr, PreActor).
     pub let_go: usize,
@@ -237,7 +237,7 @@ fn hide(hash: u64) {
     } else if let Some(pre_actor) = pre_actor::find(mgr, hash) {
         // SAFETY: as in add.
         unsafe { crate::guest::call(base() + a.take_out, &[pre_actor]) };
-        stand_in::show(pre_actor, false);
+        pre_actor_renderer::show(pre_actor, false);
         delete_actor(a, pre_actor);
     }
 }
@@ -276,7 +276,7 @@ fn show(hash: u64) {
         let before = flags(pre_actor).fetch_and(!l().flag_taken_out, std::sync::atomic::Ordering::SeqCst);
         if before & l().flags_hidden == l().flag_taken_out {
             crate::guest::call(base() + a.show, &[pre_actor]);
-            stand_in::show(pre_actor, true);
+            pre_actor_renderer::show(pre_actor, true);
         }
         let how = [0u32; 2];
         crate::guest::call(base() + a.ask_spawn, &[pre_actor, how.as_ptr() as u64]);

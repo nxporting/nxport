@@ -4,7 +4,7 @@
 // Objects: the agl::env EnvObjs (lights, fog, projectors, lens flares) of each model scene, reached through the
 // game's scene slots and each scene's EnvObjMgr, and the actors spawned from the map files.
 
-use super::pre_actor;
+use crate::profile::engines::modulesystem::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::agl_debug_camera;
 use crate::editor::backend::{
@@ -48,11 +48,11 @@ pub struct Addrs {
     pub env_icon_names: usize,
     /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
     pub apply_env_set: usize,
-    /// Static pointer to PreActorMgr.
-    pub pre_actor_mgr: usize,
+    /// Static pointer to PlacementMgr.
+    pub placement_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
-    pub pause: super::pause::Addrs,
+    pub pause: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs,
     /// Static pointer to the resource manager.
     pub resource_mgr: usize,
     /// What the player knows an actor type as.
@@ -84,8 +84,8 @@ impl ModuleSystemEditor {
         (base != 0).then(|| read_u64(base + offset as u64)).flatten().filter(|&m| m != 0)
     }
 
-    fn pre_actor_mgr(&self) -> Option<u64> {
-        Self::global(self.addrs.pre_actor_mgr)
+    fn placement_mgr(&self) -> Option<u64> {
+        Self::global(self.addrs.placement_mgr)
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
@@ -139,14 +139,14 @@ impl GameEditorBackend for ModuleSystemEditor {
             }
         }
         let actors = Folder { name: "actors".to_string(), icon: None, known_as: None };
-        let near = super::editor_camera::eye().map(|eye| (eye, LIST_DISTANCE));
+        let near = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye().map(|eye| (eye, LIST_DISTANCE));
         let mut placed: Vec<_> = self
-            .pre_actor_mgr()
+            .placement_mgr()
             .map(|m| pre_actor::listed(m, near))
             .unwrap_or_default()
             .into_iter()
-            .chain(super::placing::all().into_iter().filter_map(pre_actor::spawned_one))
-            .map(|s| (super::actor_category::group(&s.type_name), s))
+            .chain(crate::profile::engines::modulesystem::placement_mgr::all().into_iter().filter_map(pre_actor::spawned_one))
+            .map(|s| (crate::profile::engines::modulesystem::engine::actor::host_io_node_category_setting::group(&s.type_name), s))
             .collect();
         // In the order of the groups, and those in none last.
         placed.sort_by_key(|(group, _)| group.map_or(usize::MAX, |g| g.0));
@@ -170,11 +170,11 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn file(&self, path: &str) -> Option<Vec<u8>> {
-        Some(super::ares::Handle::load(path)?.data().to_vec())
+        Some(crate::profile::engines::modulesystem::ares::Handle::load(path)?.data().to_vec())
     }
 
     fn file_in_archive(&self, archive: &str, path: &str) -> Option<Vec<u8>> {
-        Some(super::ares::Handle::load(archive)?.archive()?.get_file(path)?.to_vec())
+        Some(crate::profile::engines::modulesystem::ares::Handle::load(archive)?.archive()?.get_file(path)?.to_vec())
     }
 
     fn allow_file_size(&self, path: &str, size: u32) -> bool {
@@ -213,23 +213,23 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn primitives_shown(&self) -> Option<bool> {
-        Some(super::debug_draw::shown())
+        Some(crate::profile::engines::modulesystem::debug_draw::shown())
     }
 
     fn show_primitives(&self, on: bool) {
-        super::debug_draw::show(on);
+        crate::profile::engines::modulesystem::debug_draw::show(on);
     }
 
     fn mark_selected(&self, actor: Option<(u64, u64)>) {
-        super::debug_draw::select(actor);
+        crate::profile::engines::modulesystem::debug_draw::select(actor);
     }
 
     fn free_camera(&self) -> Option<bool> {
-        super::editor_camera::state()
+        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::state()
     }
 
     fn set_free_camera(&self, on: bool) {
-        crate::editor::game_thread::post_between_frames(move || super::editor_camera::set(on));
+        crate::editor::game_thread::post_between_frames(move || crate::profile::engines::modulesystem::terrain::terrain_edit_camera::set(on));
     }
 
     fn debug_camera(&self) -> Option<bool> {
@@ -256,54 +256,54 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn load_around_camera(&self, on: bool) {
-        crate::editor::game_thread::post(move || super::reference_position::set(on.then(super::editor_camera::eye).flatten()));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::reference_position::set(on.then(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye).flatten()));
     }
 
     fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
-        crate::editor::game_thread::post(move || super::placing::add(from, hash, &transform));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::add(from, hash, &transform));
     }
 
     fn place_entry(&self, hash: u64, transform: Transform) {
-        crate::editor::game_thread::post(move || super::placing::place(hash, &transform));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::place(hash, &transform));
     }
 
     fn view(&self) -> Option<crate::editor::backend::View> {
-        super::editor_camera::view()
+        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::view()
     }
 
     fn put_all_back(&self) {
-        let mgr = self.addrs.pre_actor_mgr;
+        let mgr = self.addrs.placement_mgr;
         crate::editor::game_thread::post(move || {
             if let Some(mgr) = Self::global(mgr) {
-                super::placing::put_all_back(mgr);
+                crate::profile::engines::modulesystem::placement_mgr::put_all_back(mgr);
             }
         });
     }
 
     fn pick(&self, at: [f32; 2]) {
-        crate::editor::game_thread::post(move || super::picking::pick(at));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::picking::pick(at));
     }
 
     fn picked(&self) -> Option<Option<u64>> {
-        super::picking::picked()
+        crate::profile::engines::modulesystem::picking::picked()
     }
 
     fn take_out_entry(&self, hash: u64) {
-        crate::editor::game_thread::post(move || super::placing::take_out(hash));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::take_out(hash));
     }
 
     fn put_back_entry(&self, hash: u64) {
-        crate::editor::game_thread::post(move || super::placing::put_back(hash));
+        crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::put_back(hash));
     }
 
     fn added_entry(&self, hash: u64) -> Option<u64> {
-        super::placing::added(hash)
+        crate::profile::engines::modulesystem::placement_mgr::added(hash)
     }
 
     fn freeze(&self, on: bool) {
         let addrs = self.addrs.pause;
-        if super::pause::want(on) {
-            crate::editor::game_thread::post(move || super::pause::apply(addrs));
+        if crate::profile::engines::modulesystem::engine::system::pause_mgr::want(on) {
+            crate::editor::game_thread::post(move || crate::profile::engines::modulesystem::engine::system::pause_mgr::apply(addrs));
         }
     }
 
@@ -317,7 +317,7 @@ impl GameEditorBackend for ModuleSystemEditor {
         // The debug camera is seen from before the free camera.
         crate::editor::game_thread::post_between_frames(move || match agl_debug_camera::state() {
             Some(true) => agl_debug_camera::drag(what, by),
-            _ => super::editor_camera::drag(what, by),
+            _ => crate::profile::engines::modulesystem::terrain::terrain_edit_camera::drag(what, by),
         });
     }
 
@@ -335,14 +335,14 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn fields(&self, id: u64) -> Vec<Field> {
-        if self.pre_actor_mgr().is_some_and(|m| is_entry(m, id)) {
+        if self.placement_mgr().is_some_and(|m| is_entry(m, id)) {
             return pre_actor::read(id).map(pre_actor_fields).unwrap_or_default();
         }
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
     fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
-        self.pre_actor_mgr().filter(|&m| is_entry(m, id))?;
+        self.placement_mgr().filter(|&m| is_entry(m, id))?;
         let p = pre_actor::read(id)?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
@@ -352,13 +352,13 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
-        let mgr = self.addrs.pre_actor_mgr;
+        let mgr = self.addrs.placement_mgr;
         crate::editor::game_thread::post(move || {
             // The map file may have been unloaded since: only the same entry.
             let ours = Self::global(mgr).is_some_and(|m| is_entry(m, id));
             if ours && pre_actor::read(id).is_some_and(|p| p.hash == hash) {
                 pre_actor::set_transform(id, &transform);
-                super::placing::moved(id, hash, &transform);
+                crate::profile::engines::modulesystem::placement_mgr::moved(id, hash, &transform);
             }
         });
     }
@@ -366,7 +366,7 @@ impl GameEditorBackend for ModuleSystemEditor {
 
 /// Whether `id` is a PreActor of a loaded map file, or one added.
 fn is_entry(mgr: u64, id: u64) -> bool {
-    pre_actor::is_pre_actor(mgr, id) || super::placing::all().contains(&id)
+    pre_actor::is_pre_actor(mgr, id) || crate::profile::engines::modulesystem::placement_mgr::all().contains(&id)
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.

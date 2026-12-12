@@ -20,7 +20,7 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("time_rate: no layout given")
+    LAYOUT.get().expect("sp_step_rate: no layout given")
 }
 
 /// The type the editor asks for, which is added to the game's, and how fast time goes then. (The game takes none of 0: it

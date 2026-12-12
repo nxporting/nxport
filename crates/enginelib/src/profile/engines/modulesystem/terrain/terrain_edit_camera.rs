@@ -47,7 +47,7 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("editor_camera: no layout given")
+    LAYOUT.get().expect("terrain_edit_camera: no layout given")
 }
 
 /// Where the game's functions are (main + offset).
@@ -70,7 +70,7 @@ pub struct Addrs {
     /// (its component in x19): `ldr w8, [x0, #0x948]; tbz w8, #5; tbz w8, #4; bl`.
     pub edited: usize,
     pub edited_code: [u32; 4],
-    pub pause: super::pause::Addrs,
+    pub pause: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs,
     /// The camera the module registers, and the view it takes over.
     pub camera: u32,
     pub view: &'static CStr,
@@ -119,7 +119,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);
     if crate::editor::is_active() {
-        super::starting::goes_on(*((component + l().component_actor) as *const u64));
+        crate::profile::engines::modulesystem::starting::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
         scene
@@ -183,7 +183,7 @@ pub fn set(on: bool) {
         }
     } else {
         let (p, back) = (priority(l().priority_let_go), priority(l().priority_give_back));
-        super::reference_position::set(None);
+        crate::profile::engines::modulesystem::reference_position::set(None);
         call(a.let_go, &[manager, name, &raw const p as u64]);
         call(a.ask_for, &[manager, HAD_VIEW.load(Ordering::Relaxed) as u64, name, &raw const back as u64]);
     }
@@ -275,13 +275,13 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 fn update() {
     *VIEW.lock().unwrap() = if crate::editor::is_active() { seen() } else { None };
     let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
-    if super::pause::loading(a.pause) {
+    if crate::profile::engines::modulesystem::engine::system::pause_mgr::loading(a.pause) {
         // What it loads is around the player.
         return set(false);
     }
     let Some((look_at, _)) = camera(a, a.camera) else {
         // It went with its actor, and the view with it.
-        super::reference_position::set(None);
+        crate::profile::engines::modulesystem::reference_position::set(None);
         return ON.store(false, Ordering::Relaxed);
     };
     // The debug camera, where it is on, is what the controller moves.

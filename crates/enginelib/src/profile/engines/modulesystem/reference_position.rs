@@ -35,7 +35,7 @@ fn l() -> &'static Layout {
 pub struct Addrs {
     /// Points at the static pointer to the actor system, which has them.
     pub owner: usize,
-    pub pause: super::pause::Addrs,
+    pub pause: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs,
     /// Where the player's update looks at how many cutscenes keep the first one (a count at x27 + 0x88), and skips setting
     /// it: `ldr w8, [x27, #0x88]; adrp x23; ldr x19, [x27, #0x10]; cmp w8, #0; ldr x23, [x23, #..]; b.gt #0x68`.
     pub kept: usize,
@@ -83,7 +83,7 @@ unsafe fn call(object: u64, method: u64, args: &[u64]) -> Option<u64> {
 /// player again. On the game's main thread.
 pub fn set(place: Option<[f32; 3]>) {
     let Some(a) = ADDRS.get() else { return };
-    if place.is_some() && super::pause::loading(a.pause) {
+    if place.is_some() && crate::profile::engines::modulesystem::engine::system::pause_mgr::loading(a.pause) {
         return;
     }
     let owner = (crate::guest::exec::crash_handler::get_guest_base() + a.owner) as u64;
@@ -115,7 +115,7 @@ pub fn set(place: Option<[f32; 3]>) {
 
 /// Between two frames: another place is loaded around the player.
 fn update() {
-    if TAKEN.load(Ordering::Relaxed) && ADDRS.get().is_some_and(|a| super::pause::loading(a.pause)) {
+    if TAKEN.load(Ordering::Relaxed) && ADDRS.get().is_some_and(|a| crate::profile::engines::modulesystem::engine::system::pause_mgr::loading(a.pause)) {
         set(None);
     }
 }

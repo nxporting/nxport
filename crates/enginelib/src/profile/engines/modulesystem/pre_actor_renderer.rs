@@ -65,7 +65,7 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("stand_in: no layout given")
+    LAYOUT.get().expect("pre_actor_renderer: no layout given")
 }
 
 /// Where the game's functions are (main + offset).
@@ -140,7 +140,7 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
 
 /// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
 pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
-    let Some(p) = super::pre_actor::read(pre_actor) else { return Vec::new() };
+    let Some(p) = crate::profile::engines::modulesystem::pre_actor::read(pre_actor) else { return Vec::new() };
     let t = p.transform;
     let at = p.position.unwrap_or(t.position);
     let r = rotation_matrix(t.rotation);
@@ -153,7 +153,7 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
         let radius = size * t.scale.into_iter().fold(0.0, f32::max);
         (radius.is_finite() && radius > 0.0 && center.iter().all(|v| v.is_finite())).then_some((center, radius))
     };
-    super::drawn_object::units(pre_actor).filter_map(of).collect()
+    crate::profile::engines::modulesystem::drawn_object::units(pre_actor).filter_map(of).collect()
 }
 
 /// Draws the PreActor where it is placed now. On the game's main thread.
@@ -161,7 +161,7 @@ pub fn place(pre_actor: u64) {
     if read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
         return;
     }
-    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), super::pre_actor::read(pre_actor)) else { return };
+    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::read(pre_actor)) else { return };
     let (r, [x, y, z]) = (rotation_matrix(p.transform.rotation), p.transform.position);
     let matrix = [r[0], r[1], r[2], x, r[3], r[4], r[5], y, r[6], r[7], r[8], z];
     let Some(instanced) = read_u64(model + l().model_instanced) else { return };

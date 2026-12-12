@@ -1,12 +1,13 @@
 // Starting actors, and drawing them where they were moved, while the world stands still. An actor whose pause group a pause
 // stops is made, but is neither started nor drawn until that ends; and it is drawn where it was, wherever it is put. Those
 // that wait to be started are taken out of their groups until they are, and those moved until time runs again: it all but
-// stands still for them too (time_rate.rs).
+// stands still for them too (engine::framework::sp_step_rate).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::{pause, pre_actor};
+use super::engine::system::pause_mgr;
+use super::pre_actor;
 use crate::editor::{read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
@@ -59,7 +60,7 @@ pub fn install(mgr: usize) {
 /// Each frame.
 fn update() {
     let mut taken_out = TAKEN_OUT.lock().unwrap();
-    let paused = pause::asked();
+    let paused = pause_mgr::asked();
     taken_out.retain(|&actor, t| {
         if !is(actor, t.pre_actor) {
             return false;
@@ -102,7 +103,7 @@ pub fn awake(pre_actor: u64) -> bool {
 /// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.
 pub fn moved(pre_actor: u64) {
     let Some(actor) = pre_actor::actor(pre_actor).filter(|_| awake(pre_actor)) else { return };
-    if pause::asked() {
+    if pause_mgr::asked() {
         take_out(&mut TAKEN_OUT.lock().unwrap(), actor, pre_actor, true);
     }
 }

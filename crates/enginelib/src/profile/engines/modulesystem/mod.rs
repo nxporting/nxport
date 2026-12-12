@@ -2,8 +2,6 @@
 // reads the live game here; each game's profile supplies the addresses it needs for its version.
 
 #[cfg(nx_native)]
-mod actor_category;
-#[cfg(nx_native)]
 mod actor_pack;
 #[cfg(nx_native)]
 pub mod ares;
@@ -13,26 +11,22 @@ pub mod banc_primitive;
 pub mod debug_draw;
 #[cfg(nx_native)]
 pub mod drawn_object;
-pub mod main_view;
 #[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
-pub mod editor_camera;
-#[cfg(nx_native)]
-pub mod game_tool;
-#[cfg(nx_native)]
-pub mod pause;
+pub mod engine;
+pub mod main_view;
 #[cfg(nx_native)]
 pub mod picking;
 #[cfg(nx_native)]
-pub mod placing;
+pub mod placement_mgr;
 #[cfg(nx_native)]
 pub mod pre_actor;
 #[cfg(nx_native)]
-pub mod reference_position;
+pub mod pre_actor_renderer;
 #[cfg(nx_native)]
-pub mod stand_in;
+pub mod reference_position;
 #[cfg(nx_native)]
 pub mod starting;
 #[cfg(nx_native)]
-pub mod time_rate;
+pub mod terrain;

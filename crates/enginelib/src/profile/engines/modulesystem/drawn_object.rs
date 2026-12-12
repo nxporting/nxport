@@ -115,16 +115,16 @@ unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
 /// The units a PreActor and its actor, if any, are drawn with. On the game's thread.
 pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
-    let stand_in = move || {
+    let rendered = move || {
         let slot = some(pre_actor + l().pre_actor_slot)?;
         (read_u32(slot + l().slot_flags)? & l().slot_loaded != 0).then(|| some(some(slot + l().slot_model)?))?
     };
     let own = move || {
-        let component = some(some(super::pre_actor::actor(pre_actor)? + l().actor_components)? + l().model_component)?;
+        let component = some(some(crate::profile::engines::modulesystem::pre_actor::actor(pre_actor)? + l().actor_components)? + l().model_component)?;
         let method = some(some(component)? + l().method_model).filter(|&m| readable_exec(m as usize))?;
         // SAFETY: a live actor's component, its own method.
         let model = unsafe { crate::guest::call(method as usize, &[component]) };
         (model != 0).then(|| some(model + l().model_unit))?
     };
-    [stand_in(), own()].into_iter().flatten()
+    [rendered(), own()].into_iter().flatten()
 }

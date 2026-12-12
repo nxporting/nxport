@@ -29,7 +29,7 @@ pub fn set_layout(layout: Layout) {
 
 /// The layout given; asked for only by what the profile set up after giving it.
 fn l() -> &'static Layout {
-    LAYOUT.get().expect("pause: no layout given")
+    LAYOUT.get().expect("pause_mgr: no layout given")
 }
 
 /// The type the editor asks for, which is added to the game's, and the things it stops: the world stands still, while what is
@@ -104,7 +104,7 @@ pub fn apply(addrs: Addrs) {
         return;
     }
     let base = crate::guest::exec::crash_handler::get_guest_base();
-    super::time_rate::slow((base + addrs.time_rates) as u64, on);
+    crate::profile::engines::modulesystem::engine::framework::sp_step_rate::slow((base + addrs.time_rates) as u64, on);
     // SAFETY: the game's functions and its live PauseMgr, on the thread that runs its scripts.
     unsafe {
         let hash_of = |name: &std::ffi::CStr| crate::guest::call(base + addrs.hash, &[name.as_ptr() as u64, 0]) as u32;

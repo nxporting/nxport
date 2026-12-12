@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use super::actor_pack::ActorPack;
-use super::ares::Handle;
+use crate::profile::engines::modulesystem::actor_pack::ActorPack;
+use crate::profile::engines::modulesystem::ares::Handle;
 use crate::editor::formats::byml::{self, Byml};
 
 const BOOT_PACK: &str = "Pack/Bootup.Nin_NX_NVN.pack";

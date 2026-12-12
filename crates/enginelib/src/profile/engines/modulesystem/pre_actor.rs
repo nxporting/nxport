@@ -8,10 +8,10 @@ use crate::editor::{read_cstr, read_u32, read_u64, write_f32};
 /// The hash of an unused PreActor.
 const NO_HASH: u64 = u64::MAX;
 
-/// Where a version of the game keeps what this reads: its PreActorMgr, PreActors, actors and BancModule (offsets), and the
+/// Where a version of the game keeps what this reads: its PlacementMgr, PreActors, actors and BancModule (offsets), and the
 /// actor method that takes its PreActor's state again (vtable index). Given by the game's profile.
 pub struct Layout {
-    /// PreActorMgr: its groups of PreActors (count, array), one per loaded map file.
+    /// PlacementMgr: its groups of PreActors (count, array), one per loaded map file.
     pub mgr_group_count: u64,
     pub mgr_groups: u64,
     /// A group: how many PreActors it has room for, the PreActors, and how many it has.
@@ -82,7 +82,7 @@ fn vec3(addr: u64) -> Option<[f32; 3]> {
     floats(addr)
 }
 
-/// The groups' pre_actor arrays: (first pre_actor, room). `mgr` is PreActorMgr.
+/// The groups' pre_actor arrays: (first pre_actor, room). `mgr` is PlacementMgr.
 fn arrays(mgr: u64) -> Vec<(u64, u64)> {
     let (Some(count), Some(groups)) = (read_u32(mgr + l().mgr_group_count), read_u64(mgr + l().mgr_groups)) else {
         return Vec::new();
@@ -221,7 +221,7 @@ pub fn set_transform(pre_actor: u64, t: &Transform) {
             }
         }
     }
-    let Some(actor) = actor(pre_actor) else { return super::stand_in::place(pre_actor) };
+    let Some(actor) = actor(pre_actor) else { return crate::profile::engines::modulesystem::pre_actor_renderer::place(pre_actor) };
     let method = read_u64(actor).and_then(|vtable| read_u64(vtable + l().actor_method_replace * 8));
     let Some(method) = method.filter(|&m| crate::editor::readable_exec(m as usize)) else { return };
     // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them out

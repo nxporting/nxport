@@ -10,7 +10,7 @@ use crate::editor::read_u64;
 
 /// Where the game's are (main + offset).
 pub struct Addrs {
-    /// Static pointer to PreActorMgr.
+    /// Static pointer to PlacementMgr.
     pub mgr: usize,
 }
 
@@ -60,17 +60,17 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 fn update() {
     // The depth target the view of the world is drawn against, as the game's view record names it.
     if let Some(b) = crate::gpu::try_backend() {
-        b.main_depth(super::main_view::depth_storage().unwrap_or(0));
+        b.main_depth(crate::profile::engines::modulesystem::main_view::depth_storage().unwrap_or(0));
     }
     if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
         *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
     }
-    let selected = super::debug_draw::selected().filter(|_| crate::editor::is_active());
+    let selected = crate::profile::engines::modulesystem::debug_draw::selected().filter(|_| crate::editor::is_active());
     let now = selected.and_then(|(id, hash)| {
         let p = pre_actor::read(id).filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);
-        let around = super::stand_in::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
+        let around = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
         Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| handle(at))))
     });
     // Only while that PreActor is still the one selected: the game reuses a PreActor for another object once its own is unloaded.
@@ -79,7 +79,7 @@ fn update() {
     // blocks. None found: no outline rather than every copy's.
     let copied = units.iter().any(|&u| drawn_object::copied(u));
     let blocks = match (copied, selected) {
-        (true, Some((id, _))) => super::stand_in::uniform_blocks(id),
+        (true, Some((id, _))) => crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(id),
         _ => Vec::new(),
     };
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
@@ -135,9 +135,9 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
         return None;
     }
     let mgr = read_u64((crate::guest::exec::crash_handler::get_guest_base() + ADDRS.get()?.mgr) as u64)?;
-    let (from, along) = super::editor_camera::ray(*LOOKED_AT.lock().unwrap())?;
-    let clicked = super::editor_camera::depth_range().map(|range| {
-        let far = super::editor_camera::distance_of(depth, range);
+    let (from, along) = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::ray(*LOOKED_AT.lock().unwrap())?;
+    let clicked = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::depth_range().map(|range| {
+        let far = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of(depth, range);
         [0, 1, 2].map(|k| from[k] + along[k] * far)
     });
     // Those drawn with the model: a model drawn many times at once lists them; else they are looked for around the place
@@ -145,7 +145,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     let owners_within = |around: [f32; 3], far: f32| -> Vec<u64> {
         pre_actor::listed(mgr, Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
     };
-    let mut owners = if drawn_object::copied(unit) { super::stand_in::copies_of(unit) } else { Vec::new() };
+    let mut owners = if drawn_object::copied(unit) { crate::profile::engines::modulesystem::pre_actor_renderer::copies_of(unit) } else { Vec::new() };
     for far in AROUND {
         if !owners.is_empty() {
             break;
@@ -156,7 +156,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
         owners = owners_within(from, FAR);
     }
     let off = |p: u64| {
-        let (center, radius) = super::stand_in::spheres(p).first().copied().or_else(|| Some((pre_actor::spawned_one(p)?.position, 1.0)))?;
+        let (center, radius) = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(p).first().copied().or_else(|| Some((pre_actor::spawned_one(p)?.position, 1.0)))?;
         Some(match clicked {
             // How far outside its sphere the place is (inside: less than 0).
             Some(at) => (0..3).map(|k| (at[k] - center[k]).powi(2)).sum::<f32>().sqrt() - radius,
@@ -165,7 +165,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     };
     // One copy of a model drawn many times at once: the one whose own uniform block that draw bound.
     if owners.len() > 1 && !blocks.is_empty() {
-        if let Some(&own) = owners.iter().find(|&&p| super::stand_in::uniform_blocks(p).iter().any(|b| blocks.contains(b))) {
+        if let Some(&own) = owners.iter().find(|&&p| crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(p).iter().any(|b| blocks.contains(b))) {
             return Some(own);
         }
     }
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn a_stored_depth_is_a_distance() {
         let range = (0.5, 1000.0);
-        let d = super::super::editor_camera::distance_of;
+        let d = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of;
         assert!((d(0.0, range) - 0.5).abs() < 1e-4, "near");
         assert!((d(1.0, range) - 1000.0).abs() < 1e-1, "far");
         assert!(d(0.9, range) > 4.0 && d(0.9, range) < 5.1, "most of the depth is near");
