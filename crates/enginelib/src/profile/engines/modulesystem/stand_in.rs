@@ -67,6 +67,46 @@ fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
     Some((model, instances))
 }
 
+/// An instance's uniform block (the object that binds it) and which of the block's slots is its own: a slot, and the row
+/// the slot is counted in (slot = bits 0..2 + bits 2..4 x row).
+const INSTANCE_BLOCK: u64 = 0x10;
+const INSTANCE_SLOT: u64 = 0x92;
+const INSTANCE_ROW: u64 = 0x7a;
+/// A uniform block: its memory, the size of one slot, slots per buffer, its buffers (count in the low four bits, the one in
+/// use in the high four), and its method giving the alignment of a slot.
+const BLOCK_MEMORY: u64 = 0x78;
+const BLOCK_SLOT_SIZE: u64 = 0x38;
+const BLOCK_SLOTS: u64 = 0x40;
+const BLOCK_BUFFERS: u64 = 0x42;
+const BLOCK_METHOD_ALIGNMENT: u64 = 0x20;
+
+/// Where the uniform blocks a PreActor's own instances are drawn with lie, in every buffer: a model drawn many times at
+/// once binds each instance's own before drawing it (main+0x887400), so its draws of this PreActor are those that bind one.
+pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
+    let Some((_, instances)) = drawn(pre_actor) else { return Vec::new() };
+    let mut out = Vec::new();
+    for instance in instances {
+        let Some(block) = read_u64(instance + INSTANCE_BLOCK).filter(|&b| b != 0 && readable(b, BLOCK_MEMORY + 8)) else { continue };
+        let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + BLOCK_METHOD_ALIGNMENT)).filter(|&m| crate::editor::readable_exec(m as usize)) else { continue };
+        // SAFETY: a live uniform block's own method.
+        let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
+        let (Some(memory), Some(size), Some(slots), Some(buffers)) = (
+            read_u64(block + BLOCK_MEMORY),
+            read_u32(block + BLOCK_SLOT_SIZE),
+            read_u32(block + BLOCK_SLOTS).map(|v| v as u16 as u64),
+            read_u32(block + BLOCK_BUFFERS).map(|v| v as u8),
+        ) else {
+            continue;
+        };
+        let (Some(slot), Some(row)) = (read_u32(instance + INSTANCE_SLOT).map(|v| v as u8 as u64), read_u32(instance + INSTANCE_ROW).map(|v| v as u16 as u64)) else { continue };
+        let stride = (size as u64).div_ceil(align) * align;
+        let index = (slot & 3) + (slot >> 2 & 3) * row;
+        let last = ((buffers & 0xf) as u64).saturating_sub(1).max((buffers >> 4) as u64);
+        out.extend((0..=last).map(|buffer| memory + stride * (index + slots * buffer)));
+    }
+    out
+}
+
 /// A model's bounding sphere, of its own space: what it is placed by has it.
 const UNIT_CENTER: u64 = 0x0;
 

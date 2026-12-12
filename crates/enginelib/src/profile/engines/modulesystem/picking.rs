@@ -37,8 +37,6 @@ static NAMED: AtomicBool = AtomicBool::new(false);
 /// The frame naming began, and how many frames until every list in use was recorded since (the game reuses lists).
 static NAMED_AT: AtomicU64 = AtomicU64::new(0);
 const LISTS_AHEAD: u64 = 3;
-/// How much the part of the picture the outline may be in is widened, of its size each way.
-const RECT_MARGIN: f32 = 0.25;
 
 pub fn install(addrs: Addrs) {
     if ADDRS.set(addrs).is_ok() {
@@ -70,39 +68,22 @@ fn update() {
     });
     // Only while that PreActor is still the one selected: the game reuses a PreActor for another object once its own is unloaded.
     let units: Vec<u64> = selected.filter(|_| now.is_some()).map(|(id, _)| drawn_object::units(id).collect()).unwrap_or_default();
-    // Only the draws of a model drawn many times at once are other objects' too: those are kept to the selected one's
-    // part of the picture.
-    let rect = now.filter(|_| units.iter().any(|&u| drawn_object::copied(u))).and_then(|(_, b)| on_screen(b));
+    // The draws of a model drawn many times at once are every copy's: of those, the selected one's bind its own uniform
+    // blocks. None found: no outline rather than every copy's.
+    let copied = units.iter().any(|&u| drawn_object::copied(u));
+    let blocks = match (copied, selected) {
+        (true, Some((id, _))) => super::stand_in::uniform_blocks(id),
+        _ => Vec::new(),
+    };
+    let units = if copied && blocks.is_empty() { Vec::new() } else { units };
     if !units.is_empty() || OUTLINED.load(Ordering::Relaxed) {
-        let on = !units.is_empty() && crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, rect));
+        let on = !units.is_empty() && crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, blocks));
         OUTLINED.store(on, Ordering::Relaxed);
     }
     *SELECTED.lock().unwrap() = now;
     // While the editor has focus what is drawn stays named, so a click is answered by the next frame.
     let named = crate::editor::is_active() || PICKING.load(Ordering::Relaxed) || OUTLINED.load(Ordering::Relaxed);
     set_named(named);
-}
-
-/// The part of the picture a box is in (x0, y0, x1, y1 from 0 to 1, y down), widened by RECT_MARGIN; none if any of it is
-/// behind the eye.
-fn on_screen(b: Bounds) -> Option<[f32; 4]> {
-    let view = super::editor_camera::view()?;
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let (right, up, ahead) = ([view.axes[0], view.axes[1], view.axes[2]], [view.axes[3], view.axes[4], view.axes[5]], view.ahead());
-    let mut r = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-    for corner in 0..8 {
-        let p = [0, 1, 2].map(|k| if corner >> k & 1 == 0 { b.min[k] } else { b.max[k] });
-        let d = [0, 1, 2].map(|k| p[k] - view.eye[k]);
-        let far = dot(d, ahead);
-        if far <= 0.01 {
-            return None;
-        }
-        let x = (dot(d, right) / (far * view.up * view.aspect) + 1.0) / 2.0;
-        let y = (1.0 - dot(d, up) / (far * view.up)) / 2.0;
-        r = [r[0].min(x), r[1].min(y), r[2].max(x), r[3].max(y)];
-    }
-    let (w, h) = ((r[2] - r[0]) * RECT_MARGIN, (r[3] - r[1]) * RECT_MARGIN);
-    Some([(r[0] - w).max(0.0), (r[1] - h).max(0.0), (r[2] + w).min(1.0), (r[3] + h).min(1.0)])
 }
 
 /// What an object without a body or a model is marked by.

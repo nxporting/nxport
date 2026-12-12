@@ -130,9 +130,10 @@ pub trait Backend: Send + Sync {
     fn picked_object(&self) -> Option<(u64, f32)> {
         None
     }
-    /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, within `rect` of the picture
+    /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, of those draws only the ones
+    /// that bind a uniform buffer at one of `blocks` if any are given (one copy of a model drawn many times at once). 
     /// (x0, y0, x1, y1 from 0 to 1, y down) if given; none: no outline. False if the backend cannot.
-    fn outline_objects(&self, _objects: Vec<u64>, _rect: Option<[f32; 4]>) -> bool {
+    fn outline_objects(&self, _objects: Vec<u64>, _blocks: Vec<u64>) -> bool {
         false
     }
     /// The GPU's own time for the last completed submit, in ns, where the backend measures it.

@@ -71,10 +71,10 @@ type Target = (u64, Tex, usize, usize, usize);
 
 #[derive(Default)]
 pub(super) struct Outline {
-    /// What is drawn of the one selected (the objects Cmd::Object names), and the part of the picture it may be in (x0,
-    /// y0, x1, y1 from 0 to 1, y down): other copies of a model drawn many times at once are drawn by the same draws.
+    /// What is drawn of the one selected (the objects Cmd::Object names), and where its own uniform blocks are if it is
+    /// one copy of a model drawn many times at once: those draws are of every copy, each binding its own block.
     pub(super) objects: Vec<u64>,
-    pub(super) rect: Option<[f32; 4]>,
+    pub(super) blocks: Vec<u64>,
     /// The view of the world it is marked in: the largest depth target its draws were made against in the frame before
     /// (its reflections and the like have smaller ones). The ones of this frame so far.
     main: Option<Target>,
@@ -84,8 +84,8 @@ pub(super) struct Outline {
 }
 
 impl Outline {
-    pub(super) fn new(objects: Vec<u64>, rect: Option<[f32; 4]>) -> Self {
-        Outline { objects, rect, ..Default::default() }
+    pub(super) fn new(objects: Vec<u64>, blocks: Vec<u64>) -> Self {
+        Outline { objects, blocks, ..Default::default() }
     }
 }
 
@@ -116,25 +116,14 @@ impl Gfx {
         if !o.objects.contains(&st.object) || st.colors.is_empty() || st.depth.is_none() || st.depth_stencil & 1 == 0 {
             return;
         }
-        let Some((x, y, w, h)) = st.viewport else { return };
-        let (scissor, depth_stencil) = (st.scissor, st.depth_stencil);
-        let mut area = scissor.unwrap_or((x, y, w, h));
-        if let Some([x0, y0, x1, y1]) = o.rect {
-            let (ax, ay) = (x + (x0 * w as f32) as i32, y + (y0 * h as f32) as i32);
-            let (bx, by) = (x + (x1 * w as f32).ceil() as i32, y + (y1 * h as f32).ceil() as i32);
-            let (lx, ly) = (area.0.max(ax), area.1.max(ay));
-            let (hx, hy) = ((area.0 + area.2).min(bx), (area.1 + area.3).min(by));
-            if hx <= lx || hy <= ly {
-                return;
-            }
-            area = (lx, ly, hx - lx, hy - ly);
+        if !o.blocks.is_empty() && !st.uniform_buffers.iter().any(|(_, &(at, _))| o.blocks.contains(&at)) {
+            return;
         }
-        st.scissor = Some(area);
+        let depth_stencil = st.depth_stencil;
         st.depth_stencil = depth_stencil & !0x7f | DEPTH_ALWAYS;
         st.outline_probes = true;
         draw(self, st);
         st.outline_probes = false;
-        st.scissor = scissor;
         st.depth_stencil = depth_stencil;
     }
 
