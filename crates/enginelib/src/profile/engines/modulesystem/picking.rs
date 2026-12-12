@@ -79,9 +79,11 @@ fn update() {
         _ => Vec::new(),
     };
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
+    // Each frame while one is outlined, and once more when it is not any more (an empty list ends the outline).
     if !units.is_empty() || OUTLINED.load(Ordering::Relaxed) {
-        let on = !units.is_empty() && crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, blocks));
-        OUTLINED.store(on, Ordering::Relaxed);
+        let some = !units.is_empty();
+        let taken = crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, blocks));
+        OUTLINED.store(some && taken, Ordering::Relaxed);
     }
     *SELECTED.lock().unwrap() = now;
     // While the editor has focus what is drawn stays named, so a click is answered by the next frame.
