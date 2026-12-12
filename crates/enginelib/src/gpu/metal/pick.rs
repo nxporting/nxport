@@ -15,9 +15,11 @@ const SOURCE: &str = "#include <metal_stdlib>
 using namespace metal;
 fragment void nx_pick(float4 at [[position]], device uint* depth [[buffer(27)]]) { depth[0] = as_type<uint>(at.z); }
 ";
-/// How far from the depth left at the place a draw is still the one that left it, as a share of 1 - depth (about near /
-/// distance in OpenGL's depths: a share of the distance), as metal/outline.rs has it.
-const NEAR: f32 = 0.003;
+/// How far from the depth left at the place a draw is still the one that left it: polygon offset moves depths by a fixed
+/// amount (and by the slope), which the depth a fragment stage is given leaves out; up close a share of 1 - depth (about near /
+/// distance in OpenGL's depths: a share of the distance) is more, as metal/outline.rs has it.
+const NEAR: f32 = 1e-4;
+const NEAR_SHARE: f32 = 0.003;
 /// NVN depth state: the test on, always passing, writing nothing; no stencil test.
 const DEPTH_UNTOUCHED: u64 = 1 | 8 << 2;
 
@@ -160,7 +162,7 @@ impl Gfx {
         // so (polygon offset, which the depth a fragment stage is given does not include).
         let off = |i: usize, key: u64| {
             let (drawn, there) = (depth(i), f32::from_bits(target_depth(key)?));
-            (drawn != u32::MAX).then(|| (f32::from_bits(drawn) - there).abs() / ((1.0 - there) * NEAR + 1e-7))
+            (drawn != u32::MAX).then(|| (f32::from_bits(drawn) - there).abs() / NEAR.max((1.0 - there) * NEAR_SHARE))
         };
         // The world is drawn against one depth target most of all; reflections and the like, against others.
         let mut keys: Vec<u64> = p.probes.iter().map(|p| p.1).collect();

@@ -26,8 +26,8 @@ fragment void nx_outline(float4 at [[position]], device atomic_uint* mask [[buff
 }
 ";
 /// The pass over the picture: k = the marks' size (xy) and the picture's (zw). A mark counts where the depth the frame
-/// left there is its own: the same distance, within a little (the depth a fragment stage is given leaves out polygon
-/// offset). Depths as OpenGL's view stores them: 1 - depth is about near / distance, so a share of it is one of distance.
+/// left there is its own, within a little: polygon offset moves depths by a fixed amount, which the depth a fragment stage is
+/// given leaves out; up close a share of 1 - depth (about near / distance in OpenGL's depths: a share of the distance) is more.
 const PAINT: &str = "#include <metal_stdlib>
 using namespace metal;
 struct V { float4 at [[position]]; };
@@ -42,7 +42,7 @@ static bool seen(device const uint* mask, depth2d<float> depth, int2 q) {
     uint v = mask[4 + q.y * 4096 + q.x];
     if (v == 0xffffffffu) return false;
     float left = depth.read(uint2(q));
-    return abs(as_type<float>(v) - left) <= 0.003 * (1.0 - left) + 1e-7;
+    return abs(as_type<float>(v) - left) <= max(1e-4, 0.003 * (1.0 - left));
 }
 fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer(0)]], constant float4& k [[buffer(1)]],
                              depth2d<float> depth [[texture(0)]]) {
