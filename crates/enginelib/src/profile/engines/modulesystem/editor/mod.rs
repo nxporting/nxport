@@ -2,6 +2,7 @@
 // the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
 // finds what is under the mouse (picking, drawn_object). Each game's profile gives the addresses (`Addrs`).
 
+pub mod debug_draw;
 pub mod drawn_object;
 pub mod picking;
 
@@ -214,15 +215,15 @@ impl GameEditorBackend for ModuleSystemEditor {
     }
 
     fn primitives_shown(&self) -> Option<bool> {
-        Some(crate::profile::engines::modulesystem::debug_draw::shown())
+        Some(crate::profile::engines::modulesystem::editor::debug_draw::shown())
     }
 
     fn show_primitives(&self, on: bool) {
-        crate::profile::engines::modulesystem::debug_draw::show(on);
+        crate::profile::engines::modulesystem::editor::debug_draw::show(on);
     }
 
     fn mark_selected(&self, actor: Option<(u64, u64)>) {
-        crate::profile::engines::modulesystem::debug_draw::select(actor);
+        crate::profile::engines::modulesystem::editor::debug_draw::select(actor);
     }
 
     fn free_camera(&self) -> Option<bool> {

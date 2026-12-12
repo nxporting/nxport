@@ -15,6 +15,8 @@ pub mod byaml;
 #[cfg(nx_native)]
 pub mod gsys;
 #[cfg(nx_native)]
+pub mod gsys_model_scene;
+#[cfg(nx_native)]
 pub mod sead_archive_res;
 pub mod sead_hash_crc32;
 pub mod ui2d;

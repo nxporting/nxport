@@ -66,7 +66,7 @@ fn update() {
         PICKING.store(false, Ordering::Relaxed);
         *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
     }
-    let selected = crate::profile::engines::modulesystem::debug_draw::selected().filter(|_| crate::editor::is_active());
+    let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::editor::is_active());
     let now = selected.and_then(|(id, hash)| {
         let p = pre_actor::read(id).filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);

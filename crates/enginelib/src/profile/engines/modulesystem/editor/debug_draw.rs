@@ -1,44 +1,22 @@
-// The scene's debug drawing. gsys draws every 3D layer's model scene in render steps; in the DebugInfo step (after the
-// scene's lighting, sky and translucent passes) it calls gsys::ModelScene::drawDebug, whose body retail builds leave
-// empty. In development builds it bound the view's default frame buffer and ran the scene's debug drawers. It is filled
-// in again here: the view's buffer (colour and depth) is bound as gsys binds it, then the actors the map editor showed as
-// primitive models (banc_primitive) are drawn as wire shapes through agl's DevTools, so the scene hides them, and the
-// axes of the one selected in the editor, and a box around it, over everything.
+// The map editor's debug drawer, run by the world layer's gsys::ModelScene::drawDebug: the actors it showed as primitive
+// models (banc_primitive) as wire shapes through agl's DevTools, so the scene hides them, and the axes of the one
+// selected, and a box around it, over everything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::pre_actor;
-use crate::editor::{read_cstr, read_u64};
+use crate::editor::read_u64;
 use crate::profile::libs::agl_dev_tools as dev;
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.
 pub struct Layout {
-    /// agl::lyr::RenderInfo fields.
-    pub info_layer: u64,
-    pub info_camera: u64,
-    pub info_projection: u64,
-    pub info_viewport: u64,
-    pub info_draw_context: u64,
-    /// agl::lyr::Layer: pointer to its name.
-    pub layer_name: u64,
     /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
     pub camera_matrix: u64,
     pub camera_position: u64,
     /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
     pub projection_matrix: u64,
-    /// gsys::ModelScene: its views' render contexts (count, array of RENDER_CONTEXT_SIZE-byte contexts).
-    pub scene_render_context_count: u64,
-    pub scene_render_contexts: u64,
-    pub render_context_size: u64,
-    /// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
-    pub context_enabled: u64,
-    pub context_frame_buffer: u64,
-    /// agl::RenderBuffer's virtual bind(DrawContext*).
-    pub render_buffer_bind: u64,
-    pub ret: u32,
-    pub b: u32,
 }
 
 static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
@@ -68,14 +46,8 @@ const SELECTED_WIDTH: f32 = 2.5;
 /// Segments of a drawn circle.
 const CIRCLE: usize = 24;
 
-/// Where the game's functions are (main + offset).
+/// Where the game's are (main + offset).
 pub struct Addrs {
-    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view), empty in retail.
-    pub draw_debug: usize,
-    /// sead::Viewport::apply(viewport, DrawContext*, frame buffer).
-    pub viewport_apply: usize,
-    /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
-    pub barrier_targets: usize,
     /// Static pointer to PlacementMgr.
     pub placement_mgr: usize,
 }
@@ -97,22 +69,10 @@ pub fn select(selected: Option<(u64, u64)>) {
     *SELECTED.lock().unwrap() = selected;
 }
 
-/// Fills in gsys::ModelScene::drawDebug.
-#[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
-    let site = addrs.draw_debug;
+/// Adds the drawer to the model scenes' debug drawing.
+pub fn install(addrs: Addrs) {
     let _ = ADDRS.set(addrs);
-    if let Err(e) = crate::guest::hook::replace_with_call(
-        base,
-        mem_space,
-        site,
-        &[l().ret],
-        vec![l().b],
-        0,
-        crate::hle!(draw_debug(_, _, _)),
-    ) {
-        println!("[!] Debug drawing: main+{site:#x}: {e}");
-    }
+    crate::profile::libs::gsys_model_scene::add_debug_drawer(crate::profile::libs::gsys_model_scene::Drawer { wants, draw });
 }
 
 /// Whether primitive models are drawn.
@@ -159,56 +119,21 @@ fn refresh() {
 
 const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): in the world's layer, binds the view's frame buffer as
-/// gsys::ModelRenderContext::bindDefaultFrameBuffer does (the buffer's bind, then the step's viewport), then draws.
-pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
-    let show = SHOW.load(Ordering::Relaxed);
-    let selected = SELECTED.lock().unwrap().filter(|_| crate::editor::is_active());
-    if !show && selected.is_none() {
-        return;
-    }
-    let Some(a) = ADDRS.get() else { return };
-    let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-    let layer = read_u64(info + l().info_layer).unwrap_or(0);
-    if read_u64(layer + l().layer_name).and_then(|p| read_cstr(p, 32)).as_deref() != Some(WORLD_LAYER) {
-        return;
-    }
-    let (Some(ctx), Some(camera), Some(projection), Some(viewport)) = (
-        read_u64(info + l().info_draw_context),
-        read_u64(info + l().info_camera),
-        read_u64(info + l().info_projection),
-        read_u64(info + l().info_viewport),
-    ) else {
-        return;
-    };
-    if ctx == 0 || camera == 0 || projection == 0 || viewport == 0 {
-        return;
-    }
-    if view >= crate::editor::read_u32(scene + l().scene_render_context_count).unwrap_or(0) {
-        return;
-    }
-    let Some(contexts) = read_u64(scene + l().scene_render_contexts) else { return };
-    let context = contexts + view as u64 * l().render_context_size;
-    if crate::editor::read_u32(context + l().context_enabled).unwrap_or(0) & 0xff == 0 {
-        return;
-    }
-    let Some(fb) = read_u64(context + l().context_frame_buffer).filter(|&b| b != 0) else { return };
-    let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + l().render_buffer_bind)) else { return };
+/// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
+/// actor is selected in the editor.
+fn wants(layer: &str) -> bool {
+    layer == WORLD_LAYER && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::editor::is_active())
+}
+
+unsafe fn draw(d: &crate::profile::libs::gsys_model_scene::DebugDraw) {
     let list = SHOWN.lock().unwrap();
-    let list = if show { &list[..] } else { &[] };
-    if list.is_empty() && selected.is_none() {
-        return;
+    if SHOW.load(Ordering::Relaxed) && !list.is_empty() {
+        draw_primitives(d.ctx, d.camera, d.projection, &list);
     }
-    crate::guest::call(bind as usize, &[fb, ctx]);
-    crate::guest::call(base as usize + a.viewport_apply, &[viewport, ctx, fb]);
-    if !list.is_empty() {
-        draw_primitives(ctx, camera, projection, list);
+    drop(list);
+    if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::editor::is_active()) {
+        draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash);
     }
-    if let Some((pre_actor, hash)) = selected {
-        draw_axes(ctx, camera, projection, pre_actor, hash);
-    }
-    // The final image step samples the buffer.
-    crate::guest::call(base as usize + a.barrier_targets, &[fb, ctx]);
 }
 
 unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {

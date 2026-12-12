@@ -8,8 +8,6 @@ pub mod ares;
 #[cfg(nx_native)]
 pub mod banc_primitive;
 #[cfg(nx_native)]
-pub mod debug_draw;
-#[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
 pub mod engine;

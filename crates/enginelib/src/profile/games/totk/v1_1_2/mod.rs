@@ -149,16 +149,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entry_hash: 0x38,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::debug_draw::set_layout(crate::profile::engines::modulesystem::debug_draw::Layout {
+    crate::profile::engines::modulesystem::editor::debug_draw::set_layout(crate::profile::engines::modulesystem::editor::debug_draw::Layout {
+        camera_matrix: 0x8,
+        camera_position: 0x38,
+        projection_matrix: 0xc,
+    });
+    #[cfg(nx_native)]
+    crate::profile::libs::gsys_model_scene::set_layout(crate::profile::libs::gsys_model_scene::Layout {
         info_layer: 0x28,
         info_camera: 0x38,
         info_projection: 0x40,
         info_viewport: 0x48,
         info_draw_context: 0x58,
         layer_name: 0xe0,
-        camera_matrix: 0x8,
-        camera_position: 0x38,
-        projection_matrix: 0xc,
         scene_render_context_count: 0x1a0,
         scene_render_contexts: 0x1a8,
         render_context_size: 0x19f0,
@@ -329,15 +332,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             draw_line_imm: 0xd9a954,
             draw_axis_imm: 0x21eb234,
         });
-        crate::profile::engines::modulesystem::debug_draw::install(
+        crate::profile::libs::gsys_model_scene::install(
             base,
             mem_space,
-            crate::profile::engines::modulesystem::debug_draw::Addrs {
-                draw_debug: 0x222570c,
-                viewport_apply: 0x74474c,
-                barrier_targets: 0xc26458,
-                placement_mgr: 0x471f4a8,
-            },
+            crate::profile::libs::gsys_model_scene::Addrs { draw_debug: 0x222570c, viewport_apply: 0x74474c, barrier_targets: 0xc26458 },
+        );
+        crate::profile::engines::modulesystem::editor::debug_draw::install(
+            crate::profile::engines::modulesystem::editor::debug_draw::Addrs { placement_mgr: 0x471f4a8 },
         );
     }
     #[cfg(nx_native)]
