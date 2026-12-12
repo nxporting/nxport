@@ -31,7 +31,7 @@ struct SafeString {
     size: u64,
 }
 
-impl ArchiveRes<'_> {
+impl<'a> ArchiveRes<'a> {
     pub(crate) fn new(this: u64) -> Option<Self> {
         (this != 0 && LAYOUT.get().is_some()).then_some(ArchiveRes { this, held: PhantomData })
     }
@@ -41,7 +41,7 @@ impl ArchiveRes<'_> {
     }
 
     /// The file at `path`.
-    pub fn get_file(&self, path: &str) -> Option<&[u8]> {
+    pub fn get_file(&self, path: &str) -> Option<&'a [u8]> {
         let text = std::ffi::CString::new(path).ok()?;
         let name = SafeString { text: text.as_ptr(), size: path.len() as u64 + 1 };
         let mut info = [0u32; 2];

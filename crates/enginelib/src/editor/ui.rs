@@ -18,7 +18,7 @@ use super::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode};
 use super::journal::Journal;
-use super::formats::byml::Byml;
+use super::bake::byml::Byml;
 use super::output::{ModBuilder, Project, DEFAULT_MOD};
 use super::InputEvent;
 

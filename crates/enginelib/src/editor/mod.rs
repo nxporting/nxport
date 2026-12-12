@@ -13,7 +13,7 @@
 
 pub mod backend;
 pub mod bcett;
-pub mod formats;
+pub mod bake;
 pub mod game_thread;
 pub mod output;
 pub mod session;

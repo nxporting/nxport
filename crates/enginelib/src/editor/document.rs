@@ -7,7 +7,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use super::backend::{self, MapEntry, Transform};
 use super::bcett;
-use super::formats::byml::Byml;
+use super::bake::byml::Byml;
 use super::output::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
@@ -699,8 +699,8 @@ mod tests {
         d.remove(8);
         assert!(d.take_touched() && !d.take_touched());
 
-        let file = super::super::formats::byml::write(&d.pack());
-        let packed = super::super::formats::byml::parse(&file).unwrap();
+        let file = super::super::bake::byml::write(&d.pack());
+        let packed = super::super::bake::byml::parse(&file).unwrap();
         let project = Project { romfs: Default::default(), dir: None };
         let mut again = Document::default();
         assert_eq!(again.unpack(&packed, &project), 3);

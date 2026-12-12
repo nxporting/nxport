@@ -1,6 +1,6 @@
 // Libraries games link whatever their engine: Nintendo's agl graphics library (parameters, environment objects, the
 // labels its editor gave parameters, its developer drawing, its debug camera), its gsys scene library (environment
-// sets), nn::ui2d layouts, sead's archives and its hash.
+// sets), nn::ui2d layouts, sead's archives and its hash, the BYML iterator.
 #[cfg(nx_native)]
 pub mod agl;
 #[cfg(nx_native)]
@@ -11,6 +11,7 @@ pub mod agl_debug_camera;
 pub mod agl_dev_tools;
 #[cfg(nx_native)]
 pub mod agl_labels;
+pub mod byaml;
 #[cfg(nx_native)]
 pub mod gsys;
 #[cfg(nx_native)]

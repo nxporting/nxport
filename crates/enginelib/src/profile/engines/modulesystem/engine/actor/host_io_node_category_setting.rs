@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use crate::profile::engines::modulesystem::ares::Handle;
-use crate::editor::formats::byml::{self, Byml};
+use crate::profile::libs::byaml::ByamlIter;
 
 const BOOT_PACK: &str = "Pack/Bootup.Nin_NX_NVN.pack";
 const SETTING: &str =
@@ -31,31 +31,24 @@ fn group_of<'a>(groups: &'a [Group], category: &str) -> Option<(usize, &'a str)>
 }
 
 fn groups() -> Vec<Group> {
-    let boot = Handle::load(BOOT_PACK);
-    let setting = boot.as_ref().and_then(|p| byml::parse(p.archive()?.get_file(SETTING)?).ok());
-    let list = setting.as_ref().and_then(|s| s.get("Categories")?.as_array()).unwrap_or_default();
-    list.iter()
-        .filter_map(|g| {
-            let text = |k: &str| match g.get(k) {
-                Some(Byml::String(s)) => Some(s.as_str()),
-                _ => None,
-            };
-            // ".../CategoryDefine/game__actor__Cave.engine__actor__ActorParamCategory.gyml"
-            let categories: Vec<String> = g
-                .get("ActorCategories")?
-                .as_array()?
-                .iter()
-                .filter_map(|c| match c {
-                    Byml::String(path) => Some(path.rsplit('/').next()?.split('.').next()?.rsplit("__").next()?.to_string()),
-                    _ => None,
-                })
-                .collect();
-            // The name its own is in Japanese; the callback's and the icon's are in English, the latter as
-            // "Icon=...\\ActorField.png".
-            let icon = text("Meta").and_then(|m| m.rsplit('\\').next()?.split('.').next());
-            let icon = icon.map(|i| i.strip_prefix("Actor").unwrap_or(i));
-            let name = text("CallbackName").or(icon).or(categories.first().map(String::as_str))?.to_string();
-            Some(Group { name, categories })
-        })
-        .collect()
+    let Some(boot) = Handle::load(BOOT_PACK) else { return Vec::new() };
+    let Some(setting) = boot.archive().and_then(|a| ByamlIter::new(a.get_file(SETTING)?).ok()) else { return Vec::new() };
+    let Some(list) = setting.try_get_iter_by_key("Categories").ok().flatten() else { return Vec::new() };
+    let group = |i| -> Option<Group> {
+        let g = list.try_get_iter_by_index(i).ok()??;
+        let text = |k| g.try_get_string_by_key(k).ok().flatten();
+        // ".../CategoryDefine/game__actor__Cave.engine__actor__ActorParamCategory.gyml"
+        let paths = g.try_get_iter_by_key("ActorCategories").ok()??;
+        let categories: Vec<String> = (0..paths.get_size().ok()?)
+            .filter_map(|j| paths.try_get_string_by_index(j).ok()?)
+            .filter_map(|path| Some(path.rsplit('/').next()?.split('.').next()?.rsplit("__").next()?.to_string()))
+            .collect();
+        // The name its own is in Japanese; the callback's and the icon's are in English, the latter as
+        // "Icon=...\\ActorField.png".
+        let icon = text("Meta").and_then(|m| m.rsplit('\\').next()?.split('.').next());
+        let icon = icon.map(|i| i.strip_prefix("Actor").unwrap_or(i));
+        let name = text("CallbackName").or(icon).or(categories.first().map(String::as_str))?.to_string();
+        Some(Group { name, categories })
+    };
+    (0..list.get_size().unwrap_or(0)).filter_map(group).collect()
 }

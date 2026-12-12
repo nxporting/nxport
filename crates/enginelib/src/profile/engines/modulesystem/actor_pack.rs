@@ -1,7 +1,7 @@
 // An actor type's pack: its parameter files, whose values they take from their $parent's where they have none of their own.
 
 use crate::profile::engines::modulesystem::ares::Handle;
-use crate::editor::formats::byml::{self, Byml};
+use crate::editor::bake::byml::{self, Byml};
 
 /// An actor type's pack, loaded (on the game's main thread).
 pub struct ActorPack {

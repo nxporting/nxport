@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::editor::formats::byml::{self, Byml};
+use crate::profile::libs::byaml::ByamlIter;
 use crate::profile::engines::modulesystem::ares::Handle;
 
 /// Where a version keeps it, given by the game's profile: the table's path (it names the version).
@@ -26,11 +26,11 @@ pub fn category(name: &str) -> Option<&'static str> {
 
 fn categories() -> HashMap<String, String> {
     let Some(table) = LAYOUT.get().and_then(|l| Handle::load(l.path)) else { return HashMap::new() };
-    let Ok(rows) = byml::parse(table.data()) else { return HashMap::new() };
-    let text = |row: &Byml, key: &str| row.get(key).and_then(Byml::as_str).map(str::to_string);
-    rows.as_array()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|row| Some((text(row, "__RowId")?, text(row, "Category")?)))
-        .collect()
+    let Ok(rows) = ByamlIter::new(table.data()) else { return HashMap::new() };
+    let row = |i| -> Option<(String, String)> {
+        let row = rows.try_get_iter_by_index(i).ok()??;
+        let text = |key| row.try_get_string_by_key(key).ok().flatten().map(str::to_string);
+        Some((text("__RowId")?, text("Category")?))
+    };
+    (0..rows.get_size().unwrap_or(0)).filter_map(row).collect()
 }

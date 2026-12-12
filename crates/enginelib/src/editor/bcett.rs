@@ -3,8 +3,8 @@
 // files with, and the file's size put in the resource size table, so the game makes room for it.
 
 use super::backend;
-use super::formats::byml::{self, Byml};
-use super::formats::{restbl, zstd_dict};
+use super::bake::byml::{self, Byml};
+use super::bake::{size_table, zstd};
 use super::output::{game_path, ModBuilder, Project};
 
 /// The game's dictionaries, and the one its map files are compressed with.
@@ -25,9 +25,9 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
         .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
     let table = project.size_table().ok_or("the resource size table was not found")?;
     let sizes = project.base(staged, &table).ok_or_else(|| format!("{table} not found"))?;
-    let mut sizes = restbl::Restbl::parse(&sizes)?;
+    let mut sizes = size_table::Restbl::parse(&sizes)?;
     let source = byml::write(doc);
-    staged.set(format!("romfs/{}.zs", game_path(path)), zstd_dict::compress_with_dict(&source, &dictionary, zstd_dict::LEVEL)?);
+    staged.set(format!("romfs/{}.zs", game_path(path)), zstd::compress_with_dict(&source, &dictionary, zstd::LEVEL)?);
     // The file and some room; never less than the game gives it.
     let size = source.len() as u32 + 0x1000;
     let file = game_path(path);
@@ -35,7 +35,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     staged.set_source(path, source);
     // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
     let sizes = sizes.write();
-    staged.set(format!("romfs/{}.zs", game_path(&table)), zstd_dict::compress(&sizes, zstd_dict::LEVEL)?);
+    staged.set(format!("romfs/{}.zs", game_path(&table)), zstd::compress(&sizes, zstd::LEVEL)?);
     staged.set_source(&table, sizes);
     Ok(())
 }
@@ -44,7 +44,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
 /// has the game make room for a file of a size (the game's table of them is read at the start). Returns the files it
 /// did not.
 pub fn show(project: &Project, staged: &ModBuilder, allow: &dyn Fn(&str, u32) -> bool) -> Vec<String> {
-    let sizes = project.size_table().and_then(|t| restbl::Restbl::parse(staged.source(&t)?).ok());
+    let sizes = project.size_table().and_then(|t| size_table::Restbl::parse(staged.source(&t)?).ok());
     let dir = project.shown();
     let mut later = Vec::new();
     for path in staged.paths().filter(|p| p.ends_with(".bcett.byml.zs")) {

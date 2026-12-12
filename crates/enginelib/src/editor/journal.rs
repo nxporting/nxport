@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::document::Document;
-use super::formats::byml::{self, Byml};
+use super::bake::byml::{self, Byml};
 use super::output::Project;
 
 /// What is kept now, and what was left when the game last ended.
