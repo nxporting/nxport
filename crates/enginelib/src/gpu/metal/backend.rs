@@ -63,7 +63,7 @@ impl Backend for Metal {
         true
     }
 
-    fn picked_object(&self) -> Option<(u64, f32)> {
+    fn picked_object(&self) -> Option<(u64, f32, Vec<u64>)> {
         super::GFX.get()?.picked()
     }
 

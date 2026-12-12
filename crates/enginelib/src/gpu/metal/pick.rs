@@ -29,7 +29,7 @@ pub(super) struct Pick {
     /// The frame looked at.
     frame: u64,
     /// The draws made of it: their object and the depth target they are of.
-    probes: Vec<(u64, u64)>,
+    probes: Vec<(u64, u64, Vec<u64>)>,
     /// Their depths, and the depth targets' at the end of the frame: (target, the place in its texels).
     depths: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
     targets: Vec<(u64, Tex, usize, usize, [usize; 2])>,
@@ -85,6 +85,8 @@ impl Gfx {
         let scale = st.cached_rts.as_ref().map_or(1, |c| c.scale) as f32;
         let viewport = st.viewport;
         let object = st.object;
+        // The uniform buffers it binds: one copy of a model drawn many times at once binds its own.
+        let blocks: Vec<u64> = st.uniform_buffers.iter().map(|(_, &(at, _))| at).collect();
         let Some(p) = st.pick.as_mut() else { return };
         if p.probes.len() >= RECORDS {
             return;
@@ -103,7 +105,7 @@ impl Gfx {
             p.targets.push((key, target, level, layer, at));
         }
         enc.push(issuer::Op::FBuf(buf, p.probes.len() * RECORD, DEPTH_BUFFER));
-        p.probes.push((object, key));
+        p.probes.push((object, key, blocks));
     }
 
     /// At the end of the frame looked at: the depth at the place in the depth targets its draws were made against.
@@ -139,7 +141,7 @@ impl Gfx {
     }
 
     /// The object seen at the place asked for (0: none) and the depth left there, once they are known.
-    pub(super) fn picked(&self) -> Option<(u64, f32)> {
+    pub(super) fn picked(&self) -> Option<(u64, f32, Vec<u64>)> {
         let mut st = self.state.lock().unwrap();
         let p = st.pick.as_mut().filter(|p| presented_frames() > p.frame)?;
         let serial = *p.serial.get_or_insert_with(submitted_serial);
@@ -147,7 +149,7 @@ impl Gfx {
             return None;
         }
         let p = st.pick.take()?;
-        let (Some(depths), Some(finals)) = (&p.depths, &p.finals) else { return Some((0, 1.0)) };
+        let (Some(depths), Some(finals)) = (&p.depths, &p.finals) else { return Some((0, 1.0, Vec::new())) };
         // SAFETY: buffers the GPU is done with, of the lengths written.
         let depth = |i: usize| unsafe { (depths.contents().as_ptr() as *const u8).add(i * RECORD).cast::<u32>().read() };
         let target_depth = |key: u64| {
@@ -173,10 +175,13 @@ impl Gfx {
             .iter()
             .enumerate()
             .filter(|(_, q)| q.1 == main)
-            .filter_map(|(i, q)| Some((off(i, q.1)?, q.0)))
+            .filter_map(|(i, q)| Some((off(i, q.1)?, i)))
             .filter(|&(d, _)| d <= 1.0)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(std::cmp::Ordering::Greater));
         let there = target_depth(main).map_or(1.0, f32::from_bits);
-        Some((nearest.map_or(0, |n| n.1), there))
+        Some(match nearest {
+            Some((_, i)) => (p.probes[i].0, there, p.probes[i].2.clone()),
+            None => (0, there, Vec::new()),
+        })
     }
 }

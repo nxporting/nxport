@@ -58,9 +58,9 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 
 /// Each frame: what is looked for, and the selected one's bounds, as it may move.
 fn update() {
-    if let Some((drawn, depth)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
+    if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
-        *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth));
+        *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
     }
     let selected = super::debug_draw::selected().filter(|_| crate::editor::is_active());
     let now = selected.and_then(|(id, hash)| {
@@ -121,9 +121,10 @@ fn set_named(on: bool) {
 /// Where the last pick looked.
 static LOOKED_AT: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
 
-/// Whose model it is. One model drawn for many objects at once (stones, pots, fences) is the one of those whose model is
-/// around the place clicked: where the depth left there puts it; without that, the one the mouse is nearest.
-fn of_drawn(unit: u64, depth: f32) -> Option<u64> {
+/// Whose model it is. One model drawn for many objects at once (stones, pots, fences) is the one whose own uniform block
+/// the draw bound; failing that, the one whose model is around the place clicked (where the depth left there puts it), or
+/// the one the mouse is nearest.
+fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     if unit <= drawn_object::GROUND {
         return None;
     }
@@ -156,6 +157,12 @@ fn of_drawn(unit: u64, depth: f32) -> Option<u64> {
             None => off_ray(center, from, along) / radius,
         })
     };
+    // One copy of a model drawn many times at once: the one whose own uniform block that draw bound.
+    if owners.len() > 1 && !blocks.is_empty() {
+        if let Some(&own) = owners.iter().find(|&&p| super::stand_in::uniform_blocks(p).iter().any(|b| blocks.contains(b))) {
+            return Some(own);
+        }
+    }
     match owners[..] {
         [one] => Some(one),
         _ => owners.into_iter().filter_map(|p| Some((off(p)?, p))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1),

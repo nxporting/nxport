@@ -126,8 +126,9 @@ pub trait Backend: Send + Sync {
     fn pick_object(&self, _at: [f32; 2], _ahead: u64) -> bool {
         false
     }
-    /// What `pick_object` found, once it has: the object, or 0, and the depth left at the place (0 to 1, as stored).
-    fn picked_object(&self) -> Option<(u64, f32)> {
+    /// What `pick_object` found, once it has: the object, or 0, the depth left at the place (0 to 1, as stored), and the
+    /// uniform buffers that draw bound.
+    fn picked_object(&self) -> Option<(u64, f32, Vec<u64>)> {
         None
     }
     /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, of those draws only the ones
