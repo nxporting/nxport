@@ -1,79 +1,189 @@
 // agl::utl::DevTools: agl's developer drawing (lines, boxes, axes) into a 3D layer with the draw_imm shader, which the
-// editor uses to show what has no model (areas, volumes). Each game supplies where its copies of the functions are; a
-// function the game no longer has is built here from the ones it does, as agl builds it.
+// editor uses to show what has no model (areas, volumes), and its camera controls: a sead::Controller, or a drag of the
+// mouse, moves a sead::LookAtCamera. drawBoundBoxImm, which the game does not have, is built here from drawLineImm.
 
-fn func(offset: impl Fn(&At) -> usize) -> Option<usize> {
-    let base = crate::guest::exec::crash_handler::get_guest_base();
-    AT.get().filter(|_| base != 0).map(|a| base + offset(a))
-}
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// NVN face: none.
-const FACE_NONE: u8 = 0;
-
-/// Sets the render state DevTools lines are drawn with: sead's defaults (depth test, alpha blending), no face culling and
-/// no depth writes, so debug shapes are hidden by the scene but never hide it; with `on_top`, no depth test.
-pub unsafe fn apply_line_state(ctx: u64, on_top: bool) -> bool {
-    let (Some(new), Some(apply), Some(l)) = (func(|a| a.graphics_context_new), func(|a| a.graphics_context_apply), AT.get())
-    else {
-        return false;
-    };
-    let mut gc = vec![0u64; l.context_size.div_ceil(8)];
-    let p = gc.as_mut_ptr() as *mut u8;
-    crate::guest::call(new, &[p as u64]);
-    *p.add(l.depth_test) = !on_top as u8;
-    *p.add(l.depth_write) = 0;
-    *p.add(l.cull_face) = FACE_NONE;
-    crate::guest::call(apply, &[p as u64, ctx]);
-    true
-}
+use crate::profile::given::{in_main, Given};
 
 pub type Vec3 = [f32; 3];
 pub type Color = [f32; 4];
 
-/// Sets the draw_imm shader up for lines in world space seen through `view` (row-major 3x4) and `projection` (4x4).
-pub unsafe fn begin_draw_imm(ctx: u64, view: *const [f32; 12], projection: *const [f32; 16]) -> bool {
-    let Some(f) = func(|a| a.begin_draw_imm) else { return false };
-    crate::guest::call(f, &[ctx, view as u64, projection as u64]);
-    true
+/// agl::utl::DevTools (static functions only).
+pub struct DevTools;
+
+/// NVN face: none.
+const FACE_NONE: u8 = 0;
+
+/// agl::utl::DevTools::CameraControlType: what the controller does to the cameras.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ControlType {
+    /// Turns them about what they look at.
+    Orbit = 0,
+    /// Turns them where they are, and flies.
+    Fly = 1,
 }
 
-pub unsafe fn draw_line_imm(ctx: u64, from: &Vec3, to: &Vec3, color: &Color, width: f32) {
-    if let Some(f) = func(|a| a.draw_line_imm) {
-        crate::guest::call_with_f32s(f, &[ctx, from as *const _ as u64, to as *const _ as u64, color as *const _ as u64], &[width]);
+/// What the controller is held at.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Held {
+    /// The left stick turns the cameras (x right, y up).
+    pub turn: [f32; 2],
+    /// The right stick moves them (x right, y ahead).
+    pub go: [f32; 2],
+    /// Rises (positive) or sinks.
+    pub rise: f32,
+    /// Farther from what they look at (positive), or nearer.
+    pub away: f32,
+    /// How many times as fast it moves them.
+    pub speed: f32,
+}
+
+impl Default for Held {
+    fn default() -> Held {
+        Held { turn: [0.0; 2], go: [0.0; 2], rise: 0.0, away: 0.0, speed: 1.0 }
     }
 }
 
-/// The axes of a matrix (row-major 3x4) at its origin: x red, y green, z blue.
-pub unsafe fn draw_axis_imm(ctx: u64, matrix: &[f32; 12], length: f32, width: f32, alpha: f32) {
-    if let Some(f) = func(|a| a.draw_axis_imm) {
-        crate::guest::call_with_f32s(f, &[ctx, matrix as *const _ as u64], &[length, width, alpha]);
+/// What a drag does to the camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Drag {
+    Pan,
+    Rotate,
+    Dolly,
+}
+
+/// The controller the cameras are moved with: what is read of it are the buttons held and the sticks.
+static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80];
+/// What the controller does now.
+static HELD_AS: AtomicU32 = AtomicU32::new(ControlType::Orbit as u32);
+
+impl DevTools {
+    // Methods.
+
+    /// Sets the draw_imm shader up for lines in world space seen through `view` (row-major 3x4) and `projection` (4x4).
+    pub unsafe fn begin_draw_imm(ctx: u64, view: *const [f32; 12], projection: *const [f32; 16]) -> bool {
+        let Some(f) = func(|a| a.begin_draw_imm) else { return false };
+        crate::guest::call(f, &[ctx, view as u64, projection as u64]);
+        true
+    }
+
+    pub unsafe fn draw_line_imm(ctx: u64, from: &Vec3, to: &Vec3, color: &Color, width: f32) {
+        if let Some(f) = func(|a| a.draw_line_imm) {
+            crate::guest::call_with_f32s(f, &[ctx, from as *const _ as u64, to as *const _ as u64, color as *const _ as u64], &[width]);
+        }
+    }
+
+    /// The axes of a matrix (row-major 3x4) at its origin: x red, y green, z blue.
+    pub unsafe fn draw_axis_imm(ctx: u64, matrix: &[f32; 12], length: f32, width: f32, alpha: f32) {
+        if let Some(f) = func(|a| a.draw_axis_imm) {
+            crate::guest::call_with_f32s(f, &[ctx, matrix as *const _ as u64], &[length, width, alpha]);
+        }
+    }
+
+
+    /// controlCamera: moves a live camera as the controller is held, for a frame. On the game's main thread.
+    pub fn control_camera(camera: u64, as_what: ControlType) {
+        let Some(f) = func(|a| a.control) else { return };
+        // SAFETY: the game's function, and a camera the caller has found to be one.
+        unsafe { crate::guest::call_with_f32s(f, &[camera, Self::controller(), (as_what == ControlType::Fly) as u64], &[0.0]) };
+    }
+
+    /// Moves a live camera by a drag of (x right, y up), with the game's function for it (the binary does not name it or
+    /// its class). On the game's main thread.
+    pub fn drag_camera(camera: u64, what: Drag, by: [f32; 2]) {
+        let Some(f) = func(|a| a.drag) else { return };
+        let amount = |w| if what == w { 1.0 } else { 0.0 };
+        let amounts = [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)];
+        // SAFETY: as in control_camera.
+        unsafe { crate::guest::call_with_f32s(f, &[camera, by.as_ptr() as u64], &amounts) };
+    }
+
+    // Added methods.
+
+    /// The controller, as the game takes it.
+    pub fn controller() -> u64 {
+        CONTROLLER_STATE.as_ptr() as u64
+    }
+
+    /// What the controller does now.
+    pub fn held_as() -> ControlType {
+        if HELD_AS.load(Ordering::Relaxed) == ControlType::Fly as u32 {
+            ControlType::Fly
+        } else {
+            ControlType::Orbit
+        }
+    }
+
+    /// Holds the controller as `held`. On the game's main thread.
+    pub fn hold(as_what: ControlType, held: Held) {
+        let Some(at) = AT.get() else { return };
+        let set = |o: usize, v: u32| CONTROLLER_STATE[o / 4].store(v, Ordering::Relaxed);
+        let pressed = |on: bool, button| if on { button } else { 0 };
+        set(
+            at.buttons_held,
+            pressed(held.rise > 0.0, at.button_rise)
+                | pressed(held.rise < 0.0, at.button_sink)
+                | pressed(held.away < 0.0, at.button_nearer)
+                | pressed(held.away > 0.0, at.button_farther),
+        );
+        crate::guest::memory::write_u32(in_main(at.speed), held.speed.to_bits());
+        // The speed is the turns' too.
+        let turn = held.turn.map(|t| t / held.speed);
+        for (stick, [x, y]) in [(at.left_stick, turn), (at.right_stick, held.go)] {
+            set(stick, x.to_bits());
+            set(stick + 4, y.to_bits());
+        }
+        HELD_AS.store(as_what as u32, Ordering::Relaxed);
+    }
+
+    /// Sets the render state lines are drawn with: sead's defaults (depth test, alpha blending), no face culling and no
+    /// depth writes, so debug shapes are hidden by the scene but never hide it; with `on_top`, no depth test.
+    pub unsafe fn apply_line_state(ctx: u64, on_top: bool) -> bool {
+        let (Some(new), Some(apply), Some(l)) = (func(|a| a.graphics_context_new), func(|a| a.graphics_context_apply), AT.get())
+        else {
+            return false;
+        };
+        let mut gc = vec![0u64; l.context_size.div_ceil(8)];
+        let p = gc.as_mut_ptr() as *mut u8;
+        crate::guest::call(new, &[p as u64]);
+        *p.add(l.depth_test) = !on_top as u8;
+        *p.add(l.depth_write) = 0;
+        *p.add(l.cull_face) = FACE_NONE;
+        crate::guest::call(apply, &[p as u64, ctx]);
+        true
+    }
+
+    /// drawBoundBoxImm: the box's twelve edges as lines.
+    pub unsafe fn draw_bound_box_imm(ctx: u64, min: &Vec3, max: &Vec3, color: &Color, width: f32) {
+        let c = |x: bool, y: bool, z: bool| -> Vec3 {
+            [if x { max[0] } else { min[0] }, if y { max[1] } else { min[1] }, if z { max[2] } else { min[2] }]
+        };
+        for (a, b) in [
+            ((false, false, false), (true, false, false)),
+            ((false, false, false), (false, true, false)),
+            ((false, false, false), (false, false, true)),
+            ((true, true, true), (false, true, true)),
+            ((true, true, true), (true, false, true)),
+            ((true, true, true), (true, true, false)),
+            ((true, false, false), (true, true, false)),
+            ((true, false, false), (true, false, true)),
+            ((false, true, false), (true, true, false)),
+            ((false, true, false), (false, true, true)),
+            ((false, false, true), (true, false, true)),
+            ((false, false, true), (false, true, true)),
+        ] {
+            Self::draw_line_imm(ctx, &c(a.0, a.1, a.2), &c(b.0, b.1, b.2), color, width);
+        }
     }
 }
 
-/// drawBoundBoxImm: the box's twelve edges as lines, as agl draws it.
-pub unsafe fn draw_bound_box_imm(ctx: u64, min: &Vec3, max: &Vec3, color: &Color, width: f32) {
-    let c = |x: bool, y: bool, z: bool| -> Vec3 {
-        [if x { max[0] } else { min[0] }, if y { max[1] } else { min[1] }, if z { max[2] } else { min[2] }]
-    };
-    for (a, b) in [
-        ((false, false, false), (true, false, false)),
-        ((false, false, false), (false, true, false)),
-        ((false, false, false), (false, false, true)),
-        ((true, true, true), (false, true, true)),
-        ((true, true, true), (true, false, true)),
-        ((true, true, true), (true, true, false)),
-        ((true, false, false), (true, true, false)),
-        ((true, false, false), (true, false, true)),
-        ((false, true, false), (true, true, false)),
-        ((false, true, false), (false, true, true)),
-        ((false, false, true), (true, false, true)),
-        ((false, false, true), (false, true, true)),
-    ] {
-        draw_line_imm(ctx, &c(a.0, a.1, a.2), &c(b.0, b.1, b.2), color, width);
-    }
+/// The function at main + the offset `offset` picks from this version's At.
+fn func(offset: impl Fn(&At) -> usize) -> Option<usize> {
+    AT.get().map(|a| in_main(offset(a)) as usize)
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub context_size: usize,
     pub depth_test: usize,
@@ -89,10 +199,22 @@ pub struct At {
     pub draw_line_imm: usize,
     /// drawAxisImm(DrawContext*, const Matrix34f&, float length, float width, float alpha)
     pub draw_axis_imm: usize,
+    /// The controller: the buttons held, and the left and right sticks (x, y each).
+    pub buttons_held: usize,
+    pub left_stick: usize,
+    pub right_stick: usize,
+    /// The buttons that make the camera rise, sink, go nearer to what it looks at and farther (flying: slower, faster).
+    pub button_rise: u32,
+    pub button_sink: u32,
+    pub button_nearer: u32,
+    pub button_farther: u32,
+    /// DevTools::controlCamera(float twist, camera, const Controller&, bool fly)
+    pub control: usize,
+    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly)
+    pub drag: usize,
+    /// How fast a controller moves and turns cameras (1 at first).
+    pub speed: usize,
 }
 
-pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+pub static AT: Given<At> = Given::new();
 
-fn l() -> &'static At {
-    AT.get().expect("agl_dev_tools: not given")
-}

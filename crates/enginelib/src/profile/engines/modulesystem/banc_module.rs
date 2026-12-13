@@ -3,7 +3,7 @@
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 use crate::profile::engines::modulesystem::editor::objects::MapEntry;
-use crate::profile::given::Given;
+use crate::profile::given::{in_main, Given};
 
 /// The game's BancModule.
 #[derive(Clone, Copy)]
@@ -16,10 +16,10 @@ struct Record(u64);
 impl BancModule {
     /// The game's, from the static it keeps it in.
     pub fn instance() -> Option<Self> {
-        let at = AT.get()?;
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-        read_u64(base + at.instance as u64).filter(|&m| m != 0).map(Self)
+        read_u64(in_main(AT.get()?.instance)).filter(|&m| m != 0).map(Self)
     }
+
+    // Members.
 
     fn records(&self) -> Option<impl Iterator<Item = Record>> {
         let at = AT.get()?;
@@ -27,6 +27,8 @@ impl BancModule {
         let first = read_u64(self.0 + at.records)?;
         Some((0..room).map(move |i| Record(first + i * at.record_stride)))
     }
+
+    // Added methods.
 
     /// The loaded map file that has the entry `hash`.
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
@@ -63,9 +65,10 @@ impl Record {
     }
 }
 
-/// Where a version of the game keeps it (main + offset), its records (room, array) and a record's members.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub instance: usize,
+    /// Its records of the map files it loaded: room, array.
     pub room: u64,
     pub records: u64,
     pub record_stride: u64,

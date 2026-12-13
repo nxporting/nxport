@@ -12,6 +12,7 @@ pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
 pub mod live_edits;
+pub mod load_around;
 pub mod main_view;
 pub mod objects;
 pub mod picking;
@@ -32,7 +33,7 @@ mod journal;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::{self, ParamValue};
-use crate::profile::libs::agl_debug_camera;
+use crate::profile::libs::agl_renderer::Renderer;
 use self::objects::{
     CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, PlacedActor, Transform,
 };
@@ -159,7 +160,7 @@ impl ModuleSystemEditor {
         let mut out = Vec::new();
         for (slot, scene) in self.scenes() {
             let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
-            for folder in agl::env_tree(scene + l().scene_env_obj_mgr, type_info, icon_names) {
+            for folder in agl::EnvObjMgr(scene + l().scene_env_obj_mgr).tree(type_info, icon_names) {
                 let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
                 for (label, id) in folder.objs {
                     out.push(EditorObject {
@@ -236,13 +237,16 @@ impl ModuleSystemEditor {
     }
 
     pub fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
-        use crate::profile::libs::gsys;
+        use crate::profile::libs::gsys::ModelScene;
         // The main scene only: the game takes an environment object of the second one's own env set for granted
         // (it draws its cube maps with it), which the others do not all have.
         self.scenes()
             .into_iter()
             .filter(|&(slot, _)| slot == 0)
-            .map(|(slot, scene)| (scene, format!("scene {slot}"), gsys::env_sets(scene), gsys::active_env_set(scene)))
+            .map(|(slot, scene)| {
+                let env = ModelScene(scene).env();
+                (scene, format!("scene {slot}"), env.map(|e| e.env_sets()).unwrap_or_default(), env.and_then(|e| e.active_env_set()))
+            })
             .collect()
     }
 
@@ -267,18 +271,18 @@ impl ModuleSystemEditor {
     }
 
     pub fn fly_camera(&self, flight: Option<Flight>) {
-        use crate::profile::libs::agl_camera_control::{hold, ControlType, Held};
+        use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Held};
         crate::profile::game_thread::post_between_frames(move || match flight {
             Some(Flight { turn, go, rise, speed, fast }) => {
                 let speed = if fast { speed * FAST } else { speed };
-                hold(ControlType::Fly, Held { turn, go, rise, away: 0.0, speed })
+                DevTools::hold(ControlType::Fly, Held { turn, go, rise, away: 0.0, speed })
             }
-            None => hold(ControlType::Orbit, Held::default()),
+            None => DevTools::hold(ControlType::Orbit, Held::default()),
         });
     }
 
     pub fn load_around_camera(&self, on: bool) {
-        crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::reference_position::set(on.then(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye).flatten()));
+        crate::profile::game_thread::post(move || load_around::set(on.then(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye).flatten()));
     }
 
     pub fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
@@ -328,22 +332,26 @@ impl ModuleSystemEditor {
     }
 
     pub fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {
-        use crate::profile::libs::agl_camera_control::Drag;
+        use crate::profile::libs::agl_dev_tools::Drag;
         let what = match what {
             CameraDrag::Pan => Drag::Pan,
             CameraDrag::Rotate => Drag::Rotate,
             CameraDrag::Dolly => Drag::Dolly,
         };
         // The debug camera is seen from before the free camera.
-        crate::profile::game_thread::post_between_frames(move || match agl_debug_camera::state() {
-            Some(true) => agl_debug_camera::drag(what, by),
+        crate::profile::game_thread::post_between_frames(move || match Renderer::instance().and_then(|r| r.debug_camera_state()) {
+            Some(true) => {
+                if let Some(r) = Renderer::instance() {
+                    r.drag_debug_cameras(what, by);
+                }
+            }
             _ => crate::profile::engines::modulesystem::terrain::terrain_edit_camera::drag(what, by),
         });
     }
 
     pub fn apply_env_set(&self, scene: u64, index: u32) {
         let f = Self::base() as usize + self.addrs.apply_env_set;
-        let env = scene + crate::profile::libs::gsys::scene_env();
+        let Some(env) = crate::profile::libs::gsys::ModelScene(scene).env().map(|e| e.0) else { return };
         // flags bit 0: apply now; unit 0, the scene's own data set.
         let scene_slots = self.addrs.scene_slots;
         crate::profile::game_thread::post(move || {
@@ -358,7 +366,7 @@ impl ModuleSystemEditor {
         if self.placement_mgr().is_some_and(|m| is_entry(m, id)) {
             return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
         }
-        agl::obj_params(id).into_iter().filter_map(param_field).collect()
+        agl::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
     }
 
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
@@ -390,10 +398,10 @@ fn is_entry(mgr: PlacementMgr, id: u64) -> bool {
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
-fn param_field(n: u64) -> Option<Field> {
-    let v = agl::read_value(n)?;
-    let hash = agl::name_hash(n);
-    let name = hash.map(|h| agl::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
+fn param_field(n: agl::ParameterBase) -> Option<Field> {
+    let v = n.value()?;
+    let hash = n.name_hash();
+    let name = hash.map(|h| agl::ParameterBase::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
     let text = hash.map(crate::profile::libs::agl_labels::lookup).unwrap_or_default();
     let value = match v {
         ParamValue::Bool(b) => FieldValue::Bool(b),

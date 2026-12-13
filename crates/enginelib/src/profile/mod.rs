@@ -411,7 +411,7 @@ pub fn debug_switches() -> &'static [Switch] {
 /// Whether the game is drawn from agl's debug camera; None where the game has none.
 pub fn debug_camera() -> Option<bool> {
     #[cfg(nx_native)]
-    return libs::agl_debug_camera::state();
+    return libs::agl_renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
     #[cfg(not(nx_native))]
     None
 }
@@ -419,7 +419,11 @@ pub fn debug_camera() -> Option<bool> {
 /// Draws the game from agl's debug camera, or no more (between two frames, on the game's main thread).
 pub fn set_debug_camera(on: bool) {
     #[cfg(nx_native)]
-    crate::profile::game_thread::post_between_frames(move || libs::agl_debug_camera::set_state(on));
+    crate::profile::game_thread::post_between_frames(move || {
+        if let Some(r) = libs::agl_renderer::Renderer::instance() {
+            r.set_debug_camera_state(on);
+        }
+    });
     #[cfg(not(nx_native))]
     let _ = on;
 }

@@ -1,5 +1,5 @@
-// The main view's depth target, as the game's deferred view pass is given it each frame: the scene's view record names it
-// by its place in a memory pool. What is picked and outlined is tested against that target.
+// Main view: its depth target, as the game's deferred view pass is given it each frame (the scene's view record names it
+// by its place in a memory pool). What is picked and outlined is tested against it.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -8,6 +8,9 @@ use crate::guest::memory::{read_u32, read_u64};
 static PASS: AtomicUsize = AtomicUsize::new(0);
 /// Where the texture of view 0's depth target is, as of the last frame: its storage.
 static DEPTH: AtomicUsize = AtomicUsize::new(0);
+
+// Hooks: the deferred view pass's one caller now goes through view_pass, which keeps the main view's depth
+// target.
 
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: At) {
@@ -44,7 +47,7 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
     crate::guest::call(PASS.load(Ordering::Relaxed), &[this, w, view, ctx])
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// A draw context's frame, and that's scene; a scene's view records (count, array); a view record's depth target.
     pub context_frame: u64,

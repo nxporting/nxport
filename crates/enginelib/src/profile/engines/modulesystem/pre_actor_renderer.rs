@@ -1,7 +1,7 @@
-// How the game draws PreActors that have no actor (actor types with UsePreActorRenderer: houses, and what is far away):
-// each PreActor's model slot, its instances in the two lists of what is drawn, and their uniform blocks. The game places
-// one when it makes it, and again only where a whole group of them moves; here one is placed again by itself, as it does
-// those. The binary does not name the classes involved.
+// PreActor drawing: how the game draws PreActors that have no actor (actor types with UsePreActorRenderer: houses, and
+// what is far away): each PreActor's model slot, its instances in the two lists of what is drawn, and their uniform
+// blocks. The game places one when it makes it, and again only where a whole group moves; place places one by itself.
+// The binary does not name the classes involved.
 
 use crate::profile::engines::modulesystem::editor::objects::rotation_matrix;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
@@ -134,7 +134,7 @@ pub fn show(pre_actor: u64, on: bool) {
     }
 }
 
-/// Where a version of the game keeps the members this reads, and its functions (main + offset).
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// A PreActor's model slot, and its instance in each of the two lists of what is drawn.
     pub pre_actor_slot: u64,

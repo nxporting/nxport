@@ -21,3 +21,9 @@ impl<T> Given<T> {
         self.0.get()
     }
 }
+
+/// Where `offset` is in the game's main module.
+#[cfg(nx_native)]
+pub fn in_main(offset: usize) -> u64 {
+    crate::guest::exec::crash_handler::get_guest_base() as u64 + offset as u64
+}

@@ -1,4 +1,4 @@
-// sead::ArchiveRes, an archive resource: its files by path or by number, through its own methods.
+// sead::ArchiveRes: an archive resource, its files by path or by number through its own methods.
 
 use std::marker::PhantomData;
 
@@ -54,7 +54,7 @@ impl<'a> ArchiveRes<'a> {
     }
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub get_file: u64,
     pub try_get_file_path: u64,

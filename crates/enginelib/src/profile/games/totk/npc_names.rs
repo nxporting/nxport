@@ -1,5 +1,4 @@
-// What the people of the game are called, which it says in the player's language: their actor types' names say where they
-// live.
+// NPC names: what the game calls an NPC in the player's language (message file ActorMsg/Npc, label <actor type>_Name).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -65,7 +64,7 @@ fn ask(a: &At, name: &str) -> Option<String> {
     (!name.trim().is_empty()).then(|| name.trim().to_string())
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// The name of an NPC's actor type: (message out, const SafeString& type) -> whether there is one
     pub name_of: usize,

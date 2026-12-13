@@ -1,6 +1,6 @@
-// The map editor's debug drawer, run by the world layer's gsys::ModelScene::drawDebug: the actors it showed as primitive
-// models (banc_primitive) as wire shapes through agl's DevTools, so the scene hides them, and the axes of the one
-// selected, and a box around it, over everything.
+// Debug drawing: the map editor's debug drawer, run by the world layer's gsys::ModelScene::drawDebug. The actors it showed
+// as primitive models (banc_primitive) as wire shapes through agl's DevTools, so the scene hides them, and the axes of the
+// one selected, and a box around it, over everything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primit
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
-use crate::profile::libs::agl_dev_tools as dev;
+use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
 
 /// The world's layer (others: the inventory's 3D models, ...).
 const WORLD_LAYER: &str = "Main_3D_0";
@@ -46,7 +46,7 @@ pub fn select(selected: Option<(u64, u64)>) {
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
-    crate::profile::libs::gsys_model_scene::add_debug_drawer(crate::profile::libs::gsys_model_scene::Drawer { wants, draw });
+    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
 }
 
 /// Whether primitive models are drawn.
@@ -99,7 +99,7 @@ fn wants(layer: &str) -> bool {
     layer == WORLD_LAYER && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::host::workspace::is_active())
 }
 
-unsafe fn draw(d: &crate::profile::libs::gsys_model_scene::DebugDraw) {
+unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let list = SHOWN.lock().unwrap();
     if SHOW.load(Ordering::Relaxed) && !list.is_empty() {
         draw_primitives(d.ctx, d.camera, d.projection, &list);
@@ -118,12 +118,12 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
     }
     let view = (camera + l().camera_matrix) as *const [f32; 12];
     let proj = (projection + l().projection_matrix) as *const [f32; 16];
-    if !dev::apply_line_state(ctx, true) || !dev::begin_draw_imm(ctx, view, proj) {
+    if !DevTools::apply_line_state(ctx, true) || !DevTools::begin_draw_imm(ctx, view, proj) {
         return;
     }
     // A box where the one selected has no outline (metal/outline.rs): a handle, or a GPU backend without outlines.
     if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::editor::picking::outlined()) {
-        dev::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
+        DevTools::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
     }
     let Some((pos, rot, _)) = placed else { return };
     let mut world = [0.0f32; 12];
@@ -131,14 +131,14 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         world[r * 4..r * 4 + 3].copy_from_slice(&rot[r * 3..r * 3 + 3]);
         world[r * 4 + 3] = pos[r];
     }
-    dev::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
+    DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
 }
 
 unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)]) {
     let view_mtx = *((camera + l().camera_matrix) as *const [f32; 12]);
     let eye = *((camera + l().camera_position) as *const Vec3);
     let proj = (projection + l().projection_matrix) as *const [f32; 16];
-    if !dev::apply_line_state(ctx, false) {
+    if !DevTools::apply_line_state(ctx, false) {
         return;
     }
     for (pre_actor, hash, primitive) in list.iter() {
@@ -156,7 +156,7 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
             world[r * 4 + 3] = pos[r];
         }
         let model_view = mul34(&view_mtx, &world);
-        if !dev::begin_draw_imm(ctx, &model_view, proj) {
+        if !DevTools::begin_draw_imm(ctx, &model_view, proj) {
             return;
         }
         for shape in &primitive.shapes {
@@ -178,7 +178,7 @@ fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
 
 unsafe fn draw_shape(ctx: u64, shape: &Shape) {
     match *shape {
-        Shape::Box { min, max } => dev::draw_bound_box_imm(ctx, &min, &max, &COLOR, LINE_WIDTH),
+        Shape::Box { min, max } => DevTools::draw_bound_box_imm(ctx, &min, &max, &COLOR, LINE_WIDTH),
         Shape::Sphere { center, radius } => {
             for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
                 circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU);
@@ -192,7 +192,7 @@ unsafe fn draw_shape(ctx: u64, shape: &Shape) {
             for k in 0..4 {
                 let t = k as f32 * std::f32::consts::FRAC_PI_2;
                 let off = add(scale(u, radius * t.cos()), scale(v, radius * t.sin()));
-                dev::draw_line_imm(ctx, &add(a, off), &add(b, off), &COLOR, LINE_WIDTH);
+                DevTools::draw_line_imm(ctx, &add(a, off), &add(b, off), &COLOR, LINE_WIDTH);
             }
             if let Shape::Capsule { .. } = shape {
                 // The half-spheres: two arcs over each end.
@@ -213,7 +213,7 @@ unsafe fn circle(ctx: u64, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32
     let mut prev = at(from);
     for i in 1..=CIRCLE {
         let next = at(from + (to - from) * i as f32 / CIRCLE as f32);
-        dev::draw_line_imm(ctx, &prev, &next, &COLOR, LINE_WIDTH);
+        DevTools::draw_line_imm(ctx, &prev, &next, &COLOR, LINE_WIDTH);
         prev = next;
     }
 }
@@ -247,7 +247,7 @@ fn perpendicular(axis: Vec3) -> (Vec3, Vec3) {
     (u, cross(n, u))
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
     pub camera_matrix: u64,

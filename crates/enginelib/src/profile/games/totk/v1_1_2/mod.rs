@@ -147,7 +147,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         instance: 0x47251a8,
         hash: 0x688b3c,
         release: 0xf60d28,
-        members: crate::profile::engines::modulesystem::engine::system::pause_mgr::Members { type_count: 0x0, types: 0x8, things: 0x10, thing_bits: 0x18, things_size: 0x24, told: 0x48 },
+        type_count: 0x0,
+        types: 0x8,
+        things: 0x10,
+        thing_bits: 0x18,
+        things_size: 0x24,
+        told: 0x48,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::set_layout(crate::profile::engines::modulesystem::editor::Layout {
@@ -173,7 +178,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::framework::sp_step_rate::AT.give(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::At {
         instance: 0x4631410,
-        members: crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Members { type_count: 0x8, types: 0x10 },
+        type_count: 0x8,
+        types: 0x10,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::pre_actor_renderer::AT.give(crate::profile::engines::modulesystem::pre_actor_renderer::At {
@@ -256,11 +262,29 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             begin_draw_imm: 0xdd0f6c,
             draw_line_imm: 0xd9a954,
             draw_axis_imm: 0x21eb234,
-        });
-        crate::profile::libs::gsys_model_scene::install(
+                    buttons_held: 0x114,
+            left_stick: 0x120,
+            right_stick: 0x128,
+            button_rise: 1 << 0,
+            button_sink: 1 << 1,
+            button_nearer: 1 << 3,
+            button_farther: 1 << 4,
+            control: 0x21f4b00,
+            drag: 0x21f555c,
+            speed: 0x45b8684,
+});
+        crate::profile::libs::gsys::install(
             base,
             mem_space,
-            crate::profile::libs::gsys_model_scene::At {
+            crate::profile::libs::gsys::At {
+                scene_env: 0x238,
+                env_unit_count: 0x608,
+                env_units: 0x610,
+                unit_set_count: 0x4c0,
+                unit_sets: 0x4c8,
+                set_size: 0x228,
+                set_name: 0x8,
+                unit_active_set: 0x518,
                 info_layer: 0x28,
                 info_camera: 0x38,
                 info_projection: 0x40,
@@ -308,21 +332,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_native)]
     super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::reference_position::install(
+    crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {
+        owner: 0x462b058,
+        method_reference_positions: 0x90,
+        method_set: 0x20,
+        method_try_get: 0x38,
+        method_set_extra: 0x48,
+        method_clear_extra: 0x50,
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::editor::load_around::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::reference_position::At {
-            method_reference_positions: 0x90,
-            method_set: 0x20,
-            method_try_get: 0x38,
-            method_set_extra: 0x48,
-            method_clear_extra: 0x50,
-            player: 0,
-            extra: 3,
-            owner: 0x462b058,
-            kept: 0xb39be4,
-            kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c],
-        },
+        crate::profile::engines::modulesystem::editor::load_around::At { kept: 0xb39be4, kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c] },
     );
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::module::game_tool_module::install(
@@ -330,19 +352,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mem_space,
         crate::profile::engines::modulesystem::engine::module::game_tool_module::At { update: 0x28420a0 },
     );
-    #[cfg(nx_native)]
-    crate::profile::libs::agl_camera_control::AT.give(crate::profile::libs::agl_camera_control::At {
-        buttons_held: 0x114,
-        left_stick: 0x120,
-        right_stick: 0x128,
-        button_rise: 1 << 0,
-        button_sink: 1 << 1,
-        button_nearer: 1 << 3,
-        button_farther: 1 << 4,
-        control: 0x21f4b00,
-        drag: 0x21f555c,
-        speed: 0x45b8684,
-    });
     #[cfg(nx_native)]
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::terrain::terrain_edit_camera::install(
@@ -385,10 +394,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     );
     #[cfg(nx_native)]
     if crate::settings::get().debug.agl_debug_heap {
-        crate::profile::libs::agl_debug_camera::install(
+        crate::profile::libs::agl_renderer::install(
             base,
             mem_space,
-            crate::profile::libs::agl_debug_camera::At {
+            crate::profile::libs::agl_renderer::At {
                 arg_heap: 0x0,
                 arg_debug_heap: 0x10,
                 layer_count: 0x20,
@@ -469,17 +478,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
-    #[cfg(nx_native)]
-    crate::profile::libs::gsys::AT.give(crate::profile::libs::gsys::At {
-            scene_env: 0x238,
-            env_unit_count: 0x608,
-            env_units: 0x610,
-            unit_set_count: 0x4c0,
-            unit_sets: 0x4c8,
-            set_size: 0x228,
-            set_name: 0x8,
-            unit_active_set: 0x518,
-    });
     #[cfg(nx_native)]
     crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
             slot_get_type: 0x38,

@@ -1,12 +1,12 @@
-// engine::framework: slow motion (SpStepRate). How fast time goes for each group of things is in a table of the game's, by
-// type of slow motion (HitStop, Bow, EventSlow1, ...); of those asked for, the slowest goes. The binary does not name the
-// manager's class.
+// engine::framework: the slow-motion manager (SpStepRate). How fast time goes for each group of things is in a table of the
+// game's, by type of slow motion (HitStop, Bow, EventSlow1, ...); of those asked for, the slowest goes. The binary does not
+// name this class.
 
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::guest::memory::{read_u32, read_u64};
-use crate::profile::given::Given;
+use crate::profile::given::{in_main, Given};
 
 /// The game's slow-motion manager.
 #[derive(Clone, Copy)]
@@ -26,15 +26,13 @@ struct Type {
 impl Manager {
     /// The game's, from the static it keeps it in.
     pub fn instance() -> Option<Self> {
-        let at = AT.get()?;
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-        read_u64(base + at.instance as u64).and_then(read_u64).filter(|&m| m != 0).map(Self)
+        read_u64(in_main(AT.get()?.instance)).and_then(read_u64).filter(|&m| m != 0).map(Self)
     }
 
-    // Its members.
+    // Members.
 
     fn types(&self) -> Option<&[Type]> {
-        let m = &AT.get()?.members;
+        let m = AT.get()?;
         let (count, first) = (read_u32(self.0 + m.type_count)?.min(64) as usize, read_u64(self.0 + m.types)?);
         // SAFETY: the game's array of `count` types, never changed or let go of once made.
         Some(unsafe { std::slice::from_raw_parts(first as *const Type, count) })
@@ -52,7 +50,7 @@ impl Manager {
         let mut more = types.to_vec();
         more.push(Type { name: name.as_ptr() as u64, asked: 0, rates: [rate; 16], _end: 0 });
         let more = more.leak();
-        let m = &AT.get()?.members;
+        let m = AT.get()?;
         // SAFETY: the game's own fields, written whole. It looks through them on other threads: never past the end of either.
         unsafe {
             (*((self.0 + m.types) as *const AtomicU64)).store(more.as_ptr() as u64, Ordering::SeqCst);
@@ -70,13 +68,10 @@ impl Manager {
     }
 }
 
-/// Where a version of the game keeps it (main + offset of the pointer to the static), and its members.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
+    /// Points at the static pointer to it.
     pub instance: usize,
-    pub members: Members,
-}
-
-pub struct Members {
     pub type_count: u64,
     pub types: u64,
 }

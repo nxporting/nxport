@@ -11,6 +11,8 @@ pub struct Layout(pub usize);
 pub struct Pane(pub usize);
 
 impl Layout {
+    // Members.
+
     /// Its root pane.
     pub fn root(&self) -> Option<Pane> {
         // SAFETY: the game's layout.
@@ -35,6 +37,8 @@ impl Layout {
 }
 
 impl Pane {
+    // Members.
+
     pub fn name(&self) -> &[u8] {
         let Some(at) = AT.get() else { return &[] };
         // SAFETY: the pane's name, a NUL-terminated array of the pane's.
@@ -163,7 +167,7 @@ pub(crate) unsafe fn c_str<'a>(p: usize, max: usize) -> &'a [u8] {
     &s[..s.iter().position(|&c| c == 0).unwrap_or(max)]
 }
 
-/// Where this version of nn::ui2d keeps the members (given by the game's profile).
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub layout_root: usize,
     pub layout_name: usize,

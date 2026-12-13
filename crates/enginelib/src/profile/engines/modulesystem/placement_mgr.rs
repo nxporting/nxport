@@ -1,9 +1,8 @@
 // PlacementMgr: the PreActors of the loaded map files, in one group per file, and the functions with which the game adds a
-// PreActor, makes its actor, and takes it out of the world and shows it again. (The binary names it in its script nodes'
-// strings; its namespace is not shown.)
+// PreActor, makes its actor, and takes it out of the world and shows it again. The binary does not show its namespace.
 
 use crate::guest::memory::{read_u32, read_u64};
-use crate::profile::given::Given;
+use crate::profile::given::{in_main, Given};
 
 use super::pre_actor::{PreActor, Spawned, AT as PRE_ACTOR};
 
@@ -18,10 +17,10 @@ impl PlacementMgr {
     /// The game's, from the static it keeps it in.
     pub fn instance() -> Option<Self> {
         let at = AT.get()?;
-        read_u64(base() + at.instance as u64).filter(|&m| m != 0).map(Self)
+        read_u64(in_main(at.instance)).filter(|&m| m != 0).map(Self)
     }
 
-    // Its members.
+    // Members.
 
     /// Its groups' PreActor arrays: (first PreActor, room).
     fn groups(&self) -> Vec<(u64, u64)> {
@@ -90,7 +89,7 @@ impl PlacementMgr {
         self.groups().into_iter().any(|(first, room)| p.0 >= first && p.0 < first + room * size && (p.0 - first) % size == 0)
     }
 
-    // What the game does with it.
+    // Methods.
 
     /// Adds a PreActor of the type named `type_name` (a SafeString) in no map file's group, filled in by `fill_in` (a
     /// delegate of the game's kind), and makes its actor. None if the game would not.
@@ -100,11 +99,11 @@ impl PlacementMgr {
         let at = AT.get()?;
         let mut index = -1i32;
         let args = [self.0, at.no_group, &raw const type_name as u64, fill_in, &raw mut index as u64, 1];
-        let added = crate::guest::call(base() as usize + at.add, &args);
+        let added = crate::guest::call(in_main(at.add) as usize, &args);
         if added == 0 {
             return None;
         }
-        if crate::guest::call(base() as usize + at.spawn, &[added, REQUEST.as_ptr() as u64]) as u32 != 0 {
+        if crate::guest::call(in_main(at.spawn) as usize, &[added, REQUEST.as_ptr() as u64]) as u32 != 0 {
             self.free(PreActor(added));
             return None;
         }
@@ -116,8 +115,8 @@ impl PlacementMgr {
     /// As `add`.
     pub unsafe fn free(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        crate::guest::call(base() as usize + at.let_go, &[p.0]);
-        crate::guest::call(base() as usize + at.free, &[self.0, p.0]);
+        crate::guest::call(in_main(at.let_go) as usize, &[p.0]);
+        crate::guest::call(in_main(at.free) as usize, &[self.0, p.0]);
     }
 
     /// Asks it to make the actor of a map file's PreActor.
@@ -126,7 +125,7 @@ impl PlacementMgr {
     pub unsafe fn ask_spawn(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
         let how = [0u32; 2];
-        crate::guest::call(base() as usize + at.ask_spawn, &[p.0, how.as_ptr() as u64]);
+        crate::guest::call(in_main(at.ask_spawn) as usize, &[p.0, how.as_ptr() as u64]);
     }
 
     /// Takes a PreActor out of the world, or shows it again.
@@ -134,23 +133,16 @@ impl PlacementMgr {
     /// As `add`.
     pub unsafe fn take_out(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        crate::guest::call(base() as usize + at.take_out, &[p.0]);
+        crate::guest::call(in_main(at.take_out) as usize, &[p.0]);
     }
 
     pub unsafe fn show(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        crate::guest::call(base() as usize + at.show, &[p.0]);
+        crate::guest::call(in_main(at.show) as usize, &[p.0]);
     }
 }
 
-// Hooks: the map files' loader's delegate that fills a PreActor in (fill_in_slot) now first gives the entry what the
-// editor made of it (editor/live_edits.rs).
-
-fn base() -> u64 {
-    crate::guest::exec::crash_handler::get_guest_base() as u64
-}
-
-/// Where a version of the game keeps it (main + offset), its functions, and its members.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub instance: usize,
     /// add: (mgr, group, const SafeString& type, delegate that fills it in, int* index, ready)

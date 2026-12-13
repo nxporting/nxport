@@ -1,5 +1,6 @@
-// What is drawn named to the GPU backend (Cmd::Object), while the editor looks for what is seen at a place: a model by its
-// unit. A model drawn once is one object's; one drawn many times at once (fences, lamps, rocks) is every copy's.
+// Drawn objects: what is drawn is named to the GPU backend (Cmd::Object) while the editor looks for what is seen at a
+// place: a model by its unit. A model drawn once is one object's; one drawn many times at once (fences, lamps, rocks) is
+// every copy's.
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,6 +28,9 @@ static COPIED: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
 pub fn copied(unit: u64) -> bool {
     COPIED.lock().unwrap().as_ref().is_some_and(|c| c.contains(&unit))
 }
+
+// Hooks: the model and model-copies draw methods (their vtable slots) now name what they draw while the
+// editor looks.
 
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: At) {
     AT.give(a);
@@ -89,7 +93,7 @@ pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
     [rendered(), own()].into_iter().flatten()
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// A drawn model's unit. A draw context's command buffer, and NVN's of that.
     pub drawn_unit: u64,

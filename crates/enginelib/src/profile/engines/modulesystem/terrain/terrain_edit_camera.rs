@@ -1,13 +1,13 @@
-// The camera of the terrain module's editor. Development had an actor for it, TerrainEditCamera, which the module made and
-// registered with the camera manager, and which took the main view over while the editor was used. Retail games have all of
-// it but the actor: here the module makes it of the camera actor they do have that is as plain.
+// The terrain module's editor camera. The module makes an actor named TerrainEditCamera, registers it with the camera
+// manager and gives it the main view while the editor is used; retail games do not have that actor, so here the module
+// makes it of RECCamera, a camera actor they have that is as plain.
 
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::guest::memory::{read_u64, readable_exec};
-use crate::profile::libs::agl_camera_control::{self as control, ControlType, Drag};
-use crate::profile::libs::agl_debug_camera;
+use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Drag};
+use crate::profile::libs::agl_renderer::Renderer;
 
 /// The actor retail games lack, and the one they have.
 const ACTOR: &CStr = c"TerrainEditCamera";
@@ -16,6 +16,9 @@ const ACTOR_HAD: &CStr = c"RECCamera";
 /// Whether the camera has the view, and the camera that had it.
 static ON: AtomicBool = AtomicBool::new(false);
 static HAD_VIEW: AtomicU32 = AtomicU32::new(0);
+
+// Hooks: the terrain module makes its camera of RECCamera (the actor's name in its code), and a terrain
+// component's check of whether its scene is edited answers yes for every scene while the camera has the view.
 
 /// Sets this up for the game, before its code runs.
 #[cfg(nx_runtime)]
@@ -113,7 +116,7 @@ pub fn set(on: bool) {
         }
     } else {
         let (p, back) = (priority(l().priority_let_go), priority(l().priority_give_back));
-        crate::profile::engines::modulesystem::reference_position::set(None);
+        crate::profile::engines::modulesystem::editor::load_around::set(None);
         call(a.let_go, &[manager, name, &raw const p as u64]);
         call(a.ask_for, &[manager, HAD_VIEW.load(Ordering::Relaxed) as u64, name, &raw const back as u64]);
     }
@@ -196,7 +199,7 @@ pub fn distance_of(depth: f32, (near, far): (f32, f32)) -> f32 {
 pub fn drag(what: Drag, by: [f32; 2]) {
     let Some(a) = AT.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
     if let Some((look_at, _)) = camera(a, a.camera) {
-        control::drag(look_at, what, by);
+        DevTools::drag_camera(look_at, what, by);
         make_matrix(look_at);
     }
 }
@@ -211,12 +214,12 @@ fn update() {
     }
     let Some((look_at, _)) = camera(a, a.camera) else {
         // It went with its actor, and the view with it.
-        crate::profile::engines::modulesystem::reference_position::set(None);
+        crate::profile::engines::modulesystem::editor::load_around::set(None);
         return ON.store(false, Ordering::Relaxed);
     };
     // The debug camera, where it is on, is what the controller moves.
-    if control::held_as() == ControlType::Fly && agl_debug_camera::state() != Some(true) {
-        control::control(look_at, ControlType::Fly);
+    if DevTools::held_as() == ControlType::Fly && Renderer::instance().and_then(|r| r.debug_camera_state()) != Some(true) {
+        DevTools::control_camera(look_at, ControlType::Fly);
         make_matrix(look_at);
     }
 }
@@ -243,7 +246,7 @@ fn make_matrix(look_at: u64) {
     }
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// The manager's priorities: the editor's, and those the view is let go of and given back at.
     pub priority_editor: u64,

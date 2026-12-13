@@ -1,5 +1,5 @@
-// What is under the mouse: the object drawn at that place of the game's picture, so what is not seen is not picked. And
-// the bounds of the one selected: around the spheres of the models it is drawn with, and its outline where it is seen.
+// Picking: the object drawn at a place of the game's picture, so what is not seen is not picked; and the bounds of the one
+// selected, around the spheres of the models it is drawn with, and its outline where it is seen.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -196,7 +196,7 @@ mod tests {
     }
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// Static pointer to PlacementMgr.
     pub mgr: usize,

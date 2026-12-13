@@ -47,6 +47,9 @@ struct World {
 
 static WORLD: Mutex<World> = Mutex::new(World { added: Vec::new(), edits: BTreeMap::new() });
 
+// Hooks: the map files' loader's delegate that fills a PreActor in (its function in the delegate's vtable)
+// now first gives the entry what the editor made of it (load).
+
 /// Sets this up for the game, before its code runs: the map files' loader's delegate that fills a PreActor in (its function
 /// at main + `fill_in_slot`) calls `load` first.
 #[cfg(nx_runtime)]
@@ -275,16 +278,17 @@ pub fn update() {
     }
 }
 
-/// Where a version of the game keeps the loader's delegate's members (the entry it has read, where its map file is
-/// placed: a 3x4 matrix by rows), an entry's (where it is, its angles and scale, its hash), and the delegate's own function
-/// (main + offset), which `load` calls.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
+    /// The loader's delegate: the entry it has read, and where its map file is placed (a 3x4 matrix, by rows).
     pub delegate_entry: u64,
     pub delegate_placed: u64,
+    /// An entry: where it is, its angles and scale, and its hash.
     pub entry_position: u64,
     pub entry_rotation: u64,
     pub entry_scale: u64,
     pub entry_hash: u64,
+    /// The delegate's own function, which `load` calls.
     pub fill_in: usize,
 }
 

@@ -1,6 +1,6 @@
-// No blood moons while the editor is used, for which the game would leave the editor's view and make the world anew: neither
-// those of midnight nor those it calls when it runs short of room for objects, memory and the like (the editor loads more
-// than the game would). All start once the world says it is the night of one.
+// Blood moon switch: no blood moons while the editor is used (the game would leave the editor's view and rebuild the
+// world): neither the midnight ones nor those it starts when it runs short of room. Every one starts once
+// IsBloodyMoonNight says so, which this answers.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

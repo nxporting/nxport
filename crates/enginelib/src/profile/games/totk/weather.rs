@@ -1,5 +1,5 @@
-// The Weather debug switch: fine weather while it is off, set as the game's scripts set it (wm::Module), and the weather
-// left to the game again once it is on.
+// Weather switch: fine weather while it is off, set as the game's scripts set it (wm::Module); the game's own weather
+// once it is on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

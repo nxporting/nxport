@@ -1,4 +1,4 @@
-// ares, the engine's file resources. A handle is loaded by the file's path; the resource system finds the file (a mod's in
+// ares::Handle: a handle on one of the engine's file resources. A handle is loaded by the file's path; the resource system finds the file (a mod's in
 // place of the game's), decompresses it with the dictionary it was compressed with, and keeps it while any handle holds
 // it, and a while after.
 
@@ -6,6 +6,7 @@ pub mod resource_size_table;
 pub mod zs_dic;
 
 use crate::guest::memory::read_u64;
+use crate::profile::given::in_main;
 
 /// Who loads, as the resource system lists it.
 const REQUESTER: &std::ffi::CStr = c"MapEditor";
@@ -27,24 +28,23 @@ impl Handle {
     /// Loads the file at `path` (RomFS-relative, without ".zs"). On the game's main thread, as its tools load.
     pub fn load(path: &str) -> Option<Handle> {
         let at = AT.get()?;
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
         let text = std::ffi::CString::new(path).ok()?;
         let name: [u64; 2] = [text.as_ptr() as u64, path.len() as u64 + 1];
         let mut arg = vec![0u8; at.arg_size];
-        arg[..8].copy_from_slice(&(read_u64(base + at.arg_vtable as u64)? + 0x10).to_le_bytes());
+        arg[..8].copy_from_slice(&(read_u64(in_main(at.arg_vtable))? + 0x10).to_le_bytes());
         for &(at, bytes) in at.arg_fill {
             arg[at..at + bytes.len()].copy_from_slice(bytes);
         }
         arg[at.arg_name..at.arg_name + 8].copy_from_slice(&(REQUESTER.as_ptr() as u64).to_le_bytes());
         arg[at.arg_alignment..at.arg_alignment + 4].copy_from_slice(&ALIGNMENT.to_le_bytes());
-        arg[at.arg_heap..at.arg_heap + 8].copy_from_slice(&read_u64(base + at.heap as u64)?.to_le_bytes());
+        arg[at.arg_heap..at.arg_heap + 8].copy_from_slice(&read_u64(in_main(at.heap))?.to_le_bytes());
         let mut raw = Box::new([0u64; 8]);
         raw[0] = 1;
         let mut status = -1i32;
         // SAFETY: the game's load, with a handle, path and argument laid out as its own callers lay them out.
         let resource = unsafe {
             crate::guest::call(
-                (base + at.load as u64) as usize,
+                in_main(at.load) as usize,
                 &[raw.as_mut_ptr() as u64, name.as_ptr() as u64, arg.as_ptr() as u64, &mut status as *mut i32 as u64],
             )
         };
@@ -70,9 +70,8 @@ impl Handle {
     /// The file as an archive, if it is one.
     pub fn archive(&self) -> Option<crate::profile::libs::sead_archive_res::ArchiveRes<'_>> {
         let a = AT.get()?;
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
         // SAFETY: the game's cast of a resource it loaded.
-        let archive = unsafe { crate::guest::call((base + a.archive as u64) as usize, &[self.resource]) };
+        let archive = unsafe { crate::guest::call(in_main(a.archive) as usize, &[self.resource]) };
         crate::profile::libs::sead_archive_res::ArchiveRes::new(archive)
     }
 }
@@ -80,13 +79,12 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         let Some(a) = AT.get() else { return };
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
         // SAFETY: the game's release of the handle it loaded.
-        unsafe { crate::guest::call((base + a.release as u64) as usize, &[self.raw.as_mut_ptr() as u64]) };
+        unsafe { crate::guest::call(in_main(a.release) as usize, &[self.raw.as_mut_ptr() as u64]) };
     }
 }
 
-/// Where a version of the game keeps its functions (main + offset), a resource's members and its load argument's.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// Loads a handle: (handle, path, load argument, status out) -> resource.
     pub load: usize,

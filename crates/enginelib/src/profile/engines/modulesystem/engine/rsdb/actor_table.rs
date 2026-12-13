@@ -24,8 +24,9 @@ fn categories() -> HashMap<String, String> {
     (0..rows.get_size().unwrap_or(0)).filter_map(row).collect()
 }
 
-/// Where a version keeps it, given by the game's profile: the table's path (it names the version).
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
+    /// The table's path (it names the version).
     pub path: &'static str,
 }
 

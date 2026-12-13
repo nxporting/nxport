@@ -1,5 +1,5 @@
-// The HUD, hidden while the editor is used, as the game's scripts hide it (Sequence/SetVisibleHUD, CloseHUD): its screens
-// are made invisible one by one. What else the game shows (menus, messages, movies) it goes on showing.
+// HUD switch: the HUD hidden while the editor is used, as the game's scripts hide it (Sequence/SetVisibleHUD, CloseHUD):
+// its screens made invisible one by one. Menus, messages and movies still show.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -98,7 +98,7 @@ fn set_visible(mgr: u64, at: u32, on: bool) -> bool {
     unsafe { std::ptr::replace(visible as *mut u8, on as u8) != on as u8 }
 }
 
-/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub count: u64,
     pub array: u64,

@@ -2,13 +2,15 @@
 // groups a pause stops it by.
 
 use crate::guest::memory::{read_u32, read_u64, write_u32};
-use crate::profile::given::Given;
+use crate::profile::given::{in_main, Given};
 
 /// A live actor.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Actor(pub u64);
 
 impl Actor {
+    // Members.
+
     /// Its state (made, awake, ...).
     pub fn state(&self) -> Option<u32> {
         read_u32(self.0 + AT.get()?.state)
@@ -34,13 +36,16 @@ impl Actor {
         Some([read_u32(self.0 + at.pause_groups[0])?, read_u32(self.0 + at.pause_groups[1])?])
     }
 
+    // Methods.
+
     /// Asks the game to take it out (requestDelete(reason)).
     pub fn request_delete(&self) {
         let Some(at) = AT.get() else { return };
-        let base = crate::guest::exec::crash_handler::get_guest_base();
         // SAFETY: the game's own function, of a live actor, on the thread that runs its scripts.
-        unsafe { crate::guest::call(base + at.request_delete, &[self.0, 0]) };
+        unsafe { crate::guest::call(in_main(at.request_delete) as usize, &[self.0, 0]) };
     }
+
+    // Added methods.
 
     /// Puts it in other pause groups. The game sets them only when it makes the actor; nothing in it changes them later
     /// (work/re: its own per-actor pause mask only pauses parts of one actor).
@@ -52,7 +57,7 @@ impl Actor {
     }
 }
 
-/// Where a version of the game keeps its members.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub state: u64,
     pub state_made: u32,

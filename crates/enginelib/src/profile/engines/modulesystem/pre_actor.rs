@@ -1,6 +1,6 @@
-// The PreActor: one per entry of every loaded map file (Banc), with the entry's hash, transform and actor type. While the
+// PreActor: one per entry of every loaded map file (Banc), with the entry's hash, transform and actor type. While the
 // entry is spawned its PreActor points at the actor and the actor points back; while it is not, or its actor sleeps far
-// away, the game draws the PreActor in its place (pre_actor_renderer). The binary does not name its class.
+// away, the game draws the PreActor in its place (pre_actor_renderer). The binary does not show its namespace.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -31,6 +31,8 @@ pub struct Spawned {
 const NO_HASH: u64 = u64::MAX;
 
 impl PreActor {
+    // Members.
+
     /// Its entry's hash; None while it is unused.
     pub fn hash(&self) -> Option<u64> {
         read_u64(self.0 + AT.get()?.hash).filter(|&h| h != NO_HASH)
@@ -187,8 +189,7 @@ fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
     Some(unsafe { (addr as *const [f32; N]).read_unaligned() })
 }
 
-/// Where a version of the game keeps its members, its actor's (where it is, its PreActor, and the method that takes the
-/// PreActor's state again, by vtable index), and an actor type's name.
+/// Where a version keeps it (main + offset) and its members.
 pub struct At {
     pub size: u64,
     pub actor_type: u64,
@@ -198,7 +199,9 @@ pub struct At {
     pub rotation: u64,
     pub scale: u64,
     pub hash: u64,
+    /// An actor type's name.
     pub type_name: u64,
+    /// Its actor: where it is, its PreActor, and the method that takes the PreActor's state again (vtable index).
     pub actor_position: u64,
     pub actor_pre_actor: u64,
     pub actor_method_replace: u64,
