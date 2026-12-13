@@ -11,7 +11,7 @@ pub mod hud;
 #[cfg(nx_native)]
 pub mod npc_names;
 pub mod options;
-pub mod ultracam;
+pub mod mods;
 #[cfg(nx_native)]
 pub mod weather;
 pub mod v1_0_0;
@@ -57,7 +57,7 @@ pub static PROFILE: GameProfile = GameProfile {
         ("iPhone 16 Pro & Pro Max", include_str!("presets/iPhone 16 Pro & Pro Max.toml")),
         ("iPhone SE", include_str!("presets/iPhone SE.toml")),
     ],
-    module_patches: &[ultracam::patch, camera_ease::patch],
+    module_patches: &[mods::ultracam::patch, camera_ease::patch],
     main_thread_tick: None,
     mods: &[],
 };
