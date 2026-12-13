@@ -1,7 +1,7 @@
 // The map editor's tools in the workspace (host/workspace): its windows (World, Map file, Map file entry, Selected, File
 // Override, Tools), its menus (File, Edit, and the camera's in View), and what it does each frame: the selection, the
 // free camera, the handles and clicks in the game's picture. Map file and Map file entry edit a map file as a whole;
-// World lists the live objects (through the backend), and Selected edits the one selected there or in the game (through
+// World lists the live objects (ModuleSystemEditor reads them), and Selected edits the one selected there or in the game (through
 // the Document).
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,7 +12,7 @@ use imgui::{Key, MouseButton, Ui};
 use crate::host::workspace::{Game, Side, Tools, Window};
 
 use super::actor_panel;
-use super::backend::{self, FieldValue};
+use super::objects::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode};
@@ -41,7 +41,7 @@ struct State {
     mod_name: String,
     status: String,
     // Inspector (live objects).
-    insp: Arc<Vec<backend::EditorObject>>,
+    insp: Arc<Vec<objects::EditorObject>>,
     /// The selected object's id.
     insp_sel: Option<u64>,
     insp_filter: String,
@@ -143,7 +143,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
         st.status = format!("Changes are not kept: {e}");
     }
     let selected = st.document.selected().map(|(hash, item)| (item.id, hash));
-    backend::with(|b| b.mark_selected(selected));
+    super::with(|b| b.mark_selected(selected));
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
@@ -201,17 +201,17 @@ fn menus(ui: &Ui, st: &mut State) {
 
 /// The camera and the primitive models, in View.
 fn view(ui: &Ui, st: &mut State) {
-    if let Some(mut on) = backend::with(|b| b.free_camera()).flatten() {
+    if let Some(mut on) = super::with(|b| b.free_camera()).flatten() {
         if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
-            backend::with(|b| b.set_free_camera(on));
+            super::with(|b| b.set_free_camera(on));
         }
         ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
         ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
         ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
     }
-    if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
+    if let Some(mut on) = super::with(|b| b.primitives_shown()).flatten() {
         if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
-            backend::with(|b| b.show_primitives(on));
+            super::with(|b| b.show_primitives(on));
         }
     }
 }
@@ -247,7 +247,7 @@ const ARROW_HELD: [f32; 4] = [1.0, 0.85, 0.2, 1.0];
 
 /// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike).
 fn handles(ui: &Ui, st: &mut State) {
-    let view = backend::with(|b| b.view()).flatten();
+    let view = super::with(|b| b.view()).flatten();
     let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
     let (Some(view), Some((hash, now))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();
@@ -299,9 +299,9 @@ const CLICK: f32 = 4.0;
 
 /// A click in the game's picture selects what is there; where there is nothing, nothing any more.
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
-    match backend::with(|b| b.picked()).flatten() {
+    match super::with(|b| b.picked()).flatten() {
         Some(Some(id)) => {
-            let live = backend::live_objects();
+            let live = objects::live_objects();
             let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
             st.document.select(id, label, project);
             st.insp_sel = Some(id);
@@ -323,7 +323,7 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         let pressed = st.pressed.take().filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < CLICK);
         let [x, y, w, h] = st.game;
         if pressed.is_some() && w > 0.0 && h > 0.0 {
-            backend::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+            super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
         }
     }
 }
@@ -344,19 +344,19 @@ impl Camera {
 
     /// Moves the free camera while it is on.
     fn update(&mut self, ui: &Ui, game: [f32; 4], hovered: bool) {
-        let on = backend::with(|b| b.free_camera()).flatten() == Some(true) || crate::profile::debug_camera() == Some(true);
+        let on = super::with(|b| b.free_camera()).flatten() == Some(true) || crate::profile::debug_camera() == Some(true);
         if on {
             // While it steers, the mouse stays where it is.
             let (a, b) = (crate::host::workspace::take_steered(), ui.io().mouse_delta());
             let by = [a[0] + b[0], a[1] + b[1]];
             let hint = if self.fly { self.flown(ui, by, hovered) } else { self.dragged(ui, by, hovered) };
             camera_hint(ui, game, hint);
-            backend::with(|b| b.load_around_camera(self.load_around));
-            backend::with(|b| b.freeze(self.freeze));
+            super::with(|b| b.load_around_camera(self.load_around));
+            super::with(|b| b.freeze(self.freeze));
         } else if self.on {
-            backend::with(|b| b.fly_camera(None));
-            backend::with(|b| b.load_around_camera(false));
-            backend::with(|b| b.freeze(false));
+            super::with(|b| b.fly_camera(None));
+            super::with(|b| b.load_around_camera(false));
+            super::with(|b| b.freeze(false));
         }
         crate::host::workspace::set_steers(on && hovered);
         self.on = on;
@@ -365,7 +365,7 @@ impl Camera {
     /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
     fn flown(&mut self, ui: &Ui, dragged: [f32; 2], hovered: bool) -> &'static str {
         let io = ui.io();
-        let mut flight = backend::Flight::default();
+        let mut flight = objects::Flight::default();
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
             let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
             flight.fast = io.key_shift();
@@ -382,7 +382,7 @@ impl Camera {
             self.speed = (self.speed * FASTER.powf(wheel)).clamp(slowest, fastest);
         }
         flight.speed = self.speed;
-        backend::with(|b| b.fly_camera(Some(flight)));
+        super::with(|b| b.fly_camera(Some(flight)));
         "Free camera: right drag looks around, W A S D moves, Q E down and up, Shift faster, scroll sets the speed"
     }
 
@@ -390,11 +390,11 @@ impl Camera {
     /// trackpads), pans; the wheel goes nearer or farther. With Option held, the drags agl's debug camera takes: left
     /// rotates, middle pans, and right, or left and middle together, go nearer or farther.
     fn dragged(&mut self, ui: &Ui, [x, y]: [f32; 2], hovered: bool) -> &'static str {
-        backend::with(|b| b.fly_camera(None));
+        super::with(|b| b.fly_camera(None));
         let io = ui.io();
         if hovered {
-            use backend::CameraDrag::{Dolly, Pan, Rotate};
-            let drag = |what, by| backend::with(|b| b.drag_camera(what, by));
+            use objects::CameraDrag::{Dolly, Pan, Rotate};
+            let drag = |what, by| super::with(|b| b.drag_camera(what, by));
             let (across, wheel) = (io.mouse_wheel_h(), io.mouse_wheel());
             if io.key_shift() && (across != 0.0 || wheel != 0.0) {
                 drag(Pan, [across * SCROLL, -wheel * SCROLL]);
@@ -508,20 +508,20 @@ fn tools(ui: &Ui, st: &mut State) {
     }
     ui.text_disabled("|");
     ui.same_line();
-    if backend::with(|b| b.free_camera()).flatten().is_some() {
+    if super::with(|b| b.free_camera()).flatten().is_some() {
         ui.checkbox("Freeze time", &mut st.camera.freeze);
         ui.same_line();
     }
-    if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
+    if let Some(mut on) = super::with(|b| b.primitives_shown()).flatten() {
         if ui.checkbox("Show areas", &mut on) {
-            backend::with(|b| b.show_primitives(on));
+            super::with(|b| b.show_primitives(on));
         }
     }
 }
 
 fn inspector_panel(ui: &Ui, st: &mut State) {
-    if !backend::is_registered() {
-        ui.text_disabled("No live backend for this game yet.");
+    if !super::is_installed() {
+        ui.text_disabled("This game has no editor yet.");
         return;
     }
     // What was changed since the last save, to go back to.
@@ -539,11 +539,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         }
         ui.separator();
     }
-    let live = backend::live_objects();
+    let live = objects::live_objects();
     if !Arc::ptr_eq(&live, &st.insp) {
         st.insp = live;
         let chosen = std::mem::take(&mut st.env_scenes);
-        st.env_scenes = backend::with(|b| b.env_sets())
+        st.env_scenes = super::with(|b| b.env_sets())
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, _, sets, _)| !sets.is_empty())
@@ -564,23 +564,23 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         if ui.button(format!("Apply##env{scene}")) {
             if let Some(&(index, _)) = sets.get(*choice) {
                 let scene = *scene;
-                backend::with(|b| b.apply_env_set(scene, index));
+                super::with(|b| b.apply_env_set(scene, index));
             }
         }
     }
     if st.insp.is_empty() {
-        let s = backend::with(|b| b.status()).unwrap_or_default();
+        let s = super::with(|b| b.status()).unwrap_or_default();
         ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
         return;
     }
     ui.input_text("Find##insp", &mut st.insp_filter).hint("name…").build();
     let needle = st.insp_filter.to_lowercase();
-    let named = |o: &&backend::EditorObject| {
+    let named = |o: &&objects::EditorObject| {
         needle.is_empty()
             || o.label.to_lowercase().contains(&needle)
             || o.path.iter().flat_map(|f| f.known_as.iter().chain([&f.name])).any(|n| n.to_lowercase().contains(&needle))
     };
-    let shown: Vec<&backend::EditorObject> = st.insp.iter().filter(named).collect();
+    let shown: Vec<&objects::EditorObject> = st.insp.iter().filter(named).collect();
     let before = st.insp_sel;
     // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
     let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor");
@@ -612,7 +612,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
 
 fn inspector_fields(ui: &Ui, id: u64) {
     ui.separator();
-    for f in backend::with(|b| b.fields(id)).unwrap_or_default() {
+    for f in super::with(|b| b.fields(id)).unwrap_or_default() {
         // The game editor's label where known, with the parameter's own name after it.
         let title = match &f.label {
             Some(l) if *l != f.name => format!("{l} ({})", f.name),
@@ -635,7 +635,7 @@ fn inspector_fields(ui: &Ui, id: u64) {
 
 /// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `open`
 /// has them all open; `sel` is the selected object's id.
-fn object_tree(ui: &Ui, objs: &[&backend::EditorObject], depth: usize, open: bool, sel: &mut Option<u64>) {
+fn object_tree(ui: &Ui, objs: &[&objects::EditorObject], depth: usize, open: bool, sel: &mut Option<u64>) {
     let mut i = 0;
     while i < objs.len() {
         let Some(folder) = objs[i].path.get(depth) else {
@@ -1008,7 +1008,7 @@ impl State {
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;
                 let missing = bcett::show(&project, &out, &|file, size| {
-                    backend::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
+                    super::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
                 });
                 Ok((document, missing))
             })();

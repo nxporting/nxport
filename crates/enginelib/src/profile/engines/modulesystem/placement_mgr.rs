@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use super::engine::actor::actor_mgr;
 use super::{pre_actor, pre_actor_renderer};
-use crate::profile::engines::modulesystem::editor::backend::{rotation_matrix, Transform};
+use crate::profile::engines::modulesystem::editor::objects::{rotation_matrix, Transform};
 use crate::guest::memory::read_u64;
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.

@@ -4,7 +4,6 @@
 
 use std::sync::Mutex;
 
-use super::backend;
 
 struct Session {
     /// The editor is open.
@@ -48,7 +47,7 @@ pub fn leave() {
         (w.set)(on);
     }
     (s.open, s.camera, s.place) = (false, false, false);
-    backend::with(|b| {
+    super::with(|b| {
         b.fly_camera(None);
         b.load_around_camera(false);
         b.freeze(false);
@@ -66,17 +65,17 @@ pub fn leave() {
 pub fn update() {
     let mut s = SESSION.lock().unwrap();
     if s.camera {
-        match backend::with(|b| b.free_camera()).flatten() {
+        match super::with(|b| b.free_camera()).flatten() {
             Some(false) => {
-                backend::with(|b| b.set_free_camera(true));
+                super::with(|b| b.set_free_camera(true));
                 s.camera = false;
             }
             Some(true) => s.camera = false,
             None => {}
         }
     }
-    if s.place && backend::with(|b| b.frozen()).flatten() == Some(true) {
+    if s.place && super::with(|b| b.frozen()).flatten() == Some(true) {
         s.place = false;
-        backend::with(|b| b.put_all_back());
+        super::with(|b| b.put_all_back());
     }
 }

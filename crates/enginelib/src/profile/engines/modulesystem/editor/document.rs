@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
-use super::backend::{self, MapEntry, Transform};
+use super::objects::{self, MapEntry, Transform};
 use super::bcett;
 use super::byml::Byml;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
@@ -13,7 +13,7 @@ use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
 #[derive(Clone)]
 pub struct Item {
-    /// The object the backend knows it by.
+    /// The object the editor knows it by (objects::EditorObject::id).
     pub id: u64,
     pub label: String,
     pub entry: Option<MapEntry>,
@@ -84,13 +84,13 @@ pub struct Document {
 impl Document {
     /// Selects the placed actor `id`; nothing if it is something else.
     pub fn select(&mut self, id: u64, label: &str, project: &Project) {
-        let Some(actor) = backend::with(|b| b.placed_actor(id)).flatten() else {
+        let Some(actor) = super::with(|b| b.placed_actor(id)).flatten() else {
             return;
         };
         self.finish_drag();
         let t = actor.transform;
         let item = self.items.entry(actor.hash).or_insert_with(|| {
-            let entry = backend::with(|b| b.map_entry(actor.hash)).flatten();
+            let entry = super::with(|b| b.map_entry(actor.hash)).flatten();
             let parameters = match &entry {
                 Some(e) => read_parameters(project.clone(), e.file.clone(), actor.hash),
                 None => Parameters::Unknown("its map file was not found".to_string()),
@@ -205,7 +205,7 @@ impl Document {
         if let Some(item) = self.items.get_mut(&hash) {
             item.exists_now = now;
             let (from, at) = (item.copy_of, item.now);
-            backend::with(|b| match (now, from) {
+            super::with(|b| match (now, from) {
                 (false, _) => b.take_out_entry(hash),
                 (true, Some(from)) => b.add_entry(from, hash, at),
                 (true, None) => b.put_back_entry(hash),
@@ -274,7 +274,7 @@ impl Document {
         let Some(item) = self.items.get_mut(&hash) else { return };
         item.now = to;
         let id = item.id;
-        backend::with(|b| b.set_transform(id, hash, to));
+        super::with(|b| b.set_transform(id, hash, to));
     }
 
     fn put(&mut self, hash: u64, name: &str, to: Byml) {
@@ -289,7 +289,7 @@ impl Document {
         for (&hash, item) in &mut self.items {
             if item.copy_of.is_some() {
                 // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
-                item.id = backend::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
+                item.id = super::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
             }
             let Parameters::Reading(result) = &item.parameters else { continue };
             item.parameters = match result.try_recv() {
@@ -366,7 +366,7 @@ impl Document {
         items.retain(|(hash, _)| !self.items.contains_key(hash));
         let count = items.len();
         for (hash, item) in items {
-            backend::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved)) {
+            super::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved)) {
                 (false, _) => b.take_out_entry(hash),
                 (true, Some(from)) => b.add_entry(from, hash, item.now),
                 (true, None) => b.place_entry(hash, item.now),
@@ -507,7 +507,7 @@ fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
 /// Sets what `edit` changed in the map file's entry `hash`.
 fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
     let entry = find(doc, hash).ok_or("is not in")?;
-    let placed = edit.entry.as_ref().map_or(backend::IDENTITY, |e| e.placed);
+    let placed = edit.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
     // The file's places are relative to where it is placed itself.
     let (Some(old), Some(new)) = (edit.saved.relative_to(&placed), edit.now.relative_to(&placed)) else {
         return Err("is in a map file placed with a scale:");
@@ -557,7 +557,7 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
     entry.values_mut().for_each(|v| rename(v, from, hash));
     // A name is how events find one particular entry: a copy is not that entry.
     entry.remove("Name");
-    let placed = item.entry.as_ref().map_or(backend::IDENTITY, |e| e.placed);
+    let placed = item.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
     let t = item.now.relative_to(&placed).ok_or("is in a map file placed with a scale:")?;
     entry.insert("Translate".to_string(), Byml::Array(t.position.map(Byml::F32).to_vec()));
     // The game's files leave out a rotation of zero and a scale of one.
@@ -697,7 +697,7 @@ mod tests {
         let dynamic = |v| Fields::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
         let mut d = document();
         d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
-        d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: backend::IDENTITY });
+        d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: objects::IDENTITY });
         assert!(!d.take_touched());
         d.set(7, at(5.0), true);
         assert!(!d.take_touched(), "not in the middle of a drag");

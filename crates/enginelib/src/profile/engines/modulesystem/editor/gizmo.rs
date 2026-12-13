@@ -1,7 +1,7 @@
 // The handles of the selected object: three arrows, a drag of which moves it along one; three rings, which turn it about the
 // same; or three arrows of its own, which size it.
 
-use super::backend::{rotation_angles, rotation_matrix, Transform, View};
+use super::objects::{rotation_angles, rotation_matrix, Transform, View};
 
 type V3 = [f32; 3];
 type V2 = [f32; 2];

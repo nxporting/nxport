@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use crate::profile::engines::modulesystem::editor::backend::rotation_matrix;
+use crate::profile::engines::modulesystem::editor::objects::rotation_matrix;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 
 /// Where a version of the game keeps what this reads (offsets), given by the game's profile.

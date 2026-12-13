@@ -2,7 +2,7 @@
 // type. While the entry is spawned its PreActor points at the actor, and the actor points back; while it is not, or its actor
 // sleeps far away, the game draws the PreActor in its place.
 
-use crate::profile::engines::modulesystem::editor::backend::{rotation_angles, rotation_matrix, MapEntry, Transform};
+use crate::profile::engines::modulesystem::editor::objects::{rotation_angles, rotation_matrix, MapEntry, Transform};
 use crate::guest::memory::{read_cstr, read_u32, read_u64, write_f32};
 
 /// The hash of an unused PreActor.

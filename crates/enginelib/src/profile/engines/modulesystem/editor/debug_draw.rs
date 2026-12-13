@@ -147,7 +147,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
     if !dev::apply_line_state(ctx, true) || !dev::begin_draw_imm(ctx, view, proj) {
         return;
     }
-    // A box where the one selected has no outline (metal/outline.rs): a handle, or a backend without outlines.
+    // A box where the one selected has no outline (metal/outline.rs): a handle, or a GPU backend without outlines.
     if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::editor::picking::outlined()) {
         dev::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
     }

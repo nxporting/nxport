@@ -108,7 +108,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     if crate::guest::exec::aot::native_rewrites() {
         install_native_hooks(base, mem_space);
     }
-    // Register the in-engine editor's game-reading backend. Scene slots: the static the scene setup fills
+    // The map editor's addresses. Scene slots: the static the scene setup fills
     // (slot 0 "Master_Field", slot 1 "UI"); EnvObj type info: the table EnvObj::registClass fills; icon names: the
     // table EnvObj::initialize_ tags objects from; env sets: what the scene setup and the environment's reload call to
     // switch a scene's environment; PlacementMgr: what loading a map file spawns its entries through;
@@ -531,7 +531,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mgr: 0x471f4a8,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
+    crate::profile::engines::modulesystem::editor::install(
         crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,
             env_type_info: 0x4714040,
@@ -543,7 +543,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             resource_mgr: 0x47160d8,
             known_as: crate::profile::games::totk::npc_names::known_as,
         },
-    )));
+    );
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     crate::profile::engines::modulesystem::editor::ui::register();
 }

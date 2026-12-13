@@ -2,7 +2,6 @@
 
 use dear_imgui_rs::Ui;
 
-use super::backend;
 use super::document::{Document, Parameters};
 use super::ui::field_widget;
 
@@ -12,7 +11,7 @@ pub fn draw(ui: &Ui, doc: &mut Document) {
         return;
     };
     let id = item.id;
-    let actor = backend::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
+    let actor = super::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
     let new = !item.exists_saved;
     ui.text(&item.label);
     ui.text_disabled(format!("Map file  {}", item.entry.as_ref().map_or("not found", |e| e.file.as_str())));

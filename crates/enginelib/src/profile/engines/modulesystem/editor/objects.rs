@@ -1,14 +1,12 @@
-// The game operations the editor uses: how it reaches the running game's editable objects. The game's profile provides a
-// GameEditorBackend, which works only through the game (its memory and its functions), with no imgui, host or files.
-//
-// The game kept the objects its editor reflected (sead::hostio, agl's ObjectResource); a backend reads them live.
+// What the editor works with: the running game's editable objects and their fields, where things are placed, how the
+// game's picture is seen, and what flies the free camera. ModuleSystemEditor (mod.rs) reads them from the game.
 
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
 pub struct EditorObject {
-    /// A stable handle the backend can resolve back to the live object (e.g. a guest address).
+    /// A stable handle the editor can resolve back to the live object (e.g. a guest address).
     pub id: u64,
     /// What kind of object it is ("ModelUnit", "ParameterObj", "Actor", …).
     pub kind: &'static str,
@@ -39,7 +37,6 @@ pub struct Field {
     pub value: FieldValue,
 }
 
-// Not every backend makes every kind.
 #[allow(dead_code)]
 #[derive(Debug)]
 pub enum FieldValue {
@@ -191,122 +188,6 @@ pub enum CameraDrag {
     Dolly,
 }
 
-/// The game-operations backend a profile implements. Host-free: no imgui, host, or std::fs in an impl of this.
-pub trait GameEditorBackend: Send + Sync {
-    /// A short line describing what this backend can currently reach (shown when there are no objects yet).
-    fn status(&self) -> String {
-        String::new()
-    }
-    /// Enumerate the live editable objects (read-only).
-    fn objects(&self) -> Vec<EditorObject>;
-    /// The fields of one object, by its id (read-only).
-    fn fields(&self, id: u64) -> Vec<Field>;
-    /// The placed actor an object id stands for, while its map file is loaded.
-    fn placed_actor(&self, _id: u64) -> Option<PlacedActor> {
-        None
-    }
-    /// The loaded map file that has the entry `hash`.
-    fn map_entry(&self, _hash: u64) -> Option<MapEntry> {
-        None
-    }
-    /// Place a placed actor somewhere else (queued for the game's main thread).
-    fn set_transform(&self, _id: u64, _hash: u64, _transform: Transform) {}
-    /// A file of the game's (its RomFS path, without ".zs"), as the game loads it: a mod's in place of its own,
-    /// decompressed. On the game's main thread.
-    fn file(&self, _path: &str) -> Option<Vec<u8>> {
-        None
-    }
-    /// A file in one of the game's archives, loaded as `file` loads.
-    fn file_in_archive(&self, _archive: &str, _path: &str) -> Option<Vec<u8>> {
-        None
-    }
-    /// Has the game make room for `size` bytes when it loads the file `path` (as its resource size table names it), at
-    /// least. Returns whether it will.
-    fn allow_file_size(&self, _path: &str, _size: u32) -> bool {
-        false
-    }
-    /// The scenes whose environment can be switched: (scene id, label, env sets by index and name, the active one).
-    fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
-        Vec::new()
-    }
-    /// Switch a scene's environment to one of its env sets (queued for the game's main thread).
-    fn apply_env_set(&self, _scene: u64, _index: u32) {}
-    /// Whether the actors the map editor showed as primitive models (areas, anchors, ...) are drawn; None if the game
-    /// has no such drawing.
-    fn primitives_shown(&self) -> Option<bool> {
-        None
-    }
-    fn show_primitives(&self, _on: bool) {}
-    /// Whether the game is seen from a free camera of the editor's instead of its own; None if it has none.
-    fn free_camera(&self) -> Option<bool> {
-        None
-    }
-    /// Switches the free camera (queued for the game's main thread).
-    fn set_free_camera(&self, _on: bool) {}
-    /// What flies the free camera from now on, or None to fly it no more (queued for the game's main thread).
-    fn fly_camera(&self, _flight: Option<Flight>) {}
-    /// Has the game load the world around where the camera is now too, or no more (queued for the game's main thread).
-    fn load_around_camera(&self, _on: bool) {}
-    /// Adds the entry `hash` to the world, a copy of the entry `from` (queued for the game's main thread).
-    fn add_entry(&self, _from: u64, _hash: u64, _transform: Transform) {}
-    /// Places the entry `hash` of a map file, whether that is loaded now or later (queued for the game's main thread).
-    fn place_entry(&self, _hash: u64, _transform: Transform) {}
-    /// Takes an entry out of the world (queued for the game's main thread).
-    fn take_out_entry(&self, _hash: u64) {}
-    /// Puts an entry of a map file that was taken out of the world back (queued for the game's main thread).
-    fn put_back_entry(&self, _hash: u64) {}
-    /// The object that an entry added is.
-    fn added_entry(&self, _hash: u64) -> Option<u64> {
-        None
-    }
-    /// How the game's picture is seen now.
-    fn view(&self) -> Option<View> {
-        None
-    }
-    /// Looks what object is at a place of the game's picture (x right, y up, from -1 to 1) (queued for the game's thread).
-    fn pick(&self, _at: [f32; 2]) {}
-    /// What `pick` found, once: an object's id, or that there is none there.
-    fn picked(&self) -> Option<Option<u64>> {
-        None
-    }
-    /// Has the game's world stand still, or go on (queued for the game's main thread).
-    fn freeze(&self, _on: bool) {}
-    /// Whether the game's world stands still now; None if the game has no way to hold it.
-    fn frozen(&self) -> Option<bool> {
-        None
-    }
-    /// Puts every placed actor that has wandered from its place back there (queued for the game's thread).
-    fn put_all_back(&self) {}
-    /// Moves the free camera by a drag of (x right, y up) (queued for the game's main thread).
-    fn drag_camera(&self, _what: CameraDrag, _by: [f32; 2]) {}
-    /// Marks the placed actor (its id and hash) as selected, in the game's view.
-    fn mark_selected(&self, _actor: Option<(u64, u64)>) {}
-}
-
-static BACKEND: OnceLock<RwLock<Option<Box<dyn GameEditorBackend>>>> = OnceLock::new();
-
-fn slot() -> &'static RwLock<Option<Box<dyn GameEditorBackend>>> {
-    BACKEND.get_or_init(|| RwLock::new(None))
-}
-
-/// The active game's profile registers its backend here (once, at startup).
-pub fn set(backend: Box<dyn GameEditorBackend>) {
-    if let Ok(mut g) = slot().write() {
-        *g = Some(backend);
-    }
-}
-
-/// Whether a backend is registered for the running game.
-pub fn is_registered() -> bool {
-    slot().read().map(|g| g.is_some()).unwrap_or(false)
-}
-
-/// Run `f` with the active backend, if one is registered.
-pub fn with<R>(f: impl FnOnce(&dyn GameEditorBackend) -> R) -> Option<R> {
-    let g = slot().read().ok()?;
-    g.as_deref().map(f)
-}
-
 /// How often the live objects are listed while something shows them.
 const LIST_EVERY: Duration = Duration::from_secs(1);
 
@@ -327,7 +208,7 @@ pub fn live_objects() -> Arc<Vec<EditorObject>> {
     if !l.asked && l.at.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
         l.asked = true;
         crate::profile::game_thread::post(|| {
-            let objects = Arc::new(with(|b| b.objects()).unwrap_or_default());
+            let objects = Arc::new(super::with(|e| e.objects()).unwrap_or_default());
             if let Ok(mut listed) = LISTED.lock() {
                 *listed = Some(Listed { objects, at: Some(Instant::now()), asked: false });
             }
