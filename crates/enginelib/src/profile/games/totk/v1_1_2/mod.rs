@@ -233,19 +233,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         extra: 3,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::engine::actor::actor_mgr::set_layout(crate::profile::engines::modulesystem::engine::actor::actor_mgr::Layout {
-        list_node: 0x14,
+    crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
         state_made: 3,
-        pre_actor: 0x370,
         state_awake: 4,
-        lists: [0x3c0, 0x3d8, 0x3f0],
+        pre_actor: 0x370,
         pause_groups: [0x3f4, 0x3f8],
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::engine::framework::sp_step_rate::set_layout(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Layout {
-        type_count: 0x8,
-        types: 0x10,
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At { instance: 0x462ab30, lists: [0x3c0, 0x3d8, 0x3f0], list_node: 0x14 });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::engine::framework::sp_step_rate::AT.give(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::At {
+        instance: 0x4631410,
+        members: crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Members { type_count: 0x8, types: 0x10 },
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::pre_actor_renderer::set_layout(crate::profile::engines::modulesystem::pre_actor_renderer::Layout {
@@ -504,8 +504,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
     }
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(0x462ab30);
-    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::main_view::install(base, mem_space, crate::profile::engines::modulesystem::editor::main_view::Addrs {
         pass: 0x96e6fc,
         call: 0x9529fc,
@@ -529,7 +527,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             apply_env_set: 0x11828d4,
             placement_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
-            time_rates: 0x4631410,
             resource_mgr: 0x47160d8,
             known_as: crate::profile::games::totk::npc_names::known_as,
         },

@@ -82,7 +82,7 @@ unsafe fn call(object: u64, method: u64, args: &[u64]) -> Option<u64> {
 /// player again. On the game's main thread.
 pub fn set(place: Option<[f32; 3]>) {
     let Some(a) = ADDRS.get() else { return };
-    if place.is_some() && crate::profile::engines::modulesystem::editor::session::game_goes_elsewhere() {
+    if place.is_some() && crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         return;
     }
     let owner = (crate::guest::exec::crash_handler::get_guest_base() + a.owner) as u64;
@@ -114,7 +114,7 @@ pub fn set(place: Option<[f32; 3]>) {
 
 /// Between two frames: another place is loaded around the player.
 fn update() {
-    if TAKEN.load(Ordering::Relaxed) && ADDRS.get().is_some() && crate::profile::engines::modulesystem::editor::session::game_goes_elsewhere() {
+    if TAKEN.load(Ordering::Relaxed) && ADDRS.get().is_some() && crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         set(None);
     }
 }

@@ -122,7 +122,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);
     if crate::host::workspace::is_active() {
-        crate::profile::engines::modulesystem::engine::actor::actor_mgr::goes_on(*((component + l().component_actor) as *const u64));
+        crate::profile::engines::modulesystem::editor::freeze::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
         scene
@@ -278,7 +278,7 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 fn update() {
     *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
     let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
-    if crate::profile::engines::modulesystem::editor::session::game_goes_elsewhere() {
+    if crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         // What it loads is around the player.
         return set(false);
     }

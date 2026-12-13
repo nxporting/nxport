@@ -10,6 +10,7 @@ pub mod bcett;
 pub mod byml;
 pub mod debug_draw;
 pub mod drawn_object;
+pub mod freeze;
 pub mod main_view;
 pub mod objects;
 pub mod picking;
@@ -75,8 +76,6 @@ pub struct Addrs {
     pub placement_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
-    /// Points at the static pointer to the slow motion's manager.
-    pub time_rates: usize,
     /// Static pointer to the resource manager.
     pub resource_mgr: usize,
     /// What the player knows an actor type as.
@@ -92,7 +91,9 @@ static EDITOR: std::sync::OnceLock<ModuleSystemEditor> = std::sync::OnceLock::ne
 
 /// Sets the editor up for the running game, with its addresses (once, by the game's profile).
 pub fn install(addrs: Addrs) {
-    let _ = EDITOR.set(ModuleSystemEditor { addrs });
+    if EDITOR.set(ModuleSystemEditor { addrs }).is_ok() {
+        crate::profile::game_thread::each_frame(freeze::update);
+    }
 }
 
 /// Runs `f` with the editor, once the game's profile has set it up.
@@ -324,13 +325,12 @@ impl ModuleSystemEditor {
     }
 
     pub fn frozen(&self) -> Option<bool> {
-        Some(session::frozen())
+        Some(freeze::frozen())
     }
 
     pub fn freeze(&self, on: bool) {
-        let time_rates = self.addrs.time_rates;
-        if session::want_frozen(on) {
-            crate::profile::game_thread::post(move || session::freeze(time_rates));
+        if freeze::want(on) {
+            crate::profile::game_thread::post(freeze::apply);
         }
     }
 
