@@ -1,5 +1,6 @@
 // gsys::ModelScene and gsys::ModelSceneEnv: a model scene, its environment, and the env sets the environment can switch
-// between, each a named combination of environment parameter files. gsys draws every 3D layer's model scene in render
+// between, each a named combination of environment parameter files; and the game's model-scene slots, one scene each
+// (slot 0 the field, slot 1 the UI), whose class the binary does not name. gsys draws every 3D layer's model scene in render
 // steps; in the DebugInfo step (after the scene's lighting, sky and translucent passes) it calls ModelScene::drawDebug,
 // whose body retail leaves empty.
 
@@ -16,12 +17,41 @@ pub struct ModelScene(pub u64);
 #[derive(Clone, Copy)]
 pub struct ModelSceneEnv(pub u64);
 
+/// The game's model-scene slots.
+#[derive(Clone, Copy)]
+pub struct SceneSlots(u64);
+
+impl SceneSlots {
+    /// The game's, from the static it keeps them in.
+    pub fn instance() -> Option<Self> {
+        read_u64(in_main(AT.get()?.scene_slots)).filter(|&o| o != 0).map(Self)
+    }
+
+    // Members.
+
+    /// The live scenes, with their slot indices (empty slots skipped).
+    pub fn scenes(&self) -> Vec<(u64, ModelScene)> {
+        let Some(at) = AT.get() else { return Vec::new() };
+        let (Some(count), Some(slots)) = (read_u32(self.0 + at.slot_count), read_u64(self.0 + at.slot_array)) else {
+            return Vec::new();
+        };
+        (0..count.min(64) as u64)
+            .filter_map(|i| read_u64(slots + i * at.slot_stride).filter(|&s| s != 0).map(|s| (i, ModelScene(s))))
+            .collect()
+    }
+}
+
 impl ModelScene {
     // Members.
 
     /// Its environment, which it embeds.
     pub fn env(&self) -> Option<ModelSceneEnv> {
         Some(ModelSceneEnv(self.0 + AT.get()?.scene_env))
+    }
+
+    /// Its agl::env::EnvObjMgr, which it embeds.
+    pub fn env_obj_mgr(&self) -> Option<super::agl::EnvObjMgr> {
+        Some(super::agl::EnvObjMgr(self.0 + AT.get()?.scene_env_obj_mgr))
     }
 }
 
@@ -52,6 +82,15 @@ impl ModelSceneEnv {
                 Some((i, read_u64(set + at.set_name).and_then(|p| read_cstr(p, 128))?))
             })
             .collect()
+    }
+
+    // Methods.
+
+    /// Switches it to its env set `index`, at once (unit 0, the scene's own data set). On the game's main thread.
+    pub fn apply_env_set(&self, index: u32) {
+        let Some(at) = AT.get() else { return };
+        // SAFETY: the game's own switch, of a live scene's environment.
+        unsafe { crate::guest::call(in_main(at.apply_env_set) as usize, &[self.0, index as u64, 1, 0]) };
     }
 }
 
@@ -133,6 +172,16 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
+    /// The model-scene slots: the static pointer to their owner, and its slot table (count, array, stride; the slot's
+    /// scene first).
+    pub scene_slots: usize,
+    pub slot_count: u64,
+    pub slot_array: u64,
+    pub slot_stride: u64,
+    /// gsys::ModelScene embeds its agl::env::EnvObjMgr here.
+    pub scene_env_obj_mgr: u64,
+    /// ModelSceneEnv's switch to one of its env sets: (env, set, flags, unit).
+    pub apply_env_set: usize,
     /// gsys::ModelScene embeds its ModelSceneEnv here.
     pub scene_env: u64,
     /// ModelSceneEnv: its data set units (count, array).

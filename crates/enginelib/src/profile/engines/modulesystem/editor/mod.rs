@@ -33,50 +33,14 @@ mod journal;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::{self, ParamValue};
+use crate::profile::libs::gsys::{ModelScene, SceneSlots};
 use crate::profile::libs::agl_renderer::Renderer;
 use self::objects::{
     CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, PlacedActor, Transform,
 };
-use crate::guest::memory::{read_u32, read_u64};
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// Scene slot table of the slot owner.
-    pub slot_count: u64,
-    pub slot_array: u64,
-    pub slot_stride: u64,
-    /// gsys::ModelScene embeds its agl::env::EnvObjMgr here.
-    pub scene_env_obj_mgr: u64,
-    /// The resource manager's table of the memory each file needs: how many, and for each the CRC32 of its path and the size.
-    pub resource_sizes: u64,
-    pub sizes_count: u64,
-    pub sizes: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("editor: no layout given")
-}
-
-/// Per-game, per-version addresses (all main+offset) the editor reads the game through.
+/// What the game's profile gives the editor.
 pub struct Addrs {
-    /// Static pointer to the object owning the game's model-scene slots (slot table at +0x48, slot count at +0x40,
-    /// 0x60 bytes per slot, the slot's gsys::ModelScene at +0).
-    pub scene_slots: usize,
-    /// The game's agl::env EnvObj type-info table.
-    pub env_type_info: usize,
-    /// The editor's icon-name table the EnvObj types index.
-    pub env_icon_names: usize,
-    /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
-    pub apply_env_set: usize,
-    /// Static pointer to the resource manager.
-    pub resource_mgr: usize,
     /// What the player knows an actor type as.
     pub known_as: fn(&str) -> Option<String>,
 }
@@ -110,38 +74,13 @@ pub struct ModuleSystemEditor {
 }
 
 impl ModuleSystemEditor {
-    fn base() -> u64 {
-        crate::guest::exec::crash_handler::get_guest_base() as u64
-    }
-
-    fn global(offset: usize) -> Option<u64> {
-        let base = Self::base();
-        (base != 0).then(|| read_u64(base + offset as u64)).flatten().filter(|&m| m != 0)
-    }
-
     fn placement_mgr(&self) -> Option<PlacementMgr> {
         PlacementMgr::instance()
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
     fn scenes(&self) -> Vec<(u64, u64)> {
-        Self::scenes_at(self.addrs.scene_slots)
-    }
-
-    fn scenes_at(scene_slots: usize) -> Vec<(u64, u64)> {
-        let base = Self::base();
-        if base == 0 {
-            return Vec::new();
-        }
-        let Some(owner) = read_u64(base + scene_slots as u64).filter(|&o| o != 0) else {
-            return Vec::new();
-        };
-        let (Some(count), Some(slots)) = (read_u32(owner + l().slot_count), read_u64(owner + l().slot_array)) else {
-            return Vec::new();
-        };
-        (0..count.min(64) as u64)
-            .filter_map(|i| read_u64(slots + i * l().slot_stride).filter(|&s| s != 0).map(|s| (i, s)))
-            .collect()
+        SceneSlots::instance().map(|s| s.scenes().into_iter().map(|(i, m)| (i, m.0)).collect()).unwrap_or_default()
     }
 }
 
@@ -155,12 +94,10 @@ impl ModuleSystemEditor {
     }
 
     pub fn objects(&self) -> Vec<EditorObject> {
-        let type_info = Self::base() + self.addrs.env_type_info as u64;
-        let icon_names = Self::base() + self.addrs.env_icon_names as u64;
         let mut out = Vec::new();
         for (slot, scene) in self.scenes() {
             let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
-            for folder in agl::EnvObjMgr(scene + l().scene_env_obj_mgr).tree(type_info, icon_names) {
+            for folder in ModelScene(scene).env_obj_mgr().map(|m| m.tree()).unwrap_or_default() {
                 let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
                 for (label, id) in folder.objs {
                     out.push(EditorObject {
@@ -213,31 +150,10 @@ impl ModuleSystemEditor {
     }
 
     pub fn allow_file_size(&self, path: &str, size: u32) -> bool {
-        let Some(table) = Self::global(self.addrs.resource_mgr).and_then(|m| read_u64(m + l().resource_sizes)) else {
-            return false;
-        };
-        let (Some(count), Some(sizes)) = (read_u32(table + l().sizes_count), read_u64(table + l().sizes)) else { return false };
-        let hash = crate::profile::libs::sead_hash_crc32::calc_hash(path.as_bytes());
-        // Sorted by hash.
-        let (mut from, mut to) = (0, count as u64);
-        while from < to {
-            let middle = (from + to) / 2;
-            let at = sizes + middle * 8;
-            let Some(h) = read_u32(at) else { return false };
-            if h == hash {
-                return read_u32(at + 4).is_some_and(|now| now >= size) || crate::guest::memory::write_u32(at + 4, size);
-            }
-            if h < hash {
-                from = middle + 1;
-            } else {
-                to = middle;
-            }
-        }
-        false
+        crate::profile::engines::modulesystem::ares::SizeTable::instance().is_some_and(|t| t.allow(path, size))
     }
 
     pub fn env_sets(&self) -> Vec<(u64, String, Vec<(u32, String)>, Option<u32>)> {
-        use crate::profile::libs::gsys::ModelScene;
         // The main scene only: the game takes an environment object of the second one's own env set for granted
         // (it draws its cube maps with it), which the others do not all have.
         self.scenes()
@@ -350,14 +266,11 @@ impl ModuleSystemEditor {
     }
 
     pub fn apply_env_set(&self, scene: u64, index: u32) {
-        let f = Self::base() as usize + self.addrs.apply_env_set;
-        let Some(env) = crate::profile::libs::gsys::ModelScene(scene).env().map(|e| e.0) else { return };
-        // flags bit 0: apply now; unit 0, the scene's own data set.
-        let scene_slots = self.addrs.scene_slots;
         crate::profile::game_thread::post(move || {
             // The scene may have been replaced since the editor listed it (an area change): apply only to a live one.
-            if Self::scenes_at(scene_slots).iter().any(|&(_, s)| s == scene) {
-                unsafe { crate::guest::call(f, &[env, index as u64, 1, 0]) };
+            let live = SceneSlots::instance().is_some_and(|s| s.scenes().iter().any(|&(_, m)| m.0 == scene));
+            if let Some(env) = ModelScene(scene).env().filter(|_| live) {
+                env.apply_env_set(index);
             }
         });
     }

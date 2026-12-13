@@ -155,16 +155,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         told: 0x48,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::set_layout(crate::profile::engines::modulesystem::editor::Layout {
-        slot_count: 0x40,
-        slot_array: 0x48,
-        slot_stride: 0x60,
-        scene_env_obj_mgr: 0x4390,
-        resource_sizes: 0x5f0,
-        sizes_count: 0x8,
-        sizes: 0x10,
-    });
-    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
         state_made: 3,
@@ -302,6 +292,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 draw_debug: 0x222570c,
                 viewport_apply: 0x74474c,
                 barrier_targets: 0xc26458,
+                scene_slots: 0x4722c68,
+                slot_count: 0x40,
+                slot_array: 0x48,
+                slot_stride: 0x60,
+                scene_env_obj_mgr: 0x4390,
+                apply_env_set: 0x11828d4,
             },
         );
         crate::profile::engines::modulesystem::editor::debug_draw::install(
@@ -475,6 +471,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_name: 0x10,
             arg_alignment: 0x24,
             arg_heap: 0x60,
+            resource_system: 0x47160d8,
+            resource_sizes: 0x5f0,
+            sizes_count: 0x8,
+            sizes: 0x10,
         });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
@@ -497,6 +497,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             env_type_list_index: 0x48,
             env_type_info_stride: 0x28,
             env_type_info_icon: 0x18,
+        env_type_info: 0x4714040,
+        env_icon_names: 0x45b7178,
     });
     #[cfg(nx_native)]
     crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At {
@@ -511,14 +513,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::install(
-        crate::profile::engines::modulesystem::editor::Addrs {
-            scene_slots: 0x4722c68,
-            env_type_info: 0x4714040,
-            env_icon_names: 0x45b7178,
-            apply_env_set: 0x11828d4,
-            resource_mgr: 0x47160d8,
-            known_as: crate::profile::games::totk::npc_names::known_as,
-        },
+        crate::profile::engines::modulesystem::editor::Addrs { known_as: crate::profile::games::totk::npc_names::known_as },
     );
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     crate::profile::engines::modulesystem::editor::ui::register();

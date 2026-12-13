@@ -5,13 +5,51 @@
 pub mod resource_size_table;
 pub mod zs_dic;
 
-use crate::guest::memory::read_u64;
+use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::in_main;
 
 /// Who loads, as the resource system lists it.
 const REQUESTER: &std::ffi::CStr = c"MapEditor";
 /// What the editor's files are aligned to, as the scene setup asks for its.
 const ALIGNMENT: u32 = 0x2000;
+
+/// The resource system's table of the memory each file needs: how many, and for each the CRC32 of its path and the size,
+/// sorted by the hash. The binary does not name the class that keeps it.
+#[derive(Clone, Copy)]
+pub struct SizeTable(u64);
+
+impl SizeTable {
+    /// The game's, from the static the resource system is kept in.
+    pub fn instance() -> Option<Self> {
+        let at = AT.get()?;
+        let system = read_u64(in_main(at.resource_system)).filter(|&m| m != 0)?;
+        read_u64(system + at.resource_sizes).filter(|&t| t != 0).map(Self)
+    }
+
+    // Added methods.
+
+    /// Has the game make room for `size` bytes when it loads `path`, at least. Returns whether it will.
+    pub fn allow(&self, path: &str, size: u32) -> bool {
+        let Some(at) = AT.get() else { return false };
+        let (Some(count), Some(sizes)) = (read_u32(self.0 + at.sizes_count), read_u64(self.0 + at.sizes)) else { return false };
+        let hash = crate::profile::libs::sead_hash_crc32::calc_hash(path.as_bytes());
+        let (mut from, mut to) = (0, count as u64);
+        while from < to {
+            let middle = (from + to) / 2;
+            let entry = sizes + middle * 8;
+            let Some(h) = read_u32(entry) else { return false };
+            if h == hash {
+                return read_u32(entry + 4).is_some_and(|now| now >= size) || crate::guest::memory::write_u32(entry + 4, size);
+            }
+            if h < hash {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        false
+    }
+}
 
 /// A loaded file, held until dropped.
 pub struct Handle {
@@ -105,6 +143,11 @@ pub struct At {
     pub arg_name: usize,
     pub arg_alignment: usize,
     pub arg_heap: usize,
+    /// The resource system (the static pointer to it), and its table of file sizes (count, array).
+    pub resource_system: usize,
+    pub resource_sizes: u64,
+    pub sizes_count: u64,
+    pub sizes: u64,
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();

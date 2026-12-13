@@ -7,7 +7,7 @@
 // so their values are taken from the instructions their vtable slots point at.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64, readable_exec};
-use crate::profile::given::Given;
+use crate::profile::given::{in_main, Given};
 
 /// agl::utl::ParameterType, as returned by getType(). The value types the editor shows and edits are named; the others
 /// (curves, large string buffers) are carried as Other(type).
@@ -191,11 +191,12 @@ impl EnvObjMgr {
 
     // Added methods.
 
-    /// Its tree. Names are the game's own where it set them; otherwise the type name from the game's type-info table
-    /// (`type_info`) and, for objects, type name + index, which is how the game names them ("%s%d"). Object icons are
-    /// the type's entry of the icon-name table (`icon_names`).
-    pub fn tree(&self, type_info: u64, icon_names: u64) -> Vec<EnvFolder> {
+    /// Its tree. Names are the game's own where it set them; otherwise the type name from the game's EnvObj type-info
+    /// table and, for objects, type name + index, which is how the game names them ("%s%d"). Object icons are the type's
+    /// entry of the icon-name table.
+    pub fn tree(&self) -> Vec<EnvFolder> {
         let (Some(at), Some(list)) = (AT.get(), self.list()) else { return Vec::new() };
+        let (type_info, icon_names) = (in_main(at.env_type_info), in_main(at.env_icon_names));
         list.lists()
             .into_iter()
             .map(|types| {
@@ -379,6 +380,9 @@ pub struct At {
     /// The game's EnvObj type-info table: stride, and the index into the editor's icon-name table.
     pub env_type_info_stride: u64,
     pub env_type_info_icon: u64,
+    /// The game's EnvObj type-info table, and the icon-name table its entries index (main + offset).
+    pub env_type_info: usize,
+    pub env_icon_names: usize,
 }
 
 pub static AT: Given<At> = Given::new();
