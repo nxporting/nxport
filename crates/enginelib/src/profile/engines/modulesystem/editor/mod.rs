@@ -75,7 +75,8 @@ pub struct Addrs {
     pub placement_mgr: usize,
     /// Static pointer to BancModule.
     pub banc_module: usize,
-    pub pause: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs,
+    /// Points at the static pointer to the slow motion's manager.
+    pub time_rates: usize,
     /// Static pointer to the resource manager.
     pub resource_mgr: usize,
     /// What the player knows an actor type as.
@@ -323,13 +324,13 @@ impl ModuleSystemEditor {
     }
 
     pub fn frozen(&self) -> Option<bool> {
-        Some(crate::profile::engines::modulesystem::engine::system::pause_mgr::asked())
+        Some(session::frozen())
     }
 
     pub fn freeze(&self, on: bool) {
-        let addrs = self.addrs.pause;
-        if crate::profile::engines::modulesystem::engine::system::pause_mgr::want(on) {
-            crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::engine::system::pause_mgr::apply(addrs));
+        let time_rates = self.addrs.time_rates;
+        if session::want_frozen(on) {
+            crate::profile::game_thread::post(move || session::freeze(time_rates));
         }
     }
 

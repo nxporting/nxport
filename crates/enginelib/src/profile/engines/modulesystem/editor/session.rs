@@ -2,7 +2,12 @@
 // free camera, with which time stands still and everything is where the map has it, and what else of the game's is in the
 // way) and given back when it is closed.
 
-use std::sync::Mutex;
+use std::ffi::CStr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use crate::profile::engines::modulesystem::engine::framework::sp_step_rate;
+use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
 
 
 struct Session {
@@ -78,4 +83,83 @@ pub fn update() {
         s.place = false;
         super::with(|b| b.put_all_back());
     }
+}
+
+// The freeze: a pause type of the editor's own, added to the game's as the development build had one (PauseMgr::add_type).
+// It stops the world while what is near goes on loading; time all but stands still too, for the actors that go on
+// (actor_mgr, sp_step_rate).
+const FREEZE: &CStr = c"MapEditPause";
+const STOPS: [&CStr; 18] = [
+    c"Custom_ASGlobalFrame",
+    c"Custom_ActorCalcExceptFarDelete",
+    c"Custom_AllowStartScript",
+    c"Custom_AmiiboMgr",
+    c"Custom_AutoPlacementMgr",
+    c"Custom_AutoSaveCount",
+    c"Custom_ChallengeFollowerMgr",
+    c"Custom_Chemical",
+    c"Custom_CompanionMgrSummon",
+    c"Custom_CraftSignboardMgr",
+    c"Custom_DragonMgr",
+    c"Custom_EnergyGaugeMgr",
+    c"Custom_Footprint",
+    c"Custom_GameBalance",
+    c"Custom_PhysicsUpdateWorld",
+    c"Custom_PlayReportCount",
+    c"Custom_TimerMgr",
+    c"Custom_WorldMgr",
+];
+
+/// The pause types the game asks for while it goes to another place. (LoadingPause is also asked for where it only waits
+/// for what is around.)
+const GOING_ELSEWHERE: [&CStr; 2] = [c"SceneTransition", c"SceneBeginning"];
+
+/// Whether the world stands still, and whether the editor wants it to.
+static FROZEN: AtomicBool = AtomicBool::new(false);
+static WANTS_FROZEN: AtomicBool = AtomicBool::new(false);
+
+pub fn frozen() -> bool {
+    FROZEN.load(Ordering::Relaxed)
+}
+
+/// Wants the world to stand still, or no more. Returns whether that is new: `freeze` is then to be called on the game's
+/// main thread.
+pub fn want_frozen(on: bool) -> bool {
+    WANTS_FROZEN.swap(on, Ordering::Relaxed) != on
+}
+
+/// Has the world stand still as wanted, or go on. `time_rates` points at the static pointer to the slow motion's manager.
+/// On the game's main thread.
+pub fn freeze(time_rates: usize) {
+    let on = WANTS_FROZEN.load(Ordering::Relaxed);
+    let (Some(mgr), Some(hash)) = (PauseMgr::instance(), PauseMgr::hash(FREEZE)) else { return };
+    if frozen() == on {
+        return;
+    }
+    let base = crate::guest::exec::crash_handler::get_guest_base();
+    sp_step_rate::slow((base + time_rates) as u64, on);
+    if on {
+        let Some(stops) = STOPS.iter().map(|t| PauseMgr::hash(t)).collect::<Option<Vec<_>>>() else { return };
+        if mgr.add_type(hash, &stops).is_none() || mgr.request(hash).is_none() {
+            return;
+        }
+    } else {
+        mgr.release(hash);
+    }
+    FROZEN.store(on, Ordering::Relaxed);
+}
+
+/// Whether the game is going to another place (the free camera lets go then: what it loads is around the player). On the
+/// game's main thread.
+pub fn game_goes_elsewhere() -> bool {
+    static HASHES: OnceLock<[u32; 2]> = OnceLock::new();
+    let hashes = match HASHES.get() {
+        Some(h) => h,
+        None => {
+            let h = GOING_ELSEWHERE.map(PauseMgr::hash);
+            let (Some(a), Some(b)) = (h[0], h[1]) else { return false };
+            HASHES.get_or_init(|| [a, b])
+        }
+    };
+    PauseMgr::instance().is_some_and(|m| hashes.iter().any(|&h| m.is_asked(h)))
 }

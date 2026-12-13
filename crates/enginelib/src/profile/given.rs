@@ -1,0 +1,23 @@
+// What a game's profile gives the class files of a shared engine or library: where this version of the game keeps a
+// class (its instance, its functions, its members' offsets). Each class file holds one, `AT`, at its end; the version's
+// files give it at startup, before anything asks.
+
+use std::sync::OnceLock;
+
+pub struct Given<T>(OnceLock<T>);
+
+impl<T> Given<T> {
+    pub const fn new() -> Self {
+        Self(OnceLock::new())
+    }
+
+    /// Gives this version's (once).
+    pub fn give(&self, at: T) {
+        let _ = self.0.set(at);
+    }
+
+    /// This version's, once given.
+    pub fn get(&self) -> Option<&T> {
+        self.0.get()
+    }
+}

@@ -75,7 +75,6 @@ pub struct Addrs {
     /// (its component in x19): `ldr w8, [x0, #0x948]; tbz w8, #5; tbz w8, #4; bl`.
     pub edited: usize,
     pub edited_code: [u32; 4],
-    pub pause: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs,
     /// The camera the module registers, and the view it takes over.
     pub camera: u32,
     pub view: &'static CStr,
@@ -279,7 +278,7 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 fn update() {
     *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
     let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
-    if crate::profile::engines::modulesystem::engine::system::pause_mgr::loading(a.pause) {
+    if crate::profile::engines::modulesystem::editor::session::game_goes_elsewhere() {
         // What it loads is around the player.
         return set(false);
     }

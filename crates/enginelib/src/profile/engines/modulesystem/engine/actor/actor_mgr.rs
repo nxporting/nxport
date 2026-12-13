@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::profile::engines::modulesystem::engine::system::pause_mgr;
+use crate::profile::engines::modulesystem::editor::session;
 use crate::profile::engines::modulesystem::pre_actor;
 use crate::guest::memory::{read_u32, read_u64, write_u32};
 
@@ -61,7 +61,7 @@ pub fn install(mgr: usize) {
 /// Each frame.
 fn update() {
     let mut taken_out = TAKEN_OUT.lock().unwrap();
-    let paused = pause_mgr::asked();
+    let paused = session::frozen();
     taken_out.retain(|&actor, t| {
         if !is(actor, t.pre_actor) {
             return false;
@@ -104,7 +104,7 @@ pub fn awake(pre_actor: u64) -> bool {
 /// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.
 pub fn moved(pre_actor: u64) {
     let Some(actor) = pre_actor::actor(pre_actor).filter(|_| awake(pre_actor)) else { return };
-    if pause_mgr::asked() {
+    if session::frozen() {
         take_out(&mut TAKEN_OUT.lock().unwrap(), actor, pre_actor, true);
     }
 }

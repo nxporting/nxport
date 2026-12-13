@@ -206,16 +206,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         model_unit: 0x258,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::engine::system::pause_mgr::set_layout(crate::profile::engines::modulesystem::engine::system::pause_mgr::Layout {
-        type_count: 0x0,
-        types: 0x8,
-        things: 0x10,
-        thing_bits: 0x18,
-        things_size: 0x24,
-        told: 0x48,
-        type_stride: 0x20,
-        type_hash: 0x8,
-        type_asked: 0x1c,
+    crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
+        instance: 0x47251a8,
+        hash: 0x688b3c,
+        release: 0xf60d28,
+        members: crate::profile::engines::modulesystem::engine::system::pause_mgr::Members { type_count: 0x0, types: 0x8, things: 0x10, thing_bits: 0x18, things_size: 0x24, told: 0x48 },
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::set_layout(crate::profile::engines::modulesystem::editor::Layout {
@@ -357,7 +352,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mem_space,
         crate::profile::engines::modulesystem::reference_position::Addrs {
             owner: 0x462b058,
-            pause: PAUSE,
             kept: 0xb39be4,
             kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c],
         },
@@ -398,7 +392,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             look_at_camera: 0x45b55a8,
             edited: 0x6aec0c,
             edited_code: [0xb949_4808, 0x3628_00c8, 0x3620_00a8, 0x943e_ff94],
-            pause: PAUSE,
             camera: 2,
             view: c"Main_3D_0",
         },
@@ -419,9 +412,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
-    #[cfg(nx_native)]
-    const PAUSE: crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs =
-        crate::profile::engines::modulesystem::engine::system::pause_mgr::Addrs { mgr: 0x47251a8, hash: 0x688b3c, release: 0xf60d28, time_rates: 0x4631410 };
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::pre_actor_renderer::install(crate::profile::engines::modulesystem::pre_actor_renderer::Addrs {
         place_instanced: 0x8b108c,
@@ -539,7 +529,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             apply_env_set: 0x11828d4,
             placement_mgr: 0x471f4a8,
             banc_module: 0x471f6e0,
-            pause: PAUSE,
+            time_rates: 0x4631410,
             resource_mgr: 0x47160d8,
             known_as: crate::profile::games::totk::npc_names::known_as,
         },
