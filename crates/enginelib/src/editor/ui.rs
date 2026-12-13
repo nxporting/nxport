@@ -1,16 +1,15 @@
-// The editor's windows: a docking workspace drawn into the overlay's Dear ImGui context on the Presentation Thread,
-// with the game's picture in its Game window in the centre; and the queued input applied to that context.
-//
-// Layout: a menu bar (File / Edit / View), then a dockspace over the viewport with a default split: World and Map file
-// on the left, Selected and Map file entry on the right, Tools along the bottom, the Game window in the centre. Map
-// file and Map file entry edit a map file as a whole; World lists the live objects (through the backend), and Selected
-// edits the one selected there or in the game (through the Document).
+// The map editor's tools in the workspace (host/workspace): its windows (World, Map file, Map file entry, Selected, File
+// Override, Tools), its menus (File, Edit, and the camera's in View), and what it does each frame: the selection, the
+// free camera, the handles and clicks in the game's picture. Map file and Map file entry edit a map file as a whole;
+// World lists the live objects (through the backend), and Selected edits the one selected there or in the game (through
+// the Document).
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
-use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
+use imgui::{Key, MouseButton, Ui};
+
+use crate::host::workspace::{Game, Side, Tools, Window};
 
 use super::actor_panel;
 use super::backend::{self, FieldValue};
@@ -20,43 +19,12 @@ use super::gizmo::{Gizmo, Mode};
 use super::journal::Journal;
 use super::byml::Byml;
 use super::output::{ModBuilder, Project, DEFAULT_MOD};
-use super::InputEvent;
 
-/// The docking window keys (stable ids), created once.
-struct Keys {
-    outliner: WindowKey,
-    props: WindowKey,
-    inspector: WindowKey,
-    actor: WindowKey,
-    fileov: WindowKey,
-    tools: WindowKey,
-    game: WindowKey,
-}
-
-fn keys() -> &'static Keys {
-    static K: OnceLock<Keys> = OnceLock::new();
-    K.get_or_init(|| Keys {
-        outliner: WindowKey::new("ed_map_file", "Map file").unwrap(),
-        props: WindowKey::new("ed_map_entry", "Map file entry").unwrap(),
-        inspector: WindowKey::new("ed_world", "World").unwrap(),
-        actor: WindowKey::new("ed_selected", "Selected").unwrap(),
-        fileov: WindowKey::new("ed_fileov", "File Override").unwrap(),
-        tools: WindowKey::new("ed_tools", "Tools").unwrap(),
-        game: WindowKey::new("ed_game", "Game").unwrap(),
-    })
-}
 
 struct State {
-    /// The Game window at the last frame: its area (pixels: x, y, width, height), whether the mouse is over it, and
-    /// whether it was docked (None before its first frame).
+    /// The game's window as of the last frame: its area (pixels: x, y, width, height) and whether the mouse is over it.
     game: [f32; 4],
     game_hovered: bool,
-    game_docked: Option<bool>,
-    show_outliner: bool,
-    show_props: bool,
-    show_inspector: bool,
-    show_actor: bool,
-    show_fileov: bool,
     // Map (bcett) editing.
     path: String,
     doc: Option<Byml>,
@@ -92,26 +60,13 @@ struct State {
     // File Override.
     fo_target: String,
     fo_source: String,
-    /// The open windows, as remembered.
-    open_saved: Vec<&'static str>,
-}
-
-/// Where the open windows are remembered, for every game.
-fn windows_file() -> Option<PathBuf> {
-    Some(crate::config::support_dir()?.join("editor_windows2.txt"))
 }
 
 impl Default for State {
     fn default() -> Self {
-        let mut state = State {
+        State {
             game: [0.0; 4],
             game_hovered: false,
-            game_docked: None,
-            show_outliner: false,
-            show_props: false,
-            show_inspector: true,
-            show_actor: true,
-            show_fileov: false,
             path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
             doc: None,
             doc_path: String::new(),
@@ -137,58 +92,46 @@ impl Default for State {
             env_scenes: Vec::new(),
             fo_target: String::new(),
             fo_source: String::new(),
-            open_saved: Vec::new(),
-        };
-        if let Some(text) = windows_file().and_then(|f| std::fs::read_to_string(f).ok()) {
-            for (name, open) in state.windows() {
-                *open = text.lines().any(|l| l == name);
-            }
-        }
-        state.open_saved = state.open_windows();
-        state
-    }
-}
-
-impl State {
-    fn windows(&mut self) -> [(&'static str, &mut bool); 5] {
-        [
-            ("Map file", &mut self.show_outliner),
-            ("Map file entry", &mut self.show_props),
-            ("World", &mut self.show_inspector),
-            ("Selected", &mut self.show_actor),
-            ("File Override", &mut self.show_fileov),
-        ]
-    }
-
-    fn open_windows(&mut self) -> Vec<&'static str> {
-        self.windows().into_iter().filter(|(_, open)| **open).map(|(name, _)| name).collect()
-    }
-
-    /// Remembers which windows are open, when that changed.
-    fn remember_windows(&mut self) {
-        let open = self.open_windows();
-        if open != self.open_saved {
-            if let Some(file) = windows_file() {
-                if let Err(e) = std::fs::write(&file, open.join("\n")) {
-                    self.status = format!("{}: {e}", file.display());
-                }
-            }
-            self.open_saved = open;
         }
     }
 }
+
 
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(State::default()))
 }
 
-/// Draw the editor workspace. Called from the overlay while the editor has focus.
-pub fn render(ui: &Ui, _w: f32, _h: f32) {
-    let k = keys();
-    let mut guard = state().lock().unwrap();
-    let st = &mut *guard;
+/// The map editor's tools, as the workspace shows them.
+static TOOLS: Tools = Tools {
+    windows: &[
+        Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
+        Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
+        Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| actor_panel::draw(ui, &mut st.document)) },
+        Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
+        Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
+        Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
+    ],
+    menus: |ui| with(|st| menus(ui, st)),
+    view: |ui| with(|st| view(ui, st)),
+    status: |ui| with(|st| status(ui, st)),
+    frame: |ui, game| with(|st| frame(ui, st, game)),
+    focus: |on| if on { super::session::enter() } else { super::session::leave() },
+};
 
+/// Puts the map editor's tools in the workspace.
+pub fn register() {
+    crate::host::workspace::register(&TOOLS);
+}
+
+fn with(f: impl FnOnce(&mut State)) {
+    f(&mut state().lock().unwrap());
+}
+
+/// Each frame, before the windows: the document, the journal, the selection, the keyboard's shortcuts, edit mode, the
+/// free camera, and the handles and clicks in the game's picture.
+fn frame(ui: &Ui, st: &mut State, game: &Game) {
+    (st.game, st.game_hovered) = (game.area, game.hovered);
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
     if !ui.is_any_item_active() && !st.gizmo.dragging() {
         st.document.finish_drag();
@@ -214,155 +157,73 @@ pub fn render(ui: &Ui, _w: f32, _h: f32) {
             st.save();
         }
     }
-
     super::session::update();
     st.camera.update(ui, st.game, st.game_hovered);
     handles(ui, st);
     click_select(ui, st, &project);
-
-    ui.main_menu_bar(|| {
-        ui.menu("File", || {
-            if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
-                st.save();
-            }
-            if st.journal.left() > 0 {
-                ui.separator();
-                let count = st.journal.left();
-                if ui.menu_item(format!("Restore {count} changes from the last time")) {
-                    st.status = match st.journal.restore(&mut st.document, &project) {
-                        Ok(n) => format!("{n} changes restored."),
-                        Err(e) => format!("Changes are not kept: {e}"),
-                    };
-                }
-                if ui.menu_item("Throw them away") {
-                    if let Err(e) = st.journal.discard() {
-                        st.status = e;
-                    }
-                }
-                ui.separator();
-            }
-            if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() > 0) {
-                st.out.clear();
-            }
-        });
-        ui.menu("Edit", || {
-            if ui.menu_item_enabled_selected_with_shortcut("Undo", "Cmd+Z", false, st.document.can_undo()) {
-                st.document.undo();
-            }
-            if ui.menu_item_enabled_selected_with_shortcut("Redo", "Shift+Cmd+Z", false, st.document.can_redo()) {
-                st.document.redo();
-            }
-        });
-        ui.menu("View", || {
-            if ui.menu_item("World") {
-                st.show_inspector = !st.show_inspector;
-            }
-            if ui.menu_item("Selected") {
-                st.show_actor = !st.show_actor;
-            }
-            if ui.menu_item("Map file") {
-                st.show_outliner = !st.show_outliner;
-            }
-            if ui.menu_item("Map file entry") {
-                st.show_props = !st.show_props;
-            }
-            if ui.menu_item("File Override") {
-                st.show_fileov = !st.show_fileov;
-            }
-            ui.separator();
-            if let Some(mut on) = backend::with(|b| b.free_camera()).flatten() {
-                if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
-                    backend::with(|b| b.set_free_camera(on));
-                }
-                ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
-                ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
-                ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
-            }
-            if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
-                if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
-                    backend::with(|b| b.show_primitives(on));
-                }
-            }
-        });
-        match st.unsaved() {
-            0 => {}
-            1 => ui.text_disabled("1 unsaved change"),
-            n => ui.text_disabled(format!("{n} unsaved changes")),
-        }
-        ui.text_disabled(&st.status);
-    });
-
-    // Dockspace over the viewport, the Game window in its central node. The default split is applied only when no layout
-    // exists (the user's own docking sticks), or when the Game window is not docked: a layout from before it had one.
-    let layout = DockLayout::split(
-        DockSplit::Down,
-        0.06,
-        DockLayout::tabs([&k.tools]),
-        DockLayout::split(
-            DockSplit::Left,
-            0.22,
-            DockLayout::tabs([&k.inspector, &k.outliner]),
-            DockLayout::split(
-                DockSplit::Right,
-                0.28,
-                DockLayout::tabs([&k.actor, &k.props]),
-                DockLayout::tabs([&k.game]),
-            ),
-        ),
-    );
-    // The dockspace paints the panels' background over all of it, leaving a hole only for an empty central node: with
-    // the Game window there it would cover the picture. The panels draw their own backgrounds.
-    let clear = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.0]);
-    let _ = ui
-        .dockspace()
-        .flags(DockNodeFlags::PASSTHRU_CENTRAL_NODE)
-        .layout(&layout, if st.game_docked == Some(false) { DockLayoutApply::Replace } else { DockLayoutApply::IfMissing })
-        .build();
-    drop(clear);
-    game_window(ui, st, &k.game);
-
-    if st.show_outliner {
-        ui.window(&k.outliner).build(|| outliner(ui, st));
-    }
-    if st.show_props {
-        ui.window(&k.props).build(|| properties(ui, st));
-    }
-    if st.show_inspector {
-        ui.window(&k.inspector).build(|| inspector_panel(ui, st));
-    }
-    if st.show_actor {
-        ui.window(&k.actor).build(|| actor_panel::draw(ui, &mut st.document));
-    }
-    if st.show_fileov {
-        ui.window(&k.fileov).build(|| fileoverride_panel(ui, st));
-    }
-    ui.window(&k.tools).build(|| tools(ui, st));
-    st.remember_windows();
 }
 
-/// The Game window: where the game's picture is, as Blender's 3D view is an area of its own. The game renders at its shape
-/// and is presented into it (present.rs); what the mouse does over it goes to the game.
-fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
-    use imgui::{WindowClass, WindowClassDockNodeFlags, WindowFlags};
-    let class = WindowClass::new(ui.get_id("ed_game_class"))
-        .dock_node_flags_override_set(WindowClassDockNodeFlags::NO_TAB_BAR | WindowClassDockNodeFlags::NO_UNDOCKING);
-    ui.set_next_window_class(&class);
-    let flags = WindowFlags::NO_BACKGROUND | WindowFlags::NO_SCROLLBAR | WindowFlags::NO_SCROLL_WITH_MOUSE;
-    // The picture runs to the window's edges.
-    let padding = ui.push_style_var(imgui::StyleVar::WindowPadding([0.0, 0.0]));
-    ui.window(key).flags(flags).build(|| {
-        let ([x, y], [w, h]) = (ui.cursor_screen_pos(), ui.content_region_avail());
-        st.game = [x, y, w, h];
-        st.game_hovered = ui.is_window_hovered();
-        st.game_docked = Some(ui.is_window_docked());
+fn menus(ui: &Ui, st: &mut State) {
+    let project = Project::current(&st.mod_name);
+    ui.menu("File", || {
+        if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
+            st.save();
+        }
+        if st.journal.left() > 0 {
+            ui.separator();
+            let count = st.journal.left();
+            if ui.menu_item(format!("Restore {count} changes from the last time")) {
+                st.status = match st.journal.restore(&mut st.document, &project) {
+                    Ok(n) => format!("{n} changes restored."),
+                    Err(e) => format!("Changes are not kept: {e}"),
+                };
+            }
+            if ui.menu_item("Throw them away") {
+                if let Err(e) = st.journal.discard() {
+                    st.status = e;
+                }
+            }
+            ui.separator();
+        }
+        if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() > 0) {
+            st.out.clear();
+        }
     });
-    drop(padding);
-    let [dw, dh] = ui.io().display_size();
-    let [x, y, w, h] = st.game;
-    let docked = st.game_docked == Some(true) && dw > 0.0 && dh > 0.0;
-    super::set_picture_area(docked.then_some([x / dw, y / dh, w / dw, h / dh]));
-    #[cfg(target_os = "macos")]
-    crate::host::display::screen_shape();
+    ui.menu("Edit", || {
+        if ui.menu_item_enabled_selected_with_shortcut("Undo", "Cmd+Z", false, st.document.can_undo()) {
+            st.document.undo();
+        }
+        if ui.menu_item_enabled_selected_with_shortcut("Redo", "Shift+Cmd+Z", false, st.document.can_redo()) {
+            st.document.redo();
+        }
+    });
+}
+
+/// The camera and the primitive models, in View.
+fn view(ui: &Ui, st: &mut State) {
+    if let Some(mut on) = backend::with(|b| b.free_camera()).flatten() {
+        if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
+            backend::with(|b| b.set_free_camera(on));
+        }
+        ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
+        ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
+        ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
+    }
+    if let Some(mut on) = backend::with(|b| b.primitives_shown()).flatten() {
+        if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
+            backend::with(|b| b.show_primitives(on));
+        }
+    }
+}
+
+/// How much is unsaved, and what was done last, at the end of the menu bar.
+fn status(ui: &Ui, st: &mut State) {
+    match st.unsaved() {
+        0 => {}
+        1 => ui.text_disabled("1 unsaved change"),
+        n => ui.text_disabled(format!("{n} unsaved changes")),
+    }
+    ui.text_disabled(&st.status);
 }
 
 /// The camera's controls, centred under the Game window's picture, on one line: smaller wherever it would not fit, and not
@@ -444,7 +305,7 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
             st.document.select(id, label, project);
             st.insp_sel = Some(id);
-            st.show_actor = true;
+            crate::host::workspace::show("ed_selected");
         }
         Some(None) => {
             st.document.deselect();
@@ -486,7 +347,7 @@ impl Camera {
         let on = backend::with(|b| b.free_camera()).flatten() == Some(true) || crate::profile::debug_camera() == Some(true);
         if on {
             // While it steers, the mouse stays where it is.
-            let (a, b) = (std::mem::take(&mut *STEERED.lock().unwrap()), ui.io().mouse_delta());
+            let (a, b) = (crate::host::workspace::take_steered(), ui.io().mouse_delta());
             let by = [a[0] + b[0], a[1] + b[1]];
             let hint = if self.fly { self.flown(ui, by, hovered) } else { self.dragged(ui, by, hovered) };
             camera_hint(ui, game, hint);
@@ -497,7 +358,7 @@ impl Camera {
             backend::with(|b| b.load_around_camera(false));
             backend::with(|b| b.freeze(false));
         }
-        super::set_steers(on && hovered);
+        crate::host::workspace::set_steers(on && hovered);
         self.on = on;
     }
 
@@ -557,8 +418,6 @@ impl Camera {
     }
 }
 
-/// How far the mouse has steered since the last frame.
-static STEERED: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
 /// How far a stick is held for a pixel of a drag (it turns the camera a hundredth of a radian).
 const TURN: f32 = 0.3;
 /// How many times as fast a step of the wheel makes the flying, and how slow and fast it may get.
@@ -674,7 +533,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
                 if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
                     st.insp_sel = Some(*id);
                     st.document.select(*id, label, &project);
-                    st.show_actor = true;
+                    crate::host::workspace::show("ed_selected");
                 }
             }
         }
@@ -732,7 +591,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
         st.document.select(selected.id, kind, &Project::current(&st.mod_name));
-        st.show_actor = true;
+        crate::host::workspace::show("ed_selected");
     }
     if !details {
         return;
@@ -1157,85 +1016,4 @@ impl State {
         });
         self.pending = Some(answer);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Input: queued events applied to the overlay's Dear ImGui io (Presentation Thread, before the frame).
-// ---------------------------------------------------------------------------
-
-pub fn apply_input(io: &mut Io) {
-    for ev in super::drain_input() {
-        match ev {
-            InputEvent::MousePos(x, y) => {
-                let [w, h] = io.display_size();
-                io.add_mouse_pos_event([x * w, y * h]);
-            }
-            InputEvent::MouseButton(b, down) => {
-                let btn = match b {
-                    0 => MouseButton::Left,
-                    1 => MouseButton::Right,
-                    _ => MouseButton::Middle,
-                };
-                io.add_mouse_button_event(btn, down);
-            }
-            InputEvent::MouseSteer(x, y) => {
-                let [w, h] = io.display_size();
-                let mut steered = STEERED.lock().unwrap();
-                *steered = [steered[0] + x * w, steered[1] + y * h];
-            }
-            InputEvent::MouseWheel(x, y) => io.add_mouse_wheel_event([x, y]),
-            InputEvent::Key(code, down) => {
-                if let Some(key) = key_for(code) {
-                    io.add_key_event(key, down);
-                }
-            }
-            InputEvent::Char(c) => {
-                if let Some(c) = char::from_u32(c) {
-                    io.add_input_character(c);
-                }
-            }
-            InputEvent::Mods { shift, ctrl, alt, sup } => {
-                io.add_key_event(Key::ModShift, shift);
-                io.add_key_event(Key::ModCtrl, ctrl);
-                io.add_key_event(Key::ModAlt, alt);
-                io.add_key_event(Key::ModSuper, sup);
-            }
-        }
-    }
-}
-
-/// macOS virtual key codes for the keys Dear ImGui's widgets use (mirrors host/ui/window.rs::key_for).
-fn key_for(code: u16) -> Option<Key> {
-    Some(match code {
-        48 => Key::Tab,
-        18 => Key::Key1,
-        19 => Key::Key2,
-        20 => Key::Key3,
-        123 => Key::LeftArrow,
-        124 => Key::RightArrow,
-        125 => Key::DownArrow,
-        126 => Key::UpArrow,
-        116 => Key::PageUp,
-        121 => Key::PageDown,
-        115 => Key::Home,
-        119 => Key::End,
-        117 => Key::Delete,
-        51 => Key::Backspace,
-        49 => Key::Space,
-        36 => Key::Enter,
-        76 => Key::KeypadEnter,
-        53 => Key::Escape,
-        0 => Key::A,
-        2 => Key::D,
-        12 => Key::Q,
-        13 => Key::W,
-        14 => Key::E,
-        8 => Key::C,
-        9 => Key::V,
-        1 => Key::S,
-        7 => Key::X,
-        16 => Key::Y,
-        6 => Key::Z,
-        _ => return None,
-    })
 }

@@ -1,0 +1,197 @@
+// The workspace: while it has focus (F7 on macOS) the game's window becomes a docking workspace on the overlay's Dear ImGui
+// context, with the game's picture in a window of its own and around it the windows and menus a profile registers (its
+// tools). It receives the keyboard and mouse instead of the game: the game view queues input events on the main thread
+// (push_input), the overlay drains them into Dear ImGui and draws the workspace on the Presentation Thread (ui.rs).
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod ui;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// Where a window goes in the default layout, around the game's picture.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Side {
+    Left,
+    Right,
+    Bottom,
+}
+
+/// The game's window in the workspace as of the last frame: its area (pixels: x, y, width, height) and whether the mouse
+/// is over it.
+#[derive(Clone, Copy, Default)]
+pub struct Game {
+    pub area: [f32; 4],
+    pub hovered: bool,
+}
+
+/// One window of a profile's tools: its id and title, where it goes, whether it is open at first, and its drawing.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub struct Window {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub side: Side,
+    pub open: bool,
+    pub draw: fn(&dear_imgui_rs::Ui, &Game),
+}
+
+/// A profile's tools: its windows, its menus (drawn in the menu bar before View), what it adds to View, what it shows at the
+/// end of the menu bar, what it does each frame before the windows, and what it does when the workspace gets or loses focus.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub struct Tools {
+    pub windows: &'static [Window],
+    pub menus: fn(&dear_imgui_rs::Ui),
+    pub view: fn(&dear_imgui_rs::Ui),
+    pub status: fn(&dear_imgui_rs::Ui),
+    pub frame: fn(&dear_imgui_rs::Ui, &Game),
+    pub focus: fn(bool),
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+static TOOLS: OnceLock<&'static Tools> = OnceLock::new();
+
+/// The running game's profile puts its tools in the workspace (once).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn register(tools: &'static Tools) {
+    let _ = TOOLS.set(tools);
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn tools() -> Option<&'static Tools> {
+    TOOLS.get().copied()
+}
+
+/// Windows to open at the next frame, by id.
+static TO_SHOW: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Opens a tools' window (by its id) at the next frame.
+pub fn show(id: &'static str) {
+    if let Ok(mut s) = TO_SHOW.lock() {
+        s.push(id);
+    }
+}
+
+/// Whether the workspace has focus.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// Gives the workspace focus, or takes it away; returns the new state. The caller (the game view) drops any held game keys
+/// so the game does not see one stuck across the handover.
+pub fn toggle() -> bool {
+    let next = !is_active();
+    ACTIVE.store(next, Ordering::Relaxed);
+    drain_input();
+    if next {
+        // What was held when the workspace last had focus, it did not see let go.
+        (0..128).for_each(|code| push_input(InputEvent::Key(code, false)));
+        (0..3).for_each(|button| push_input(InputEvent::MouseButton(button, false)));
+        push_input(InputEvent::Mods { shift: false, ctrl: false, alt: false, sup: false });
+    } else {
+        set_picture_area(None);
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    if let Some(t) = tools() {
+        (t.focus)(next);
+    }
+    next
+}
+
+/// Where the game's picture is shown while the workspace has focus: its window, as fractions of the window (x, y, width,
+/// height from the top left). The game renders at that area's shape and is presented into it.
+static PICTURE_AREA: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+/// The game picture's area while the workspace has focus; None for the whole window.
+pub fn picture_area() -> Option<[f32; 4]> {
+    if !is_active() {
+        return None;
+    }
+    *PICTURE_AREA.lock().ok()?
+}
+
+pub(crate) fn set_picture_area(area: Option<[f32; 4]>) {
+    if let Ok(mut a) = PICTURE_AREA.lock() {
+        *a = area.filter(|a| a[2] > 0.0 && a[3] > 0.0);
+    }
+}
+
+/// How much of a picture of shape `picture` an area of shape `area` shows when the picture covers it (width and height,
+/// as shares of the picture's): its middle, as much as fits. The picture is drawn at a shape the area had a frame before
+/// (or, for a game that cannot follow, at its own), so the area is always filled, with no bars and nothing stretched.
+pub fn cover(area: f32, picture: f32) -> [f32; 2] {
+    if area > picture {
+        [1.0, picture / area]
+    } else {
+        [area / picture, 1.0]
+    }
+}
+
+/// Whether a drag of the mouse from where it is now steers what the game's picture shows: the game view then hides the
+/// cursor and keeps it where it is.
+static STEERS: AtomicBool = AtomicBool::new(false);
+
+pub fn steers() -> bool {
+    STEERS.load(Ordering::Relaxed)
+}
+
+pub fn set_steers(on: bool) {
+    STEERS.store(on, Ordering::Relaxed);
+}
+
+/// How far the mouse has steered since it was last asked (pixels), and takes it.
+static STEERED: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
+
+pub fn take_steered() -> [f32; 2] {
+    STEERED.lock().map(|mut s| std::mem::take(&mut *s)).unwrap_or_default()
+}
+
+/// An input event, in platform-neutral terms, queued by the game view for the workspace's Dear ImGui context.
+#[derive(Clone, Copy)]
+pub enum InputEvent {
+    /// Mouse position as a fraction (0..1) of the window's picture, top-left origin (the overlay scales it by the Dear
+    /// ImGui display size).
+    MousePos(f32, f32),
+    /// Button 0 = left, 1 = right, 2 = middle/other; down or up.
+    MouseButton(u8, bool),
+    /// Mouse movement while it steers (hidden, where it was), as fractions of the window's picture.
+    MouseSteer(f32, f32),
+    /// Wheel delta in lines (x, y).
+    MouseWheel(f32, f32),
+    /// A key by its macOS virtual key code; down or up.
+    Key(u16, bool),
+    /// A typed character (a Unicode scalar value).
+    Char(u32),
+    /// The modifier keys' current state.
+    Mods { shift: bool, ctrl: bool, alt: bool, sup: bool },
+}
+
+static INPUT: Mutex<Vec<InputEvent>> = Mutex::new(Vec::new());
+
+/// Queue an input event for the workspace (on the main thread while it has focus).
+pub fn push_input(ev: InputEvent) {
+    if let Ok(mut q) = INPUT.lock() {
+        // Bounded, in case the overlay is not draining (headless, or a stalled present).
+        if q.len() < 8192 {
+            q.push(ev);
+        }
+    }
+}
+
+/// Take the queued events (on the Presentation Thread before building the Dear ImGui frame).
+pub(crate) fn drain_input() -> Vec<InputEvent> {
+    INPUT.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cover;
+
+    #[test]
+    fn a_picture_covers_its_area() {
+        assert_eq!(cover(2.0, 1.0), [1.0, 0.5]);
+        assert_eq!(cover(0.5, 1.0), [0.5, 1.0]);
+        assert_eq!(cover(1.0, 1.0), [1.0, 1.0]);
+    }
+}

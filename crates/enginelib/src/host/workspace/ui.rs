@@ -1,0 +1,221 @@
+// The workspace drawn into the overlay's Dear ImGui context on the Presentation Thread: a menu bar (the tools' menus, then
+// View with every window), and a dockspace over the window with the game's picture in its centre and the tools' windows
+// on the sides they ask for; and the queued input applied to that context.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use dear_imgui_rs as imgui;
+use imgui::{DockLayout, DockLayoutApply, DockNodeFlags, DockSplit, Io, Key, MouseButton, Ui, WindowKey};
+
+use super::{Game, InputEvent, Side};
+
+/// The workspace as of the last frame: the game's window, whether it was docked (None before its first frame), which of
+/// the tools' windows are open, and those as last remembered.
+struct State {
+    game: Game,
+    game_docked: Option<bool>,
+    open: Vec<bool>,
+    remembered: Vec<bool>,
+}
+
+fn state() -> &'static Mutex<Option<State>> {
+    static S: Mutex<Option<State>> = Mutex::new(None);
+    &S
+}
+
+/// The windows' keys (stable ids), made once: the game's, then the tools' in order.
+fn keys() -> &'static [WindowKey] {
+    static K: OnceLock<Vec<WindowKey>> = OnceLock::new();
+    K.get_or_init(|| {
+        let tools = super::tools().map_or(&[][..], |t| t.windows);
+        std::iter::once(WindowKey::new("ed_game", "Game").unwrap())
+            .chain(tools.iter().map(|w| WindowKey::new(w.id, w.title).unwrap()))
+            .collect()
+    })
+}
+
+/// Where the open windows are remembered, for every game.
+fn windows_file() -> Option<PathBuf> {
+    Some(crate::config::support_dir()?.join("editor_windows2.txt"))
+}
+
+/// Draws the workspace. Called from the overlay while it has focus.
+pub fn render(ui: &Ui) {
+    let Some(tools) = super::tools() else { return };
+    let keys = keys();
+    let mut guard = state().lock().unwrap();
+    let st = guard.get_or_insert_with(|| {
+        // One line per window, "title=1" or "title=0" ("title" alone: open); a window not named keeps its default.
+        let text = windows_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        let saved = |title: &str| {
+            text.lines().find_map(|l| match l.split_once('=') {
+                Some((t, v)) if t == title => Some(v == "1"),
+                None if l == title => Some(true),
+                _ => None,
+            })
+        };
+        let open: Vec<bool> = tools.windows.iter().map(|w| saved(w.title).unwrap_or(w.open)).collect();
+        State { game: Game::default(), game_docked: None, remembered: open.clone(), open }
+    });
+
+    (tools.frame)(ui, &st.game);
+    for id in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
+        if let Some(i) = tools.windows.iter().position(|w| w.id == id) {
+            st.open[i] = true;
+        }
+    }
+
+    ui.main_menu_bar(|| {
+        (tools.menus)(ui);
+        ui.menu("View", || {
+            for (w, open) in tools.windows.iter().zip(st.open.iter_mut()) {
+                if ui.menu_item(w.title) {
+                    *open = !*open;
+                }
+            }
+            ui.separator();
+            (tools.view)(ui);
+        });
+        (tools.status)(ui);
+    });
+
+    // The default layout is applied only when none exists (the user's own docking sticks), or when the game's window is not
+    // docked: a layout from before it had one.
+    let side = |s: Side| DockLayout::tabs(tools.windows.iter().zip(&keys[1..]).filter(|(w, _)| w.side == s).map(|(_, k)| k));
+    let layout = DockLayout::split(
+        DockSplit::Down,
+        0.06,
+        side(Side::Bottom),
+        DockLayout::split(
+            DockSplit::Left,
+            0.22,
+            side(Side::Left),
+            DockLayout::split(DockSplit::Right, 0.28, side(Side::Right), DockLayout::tabs([&keys[0]])),
+        ),
+    );
+    // The dockspace paints the windows' background over all of it, leaving a hole only for an empty central node: with the
+    // game's window there it would cover the picture. The windows draw their own backgrounds.
+    let clear = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.0]);
+    let apply = if st.game_docked == Some(false) { DockLayoutApply::Replace } else { DockLayoutApply::IfMissing };
+    let _ = ui.dockspace().flags(DockNodeFlags::PASSTHRU_CENTRAL_NODE).layout(&layout, apply).build();
+    drop(clear);
+    game_window(ui, st, &keys[0]);
+
+    let game = st.game;
+    for ((w, key), open) in tools.windows.iter().zip(&keys[1..]).zip(&st.open) {
+        if *open {
+            ui.window(key).build(|| (w.draw)(ui, &game));
+        }
+    }
+    if st.open != st.remembered {
+        if let Some(file) = windows_file() {
+            let lines: Vec<String> = tools.windows.iter().zip(&st.open).map(|(w, o)| format!("{}={}", w.title, *o as u8)).collect();
+            let _ = std::fs::write(file, lines.join("\n"));
+        }
+        st.remembered = st.open.clone();
+    }
+}
+
+/// The game's window: where its picture is, as Blender's 3D view is an area of its own. The game renders at its shape and is
+/// presented into it (gpu present); what the mouse does over it goes to the tools.
+fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
+    use imgui::{WindowClass, WindowClassDockNodeFlags, WindowFlags};
+    let class = WindowClass::new(ui.get_id("ed_game_class"))
+        .dock_node_flags_override_set(WindowClassDockNodeFlags::NO_TAB_BAR | WindowClassDockNodeFlags::NO_UNDOCKING);
+    ui.set_next_window_class(&class);
+    let flags = WindowFlags::NO_BACKGROUND | WindowFlags::NO_SCROLLBAR | WindowFlags::NO_SCROLL_WITH_MOUSE;
+    // The picture runs to the window's edges.
+    let padding = ui.push_style_var(imgui::StyleVar::WindowPadding([0.0, 0.0]));
+    ui.window(key).flags(flags).build(|| {
+        let ([x, y], [w, h]) = (ui.cursor_screen_pos(), ui.content_region_avail());
+        st.game = Game { area: [x, y, w, h], hovered: ui.is_window_hovered() };
+        st.game_docked = Some(ui.is_window_docked());
+    });
+    drop(padding);
+    let [dw, dh] = ui.io().display_size();
+    let [x, y, w, h] = st.game.area;
+    let docked = st.game_docked == Some(true) && dw > 0.0 && dh > 0.0;
+    super::set_picture_area(docked.then_some([x / dw, y / dh, w / dw, h / dh]));
+    #[cfg(target_os = "macos")]
+    crate::host::display::screen_shape();
+}
+
+/// The queued input, applied to the overlay's Dear ImGui io (Presentation Thread, before the frame).
+pub fn apply_input(io: &mut Io) {
+    for ev in super::drain_input() {
+        match ev {
+            InputEvent::MousePos(x, y) => {
+                let [w, h] = io.display_size();
+                io.add_mouse_pos_event([x * w, y * h]);
+            }
+            InputEvent::MouseButton(b, down) => {
+                let btn = match b {
+                    0 => MouseButton::Left,
+                    1 => MouseButton::Right,
+                    _ => MouseButton::Middle,
+                };
+                io.add_mouse_button_event(btn, down);
+            }
+            InputEvent::MouseSteer(x, y) => {
+                let [w, h] = io.display_size();
+                if let Ok(mut steered) = super::STEERED.lock() {
+                    *steered = [steered[0] + x * w, steered[1] + y * h];
+                }
+            }
+            InputEvent::MouseWheel(x, y) => io.add_mouse_wheel_event([x, y]),
+            InputEvent::Key(code, down) => {
+                if let Some(key) = key_for(code) {
+                    io.add_key_event(key, down);
+                }
+            }
+            InputEvent::Char(c) => {
+                if let Some(c) = char::from_u32(c) {
+                    io.add_input_character(c);
+                }
+            }
+            InputEvent::Mods { shift, ctrl, alt, sup } => {
+                io.add_key_event(Key::ModShift, shift);
+                io.add_key_event(Key::ModCtrl, ctrl);
+                io.add_key_event(Key::ModAlt, alt);
+                io.add_key_event(Key::ModSuper, sup);
+            }
+        }
+    }
+}
+
+/// macOS virtual key codes for the keys Dear ImGui's widgets use (as host/ui/window.rs maps them).
+fn key_for(code: u16) -> Option<Key> {
+    Some(match code {
+        48 => Key::Tab,
+        18 => Key::Key1,
+        19 => Key::Key2,
+        20 => Key::Key3,
+        123 => Key::LeftArrow,
+        124 => Key::RightArrow,
+        125 => Key::DownArrow,
+        126 => Key::UpArrow,
+        116 => Key::PageUp,
+        121 => Key::PageDown,
+        115 => Key::Home,
+        119 => Key::End,
+        117 => Key::Delete,
+        51 => Key::Backspace,
+        49 => Key::Space,
+        36 => Key::Enter,
+        76 => Key::KeypadEnter,
+        53 => Key::Escape,
+        0 => Key::A,
+        2 => Key::D,
+        12 => Key::Q,
+        13 => Key::W,
+        14 => Key::E,
+        8 => Key::C,
+        9 => Key::V,
+        1 => Key::S,
+        7 => Key::X,
+        16 => Key::Y,
+        6 => Key::Z,
+        _ => return None,
+    })
+}

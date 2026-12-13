@@ -122,7 +122,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 #[cfg(nx_runtime)]
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);
-    if crate::editor::is_active() {
+    if crate::host::workspace::is_active() {
         crate::profile::engines::modulesystem::engine::actor::actor_mgr::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
@@ -277,7 +277,7 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 
 /// Between two frames: the camera goes where the controller has it.
 fn update() {
-    *VIEW.lock().unwrap() = if crate::editor::is_active() { seen() } else { None };
+    *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
     let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
     if crate::profile::engines::modulesystem::engine::system::pause_mgr::loading(a.pause) {
         // What it loads is around the player.

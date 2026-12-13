@@ -64,7 +64,7 @@ fn update() {
         PICKING.store(false, Ordering::Relaxed);
         *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
     }
-    let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::editor::is_active());
+    let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());
     let now = selected.and_then(|(id, hash)| {
         let p = pre_actor::read(id).filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);
@@ -89,7 +89,7 @@ fn update() {
     }
     *SELECTED.lock().unwrap() = now;
     // While the editor has focus what is drawn stays named, so a click is answered by the next frame.
-    let named = crate::editor::is_active() || PICKING.load(Ordering::Relaxed) || OUTLINED.load(Ordering::Relaxed);
+    let named = crate::host::workspace::is_active() || PICKING.load(Ordering::Relaxed) || OUTLINED.load(Ordering::Relaxed);
     set_named(named);
 }
 

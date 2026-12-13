@@ -297,8 +297,8 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 };
                 d
             };
-            // While the editor has focus the picture goes into its Game window; the rest is under its panels.
-            let area = crate::editor::picture_area();
+            // While the workspace has focus the picture goes into its Game window; the rest is under its windows.
+            let area = crate::host::workspace::picture_area();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             unsafe {
                 let att = pass.colorAttachments().objectAtIndexedSubscript(0);
@@ -327,12 +327,12 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 } else {
                     (0.0, 0.0, tw, th)
                 };
-                // The editor's Game window: the picture covers it (the game renders at its shape a frame later).
+                // The workspace's Game window: the picture covers it (the game renders at its shape a frame later).
                 let mut shown = [1.0f32, 1.0];
                 if let Some([fx, fy, fw, fh]) = area {
                     let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
                     let [x, y, w, h] = [fx * dw, fy * dh, fw * dw, fh * dh];
-                    shown = crate::editor::cover(w / h, shape.map_or(cw / ch, |a| a as f32));
+                    shown = crate::host::workspace::cover(w / h, shape.map_or(cw / ch, |a| a as f32));
                     let [x, y, w, h] = [x, y, w, h].map(f64::from);
                     enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
                 }

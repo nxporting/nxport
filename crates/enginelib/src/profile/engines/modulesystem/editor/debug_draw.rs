@@ -122,7 +122,7 @@ const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_millis(500)
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
-    layer == WORLD_LAYER && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::editor::is_active())
+    layer == WORLD_LAYER && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::host::workspace::is_active())
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys_model_scene::DebugDraw) {
@@ -131,7 +131,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys_model_scene::DebugDraw) {
         draw_primitives(d.ctx, d.camera, d.projection, &list);
     }
     drop(list);
-    if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::editor::is_active()) {
+    if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()) {
         draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash);
     }
 }

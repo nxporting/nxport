@@ -544,6 +544,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             known_as: crate::profile::games::totk::npc_names::known_as,
         },
     )));
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    crate::editor::ui::register();
 }
 
 #[cfg(nx_native)]

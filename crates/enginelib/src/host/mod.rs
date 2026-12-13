@@ -22,5 +22,6 @@ pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod ui_font;
 pub mod overlay;
+pub mod workspace;
 pub mod controller_prompt;
 pub mod live;

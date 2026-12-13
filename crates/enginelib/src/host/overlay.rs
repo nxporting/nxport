@@ -124,8 +124,8 @@ mod render_impl {
         let perf = is_overlay_enabled();
         let progress = progress.filter(|p| p.is_none() || is_shader_indicator());
         let prompt = crate::host::controller_prompt::active().is_some();
-        let editor = crate::editor::is_active();
-        if !perf && !prompt && !matches!(progress, Some(Some(_))) && !editor {
+        let workspace = crate::host::workspace::is_active();
+        if !perf && !prompt && !matches!(progress, Some(Some(_))) && !workspace {
             return;
         }
 
@@ -136,11 +136,11 @@ mod render_impl {
             let mut lock = st.borrow_mut();
             if lock.is_none() {
                 let mut ctx = imgui::Context::create();
-                // Where the editor's windows are: read and kept up by Dear ImGui.
+                // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name).
                 let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
                 let _ = ctx.set_ini_filename(layout);
                 ctx.io_mut().set_config_macosx_behaviors(true);
-                // The editor uses a docking workspace (editor/ui.rs). Docking must be enabled before the first frame
+                // The workspace docks its windows (host/workspace/ui.rs). Docking must be enabled before the first frame
                 // and kept stable for the context's lifetime; it's inert for the non-docked overlays (perf, prompt).
                 let flags = ctx.io().config_flags() | imgui::ConfigFlags::DOCKING_ENABLE;
                 ctx.io_mut().set_config_flags(flags);
@@ -167,8 +167,8 @@ mod render_impl {
             io.set_display_size([w, h]);
             io.set_display_framebuffer_scale([1.0, 1.0]);
             io.set_delta_time(0.016);
-            if editor {
-                crate::editor::apply_input(state.ctx.io_mut());
+            if workspace {
+                crate::host::workspace::ui::apply_input(state.ctx.io_mut());
             }
 
             let frame = state.ctx.begin_frame();
@@ -181,8 +181,8 @@ mod render_impl {
                     crate::perf_stats::draw_shader_progress(ui, w, h, done, total);
                 }
                 crate::host::controller_prompt::draw(ui, w, h);
-                if editor {
-                    crate::editor::render(ui, w, h);
+                if workspace {
+                    crate::host::workspace::ui::render(ui);
                 }
             }
 

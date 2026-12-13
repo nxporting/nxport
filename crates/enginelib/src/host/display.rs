@@ -367,13 +367,13 @@ pub fn run_main_thread() -> ! {
 }
 
 /// The size the game presents (metal::present, at every present): the drawable takes it and kCAGravityResizeAspect fits
-/// it into the window. While the editor shows the game in its Game window, the drawable is the window itself (in points,
-/// the editor's units): the editor's panels are laid out over the whole window and the picture is drawn into the Game
+/// it into the window. While the workspace shows the game in its Game window, the drawable is the window itself (in points,
+/// the workspace's units): its windows are laid out over the whole window and the picture is drawn into the Game
 /// window's area.
 /// `shape`: the aspect the picture was drawn at when the game renders at another screen shape (it still draws a 16:9
 /// image, presented widened).
 pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64, shape: Option<f64>) {
-    let size = if crate::editor::picture_area().is_some() {
+    let size = if crate::host::workspace::picture_area().is_some() {
         layer.bounds().size
     } else {
         NSSize::new(shape.map_or(w, |a| (h * a).round()), h)
@@ -416,11 +416,11 @@ pub fn follow_window_shape(layer: &CAMetalLayer) -> bool {
     screen_shape()
 }
 
-/// The shape the game's picture is shown at, passed on to the game: the window's, or while the editor has focus its Game
-/// window's. The editor passes it on as soon as it lays out its windows (the game's cameras take it two presents later).
+/// The shape the game's picture is shown at, passed on to the game: the window's, or while the workspace has focus its Game
+/// window's. The workspace passes it on as soon as it lays out its windows (the game's cameras take it two presents later).
 pub fn screen_shape() -> bool {
     let Some(a) = current_window_aspect() else { return false };
-    let shown = crate::editor::picture_area().map_or(a, |[_, _, w, h]| a * (w / h) as f64);
+    let shown = crate::host::workspace::picture_area().map_or(a, |[_, _, w, h]| a * (w / h) as f64);
     crate::host::live::screen_shape(shown)
 }
 

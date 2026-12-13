@@ -86,11 +86,11 @@ define_class!(
         fn key_down(&self, event: &NSEvent) {
             let code = event.keyCode();
             let repeat = event.isARepeat();
-            // F7: toggle the in-engine editor. When it takes focus, free the mouse so its panels can be clicked.
+            // F7: give the workspace focus, or take it back. When it takes focus, free the mouse so its windows can be clicked.
             if code == KEY_F7 {
                 if !repeat {
-                    let on = crate::editor::toggle();
-                    // Drop any held game keys so none is stuck across the handover (editor::toggle is host-free).
+                    let on = crate::host::workspace::toggle();
+                    // Drop any held game keys so none is stuck across the handover (workspace::toggle is host-free).
                     input::clear_keys();
                     if on {
                         hold_mouse(false);
@@ -100,16 +100,16 @@ define_class!(
                 }
                 return;
             }
-            // F9 captures in the editor too (space is the editor's there).
-            if code == KEY_F9 && crate::editor::is_active() {
+            // F9 captures in the workspace too (space is the workspace's there).
+            if code == KEY_F9 && crate::host::workspace::is_active() {
                 if !repeat {
                     request_capture();
                 }
                 return;
             }
-            // While the editor has focus, the keyboard goes to it, not the game.
-            if crate::editor::is_active() {
-                self.editor_key(event, true);
+            // While the workspace has focus, the keyboard goes to it, not the game.
+            if crate::host::workspace::is_active() {
+                self.workspace_key(event, true);
                 return;
             }
             if let Some(u) = input::usage_of_mac_key(code) {
@@ -149,8 +149,8 @@ define_class!(
 
         #[unsafe(method(keyUp:))]
         fn key_up(&self, event: &NSEvent) {
-            if crate::editor::is_active() {
-                self.editor_key(event, false);
+            if crate::host::workspace::is_active() {
+                self.workspace_key(event, false);
                 return;
             }
             if let Some(u) = input::usage_of_mac_key(event.keyCode()) {
@@ -161,8 +161,8 @@ define_class!(
 
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, event: &NSEvent) {
-            if crate::editor::is_active() {
-                self.editor_mods(event);
+            if crate::host::workspace::is_active() {
+                self.workspace_mods(event);
                 return;
             }
             let code = event.keyCode();
@@ -226,13 +226,13 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
-            if crate::editor::is_active() {
+            if crate::host::workspace::is_active() {
                 // A trackpad goes on scrolling by itself after it is let go: not where it steers.
-                if crate::editor::steers() && event.momentumPhase().0 != 0 {
+                if crate::host::workspace::steers() && event.momentumPhase().0 != 0 {
                     return;
                 }
                 let k = if event.hasPreciseScrollingDeltas() { 1.0 / 40.0 } else { 1.0 };
-                crate::editor::push_input(crate::editor::InputEvent::MouseWheel(
+                crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseWheel(
                     (event.scrollingDeltaX() * k) as f32,
                     (event.scrollingDeltaY() * k) as f32,
                 ));
@@ -270,14 +270,14 @@ impl GameView {
         ((p.x - x0) / w, 1.0 - (p.y - y0) / h)
     }
 
-    /// Where the game's picture is in the view: its corner, width and height. While the editor shows the game in its
+    /// Where the game's picture is in the view: its corner, width and height. While the workspace shows the game in its
     /// Game window, what is drawn fills the view (host/display.rs content_size_changed).
     fn picture(&self) -> Option<(f64, f64, f64, f64)> {
         let b = self.bounds();
         if b.size.width <= 0.0 || b.size.height <= 0.0 {
             return None;
         }
-        if crate::editor::picture_area().is_some() {
+        if crate::host::workspace::picture_area().is_some() {
             return Some((0.0, 0.0, b.size.width, b.size.height));
         }
         let a = crate::profile::rendered_aspect().unwrap_or(16.0 / 9.0);
@@ -296,13 +296,13 @@ impl GameView {
     /// Movement: the game's own mouse (direct access), mouse look while held, else the touch screen while the left
     /// button drags.
     fn motion(&self, event: &NSEvent, left: bool) {
-        if crate::editor::is_active() {
+        if crate::host::workspace::is_active() {
             match self.picture().filter(|_| STEERING.load(std::sync::atomic::Ordering::Relaxed)) {
-                Some((_, _, w, h)) => crate::editor::push_input(crate::editor::InputEvent::MouseSteer(
+                Some((_, _, w, h)) => crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseSteer(
                     (event.deltaX() / w) as f32,
                     (event.deltaY() / h) as f32,
                 )),
-                None => self.editor_mouse_pos(event),
+                None => self.workspace_mouse_pos(event),
             }
             return;
         }
@@ -320,17 +320,17 @@ impl GameView {
     /// A button: the game's own mouse (direct access), a bindable key while held (input::MOUSE_KEYS), else the left
     /// button is the touch screen.
     fn button(&self, event: &NSEvent, down: bool) {
-        if crate::editor::is_active() {
-            self.editor_mouse_pos(event);
+        if crate::host::workspace::is_active() {
+            self.workspace_mouse_pos(event);
             let b = match event.buttonNumber() {
                 0 => 0u8,
                 1 => 1,
                 _ => 2,
             };
-            crate::editor::push_input(crate::editor::InputEvent::MouseButton(b, down));
+            crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseButton(b, down));
             // The left button steers with Option only.
             let option = event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Option);
-            steer(down && crate::editor::steers() && (b != 0 || option));
+            steer(down && crate::host::workspace::steers() && (b != 0 || option));
             return;
         }
         let Some(bit) = mouse_bit(event.buttonNumber()) else { return };
@@ -350,9 +350,9 @@ impl GameView {
         }
     }
 
-    /// Queue a key (and any typed character) for the editor's Dear ImGui context.
-    fn editor_key(&self, event: &NSEvent, down: bool) {
-        use crate::editor::{push_input, InputEvent};
+    /// Queue a key (and any typed character) for the workspace's Dear ImGui context.
+    fn workspace_key(&self, event: &NSEvent, down: bool) {
+        use crate::host::workspace::{push_input, InputEvent};
         push_input(InputEvent::Key(event.keyCode(), down));
         if down && !event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Command) {
             if let Some(chars) = event.characters() {
@@ -365,11 +365,11 @@ impl GameView {
         }
     }
 
-    /// Queue the modifier-key state for the editor.
-    fn editor_mods(&self, event: &NSEvent) {
+    /// Queue the modifier-key state for the workspace.
+    fn workspace_mods(&self, event: &NSEvent) {
         use objc2_app_kit::NSEventModifierFlags as M;
         let f = event.modifierFlags();
-        crate::editor::push_input(crate::editor::InputEvent::Mods {
+        crate::host::workspace::push_input(crate::host::workspace::InputEvent::Mods {
             shift: f.contains(M::Shift),
             ctrl: f.contains(M::Control),
             alt: f.contains(M::Option),
@@ -377,18 +377,18 @@ impl GameView {
         });
     }
 
-    /// Queue the mouse position for the editor as a fraction (0..1, top-left origin) of the rendered picture, the same
+    /// Queue the mouse position for the workspace as a fraction (0..1, top-left origin) of the rendered picture, the same
     /// mapping the game's own mouse uses (game_position) so it is letterboxing- and backing-scale-independent. The
     /// overlay scales it by the Dear ImGui display size, which matches the render target the overlay draws into.
-    fn editor_mouse_pos(&self, event: &NSEvent) {
+    fn workspace_mouse_pos(&self, event: &NSEvent) {
         let (x, y) = self.game_position(event);
-        crate::editor::push_input(crate::editor::InputEvent::MousePos(x as f32, y as f32));
+        crate::host::workspace::push_input(crate::host::workspace::InputEvent::MousePos(x as f32, y as f32));
     }
 }
 
 static STEERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// While the mouse steers in the editor, hides the cursor and keeps it where it is.
+/// While the mouse steers in the workspace, hides the cursor and keeps it where it is.
 fn steer(on: bool) {
     if STEERING.swap(on, std::sync::atomic::Ordering::Relaxed) == on {
         return;
