@@ -1,18 +1,36 @@
-// The editor's side of ModuleSystem: what it lists of the running game (the agl::env objects of each model scene, through
+// The map editor of ModuleSystem games: what it lists of the running game (the agl::env objects of each model scene, through
 // the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
-// finds what is under the mouse (picking, drawn_object). Each game's profile gives the addresses (`Addrs`).
+// finds what is under the mouse (picking, drawn_object); its document of map entries and the map files they are saved to
+// (document, bcett, journal), edit mode (session), and its tools in the workspace (ui, host/workspace). Each game's
+// profile gives the addresses (`Addrs`).
 
 mod actor_pack;
+pub mod backend;
 pub mod banc_primitive;
+pub mod bcett;
+pub mod byml;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod main_view;
 pub mod picking;
+pub mod session;
+
+// The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod ui;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod actor_panel;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod document;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod gizmo;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod journal;
 
 use crate::profile::engines::modulesystem::pre_actor;
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::agl_debug_camera;
-use crate::editor::backend::{
+use self::backend::{
     CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, GameEditorBackend, MapEntry, PlacedActor, Transform,
 };
 use crate::guest::memory::{read_u32, read_u64};
@@ -258,7 +276,7 @@ impl GameEditorBackend for ModuleSystemEditor {
         crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::place(hash, &transform));
     }
 
-    fn view(&self) -> Option<crate::editor::backend::View> {
+    fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::backend::View> {
         crate::profile::engines::modulesystem::terrain::terrain_edit_camera::view()
     }
 

@@ -8,7 +8,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use super::backend::{self, MapEntry, Transform};
 use super::bcett;
 use super::byml::Byml;
-use super::output::{ModBuilder, Project};
+use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
 #[derive(Clone)]
@@ -839,7 +839,7 @@ mod tests {
     }
 
     fn hash_of(entry: &Byml) -> u64 {
-        entry.get("Hash").and_then(crate::editor::ui::byml_u64).unwrap()
+        entry.get("Hash").and_then(crate::profile::engines::modulesystem::editor::ui::byml_u64).unwrap()
     }
 
 }

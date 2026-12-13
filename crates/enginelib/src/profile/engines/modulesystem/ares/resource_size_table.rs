@@ -20,6 +20,16 @@ pub struct ResourceSizeTable {
 
 type R<T> = Result<T, String>;
 
+/// The game's table (its name has the game's version), as a RomFS path, from the RomFS at `romfs`.
+pub fn path(romfs: &std::path::Path) -> Option<String> {
+    std::fs::read_dir(romfs.join("System/Resource"))
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|name| name.ends_with(".rsizetable.zs"))
+        .map(|name| format!("System/Resource/{name}"))
+}
+
 impl ResourceSizeTable {
     pub fn parse(d: &[u8]) -> R<ResourceSizeTable> {
         if d.len() < 0x16 || &d[0..6] != b"RESTBL" {

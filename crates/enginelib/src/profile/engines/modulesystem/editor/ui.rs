@@ -18,7 +18,7 @@ use super::document::Document;
 use super::gizmo::{Gizmo, Mode};
 use super::journal::Journal;
 use super::byml::Byml;
-use super::output::{ModBuilder, Project, DEFAULT_MOD};
+use crate::horizon::fs::mod_writer::{ModBuilder, Project, DEFAULT_MOD};
 
 
 struct State {

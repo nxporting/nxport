@@ -80,7 +80,7 @@ pub mod id {
     pub const CHEAT: u16 = 3000;
     /// + the field of view in percent (Breath of the Wild).
     pub const FIELD_OF_VIEW: u16 = 4100;
-    /// Debug > the debug camera; + the switch's index in the game's (editor::backend switches).
+    /// Debug > the debug camera; + the switch's index in the game's (profile::debug_switches).
     pub const DEBUG_CAMERA: u16 = 4290;
     pub const DEBUG: u16 = 4300;
 }

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::document::Document;
 use super::byml::{self, Byml};
-use super::output::Project;
+use crate::horizon::fs::mod_writer::Project;
 
 /// What is kept now, and what was left when the game last ended.
 const NOW: &str = "unsaved.byml";

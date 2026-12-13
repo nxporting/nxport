@@ -1,4 +1,6 @@
-// The editor's output: edits accumulated as a mod, written as a folder the mod loader (horizon::fs::mods) consumes.
+// Writing a mod: files accumulated (ModBuilder) and saved as a mod folder the mod loader (mods.rs) reads, in the Switch
+// mod layout (romfs/, exefs/). What is saved goes into the mod at the next start; while the game runs the loader shows it
+// over the mod (Project::shown).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,12 +60,11 @@ impl ModBuilder {
     }
 }
 
-/// The mod the editor writes unless told otherwise.
+/// The mod tools write unless told otherwise.
 pub const DEFAULT_MOD: &str = "nxport-editor";
 
 /// The game being edited and the mod its changes go to. What is saved is kept beside the mod, in a folder of its own,
 /// and becomes the mod at the next start: the running game's files do not change under it, and the mod as it was is kept.
-/// The map files saved are given to the running game too (bcett::show).
 #[derive(Clone)]
 pub struct Project {
     pub romfs: PathBuf,
@@ -103,25 +104,11 @@ impl Project {
         Some(self.saves()?.join("shown"))
     }
 
-    /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as staged, else as saved, else as the
-    /// game loads it (a mod's, else its own). The game's load is on its main thread.
-    pub fn base(&self, staged: &ModBuilder, path: &str) -> Option<Vec<u8>> {
+    /// What a file of the game's (RomFS path, ".zs" or not) was last made from: as staged, else as saved. None if this
+    /// mod has not changed it.
+    pub fn saved_source(&self, staged: &ModBuilder, path: &str) -> Option<Vec<u8>> {
         let path = game_path(path);
-        staged
-            .source(path)
-            .map(<[u8]>::to_vec)
-            .or_else(|| std::fs::read(self.newest()?.join(source_name(path))).ok())
-            .or_else(|| super::backend::with(|b| b.file(path)).flatten())
-    }
-
-    /// The game's resource size table (its name has the game's version), as a RomFS path.
-    pub fn size_table(&self) -> Option<String> {
-        std::fs::read_dir(self.romfs.join("System/Resource"))
-            .ok()?
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .find(|name| name.ends_with(".rsizetable.zs"))
-            .map(|name| format!("System/Resource/{name}"))
+        staged.source(path).map(<[u8]>::to_vec).or_else(|| std::fs::read(self.newest()?.join(source_name(path))).ok())
     }
 
     /// The mod as last saved.
@@ -168,7 +155,7 @@ fn source_name(path: &str) -> String {
     format!("source/{}", game_path(path))
 }
 
-/// Puts what the editor saved into its mods under `root`, a directory mods are loaded from.
+/// Puts what was saved into its mods under `root`, a directory mods are loaded from.
 pub fn start(root: &Path) {
     for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -181,8 +168,8 @@ pub fn start(root: &Path) {
             continue;
         }
         match project.start() {
-            Ok(()) => println!("[+] Editor: the last save is in '{name}'"),
-            Err(e) => println!("[!] Editor: the last save is not in '{name}': {e}"),
+            Ok(()) => println!("[+] Mods: the last save is in '{name}'"),
+            Err(e) => println!("[!] Mods: the last save is not in '{name}': {e}"),
         }
     }
 }
@@ -266,7 +253,7 @@ mod tests {
         save("a", 1);
         save("b", 2);
         assert_eq!((in_mod("a"), in_mod("b")), (None, None));
-        assert_eq!(project.base(&ModBuilder::default(), "a"), Some(vec![1]));
+        assert_eq!(project.saved_source(&ModBuilder::default(), "a"), Some(vec![1]));
         start(&root);
         assert_eq!((in_mod("a"), in_mod("b")), (Some(vec![1]), Some(vec![2])));
 

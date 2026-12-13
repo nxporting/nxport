@@ -531,7 +531,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mgr: 0x471f4a8,
     });
     #[cfg(nx_native)]
-    crate::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
+    crate::profile::engines::modulesystem::editor::backend::set(Box::new(crate::profile::engines::modulesystem::editor::ModuleSystemEditor::new(
         crate::profile::engines::modulesystem::editor::Addrs {
             scene_slots: 0x4722c68,
             env_type_info: 0x4714040,
@@ -545,7 +545,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         },
     )));
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    crate::editor::ui::register();
+    crate::profile::engines::modulesystem::editor::ui::register();
 }
 
 #[cfg(nx_native)]

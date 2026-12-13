@@ -290,10 +290,10 @@ pub fn mods() -> &'static [(String, PathBuf)] {
         if crate::settings::get().files.no_mods {
             return Vec::new();
         }
-        // What the editor saved last time.
+        // What was saved into mods last time (mod_writer).
         #[cfg(nx_native)]
         if let Some(root) = mod_roots().first() {
-            crate::editor::output::start(root);
+            super::mod_writer::start(root);
         }
         let mut v = all_mods();
         let disabled = &crate::settings::get().files.disabled_mods;
@@ -379,9 +379,9 @@ pub(crate) fn mod_romfs_layers() -> &'static [RomfsLayer] {
     static LAYERS: std::sync::OnceLock<Vec<RomfsLayer>> = std::sync::OnceLock::new();
     LAYERS.get_or_init(|| {
         let mut v = Vec::new();
-        // What the editor saves while the game runs.
+        // What is saved into the default mod while the game runs.
         #[cfg(nx_native)]
-        if let Some(dir) = crate::editor::output::Project::current(crate::editor::output::DEFAULT_MOD).shown() {
+        if let Some(dir) = super::mod_writer::Project::current(super::mod_writer::DEFAULT_MOD).shown() {
             v.push(RomfsLayer::Dir(dir.join("romfs")));
         }
         for (name, dir) in mods() {

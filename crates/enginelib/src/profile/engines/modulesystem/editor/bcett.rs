@@ -5,15 +5,21 @@
 use super::backend;
 use super::byml::{self, Byml};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use super::output::{game_path, ModBuilder, Project};
+use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 
 /// The game's dictionaries, and the one its map files are compressed with.
 const DICTIONARIES: &str = "Pack/ZsDic.pack";
 const DICTIONARY: &str = "bcett.byml.zsdic";
 
+/// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
+/// loads it (a mod's, else its own). The game's load is on its main thread.
+fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
+    project.saved_source(staged, path).or_else(|| backend::with(|b| b.file(game_path(path))).flatten())
+}
+
 /// A map file (RomFS path) as an edit starts from it. On the game's main thread.
 pub fn open(staged: &ModBuilder, project: &Project, path: &str) -> Result<Byml, String> {
-    let source = project.base(staged, path).ok_or_else(|| format!("{path} not found"))?;
+    let source = base(staged, project, path).ok_or_else(|| format!("{path} not found"))?;
     byml::parse(&source)
 }
 
@@ -23,8 +29,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     let dictionary = backend::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
         .flatten()
         .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
-    let table = project.size_table().ok_or("the resource size table was not found")?;
-    let sizes = project.base(staged, &table).ok_or_else(|| format!("{table} not found"))?;
+    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
+    let sizes = base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&sizes)?;
     let source = byml::write(doc);
     staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&source, &dictionary, zs_dic::LEVEL)?);
@@ -44,7 +50,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
 /// has the game make room for a file of a size (the game's table of them is read at the start). Returns the files it
 /// did not.
 pub fn show(project: &Project, staged: &ModBuilder, allow: &dyn Fn(&str, u32) -> bool) -> Vec<String> {
-    let sizes = project.size_table().and_then(|t| resource_size_table::ResourceSizeTable::parse(staged.source(&t)?).ok());
+    let sizes = resource_size_table::path(&project.romfs).and_then(|t| resource_size_table::ResourceSizeTable::parse(staged.source(&t)?).ok());
     let dir = project.shown();
     let mut later = Vec::new();
     for path in staged.paths().filter(|p| p.ends_with(".bcett.byml.zs")) {
