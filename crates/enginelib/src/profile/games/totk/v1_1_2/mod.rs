@@ -124,6 +124,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         scene_views: 0x8,
         scene_records: 0x10,
         record_depth: 0x420,
+        record_viewport: 0x60,
         place_offset: 0x0,
         place_pool: 0x8,
         pass: 0x96e6fc,

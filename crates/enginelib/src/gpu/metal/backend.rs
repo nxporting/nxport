@@ -67,9 +67,11 @@ impl Backend for Metal {
         super::GFX.get()?.picked()
     }
 
-    fn main_depth(&self, storage: u64) {
+    fn main_depth(&self, storage: u64, viewport: Option<(i32, i32, i32, i32)>) {
         if let Some(g) = super::GFX.get() {
-            g.state.lock().unwrap().main_depth = storage;
+            let mut st = g.state.lock().unwrap();
+            st.main_depth = storage;
+            st.main_viewport = viewport;
         }
     }
 

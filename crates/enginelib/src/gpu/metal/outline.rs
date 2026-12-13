@@ -143,7 +143,9 @@ impl Gfx {
             let size = (target.width() >> level).max(1) * (target.height() >> level).max(1);
             o.targets.push((key, target, level, layer, size, storage));
         }
-        if o.main.as_ref().is_some_and(|m| m.0 == key) {
+        // Another view drawn into the same target (a smaller one, every few frames) is not the picture's.
+        let main_view = st.main_viewport.is_none_or(|m| m == (x, y, w, h));
+        if main_view && o.main.as_ref().is_some_and(|m| m.0 == key) {
             let size = [((x + w).max(0) as usize * scale).min(ROW), ((y + h).max(0) as usize * scale).min(ROWS)];
             o.marked = Some(o.marked.map_or(size, |m| [m[0].max(size[0]), m[1].max(size[1])]));
             enc.push(issuer::Op::FBuf(masks.marks.clone(), 0, MASK_BUFFER));

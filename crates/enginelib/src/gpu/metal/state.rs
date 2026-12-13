@@ -74,6 +74,8 @@ pub(crate) struct State {
     pub(super) outline_mask: Option<outline::Masks>,
     /// The storage of the view of the world's depth target, as the game names it (0: not known yet).
     pub(super) main_depth: u64,
+    /// The main view's viewport, as the game names it (game coordinates).
+    pub(super) main_viewport: Option<(i32, i32, i32, i32)>,
     /// TIMESTAMP reports recorded into the command buffer being built: (address, before any GPU work in it); see
     /// gpu_timestamps.
     pub(crate) ts_pending: Vec<(u64, bool)>,
@@ -563,6 +565,7 @@ impl Default for State {
             outline_probes: false,
             outline_mask: None,
             main_depth: 0,
+            main_viewport: None,
             point_size: 1.0,
             blend_states: [0; 8],
             color_state: 1,
