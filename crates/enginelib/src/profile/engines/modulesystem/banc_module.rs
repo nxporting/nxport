@@ -1,0 +1,83 @@
+// BancModule: the module that loads the map files (Banc), with a record of each file it has loaded: the file's path in
+// the developers' tree, where it is placed, and the entries it placed.
+
+use crate::guest::memory::{read_cstr, read_u32, read_u64};
+use crate::profile::engines::modulesystem::editor::objects::MapEntry;
+use crate::profile::given::Given;
+
+/// The game's BancModule.
+#[derive(Clone, Copy)]
+pub struct BancModule(pub u64);
+
+/// A record of a map file it loaded.
+#[derive(Clone, Copy)]
+struct Record(u64);
+
+impl BancModule {
+    /// The game's, from the static it keeps it in.
+    pub fn instance() -> Option<Self> {
+        let at = AT.get()?;
+        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+        read_u64(base + at.instance as u64).filter(|&m| m != 0).map(Self)
+    }
+
+    fn records(&self) -> Option<impl Iterator<Item = Record>> {
+        let at = AT.get()?;
+        let room = read_u32(self.0 + at.room)?.min(4096) as u64;
+        let first = read_u64(self.0 + at.records)?;
+        Some((0..room).map(move |i| Record(first + i * at.record_stride)))
+    }
+
+    /// The loaded map file that has the entry `hash`.
+    pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
+        let record = self.records()?.find(|r| r.has_entry(hash))?;
+        let name = record.path()?;
+        let name = name.strip_prefix("Work/Banc/Scene/")?.strip_suffix(".json")?;
+        Some(MapEntry { file: format!("Banc/{name}.byml"), placed: record.placed()? })
+    }
+}
+
+impl Record {
+    /// The file's path in the developers' tree ("Work/Banc/Scene/....json").
+    fn path(&self) -> Option<String> {
+        read_cstr(read_u64(self.0 + AT.get()?.record_path)?, 256)
+    }
+
+    /// Where the file is placed: a 3x4 matrix, by rows.
+    fn placed(&self) -> Option<[f32; 12]> {
+        let at = self.0 + AT.get()?.record_transform;
+        // SAFETY: the record's matrix.
+        Some(unsafe { (at as *const [f32; 12]).read_unaligned() })
+    }
+
+    /// Whether the entry `hash` is among those it placed (a ring of (hash, index)).
+    fn has_entry(&self, hash: u64) -> bool {
+        let Some(at) = AT.get() else { return false };
+        let (Some(room), Some(count)) = (read_u32(self.0 + at.ring_room), read_u32(self.0 + at.ring_count)) else { return false };
+        let (Some(ring), Some(start)) = (read_u64(self.0 + at.ring), read_u32(self.0 + at.ring_start)) else { return false };
+        let (room, count, start) = (room as u64, count as u64, start as u64);
+        if count == 0 || count > room || start >= room || room > 0x1_0000 {
+            return false;
+        }
+        (0..count).any(|i| read_u64(ring + (start + i) % room * at.ring_stride) == Some(hash))
+    }
+}
+
+// Modified: none.
+
+/// Where a version of the game keeps it (main + offset), its records (room, array) and a record's members.
+pub struct At {
+    pub instance: usize,
+    pub room: u64,
+    pub records: u64,
+    pub record_stride: u64,
+    pub record_path: u64,
+    pub record_transform: u64,
+    pub ring: u64,
+    pub ring_room: u64,
+    pub ring_start: u64,
+    pub ring_count: u64,
+    pub ring_stride: u64,
+}
+
+pub static AT: Given<At> = Given::new();

@@ -4,7 +4,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use super::{drawn_object, pre_actor};
+use super::drawn_object;
+use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
+use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
 
 /// Where the game's are (main + offset).
@@ -66,7 +68,7 @@ fn update() {
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());
     let now = selected.and_then(|(id, hash)| {
-        let p = pre_actor::read(id).filter(|p| p.hash == hash)?;
+        let p = PreActor(id).read().filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);
         let around = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
         Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| handle(at))))
@@ -140,7 +142,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     // Those drawn with the model: a model drawn many times at once lists them; else they are looked for around the place
     // clicked, further each time (asking every PreActor for its models takes a fifth of a second), then among all in sight.
     let owners_within = |around: [f32; 3], far: f32| -> Vec<u64> {
-        pre_actor::listed(mgr, Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
+        PlacementMgr(mgr).listed(Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
     };
     let mut owners = if drawn_object::copied(unit) { crate::profile::engines::modulesystem::pre_actor_renderer::copies_of(unit) } else { Vec::new() };
     for far in AROUND {
@@ -153,7 +155,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
         owners = owners_within(from, FAR);
     }
     let off = |p: u64| {
-        let (center, radius) = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(p).first().copied().or_else(|| Some((pre_actor::spawned_one(p)?.position, 1.0)))?;
+        let (center, radius) = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(p).first().copied().or_else(|| Some((PreActor(p).spawned()?.position, 1.0)))?;
         Some(match clicked {
             // How far outside its sphere the place is (inside: less than 0).
             Some(at) => (0..3).map(|k| (at[k] - center[k]).powi(2)).sum::<f32>().sqrt() - radius,

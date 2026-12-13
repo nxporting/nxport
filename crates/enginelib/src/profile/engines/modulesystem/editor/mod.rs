@@ -11,6 +11,7 @@ pub mod byml;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
+pub mod live_edits;
 pub mod main_view;
 pub mod objects;
 pub mod picking;
@@ -28,7 +29,8 @@ mod gizmo;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod journal;
 
-use crate::profile::engines::modulesystem::pre_actor;
+use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
+use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::agl_debug_camera;
 use self::objects::{
@@ -72,10 +74,6 @@ pub struct Addrs {
     pub env_icon_names: usize,
     /// The function that switches a scene environment to one of its env sets: (env, set, flags, unit).
     pub apply_env_set: usize,
-    /// Static pointer to PlacementMgr.
-    pub placement_mgr: usize,
-    /// Static pointer to BancModule.
-    pub banc_module: usize,
     /// Static pointer to the resource manager.
     pub resource_mgr: usize,
     /// What the player knows an actor type as.
@@ -120,8 +118,8 @@ impl ModuleSystemEditor {
         (base != 0).then(|| read_u64(base + offset as u64)).flatten().filter(|&m| m != 0)
     }
 
-    fn placement_mgr(&self) -> Option<u64> {
-        Self::global(self.addrs.placement_mgr)
+    fn placement_mgr(&self) -> Option<PlacementMgr> {
+        PlacementMgr::instance()
     }
 
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
@@ -178,10 +176,10 @@ impl ModuleSystemEditor {
         let near = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye().map(|eye| (eye, LIST_DISTANCE));
         let mut placed: Vec<_> = self
             .placement_mgr()
-            .map(|m| pre_actor::listed(m, near))
+            .map(|m| m.listed(near))
             .unwrap_or_default()
             .into_iter()
-            .chain(crate::profile::engines::modulesystem::placement_mgr::all().into_iter().filter_map(pre_actor::spawned_one))
+            .chain(live_edits::all().into_iter().filter_map(|p| p.spawned()))
             .map(|s| (crate::profile::engines::modulesystem::engine::actor::host_io_node_category_setting::group(&s.type_name), s))
             .collect();
         // In the order of the groups, and those in none last.
@@ -284,11 +282,11 @@ impl ModuleSystemEditor {
     }
 
     pub fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::add(from, hash, &transform));
+        crate::profile::game_thread::post(move || live_edits::add(from, hash, &transform));
     }
 
     pub fn place_entry(&self, hash: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::place(hash, &transform));
+        crate::profile::game_thread::post(move || live_edits::place(hash, &transform));
     }
 
     pub fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
@@ -296,12 +294,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn put_all_back(&self) {
-        let mgr = self.addrs.placement_mgr;
-        crate::profile::game_thread::post(move || {
-            if let Some(mgr) = Self::global(mgr) {
-                crate::profile::engines::modulesystem::placement_mgr::put_all_back(mgr);
-            }
-        });
+        crate::profile::game_thread::post(live_edits::put_all_back);
     }
 
     pub fn pick(&self, at: [f32; 2]) {
@@ -313,15 +306,15 @@ impl ModuleSystemEditor {
     }
 
     pub fn take_out_entry(&self, hash: u64) {
-        crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::take_out(hash));
+        crate::profile::game_thread::post(move || live_edits::take_out(hash));
     }
 
     pub fn put_back_entry(&self, hash: u64) {
-        crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::placement_mgr::put_back(hash));
+        crate::profile::game_thread::post(move || live_edits::put_back(hash));
     }
 
     pub fn added_entry(&self, hash: u64) -> Option<u64> {
-        crate::profile::engines::modulesystem::placement_mgr::added(hash)
+        live_edits::added(hash).map(|p| p.0)
     }
 
     pub fn frozen(&self) -> Option<bool> {
@@ -363,37 +356,37 @@ impl ModuleSystemEditor {
 
     pub fn fields(&self, id: u64) -> Vec<Field> {
         if self.placement_mgr().is_some_and(|m| is_entry(m, id)) {
-            return pre_actor::read(id).map(pre_actor_fields).unwrap_or_default();
+            return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
         }
         agl::obj_params(id).into_iter().filter_map(param_field).collect()
     }
 
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
         self.placement_mgr().filter(|&m| is_entry(m, id))?;
-        let p = pre_actor::read(id)?;
+        let p = PreActor(id).read()?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
 
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
-        pre_actor::map_entry(Self::global(self.addrs.banc_module)?, hash)
+        crate::profile::engines::modulesystem::banc_module::BancModule::instance()?.map_entry(hash)
     }
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
-        let mgr = self.addrs.placement_mgr;
         crate::profile::game_thread::post(move || {
             // The map file may have been unloaded since: only the same entry.
-            let ours = Self::global(mgr).is_some_and(|m| is_entry(m, id));
-            if ours && pre_actor::read(id).is_some_and(|p| p.hash == hash) {
-                pre_actor::set_transform(id, &transform);
-                crate::profile::engines::modulesystem::placement_mgr::moved(id, hash, &transform);
+            let ours = PlacementMgr::instance().is_some_and(|m| is_entry(m, id));
+            let p = PreActor(id);
+            if ours && p.hash() == Some(hash) {
+                p.set_transform(&transform);
+                live_edits::moved(p, hash, &transform);
             }
         });
     }
 }
 
 /// Whether `id` is a PreActor of a loaded map file, or one added.
-fn is_entry(mgr: u64, id: u64) -> bool {
-    pre_actor::is_pre_actor(mgr, id) || crate::profile::engines::modulesystem::placement_mgr::all().contains(&id)
+fn is_entry(mgr: PlacementMgr, id: u64) -> bool {
+    mgr.contains(PreActor(id)) || live_edits::all().contains(&PreActor(id))
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
@@ -415,7 +408,7 @@ fn param_field(n: u64) -> Option<Field> {
     Some(Field { name, label: text.label, range, value })
 }
 
-fn pre_actor_fields(p: pre_actor::PreActor) -> Vec<Field> {
+fn pre_actor_fields(p: Snapshot) -> Vec<Field> {
     let field = |name: &str, value| Field { name: name.to_string(), label: None, range: None, value };
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),

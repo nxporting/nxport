@@ -34,6 +34,14 @@ impl Actor {
         Some([read_u32(self.0 + at.pause_groups[0])?, read_u32(self.0 + at.pause_groups[1])?])
     }
 
+    /// Asks the game to take it out (requestDelete(reason)).
+    pub fn request_delete(&self) {
+        let Some(at) = AT.get() else { return };
+        let base = crate::guest::exec::crash_handler::get_guest_base();
+        // SAFETY: the game's own function, of a live actor, on the thread that runs its scripts.
+        unsafe { crate::guest::call(base + at.request_delete, &[self.0, 0]) };
+    }
+
     /// Puts it in other pause groups. The game sets them only when it makes the actor; nothing in it changes them later
     /// (work/re: its own per-actor pause mask only pauses parts of one actor).
     pub fn set_pause_groups(&self, groups: [u32; 2]) {
@@ -53,6 +61,8 @@ pub struct At {
     pub state_awake: u32,
     pub pre_actor: u64,
     pub pause_groups: [u64; 2],
+    /// requestDelete(reason) (main + offset).
+    pub request_delete: usize,
 }
 
 pub static AT: Given<At> = Given::new();

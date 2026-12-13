@@ -141,7 +141,7 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
 
 /// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
 pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
-    let Some(p) = crate::profile::engines::modulesystem::pre_actor::read(pre_actor) else { return Vec::new() };
+    let Some(p) = crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read() else { return Vec::new() };
     let t = p.transform;
     let at = p.position.unwrap_or(t.position);
     let r = rotation_matrix(t.rotation);
@@ -162,7 +162,7 @@ pub fn place(pre_actor: u64) {
     if read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
         return;
     }
-    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::read(pre_actor)) else { return };
+    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read()) else { return };
     let (r, [x, y, z]) = (rotation_matrix(p.transform.rotation), p.transform.position);
     let matrix = [r[0], r[1], r[2], x, r[3], r[4], r[5], y, r[6], r[7], r[8], z];
     let Some(instanced) = read_u64(model + l().model_instanced) else { return };

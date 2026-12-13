@@ -13,7 +13,7 @@ use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr;
 use crate::profile::engines::modulesystem::engine::framework::sp_step_rate;
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
-use crate::profile::engines::modulesystem::pre_actor;
+use crate::profile::engines::modulesystem::pre_actor::PreActor;
 
 /// The editor's pause type, and what it stops.
 const PAUSE: &CStr = c"MapEditPause";
@@ -150,12 +150,12 @@ pub fn goes_on(actor: u64) {
 
 /// Whether a PreActor's actor is there and awake.
 pub fn awake(pre_actor: u64) -> bool {
-    pre_actor::actor(pre_actor).is_some_and(|a| Actor(a).is_awake())
+    PreActor(pre_actor).actor().is_some_and(|a| Actor(a).is_awake())
 }
 
 /// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.
 pub fn moved(pre_actor: u64) {
-    let Some(actor) = pre_actor::actor(pre_actor).map(Actor).filter(|a| a.is_awake()) else { return };
+    let Some(actor) = PreActor(pre_actor).actor().map(Actor).filter(|a| a.is_awake()) else { return };
     if frozen() {
         take_out(&mut TAKEN_OUT.lock().unwrap(), actor, pre_actor, true);
     }
@@ -173,5 +173,5 @@ fn take_out(taken_out: &mut BTreeMap<Actor, TakenOut>, actor: Actor, pre_actor: 
 }
 
 fn is(actor: Actor, pre_actor: u64) -> bool {
-    pre_actor::actor(pre_actor) == Some(actor.0)
+    PreActor(pre_actor).actor() == Some(actor.0)
 }

@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
-use crate::profile::engines::modulesystem::pre_actor;
+use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
+use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
 use crate::profile::libs::agl_dev_tools as dev;
 
@@ -109,7 +110,7 @@ fn refresh() {
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
     let off = ADDRS.get().map_or(0, |a| a.placement_mgr) as u64;
     let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
-    let list: Vec<(u64, u64, Arc<Primitive>)> = pre_actor::spawned(mgr)
+    let list: Vec<(u64, u64, Arc<Primitive>)> = PlacementMgr(mgr).listed(None)
         .into_iter()
         .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
         .collect();
@@ -137,7 +138,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys_model_scene::DebugDraw) {
 }
 
 unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {
-    let placed = pre_actor::placement(pre_actor, hash);
+    let placed = PreActor(pre_actor).placement(hash);
     let bounds = crate::profile::engines::modulesystem::editor::picking::selected_bounds(hash);
     if placed.is_none() && bounds.is_none() {
         return;
@@ -168,7 +169,7 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         return;
     }
     for (pre_actor, hash, primitive) in list.iter() {
-        let Some((pos, rot, scale)) = pre_actor::placement(*pre_actor, *hash) else { continue };
+        let Some((pos, rot, scale)) = PreActor(*pre_actor).placement(*hash) else { continue };
         let d = [pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]];
         if !(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= DRAW_DISTANCE * DRAW_DISTANCE) {
             continue;

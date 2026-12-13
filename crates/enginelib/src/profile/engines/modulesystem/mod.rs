@@ -5,6 +5,8 @@
 #[cfg(nx_native)]
 pub mod ares;
 #[cfg(nx_native)]
+pub mod banc_module;
+#[cfg(nx_native)]
 pub mod editor;
 #[cfg(nx_native)]
 pub mod engine;

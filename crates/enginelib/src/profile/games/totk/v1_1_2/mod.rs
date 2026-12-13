@@ -127,28 +127,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         place_pool: 0x8,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::placement_mgr::set_layout(crate::profile::engines::modulesystem::placement_mgr::Layout {
-        pre_actor_type: 0x18,
-        pre_actor_actor: 0x20,
-        pre_actor_position: 0x40,
-        pre_actor_rotation: 0x4c,
-        pre_actor_scale: 0x70,
-        pre_actor_hash: 0x88,
-        pre_actor_flags: 0x98,
-        type_name: 0x14,
-        flag_taken_out: 1 << 23,
-        flags_hidden: 0x80_0783,
-        flag_of_entry: 1 << 28,
-        no_group: 0xffff_ffff,
-        pre_actor_in_use: 0x100,
-        delegate_entry: 0x18,
-        delegate_placed: 0x20,
-        entry_position: 0x0,
-        entry_rotation: 0xc,
-        entry_scale: 0x18,
-        entry_hash: 0x38,
-    });
-    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::editor::debug_draw::set_layout(crate::profile::engines::modulesystem::editor::debug_draw::Layout {
         camera_matrix: 0x8,
         camera_position: 0x38,
@@ -239,6 +217,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         state_awake: 4,
         pre_actor: 0x370,
         pause_groups: [0x3f4, 0x3f8],
+        request_delete: 0x8126f0,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At { instance: 0x462ab30, lists: [0x3c0, 0x3d8, 0x3f0], list_node: 0x14 });
@@ -282,33 +261,37 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
 
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::pre_actor::install(crate::profile::engines::modulesystem::pre_actor::Layout {
-        mgr_group_count: 0xa8,
-        mgr_groups: 0xb0,
-        group_stride: 0x68,
-        group_capacity: 0,
-        group_pre_actors: 8,
-        group_used: 0x10,
-        pre_actor_size: 0x100,
-        pre_actor_type: 0x18,
-        pre_actor_actor: 0x20,
-        pre_actor_position: 0x40,
-        pre_actor_rotation: 0x4c,
-        pre_actor_scale: 0x70,
-        pre_actor_hash: 0x88,
+    crate::profile::engines::modulesystem::pre_actor::AT.give(crate::profile::engines::modulesystem::pre_actor::At {
+        size: 0x100,
+        actor_type: 0x18,
+        actor: 0x20,
+        position: 0x40,
+        rotation: 0x4c,
+        scale: 0x70,
+        hash: 0x88,
         type_name: 0x14,
         actor_position: 0x2b4,
         actor_pre_actor: 0x370,
         actor_method_replace: 41,
-        banc_room: 0x140,
-        banc_records: 0x148,
+        flags: 0x98,
+        flag_taken_out: 1 << 23,
+        flags_hidden: 0x80_0783,
+        flag_of_entry: 1 << 28,
+        in_use: 0x100,
+        copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
+    });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
+        instance: 0x471f6e0,
+        room: 0x140,
+        records: 0x148,
         record_stride: 0x2e0,
         record_path: 0x28,
         record_transform: 0x248,
-        record_ring: 0x298,
-        record_ring_room: 0x2a0,
-        record_ring_start: 0x2a4,
-        record_ring_count: 0x2a8,
+        ring: 0x298,
+        ring_room: 0x2a0,
+        ring_start: 0x2a4,
+        ring_count: 0x2a8,
         ring_stride: 0x10,
     });
     #[cfg(nx_native)]
@@ -418,8 +401,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         drawn_model: 0x853de4,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::placement_mgr::install(base, mem_space, crate::profile::engines::modulesystem::placement_mgr::Addrs {
-        mgr: 0x471f4a8,
+    crate::profile::engines::modulesystem::placement_mgr::AT.give(crate::profile::engines::modulesystem::placement_mgr::At {
+        instance: 0x471f4a8,
         add: 0xad9714,
         let_go: 0xadca58,
         free: 0xadb6ec,
@@ -427,10 +410,28 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         ask_spawn: 0x124fb20,
         take_out: 0x78cff0,
         show: 0xabe4bc,
-        delete_actor: 0x8126f0,
-        fill_in_slot: 0x45fd140,
-        fill_in: 0x245e8f8,
+        group_count: 0xa8,
+        groups: 0xb0,
+        group_stride: 0x68,
+        group_capacity: 0,
+        group_pre_actors: 8,
+        no_group: 0xffff_ffff,
     });
+    #[cfg(nx_native)]
+    crate::profile::engines::modulesystem::editor::live_edits::install(
+        base,
+        mem_space,
+        0x45fd140,
+        crate::profile::engines::modulesystem::editor::live_edits::At {
+            delegate_entry: 0x18,
+            delegate_placed: 0x20,
+            entry_position: 0x0,
+            entry_rotation: 0xc,
+            entry_scale: 0x18,
+            entry_hash: 0x38,
+            fill_in: 0x245e8f8,
+        },
+    );
     #[cfg(nx_native)]
     {
         use crate::profile::engines::modulesystem::ares;
@@ -525,8 +526,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             env_type_info: 0x4714040,
             env_icon_names: 0x45b7178,
             apply_env_set: 0x11828d4,
-            placement_mgr: 0x471f4a8,
-            banc_module: 0x471f6e0,
             resource_mgr: 0x47160d8,
             known_as: crate::profile::games::totk::npc_names::known_as,
         },
