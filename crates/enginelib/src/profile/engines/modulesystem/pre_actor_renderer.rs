@@ -1,86 +1,15 @@
-// The models the game draws PreActors with that have no actor: houses, and what is far away. It places one when it makes
-// it, and again only where a whole group of them moves; here one is placed again by itself, as it does those.
-
-use std::sync::OnceLock;
+// How the game draws PreActors that have no actor (actor types with UsePreActorRenderer: houses, and what is far away):
+// each PreActor's model slot, its instances in the two lists of what is drawn, and their uniform blocks. The game places
+// one when it makes it, and again only where a whole group of them moves; here one is placed again by itself, as it does
+// those. The binary does not name the classes involved.
 
 use crate::profile::engines::modulesystem::editor::objects::rotation_matrix;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
-
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// A PreActor's model slot, and its instance in each of the two lists of what is drawn.
-    pub pre_actor_slot: u64,
-    pub pre_actor_instance_first: u64,
-    pub pre_actor_instance_second: u64,
-    /// The group it moves with, if any.
-    pub pre_actor_group: u64,
-    pub no_group: u32,
-    /// What a PreActor has of its instance: the PreActor, the instance.
-    pub handle_instance: u64,
-    /// An instance: its matrix (3x4, by rows), its scale, its flags: shown, and moved.
-    pub instance_matrix: u64,
-    pub instance_scale: u64,
-    pub instance_flags: u64,
-    pub instance_shown: u16,
-    pub instance_moved: u16,
-    /// A model: where it is drawn many times at once, what that is drawn with; its unit, with a size; its flags; and the
-    /// method that places the one it is.
-    pub model_instanced: u64,
-    pub model_unit: u64,
-    pub unit_size: u64,
-    pub model_flags: u64,
-    pub model_method_place: u64,
-    /// What a slot's drawn model has: its flags (shown), and what it is drawn many times at once with, if it is.
-    pub drawn_flags: u64,
-    pub drawn_shown: u32,
-    /// An instance's uniform block (the object that binds it) and which of the block's slots is its own: a slot, and the row
-    /// the slot is counted in (slot = bits 0..2 + bits 2..4 x row).
-    pub instance_block: u64,
-    pub instance_slot: u64,
-    pub instance_row: u64,
-    /// A uniform block: its memory, the size of one slot, slots per buffer, its buffers (count in the low four bits, the one in
-    /// use in the high four), and its method giving the alignment of a slot.
-    pub block_memory: u64,
-    pub block_slot_size: u64,
-    pub block_slots: u64,
-    pub block_buffers: u64,
-    pub block_method_alignment: u64,
-    /// A model's block of what it is drawn many times at once with: its instances (array and count); an instance's PreActor.
-    pub instanced_list: u64,
-    pub instanced_count: u64,
-    pub instance_pre_actor: u64,
-    /// A model's bounding sphere, of its own space: what it is placed by has it.
-    pub unit_center: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("pre_actor_renderer: no layout given")
-}
-
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// Places one of a model drawn many times: (instance, unit, what it is drawn with, flag, float size)
-    pub place_instanced: usize,
-    /// A model slot's model, once it is loaded and may be drawn (0 before).
-    pub drawn_model: usize,
-}
-
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
-
-pub fn install(addrs: Addrs) {
-    let _ = ADDRS.set(addrs);
-}
+use crate::profile::given::Given;
 
 /// The model a PreActor is drawn with, once it is loaded: the game's own query of its model slot.
 pub fn model(pre_actor: u64) -> Option<u64> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     let slot = read_u64(pre_actor + l().pre_actor_slot).filter(|&s| s != 0)?;
     let base = crate::guest::exec::crash_handler::get_guest_base();
     // SAFETY: the game's query of a live slot; it only reads.
@@ -178,7 +107,7 @@ pub fn place(pre_actor: u64) {
                     let args = [model, matrix.as_ptr() as u64, instance + l().instance_scale];
                     crate::guest::call(method as usize, &args);
                 }
-            } else if let (Some(a), Some(unit)) = (ADDRS.get(), read_u64(model + l().model_unit)) {
+            } else if let (Some(a), Some(unit)) = (AT.get(), read_u64(model + l().model_unit)) {
                 let Some(size) = read_f32(unit + l().unit_size) else { continue };
                 let flag = read_u32(model + l().model_flags).unwrap_or(0) >> 7 & 1;
                 let base = crate::guest::exec::crash_handler::get_guest_base();
@@ -203,4 +132,60 @@ pub fn show(pre_actor: u64, on: bool) {
             write_u32(model + l().drawn_flags, if on { f | l().drawn_shown } else { f & !l().drawn_shown });
         }
     }
+}
+
+/// Where a version of the game keeps the members this reads, and its functions (main + offset).
+pub struct At {
+    /// A PreActor's model slot, and its instance in each of the two lists of what is drawn.
+    pub pre_actor_slot: u64,
+    pub pre_actor_instance_first: u64,
+    pub pre_actor_instance_second: u64,
+    /// The group it moves with, if any.
+    pub pre_actor_group: u64,
+    pub no_group: u32,
+    /// What a PreActor has of its instance: the PreActor, the instance.
+    pub handle_instance: u64,
+    /// An instance: its matrix (3x4, by rows), its scale, its flags: shown, and moved.
+    pub instance_matrix: u64,
+    pub instance_scale: u64,
+    pub instance_flags: u64,
+    pub instance_shown: u16,
+    pub instance_moved: u16,
+    /// A model: where it is drawn many times at once, what that is drawn with; its unit, with a size; its flags; and the
+    /// method that places the one it is.
+    pub model_instanced: u64,
+    pub model_unit: u64,
+    pub unit_size: u64,
+    pub model_flags: u64,
+    pub model_method_place: u64,
+    /// What a slot's drawn model has: its flags (shown), and what it is drawn many times at once with, if it is.
+    pub drawn_flags: u64,
+    pub drawn_shown: u32,
+    /// An instance's uniform block (the object that binds it) and which of the block's slots is its own: a slot, and the row
+    /// the slot is counted in (slot = bits 0..2 + bits 2..4 x row).
+    pub instance_block: u64,
+    pub instance_slot: u64,
+    pub instance_row: u64,
+    /// A uniform block: its memory, the size of one slot, slots per buffer, its buffers (count in the low four bits, the one in
+    /// use in the high four), and its method giving the alignment of a slot.
+    pub block_memory: u64,
+    pub block_slot_size: u64,
+    pub block_slots: u64,
+    pub block_buffers: u64,
+    pub block_method_alignment: u64,
+    /// A model's block of what it is drawn many times at once with: its instances (array and count); an instance's PreActor.
+    pub instanced_list: u64,
+    pub instanced_count: u64,
+    pub instance_pre_actor: u64,
+    /// A model's bounding sphere, of its own space: what it is placed by has it.
+    pub unit_center: u64,
+    /// Places one of a model drawn many times: (instance, unit, what it is drawn with, flag, float size)
+    pub place_instanced: usize,
+    /// A model slot's model, once it is loaded and may be drawn (0 before).
+    pub drawn_model: usize,}
+
+pub static AT: Given<At> = Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("pre_actor_renderer: not given")
 }

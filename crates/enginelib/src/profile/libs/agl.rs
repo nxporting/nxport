@@ -7,46 +7,6 @@
 
 use crate::guest::memory::{read_u32, read_u64, readable_exec};
 
-/// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
-pub struct Layout {
-    /// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
-    pub slot_get_type: u64,
-    pub slot_ptr: u64,
-    pub slot_size: u64,
-    /// ParameterBase's intrusive-list link (the next parameter).
-    pub next: u64,
-    /// ParameterBase name hash (crc32) field.
-    pub name_hash: u64,
-    /// agl::utl::IParameterObj: its ParameterList head (+8) and the list's size (+0x18).
-    pub obj_param_head: u64,
-    pub obj_param_count: u64,
-    /// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
-    pub obj_next: u64,
-    pub obj_name: u64,
-    /// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
-    pub list_obj_head: u64,
-    pub list_list_head: u64,
-    pub list_next: u64,
-    pub list_name: u64,
-    /// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
-    /// children: the tree the game's editor showed), and the type index each type list keeps.
-    pub env_mgr_list: u64,
-    pub env_type_list_index: u64,
-    /// The game's EnvObj type-info table: stride, and the index into the editor's icon-name table.
-    pub env_type_info_stride: u64,
-    pub env_type_info_icon: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("agl: no layout given")
-}
-
 /// agl::utl::ParameterType, as returned by getType(). The value types the editor shows and edits are named; the others
 /// (curves, large string buffers) are carried as Other(type).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -348,4 +308,40 @@ mod tests {
         assert_eq!(ParamType::from_enum(7), ParamType::String32);
         assert_eq!(ParamType::from_enum(0x14), ParamType::Other(0x14));
     }
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
+    pub slot_get_type: u64,
+    pub slot_ptr: u64,
+    pub slot_size: u64,
+    /// ParameterBase's intrusive-list link (the next parameter).
+    pub next: u64,
+    /// ParameterBase name hash (crc32) field.
+    pub name_hash: u64,
+    /// agl::utl::IParameterObj: its ParameterList head (+8) and the list's size (+0x18).
+    pub obj_param_head: u64,
+    pub obj_param_count: u64,
+    /// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
+    pub obj_next: u64,
+    pub obj_name: u64,
+    /// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
+    pub list_obj_head: u64,
+    pub list_list_head: u64,
+    pub list_next: u64,
+    pub list_name: u64,
+    /// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
+    /// children: the tree the game's editor showed), and the type index each type list keeps.
+    pub env_mgr_list: u64,
+    pub env_type_list_index: u64,
+    /// The game's EnvObj type-info table: stride, and the index into the editor's icon-name table.
+    pub env_type_info_stride: u64,
+    pub env_type_info_icon: u64,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("agl: not given")
 }

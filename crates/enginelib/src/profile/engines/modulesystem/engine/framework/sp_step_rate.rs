@@ -40,7 +40,7 @@ impl Manager {
         Some(unsafe { std::slice::from_raw_parts(first as *const Type, count) })
     }
 
-    // Added: what the development build had.
+    // Added methods.
 
     /// Adds a type of slow motion named `name` (a string that lives as long as the game) in which everything goes at
     /// `rate`, if it is not there yet. (The game takes no rate of 0: it divides by it.)
@@ -69,8 +69,6 @@ impl Manager {
         Some(())
     }
 }
-
-// Modified: none.
 
 /// Where a version of the game keeps it (main + offset of the pointer to the static), and its members.
 pub struct At {

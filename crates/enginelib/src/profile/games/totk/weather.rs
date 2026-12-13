@@ -1,31 +1,19 @@
-// Fine weather while the editor is used: the weather is set as the game's scripts set it, and left to itself again after.
+// The Weather debug switch: fine weather while it is off, set as the game's scripts set it (wm::Module), and the weather
+// left to the game again once it is on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 
-use crate::guest::memory::read_u64;
-
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// Points at the static pointer to the world manager.
-    pub world: usize,
-    /// (world manager, weather, at once), and (world manager, at once).
-    pub set: usize,
-    pub reset: usize,
-}
+use super::wm::module::Module;
 
 /// The first of the game's weathers: a blue sky.
 const FINE: u64 = 0;
 
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// Whether the weather is the game's own (else fine), and whether fine weather is set now.
 static OWN: AtomicBool = AtomicBool::new(true);
 static SET: AtomicBool = AtomicBool::new(false);
 
-pub fn install(addrs: Addrs) {
-    if ADDRS.set(addrs).is_ok() {
-        crate::profile::game_thread::each_frame(update);
-    }
+pub fn install() {
+    crate::profile::game_thread::each_frame(update);
 }
 
 pub fn own() -> bool {
@@ -42,15 +30,13 @@ fn update() {
     if fine == SET.load(Ordering::Relaxed) {
         return;
     }
-    let Some(a) = ADDRS.get() else { return };
-    let base = crate::guest::exec::crash_handler::get_guest_base();
-    let Some(world) = read_u64((base + a.world) as u64).and_then(read_u64).filter(|&w| w != 0) else { return };
-    // SAFETY: the game's functions and its live world manager, on the thread that runs its scripts.
+    let Some(world) = Module::instance() else { return };
+    // SAFETY: on the thread that runs the game's scripts.
     unsafe {
         if fine {
-            crate::guest::call(base + a.set, &[world, FINE, 1]);
+            world.set_weather(FINE, true);
         } else {
-            crate::guest::call(base + a.reset, &[world, 1]);
+            world.reset_weather(true);
         }
     }
     SET.store(fine, Ordering::Relaxed);

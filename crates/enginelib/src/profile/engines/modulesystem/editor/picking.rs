@@ -2,18 +2,12 @@
 // the bounds of the one selected: around the spheres of the models it is drawn with, and its outline where it is seen.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::drawn_object;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
-
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// Static pointer to PlacementMgr.
-    pub mgr: usize,
-}
 
 /// How far what is seen may be, and how big one with neither body nor model is marked (metres each way).
 const FAR: f32 = 10000.0;
@@ -28,7 +22,6 @@ pub struct Bounds {
     pub max: [f32; 3],
 }
 
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// What was picked last, until it is asked for: an id, or none.
 static PICKED: Mutex<Option<Option<u64>>> = Mutex::new(None);
 
@@ -41,8 +34,8 @@ static NAMED: AtomicBool = AtomicBool::new(false);
 /// The frame naming began.
 static NAMED_AT: AtomicU64 = AtomicU64::new(0);
 
-pub fn install(addrs: Addrs) {
-    if ADDRS.set(addrs).is_ok() {
+pub fn install(addrs: At) {
+    if AT.give(addrs) {
         crate::profile::game_thread::each_frame(update);
     }
 }
@@ -133,7 +126,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     if unit <= drawn_object::GROUND {
         return None;
     }
-    let mgr = read_u64((crate::guest::exec::crash_handler::get_guest_base() + ADDRS.get()?.mgr) as u64)?;
+    let mgr = read_u64((crate::guest::exec::crash_handler::get_guest_base() + AT.get()?.mgr) as u64)?;
     let (from, along) = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::ray(*LOOKED_AT.lock().unwrap())?;
     let clicked = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::depth_range().map(|range| {
         let far = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of(depth, range);
@@ -202,3 +195,11 @@ mod tests {
         assert_eq!(off_ray([-4.0, 3.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0]), 5.0, "behind");
     }
 }
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// Static pointer to PlacementMgr.
+    pub mgr: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();

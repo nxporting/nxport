@@ -37,8 +37,6 @@ impl ActorMgr {
     }
 }
 
-// Modified: none.
-
 /// Where a version of the game keeps it (main + offset of the pointer to its static), and its members.
 pub struct At {
     pub instance: usize,

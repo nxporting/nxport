@@ -5,43 +5,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::guest::memory::{read_u32, read_u64};
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// A draw context's frame, and that's scene; a scene's view records (count, array); a view record's depth target.
-    pub context_frame: u64,
-    pub frame_scene: u64,
-    pub scene_views: u64,
-    pub scene_records: u64,
-    pub record_depth: u64,
-    /// A texture's place: its offset in the memory pool (low 32 bits), and that NVNmemoryPool.
-    pub place_offset: u64,
-    pub place_pool: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("main_view: no layout given")
-}
-
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// The deferred view pass, main+`pass`(this, w, view, ctx), and the one place that calls it.
-    pub pass: usize,
-    pub call: usize,
-}
-
 static PASS: AtomicUsize = AtomicUsize::new(0);
 /// Where the texture of view 0's depth target is, as of the last frame: its storage.
 static DEPTH: AtomicUsize = AtomicUsize::new(0);
 
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: Addrs) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: At) {
+    AT.give(a);
+    let Some(a) = AT.get() else { return };
     const BL: u32 = 0x9400_0000;
     let bl = |to: usize| BL | ((to as i64 - a.call as i64) >> 2) as u32 & 0x03ff_ffff;
     PASS.store(base + a.pass, Ordering::Relaxed);
@@ -71,4 +42,26 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
         }
     }
     crate::guest::call(PASS.load(Ordering::Relaxed), &[this, w, view, ctx])
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// A draw context's frame, and that's scene; a scene's view records (count, array); a view record's depth target.
+    pub context_frame: u64,
+    pub frame_scene: u64,
+    pub scene_views: u64,
+    pub scene_records: u64,
+    pub record_depth: u64,
+    /// A texture's place: its offset in the memory pool (low 32 bits), and that NVNmemoryPool.
+    pub place_offset: u64,
+    pub place_pool: u64,
+    /// The deferred view pass, main+`pass`(this, w, view, ctx), and the one place that calls it.
+    pub pass: usize,
+    pub call: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("main_view: not given")
 }

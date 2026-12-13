@@ -7,7 +7,6 @@ pub mod engines;
 pub mod frame_step;
 pub mod game_thread;
 pub mod games;
-#[cfg(nx_native)]
 pub mod given;
 pub mod libs;
 

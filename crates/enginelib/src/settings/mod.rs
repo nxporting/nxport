@@ -592,7 +592,7 @@ group! {
         /// Metal shader validation (invalid GPU memory accesses are reported instead of faulting); the Vulkan backend's
         /// validation layer
         validate: bool = false,
-        /// Give the game's agl library the debug heap development builds had: the editor's free camera needs it
+        /// Give the game's agl library a debug heap (retail gives it none): the editor's free camera needs it
         agl_debug_heap: bool = false,
         /// Vulkan backend: checkpoints around render passes, uploads and copies (VK_NV_device_diagnostic_checkpoints,
         /// where the device has it), so a lost device reports the work the GPU was running

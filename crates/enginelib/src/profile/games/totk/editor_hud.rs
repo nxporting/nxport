@@ -38,36 +38,12 @@ const SCREENS: [&std::ffi::CStr; 28] = [
     c"Timer_00",
 ];
 
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// Points at the static pointer to the screens' manager.
-    pub screens: usize,
-    /// The hash of a name: (name, seed)
-    pub hash: usize,
-}
-
-/// Where a version keeps what this reads (offsets), given by the game's profile: the manager's screens (count, array),
-/// and what finds one's place among them by its name's hash (and that method's vtable offset); a screen's visibility.
-pub struct Layout {
-    pub count: u64,
-    pub array: u64,
-    pub finder: u64,
-    pub method_find: u64,
-    pub visible: u64,
-}
-
-static ADDRS: OnceLock<(Addrs, Layout)> = OnceLock::new();
-
-/// The layout given; asked for only once it is installed.
-fn l() -> &'static Layout {
-    &ADDRS.get().expect("editor_hud: not installed").1
-}
 /// Whether the HUD is shown (the game's own way), and the screens hidden now.
 static SHOWN: AtomicBool = AtomicBool::new(true);
 static HIDDEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-pub fn install(addrs: Addrs, layout: Layout) {
-    if ADDRS.set((addrs, layout)).is_ok() {
+pub fn install(at: At) {
+    if AT.give(at) {
         crate::profile::game_thread::each_frame(update);
     }
 }
@@ -87,7 +63,7 @@ fn update() {
     if !hide && hidden.is_empty() {
         return;
     }
-    let Some((a, _)) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let base = crate::guest::exec::crash_handler::get_guest_base();
     let Some(mgr) = read_u64((base + a.screens) as u64).and_then(read_u64).filter(|&m| m != 0) else { return };
     if !hide {
@@ -120,4 +96,23 @@ fn set_visible(mgr: u64, at: u32, on: bool) -> bool {
     let Some(visible) = screen.map(|s| s + l().visible) else { return false };
     // SAFETY: a live screen's.
     unsafe { std::ptr::replace(visible as *mut u8, on as u8) != on as u8 }
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    pub count: u64,
+    pub array: u64,
+    pub finder: u64,
+    pub method_find: u64,
+    pub visible: u64,
+    /// Points at the static pointer to the screens' manager.
+    pub screens: usize,
+    /// The hash of a name: (name, seed)
+    pub hash: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("editor_hud: not given")
 }

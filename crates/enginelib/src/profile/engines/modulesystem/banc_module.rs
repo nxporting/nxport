@@ -63,8 +63,6 @@ impl Record {
     }
 }
 
-// Modified: none.
-
 /// Where a version of the game keeps it (main + offset), its records (room, array) and a record's members.
 pub struct At {
     pub instance: usize,

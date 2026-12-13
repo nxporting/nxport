@@ -7,40 +7,6 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::guest::memory::{read_u64, readable_exec};
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// A drawn model's unit. A draw context's command buffer, and NVN's of that.
-    pub drawn_unit: u64,
-    pub context_buffer: u64,
-    pub buffer_nvn: u64,
-    /// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
-    pub actor_components: u64,
-    pub model_component: u64,
-    pub method_model: u64,
-    pub model_unit: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("drawn_object: no layout given")
-}
-
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// Where the vtables of what is drawn have draw, and those methods: a model's, and that of what draws a model many
-    /// times at once (or the ground).
-    pub model: (usize, usize),
-    pub copies: (usize, usize),
-    /// A model's vtable.
-    pub model_class: usize,
-}
-
 /// What is drawn and is no model (the ground).
 pub const GROUND: u64 = 1;
 
@@ -62,7 +28,9 @@ pub fn copied(unit: u64) -> bool {
     COPIED.lock().unwrap().as_ref().is_some_and(|c| c.contains(&unit))
 }
 
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: Addrs) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: At) {
+    AT.give(a);
+    let Some(a) = AT.get() else { return };
     use crate::guest::hook::Override;
     let made = Override::new(base, mem_space, a.model.0, a.model.1, crate::hle!(draw_model(_, _, _, _)))
         .and_then(|model| Ok((model, Override::new(base, mem_space, a.copies.0, a.copies.1, crate::hle!(draw_copies(_, _, _, _)))?)));
@@ -119,4 +87,29 @@ pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
         (model != 0).then(|| some(model + l().model_unit))?
     };
     [rendered(), own()].into_iter().flatten()
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// A drawn model's unit. A draw context's command buffer, and NVN's of that.
+    pub drawn_unit: u64,
+    pub context_buffer: u64,
+    pub buffer_nvn: u64,
+    /// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
+    pub actor_components: u64,
+    pub model_component: u64,
+    pub method_model: u64,
+    pub model_unit: u64,
+    /// Where the vtables of what is drawn have draw, and those methods: a model's, and that of what draws a model many
+    /// times at once (or the ground).
+    pub model: (usize, usize),
+    pub copies: (usize, usize),
+    /// A model's vtable.
+    pub model_class: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("drawn_object: not given")
 }

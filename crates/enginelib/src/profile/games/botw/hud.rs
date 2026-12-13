@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::libs::ui2d::{c_str, find_pane, Field};
+use crate::profile::libs::ui2d::{self, Field, Pane, Visibility};
 
 /// Where one version's code is (offsets in main).
 pub struct Sites {
@@ -44,18 +44,6 @@ pub struct Sites {
     pub texgen: Option<(usize, [u32; 4])>,
 }
 
-// Layout fields: its root pane, its name.
-const LAYOUT_ROOT: usize = 0x18;
-const LAYOUT_NAME: usize = 0x30;
-// Its size (width, height in layout units).
-const LAYOUT_SIZE: usize = 0x28;
-// Pane fields: scale x, y; flags (0x10: its matrix to recalculate); name.
-const PANE_SCALE_X: usize = 0x48;
-const PANE_SCALE_Y: usize = 0x4c;
-const PANE_FLAGS: usize = 0x58;
-const PANE_NAME: usize = 0xb8;
-const PANE_CHILDREN: usize = 0x20;
-const FLAG_MTX_DIRTY: u8 = 0x10;
 // The draw info: the layout being calculated.
 const DRAW_INFO_LAYOUT: usize = 0xc0;
 
@@ -85,34 +73,12 @@ const OUTSIDE: [(&str, &str); 4] = [
     ("PauseMenuInfo_00", "P_CaptureSlideR_01"),
 ];
 
-/// A pane's visibility (flags bit 0) the hook overrides: the game's own value and what was last written.
-struct Visibility {
-    pane: usize,
-    base: bool,
-    written: Option<bool>,
-}
-
-impl Visibility {
-    unsafe fn set(&mut self, hide: bool) {
-        let flags = (self.pane + PANE_FLAGS) as *mut u8;
-        let cur = *flags & 1 != 0;
-        if self.written != Some(cur) {
-            self.base = cur;
-        }
-        let v = self.base && !hide;
-        self.written = Some(v);
-        if v != cur {
-            *flags = (*flags & !1) | v as u8;
-        }
-    }
-}
-
 /// Per layout object: its name pointer and root pane (a layout rebuilt at the same address has others), the scale of
 /// each pane that fills the screen, and the panes hidden past its edge.
 struct Layout {
     name_ptr: usize,
-    root: usize,
-    panes: Vec<(usize, Field, Field)>,
+    root: Pane,
+    panes: Vec<(Pane, Field, Field)>,
     outside: Vec<Visibility>,
 }
 
@@ -135,28 +101,29 @@ fn fill_factors() -> (f32, f32) {
 
 /// Adjusts `layout`'s panes to the screen's shape (the game's own values at 16:9).
 pub fn calculate(layout: usize) {
+    let ui = ui2d::Layout(layout);
+    let (Some(root), Some(name_ptr)) = (ui.root(), ui.name_ptr()) else { return };
+    if root.0 == 0 {
+        return;
+    }
+    // SAFETY: the game's layout and its panes, on the thread that calculates it.
     unsafe {
-        let root = *((layout + LAYOUT_ROOT) as *const usize);
-        if root == 0 {
-            return;
-        }
-        let name_ptr = *((layout + LAYOUT_NAME) as *const usize);
         let mut layouts = LAYOUTS.lock().unwrap();
         let layouts = layouts.get_or_insert_with(HashMap::new);
         if !matches!(layouts.get(&layout), Some(e) if (e.name_ptr, e.root) == (name_ptr, root)) {
             // Only layouts with panes to change are kept.
-            let name = c_str(name_ptr, 64);
+            let name = ui.name();
             let panes: Vec<_> = FILL
                 .iter()
                 .filter(|(l, _)| l.as_bytes() == name)
-                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME, PANE_CHILDREN))
-                .map(|p| (p, Field::new(p + PANE_SCALE_X), Field::new(p + PANE_SCALE_Y)))
+                .filter_map(|(_, p)| root.find(p.as_bytes()))
+                .filter_map(|p| p.scale().map(|[x, y]| (p, Field::new(x), Field::new(y))))
                 .collect();
             let outside: Vec<_> = OUTSIDE
                 .iter()
                 .filter(|(l, _)| l.as_bytes() == name)
-                .filter_map(|(_, p)| find_pane(root, p.as_bytes(), PANE_NAME, PANE_CHILDREN))
-                .map(|pane| Visibility { pane, base: *((pane + PANE_FLAGS) as *const u8) & 1 != 0, written: None })
+                .filter_map(|(_, p)| root.find(p.as_bytes()))
+                .map(Visibility::new)
                 .collect();
             if panes.is_empty() && outside.is_empty() {
                 layouts.remove(&layout);
@@ -171,7 +138,7 @@ pub fn calculate(layout: usize) {
         }
         for (p, x, y) in &mut entry.panes {
             if x.set(|v| v * fx) | y.set(|v| v * fy) {
-                *((*p + PANE_FLAGS) as *mut u8) |= FLAG_MTX_DIRTY;
+                p.mark_dirty();
             }
         }
     }
@@ -182,7 +149,8 @@ pub fn calculate(layout: usize) {
 pub unsafe extern "C" fn layout_calculate(draw_info: usize) -> crate::guest::exec::hle_abi::U64Pair {
     let layout = *((draw_info + DRAW_INFO_LAYOUT) as *const usize);
     calculate(layout);
-    crate::guest::exec::hle_abi::U64Pair(*((layout + LAYOUT_ROOT) as *const usize) as u64, draw_info as u64)
+    let root = ui2d::Layout(layout).root().map_or(0, |p| p.0);
+    crate::guest::exec::hle_abi::U64Pair(root as u64, draw_info as u64)
 }
 
 /// The scissor setter the clipping pane calls (absolute).
@@ -217,7 +185,8 @@ thread_local! {
 /// for the game's pane-size load that follows.
 pub unsafe extern "C" fn layout_fit(draw_info: usize) -> u64 {
     let layout = *((draw_info + DRAW_INFO_LAYOUT) as *const usize);
-    let size = (layout + LAYOUT_SIZE) as *const f32;
+    let Some(size) = ui2d::Layout(layout).size() else { return 0 };
+    let size = size as *const f32;
     let (fx, fy) = fill_factors();
     FIT.with(|f| {
         let f = f.get();

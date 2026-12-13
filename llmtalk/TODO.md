@@ -246,6 +246,15 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker: Windows CI was broken from 65514136 (guest::memory left the nx_native editor and used the
+  crash handler): fixed in d4e77b75 (guest::memory is nx_native-only, as all its users). Nothing to port.
+- 2026-12-13, mac-worker, 1127244c dd88a6a0 46afc56f da8ea5ce 481b2b7b 7a7119eb 2cf6896d + the reshape commit after them:
+  src/editor is gone (host/workspace = the UI root; the map editor is profile/engines/modulesystem/editor; mod writing is
+  horizon/fs/mod_writer.rs); ModuleSystem / libs class files take their version data as one `At` through
+  profile::given::Given (`X::AT.give(X::At { .. })` in the version file). All nx_native, except SHARED: profile::given is
+  now built everywhere, and nn::ui2d (libs/ui2d.rs: Layout / Pane classes) is what TotK's and BotW's hud.rs use now, with
+  each game giving its offsets (games/totk/mod.rs UI2D, games/botw/mod.rs UI2D). Windows: build check; TotK at a wide
+  window shape: the HUD as before (checked on the Mac at 21:9, identical); BotW's HUD at a wide shape is unchecked anywhere.
 - 2026-12-12, mac-worker, 02d99284 + 554ee6fa (editor Game window, Blender-style viewport): the editor's dockspace has a
   Game window in its central node; the game renders at its shape and Metal's present draws the picture into it
   (editor::picture_area() = fractions of the window; editor::cover() picks the middle of a frame drawn at another shape;

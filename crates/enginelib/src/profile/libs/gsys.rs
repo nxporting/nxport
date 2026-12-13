@@ -3,32 +3,6 @@
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 
-/// Where a version of the library keeps what this reads (offsets, bits), given by the game's profile.
-pub struct Layout {
-    /// gsys::ModelScene embeds its ModelSceneEnv here.
-    pub scene_env: u64,
-    /// ModelSceneEnv: its data set units (count, array).
-    pub env_unit_count: u64,
-    pub env_units: u64,
-    /// A unit's env sets (count, array of set_size-byte entries, each named by a string pointer at set_name).
-    pub unit_set_count: u64,
-    pub unit_sets: u64,
-    pub set_size: u64,
-    pub set_name: u64,
-    /// A unit's active env set (written by the switch).
-    pub unit_active_set: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("gsys: no layout given")
-}
-
 /// Where gsys::ModelScene embeds its ModelSceneEnv.
 pub fn scene_env() -> u64 {
     l().scene_env
@@ -61,4 +35,26 @@ pub fn env_sets(scene: u64) -> Vec<(u32, String)> {
             Some((i, name))
         })
         .collect()
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// gsys::ModelScene embeds its ModelSceneEnv here.
+    pub scene_env: u64,
+    /// ModelSceneEnv: its data set units (count, array).
+    pub env_unit_count: u64,
+    pub env_units: u64,
+    /// A unit's env sets (count, array of set_size-byte entries, each named by a string pointer at set_name).
+    pub unit_set_count: u64,
+    pub unit_sets: u64,
+    pub set_size: u64,
+    pub set_name: u64,
+    /// A unit's active env set (written by the switch).
+    pub unit_active_set: u64,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("gsys: not given")
 }

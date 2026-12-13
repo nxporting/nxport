@@ -14,10 +14,24 @@ pub mod options;
 pub mod mods;
 #[cfg(nx_native)]
 pub mod weather;
+#[cfg(nx_native)]
+pub mod wm;
 pub mod v1_0_0;
 pub mod v1_1_2;
 
 pub use options::{Options, OptionsPatch};
+
+/// Where the game's nn::ui2d keeps a layout's and a pane's members (1.0.0 and 1.1.2).
+pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At {
+    layout_root: 0x18,
+    layout_name: 0x30,
+    layout_size: 0x28,
+    pane_translate: 0x30,
+    pane_scale: 0x48,
+    pane_flags: 0x58,
+    pane_name: 0xb0,
+    pane_children: 0x20,
+};
 
 /// The development switches: the HUD, the weather and blood moons as the game's own would have them.
 #[cfg(nx_native)]

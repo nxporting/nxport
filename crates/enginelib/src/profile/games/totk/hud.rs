@@ -15,20 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::profile::libs::ui2d::{c_str, Field};
-
-// Layout fields.
-const LAYOUT_ROOT: usize = 0x18;
-const LAYOUT_NAME: usize = 0x30;
-// Pane fields.
-const PANE_TRANSLATE_X: usize = 0x30;
-const PANE_TRANSLATE_Y: usize = 0x34;
-const PANE_SCALE_X: usize = 0x48;
-const PANE_SCALE_Y: usize = 0x4c;
-const PANE_FLAGS: usize = 0x58;
-const PANE_NAME: usize = 0xb0;
-const PANE_CHILDREN: usize = 0x20;
-const FLAG_MTX_DIRTY: u8 = 0x10;
+use crate::profile::libs::ui2d::{self, Field, Pane, Visibility};
 
 /// Layouts not narrowed: those drawn across the whole screen, and the selection cursor, which frames other layouts'
 /// panes where they are on screen.
@@ -186,30 +173,8 @@ const SHIFTS_Y: [(&str, &str, f32); 22] = [
 /// wrong part of the screen (the load screen's heading twice).
 const HIDDEN: [(&str, &str); 1] = [("SystemLoadList_00", "C_CaptureUp_00")];
 
-/// A pane's visibility (flags bit 0) the hook overrides: the game's own value and what was last written.
-struct Visibility {
-    pane: usize,
-    base: bool,
-    written: Option<bool>,
-}
-
-impl Visibility {
-    unsafe fn set(&mut self, hide: bool) {
-        let flags = (self.pane + PANE_FLAGS) as *mut u8;
-        let cur = *flags & 1 != 0;
-        if self.written != Some(cur) {
-            self.base = cur;
-        }
-        let v = self.base && !hide;
-        self.written = Some(v);
-        if v != cur {
-            *flags = (*flags & !1) | v as u8;
-        }
-    }
-}
-
-struct Pane {
-    pane: usize,
+struct Adjusted {
+    pane: Pane,
     scale_x: Option<(Field, i32)>,
     /// Narrower than 16:9: the y scale, by f^-e (the HUD keeps its proportions in a 16:9 band across the screen).
     scale_y: Option<Field>,
@@ -221,56 +186,55 @@ struct Pane {
 /// it adjusts.
 struct Layout {
     name_ptr: usize,
-    root: usize,
-    panes: Vec<Pane>,
+    root: Pane,
+    panes: Vec<Adjusted>,
     hidden: Vec<Visibility>,
 }
 
 static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
-unsafe fn find_pane(pane: usize, name: &[u8]) -> Option<usize> {
-    crate::profile::libs::ui2d::find_pane(pane, name, PANE_NAME, PANE_CHILDREN)
-}
-
-unsafe fn setup(name: &[u8], root: usize) -> Vec<Pane> {
+unsafe fn setup(name: &[u8], root: Pane) -> Vec<Adjusted> {
     let name = std::str::from_utf8(name).unwrap_or("");
     let mut panes = Vec::new();
     if !UNCHANGED.contains(&name) {
-        panes.push(Pane {
+        let Some(scale) = root.scale() else { return panes };
+        panes.push(Adjusted {
             pane: root,
-            scale_x: Some((Field::new(root + PANE_SCALE_X), -1)),
-            scale_y: Some(Field::new(root + PANE_SCALE_Y)),
+            scale_x: Some((Field::new(scale[0]), -1)),
+            scale_y: Some(Field::new(scale[1])),
             translate_x: None,
             translate_y: None,
         });
     }
     for &(_, pane, e) in SCALES.iter().filter(|s| s.0 == name) {
-        let Some(p) = find_pane(root, pane.as_bytes()) else {
+        let Some(p) = root.find(pane.as_bytes()) else {
             continue;
         };
-        let field = (Field::new(p + PANE_SCALE_X), e);
+        let Some(scale) = p.scale() else { continue };
+        let field = (Field::new(scale[0]), e);
         match panes.iter_mut().find(|x| x.pane == p) {
             Some(x) => {
                 x.scale_x = Some(field);
-                x.scale_y = Some(Field::new(p + PANE_SCALE_Y));
+                x.scale_y = Some(Field::new(scale[1]));
             }
-            None => panes.push(Pane {
+            None => panes.push(Adjusted {
                 pane: p,
                 scale_x: Some(field),
-                scale_y: Some(Field::new(p + PANE_SCALE_Y)),
+                scale_y: Some(Field::new(scale[1])),
                 translate_x: None,
                 translate_y: None,
             }),
         }
     }
     for (_, pane, k) in SHIFTS.iter().filter(|s| s.0 == name) {
-        let Some(p) = find_pane(root, pane.as_bytes()) else {
+        let Some(p) = root.find(pane.as_bytes()) else {
             continue;
         };
-        let field = (Field::new(p + PANE_TRANSLATE_X), *k);
+        let Some(t) = p.translate() else { continue };
+        let field = (Field::new(t[0]), *k);
         match panes.iter_mut().find(|e| e.pane == p) {
             Some(e) => e.translate_x = Some(field),
-            None => panes.push(Pane {
+            None => panes.push(Adjusted {
                 pane: p,
                 scale_x: None,
                 scale_y: None,
@@ -280,13 +244,14 @@ unsafe fn setup(name: &[u8], root: usize) -> Vec<Pane> {
         }
     }
     for (_, pane, k) in SHIFTS_Y.iter().filter(|s| s.0 == name) {
-        let Some(p) = find_pane(root, pane.as_bytes()) else {
+        let Some(p) = root.find(pane.as_bytes()) else {
             continue;
         };
-        let field = (Field::new(p + PANE_TRANSLATE_Y), *k);
+        let Some(t) = p.translate() else { continue };
+        let field = (Field::new(t[1]), *k);
         match panes.iter_mut().find(|e| e.pane == p) {
             Some(e) => e.translate_y = Some(field),
-            None => panes.push(Pane {
+            None => panes.push(Adjusted {
                 pane: p,
                 scale_x: None,
                 scale_y: None,
@@ -304,33 +269,30 @@ pub fn calculate(layout: usize) {
         return;
     };
     let f = (aspect * 9.0 / 16.0) as f32;
+    let ui = ui2d::Layout(layout);
+    let (Some(root), Some(name_ptr)) = (ui.root(), ui.name_ptr()) else { return };
+    if root.0 == 0 {
+        return;
+    }
+    // SAFETY: the game's layout and its panes, on the thread that calculates it.
     unsafe {
-        let root = *((layout + LAYOUT_ROOT) as *const usize);
-        if root == 0 {
-            return;
-        }
-        let name_ptr = *((layout + LAYOUT_NAME) as *const usize);
         let mut layouts = LAYOUTS.lock().unwrap();
         let layouts = layouts.get_or_insert_with(HashMap::new);
         let entry = layouts.entry(layout).or_insert_with(|| Layout {
             name_ptr: 0,
-            root: 0,
+            root: Pane(0),
             panes: Vec::new(),
             hidden: Vec::new(),
         });
         if (entry.name_ptr, entry.root) != (name_ptr, root) {
             (entry.name_ptr, entry.root) = (name_ptr, root);
-            entry.panes = setup(c_str(name_ptr, 64), root);
-            let name = c_str(name_ptr, 64);
+            let name = ui.name();
+            entry.panes = setup(name, root);
             entry.hidden = HIDDEN
                 .iter()
                 .filter(|h| h.0.as_bytes() == name)
-                .filter_map(|h| find_pane(root, h.1.as_bytes()))
-                .map(|pane| Visibility {
-                    pane,
-                    base: *((pane + PANE_FLAGS) as *const u8) & 1 != 0,
-                    written: None,
-                })
+                .filter_map(|h| root.find(h.1.as_bytes()))
+                .map(Visibility::new)
                 .collect();
         }
         // Wider than 16:9: x scales and edge offsets by F; narrower: y scales by f (each factor 1 for the other shapes,
@@ -361,7 +323,7 @@ pub fn calculate(layout: usize) {
                 dirty |= t.set(|v| v + d);
             }
             if dirty {
-                *((p.pane + PANE_FLAGS) as *mut u8) |= FLAG_MTX_DIRTY;
+                p.pane.mark_dirty();
             }
         }
     }

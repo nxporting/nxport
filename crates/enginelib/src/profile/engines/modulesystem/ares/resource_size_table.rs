@@ -1,6 +1,6 @@
 // ResourceSizeTable (System/Resource/ResourceSizeTable.Product.<version>.rsizetable): the resource system makes each
 // file's buffer as large as this table says, so a file made larger (or added) needs its entry raised, or the game fails
-// loading it. The game only reads the table; it is written here as the development tools wrote it.
+// loading it. The game only reads the table; it is written here in the same format.
 //
 // Format (decompressed; the shipped file is zstd-compressed with the generic dictionary): header "RESTBL" (6) +
 // version u32 (1) + string_block_size u32 (0xA0)

@@ -94,6 +94,7 @@ extern "C" {
 pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     // 1. Screen shapes, installed whatever the settings: the dynamic aspect ratio is switched while the game runs
     //    (host/live.rs), and a lifted game keeps the hooks it was lifted with.
+    crate::profile::libs::ui2d::AT.give(super::UI2D);
     aspect::install(base, mem_space, &ASPECT_SITES);
     // 2. Game time from real time, and the pacer unlocked; the frame-rate setting caps it while the game runs.
     // Installed whatever the setting, as the aspect hooks.
@@ -117,7 +118,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // primitive models. PlacementMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::main_view::set_layout(crate::profile::engines::modulesystem::editor::main_view::Layout {
+    crate::profile::engines::modulesystem::editor::main_view::install(base, mem_space, crate::profile::engines::modulesystem::editor::main_view::At {
         context_frame: 0x28,
         frame_scene: 0x1ec0,
         scene_views: 0x8,
@@ -125,56 +126,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         record_depth: 0x420,
         place_offset: 0x0,
         place_pool: 0x8,
+        pass: 0x96e6fc,
+        call: 0x9529fc,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::debug_draw::set_layout(crate::profile::engines::modulesystem::editor::debug_draw::Layout {
-        camera_matrix: 0x8,
-        camera_position: 0x38,
-        projection_matrix: 0xc,
-    });
-    #[cfg(nx_native)]
-    crate::profile::libs::gsys_model_scene::set_layout(crate::profile::libs::gsys_model_scene::Layout {
-        info_layer: 0x28,
-        info_camera: 0x38,
-        info_projection: 0x40,
-        info_viewport: 0x48,
-        info_draw_context: 0x58,
-        layer_name: 0xe0,
-        scene_render_context_count: 0x1a0,
-        scene_render_contexts: 0x1a8,
-        render_context_size: 0x19f0,
-        context_enabled: 0x648,
-        context_frame_buffer: 0x540,
-        render_buffer_bind: 0x48,
-        ret: 0xd65f_03c0,
-        b: 0x1400_0000,
-    });
-    #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::terrain::terrain_edit_camera::set_layout(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::Layout {
-        priority_editor: 10,
-        priority_let_go: 100,
-        priority_give_back: 50,
-        cameras: 0x238,
-        camera_stride: 0x20,
-        camera_max: 32,
-        look_at: 0x8,
-        projection: 0x10,
-        matrix: 0x8,
-        method_matrix: 0x20,
-        eye: 0x38,
-        projection_dirty: 0x8,
-        component_actor: 0x18,
-        component_scene: 0x28,
-        projection_near: 0x98,
-        projection_far: 0x9c,
-        projection_fovy: 0xa0,
-        projection_aspect: 0xb0,
-        place: 0x38..0x5c,
-        place_f64: 0x60..0x90,
-        projection_of: 0x98..0xbc,
-    });
-    #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::drawn_object::set_layout(crate::profile::engines::modulesystem::editor::drawn_object::Layout {
+    crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::At {
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
@@ -182,6 +138,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         model_component: 0x8,
         method_model: 0xe8,
         model_unit: 0x258,
+        model: (0x45bdf40, 0x688c68),
+        copies: (0x45c2a90, 0x2a47078),
+        model_class: 0x45bd1b8,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
@@ -201,16 +160,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         sizes: 0x10,
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::reference_position::set_layout(crate::profile::engines::modulesystem::reference_position::Layout {
-        method_reference_positions: 0x90,
-        method_set: 0x20,
-        method_try_get: 0x38,
-        method_set_extra: 0x48,
-        method_clear_extra: 0x50,
-        player: 0,
-        extra: 3,
-    });
-    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
         state_made: 3,
@@ -227,7 +176,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         members: crate::profile::engines::modulesystem::engine::framework::sp_step_rate::Members { type_count: 0x8, types: 0x10 },
     });
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::pre_actor_renderer::set_layout(crate::profile::engines::modulesystem::pre_actor_renderer::Layout {
+    crate::profile::engines::modulesystem::pre_actor_renderer::AT.give(crate::profile::engines::modulesystem::pre_actor_renderer::At {
         pre_actor_slot: 0x28,
         pre_actor_instance_first: 0x30,
         pre_actor_instance_second: 0x38,
@@ -258,7 +207,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         instanced_count: 0x22,
         instance_pre_actor: 0x18,
         unit_center: 0x0,
-
+        place_instanced: 0x8b108c,
+        drawn_model: 0x853de4,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::pre_actor::AT.give(crate::profile::engines::modulesystem::pre_actor::At {
@@ -296,13 +246,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     #[cfg(nx_native)]
     {
-        crate::profile::libs::agl_dev_tools::set_layout(crate::profile::libs::agl_dev_tools::Layout {
+        crate::profile::libs::agl_dev_tools::AT.give(crate::profile::libs::agl_dev_tools::At {
             context_size: 0x80,
             depth_test: 0x0,
             depth_write: 0x1,
             cull_face: 0x65,
-        });
-        crate::profile::libs::agl_dev_tools::set(crate::profile::libs::agl_dev_tools::Addrs {
             graphics_context_new: 0x688a38,
             graphics_context_apply: 0x74d980,
             begin_draw_imm: 0xdd0f6c,
@@ -312,28 +260,65 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::libs::gsys_model_scene::install(
             base,
             mem_space,
-            crate::profile::libs::gsys_model_scene::Addrs { draw_debug: 0x222570c, viewport_apply: 0x74474c, barrier_targets: 0xc26458 },
+            crate::profile::libs::gsys_model_scene::At {
+                info_layer: 0x28,
+                info_camera: 0x38,
+                info_projection: 0x40,
+                info_viewport: 0x48,
+                info_draw_context: 0x58,
+                layer_name: 0xe0,
+                scene_render_context_count: 0x1a0,
+                scene_render_contexts: 0x1a8,
+                render_context_size: 0x19f0,
+                context_enabled: 0x648,
+                context_frame_buffer: 0x540,
+                render_buffer_bind: 0x48,
+                ret: 0xd65f_03c0,
+                b: 0x1400_0000,
+                draw_debug: 0x222570c,
+                viewport_apply: 0x74474c,
+                barrier_targets: 0xc26458,
+            },
         );
         crate::profile::engines::modulesystem::editor::debug_draw::install(
-            crate::profile::engines::modulesystem::editor::debug_draw::Addrs { placement_mgr: 0x471f4a8 },
+            crate::profile::engines::modulesystem::editor::debug_draw::At {
+                camera_matrix: 0x8,
+                camera_position: 0x38,
+                projection_matrix: 0xc,
+                placement_mgr: 0x471f4a8,
+            },
         );
     }
     #[cfg(nx_native)]
-    super::editor_hud::install(
-        super::editor_hud::Addrs { screens: 0x462cb20, hash: 0x688b3c },
-        super::editor_hud::Layout { count: 0x8, array: 0x10, finder: 0x28, method_find: 0x48, visible: 0x170 },
-    );
+    super::editor_hud::install(super::editor_hud::At {
+        count: 0x8,
+        array: 0x10,
+        finder: 0x28,
+        method_find: 0x48,
+        visible: 0x170,
+        screens: 0x462cb20,
+        hash: 0x688b3c,
+    });
     #[cfg(nx_native)]
-    super::npc_names::install(super::npc_names::Addrs { name_of: 0xcfe800 });
+    super::npc_names::install(super::npc_names::At { name_of: 0xcfe800 });
     #[cfg(nx_native)]
-    super::weather::install(super::weather::Addrs { world: 0x462ada0, set: 0x1e0e7d0, reset: 0x1e0e8e0 });
+    super::wm::module::AT.give(super::wm::module::At { instance: 0x462ada0, set_weather: 0x1e0e7d0, reset_weather: 0x1e0e8e0 });
+    #[cfg(nx_native)]
+    super::weather::install();
     #[cfg(nx_native)]
     super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::reference_position::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::reference_position::Addrs {
+        crate::profile::engines::modulesystem::reference_position::At {
+            method_reference_positions: 0x90,
+            method_set: 0x20,
+            method_try_get: 0x38,
+            method_set_extra: 0x48,
+            method_clear_extra: 0x50,
+            player: 0,
+            extra: 3,
             owner: 0x462b058,
             kept: 0xb39be4,
             kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c],
@@ -343,10 +328,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     crate::profile::engines::modulesystem::engine::module::game_tool_module::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::engine::module::game_tool_module::Addrs { update: 0x28420a0 },
+        crate::profile::engines::modulesystem::engine::module::game_tool_module::At { update: 0x28420a0 },
     );
     #[cfg(nx_native)]
-    crate::profile::libs::agl_camera_control::set_layout(crate::profile::libs::agl_camera_control::Layout {
+    crate::profile::libs::agl_camera_control::AT.give(crate::profile::libs::agl_camera_control::At {
         buttons_held: 0x114,
         left_stick: 0x120,
         right_stick: 0x128,
@@ -354,18 +339,37 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         button_sink: 1 << 1,
         button_nearer: 1 << 3,
         button_farther: 1 << 4,
-    });
-    #[cfg(nx_native)]
-    crate::profile::libs::agl_camera_control::install(crate::profile::libs::agl_camera_control::Addrs {
         control: 0x21f4b00,
         drag: 0x21f555c,
         speed: 0x45b8684,
     });
     #[cfg(nx_native)]
+    #[cfg(nx_native)]
     crate::profile::engines::modulesystem::terrain::terrain_edit_camera::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::Addrs {
+        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::At {
+            priority_editor: 10,
+            priority_let_go: 100,
+            priority_give_back: 50,
+            cameras: 0x238,
+            camera_stride: 0x20,
+            camera_max: 32,
+            look_at: 0x8,
+            projection: 0x10,
+            matrix: 0x8,
+            method_matrix: 0x20,
+            eye: 0x38,
+            projection_dirty: 0x8,
+            component_actor: 0x18,
+            component_scene: 0x28,
+            projection_near: 0x98,
+            projection_far: 0x9c,
+            projection_fovy: 0xa0,
+            projection_aspect: 0xb0,
+            place: 0x38..0x5c,
+            place_f64: 0x60..0x90,
+            projection_of: 0x98..0xbc,
             manager: 0x462b9f0,
             priority: 0x112714c,
             camera_of: 0x245fd34,
@@ -384,7 +388,26 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::libs::agl_debug_camera::install(
             base,
             mem_space,
-            crate::profile::libs::agl_debug_camera::Addrs {
+            crate::profile::libs::agl_debug_camera::At {
+                arg_heap: 0x0,
+                arg_debug_heap: 0x10,
+                layer_count: 0x20,
+                layers: 0x28,
+                flags: 0x200,
+                state: 0x4a8,
+                control_type: 0x4ac,
+                controller: 0x4b0,
+                flag_control_types: 1 << 8,
+                layer_flags: 0x88,
+                layer_debug: 0x1f0,
+                flag_print_camera: 1 << 13,
+                flag_debug_camera: 1 << 16,
+                flag_movable: 1 << 17,
+                layer_projection: 0x80,
+                debug_camera: 0x98,
+                debug_fovy: 0x150,
+                debug_aspect: 0x15c,
+                projection_aspect: 0xb0,
                 initialize_call: 0xca6d24,
                 initialize_call_code: 0x9400_146f, // bl main+0xcabee0
                 initialize: 0xcabee0,
@@ -395,11 +418,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
-    #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::pre_actor_renderer::install(crate::profile::engines::modulesystem::pre_actor_renderer::Addrs {
-        place_instanced: 0x8b108c,
-        drawn_model: 0x853de4,
-    });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::placement_mgr::AT.give(crate::profile::engines::modulesystem::placement_mgr::At {
         instance: 0x471f4a8,
@@ -435,7 +453,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_native)]
     {
         use crate::profile::engines::modulesystem::ares;
-        ares::set_layout(ares::Layout {
+        ares::AT.give(ares::At {
+            load: 0x77e3c8,
+            release: 0x77dd18,
+            archive: 0x1130de0,
+            arg_vtable: 0x462c3a8,
+            heap: 0x462ae10,
             resource_data: 0x8,
             resource_size: 0x10,
             arg_size: 0x68,
@@ -444,11 +467,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_alignment: 0x24,
             arg_heap: 0x60,
         });
-        ares::install(ares::Addrs { load: 0x77e3c8, release: 0x77dd18, archive: 0x1130de0, arg_vtable: 0x462c3a8, arg_heap: 0x462ae10 });
-        crate::profile::engines::modulesystem::engine::rsdb::actor_table::set_layout(
-            crate::profile::engines::modulesystem::engine::rsdb::actor_table::Layout { path: "RSDB/ActorInfo.Product.112.rstbl.byml" },
-        );
-        crate::profile::libs::gsys::set_layout(crate::profile::libs::gsys::Layout {
+        crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
+            .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
+    #[cfg(nx_native)]
+    crate::profile::libs::gsys::AT.give(crate::profile::libs::gsys::At {
             scene_env: 0x238,
             env_unit_count: 0x608,
             env_units: 0x610,
@@ -457,8 +479,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             set_size: 0x228,
             set_name: 0x8,
             unit_active_set: 0x518,
-        });
-        crate::profile::libs::agl::set_layout(crate::profile::libs::agl::Layout {
+    });
+    #[cfg(nx_native)]
+    crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
             slot_get_type: 0x38,
             slot_ptr: 0x58,
             slot_size: 0x60,
@@ -476,47 +499,16 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             env_type_list_index: 0x48,
             env_type_info_stride: 0x28,
             env_type_info_icon: 0x18,
-        });
-        crate::profile::libs::agl_debug_camera::set_layout(crate::profile::libs::agl_debug_camera::Layout {
-            arg_heap: 0x0,
-            arg_debug_heap: 0x10,
-            layer_count: 0x20,
-            layers: 0x28,
-            flags: 0x200,
-            state: 0x4a8,
-            control_type: 0x4ac,
-            controller: 0x4b0,
-            flag_control_types: 1 << 8,
-            layer_flags: 0x88,
-            layer_debug: 0x1f0,
-            flag_print_camera: 1 << 13,
-            flag_debug_camera: 1 << 16,
-            flag_movable: 1 << 17,
-            layer_projection: 0x80,
-            debug_camera: 0x98,
-            debug_fovy: 0x150,
-            debug_aspect: 0x15c,
-            projection_aspect: 0xb0,
-        });
-        crate::profile::libs::sead_archive_res::set_layout(crate::profile::libs::sead_archive_res::Layout {
+    });
+    #[cfg(nx_native)]
+    crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At {
             get_file: 0x30,
             try_get_file_path: 0x40,
             file_count: 0x38,
-        });
+    });
     }
     #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::main_view::install(base, mem_space, crate::profile::engines::modulesystem::editor::main_view::Addrs {
-        pass: 0x96e6fc,
-        call: 0x9529fc,
-    });
-    #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::Addrs {
-        model: (0x45bdf40, 0x688c68),
-        copies: (0x45c2a90, 0x2a47078),
-        model_class: 0x45bd1b8,
-    });
-    #[cfg(nx_native)]
-    crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::Addrs {
+    crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::At {
         mgr: 0x471f4a8,
     });
     #[cfg(nx_native)]

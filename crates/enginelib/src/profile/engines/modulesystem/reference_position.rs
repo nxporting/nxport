@@ -3,52 +3,17 @@
 // player's update sets, but not while a cutscene that keeps it runs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use crate::guest::memory::{read_u64, readable_exec};
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// The methods (vtable offsets) of the object that gives them, and theirs.
-    pub method_reference_positions: u64,
-    pub method_set: u64,
-    pub method_try_get: u64,
-    pub method_set_extra: u64,
-    pub method_clear_extra: u64,
-    pub player: u64,
-    /// The extra one the player's place is kept as: the last, as the game fills them from the first.
-    pub extra: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("reference_position: no layout given")
-}
-
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// Points at the static pointer to the actor system, which has them.
-    pub owner: usize,
-    /// Where the player's update looks at how many cutscenes keep the first one (a count at x27 + 0x88), and skips setting
-    /// it: `ldr w8, [x27, #0x88]; adrp x23; ldr x19, [x27, #0x10]; cmp w8, #0; ldr x23, [x23, #..]; b.gt #0x68`.
-    pub kept: usize,
-    pub kept_code: [u32; 6],
-}
-
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// Whether the editor has the first one, and the player's place before it did.
 static TAKEN: AtomicBool = AtomicBool::new(false);
 static PLAYERS: Mutex<[f32; 3]> = Mutex::new([0.0; 3]);
 
 /// Sets this up for the game, before its code runs.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: At) {
     let (at, was) = (addrs.kept, addrs.kept_code);
     const MOV_X0_X27: u32 = 0xaa1b_03e0;
     const BL: u32 = 0x9400_0000;
@@ -60,7 +25,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         println!("[!] Reference position: main+{at:#x}: {e}");
         return;
     }
-    if ADDRS.set(addrs).is_ok() {
+    if AT.give(addrs) {
         crate::profile::game_thread::each_frame(update);
     }
 }
@@ -81,7 +46,7 @@ unsafe fn call(object: u64, method: u64, args: &[u64]) -> Option<u64> {
 /// Has the game load the world around `place` instead of the player, and around where the player was too; or around the
 /// player again. On the game's main thread.
 pub fn set(place: Option<[f32; 3]>) {
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     if place.is_some() && crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         return;
     }
@@ -114,7 +79,32 @@ pub fn set(place: Option<[f32; 3]>) {
 
 /// Between two frames: another place is loaded around the player.
 fn update() {
-    if TAKEN.load(Ordering::Relaxed) && ADDRS.get().is_some() && crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
+    if TAKEN.load(Ordering::Relaxed) && AT.get().is_some() && crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         set(None);
     }
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// The methods (vtable offsets) of the object that gives them, and theirs.
+    pub method_reference_positions: u64,
+    pub method_set: u64,
+    pub method_try_get: u64,
+    pub method_set_extra: u64,
+    pub method_clear_extra: u64,
+    pub player: u64,
+    /// The extra one the player's place is kept as: the last, as the game fills them from the first.
+    pub extra: u64,
+    /// Points at the static pointer to the actor system, which has them.
+    pub owner: usize,
+    /// Where the player's update looks at how many cutscenes keep the first one (a count at x27 + 0x88), and skips setting
+    /// it: `ldr w8, [x27, #0x88]; adrp x23; ldr x19, [x27, #0x10]; cmp w8, #0; ldr x23, [x23, #..]; b.gt #0x68`.
+    pub kept: usize,
+    pub kept_code: [u32; 6],
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("reference_position: not given")
 }

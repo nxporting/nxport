@@ -1,5 +1,4 @@
-// The editor's freeze: the world stands still while the map is edited, as the development build had it. A pause type of
-// the editor's own is added to the game's (PauseMgr::add_type): it stops the world while what is near goes on loading,
+// The editor's freeze: the world stands still while the map is edited. A pause type of the editor's own is added to the game's (PauseMgr::add_type): it stops the world while what is near goes on loading,
 // and a slow motion of its own has time all but stand still (sp_step_rate). An actor whose pause group a pause stops is
 // made but neither started nor drawn until that ends, and it is drawn where it was wherever it is put: those that wait to
 // be started are taken out of their groups until they are, and those moved until time runs again.

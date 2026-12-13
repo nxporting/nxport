@@ -7,51 +7,6 @@ use std::sync::Mutex;
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 
-/// Where a version of the libraries keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// agl::lyr::RenderInfo fields.
-    pub info_layer: u64,
-    pub info_camera: u64,
-    pub info_projection: u64,
-    pub info_viewport: u64,
-    pub info_draw_context: u64,
-    /// agl::lyr::Layer: pointer to its name.
-    pub layer_name: u64,
-    /// gsys::ModelScene: its views' render contexts (count, array of render_context_size-byte contexts).
-    pub scene_render_context_count: u64,
-    pub scene_render_contexts: u64,
-    pub render_context_size: u64,
-    /// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
-    pub context_enabled: u64,
-    pub context_frame_buffer: u64,
-    /// agl::RenderBuffer's virtual bind(DrawContext*).
-    pub render_buffer_bind: u64,
-    /// drawDebug's body in retail, and the branch it is replaced with.
-    pub ret: u32,
-    pub b: u32,
-}
-
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view).
-    pub draw_debug: usize,
-    /// sead::Viewport::apply(viewport, DrawContext*, frame buffer).
-    pub viewport_apply: usize,
-    /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
-    pub barrier_targets: usize,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-static ADDRS: std::sync::OnceLock<Addrs> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("gsys_model_scene: no layout given")
-}
-
 /// What a debug drawer draws with: the layer's draw context, camera (a sead::LookAtCamera) and projection.
 pub struct DebugDraw {
     pub ctx: u64,
@@ -74,9 +29,9 @@ pub fn add_debug_drawer(drawer: Drawer) {
 
 /// Fills in gsys::ModelScene::drawDebug.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: At) {
     let site = addrs.draw_debug;
-    let _ = ADDRS.set(addrs);
+    AT.give(addrs);
     let hook = crate::hle!(draw_debug(_, _, _));
     if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[l().ret], vec![l().b], 0, hook) {
         println!("[!] gsys::ModelScene::drawDebug: main+{site:#x}: {e}");
@@ -88,7 +43,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 /// that have something for this layer, and leaves the buffer ready for the steps that sample it.
 pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     let drawers = DRAWERS.lock().unwrap();
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let layer = read_u64(info + l().info_layer).unwrap_or(0);
     let Some(name) = read_u64(layer + l().layer_name).and_then(|p| read_cstr(p, 32)) else { return };
     let wanted: Vec<&Drawer> = drawers.iter().filter(|d| (d.wants)(&name)).collect();
@@ -125,4 +80,40 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     }
     // The final image step samples the buffer.
     crate::guest::call(base + a.barrier_targets, &[fb, ctx]);
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// agl::lyr::RenderInfo fields.
+    pub info_layer: u64,
+    pub info_camera: u64,
+    pub info_projection: u64,
+    pub info_viewport: u64,
+    pub info_draw_context: u64,
+    /// agl::lyr::Layer: pointer to its name.
+    pub layer_name: u64,
+    /// gsys::ModelScene: its views' render contexts (count, array of render_context_size-byte contexts).
+    pub scene_render_context_count: u64,
+    pub scene_render_contexts: u64,
+    pub render_context_size: u64,
+    /// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
+    pub context_enabled: u64,
+    pub context_frame_buffer: u64,
+    /// agl::RenderBuffer's virtual bind(DrawContext*).
+    pub render_buffer_bind: u64,
+    /// drawDebug's body in retail, and the branch it is replaced with.
+    pub ret: u32,
+    pub b: u32,
+    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view).
+    pub draw_debug: usize,
+    /// sead::Viewport::apply(viewport, DrawContext*, frame buffer).
+    pub viewport_apply: usize,
+    /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
+    pub barrier_targets: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("gsys_model_scene: not given")
 }

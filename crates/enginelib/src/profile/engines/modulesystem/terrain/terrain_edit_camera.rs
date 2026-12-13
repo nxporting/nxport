@@ -4,95 +4,22 @@
 
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::OnceLock;
 
 use crate::guest::memory::{read_u64, readable_exec};
 use crate::profile::libs::agl_camera_control::{self as control, ControlType, Drag};
 use crate::profile::libs::agl_debug_camera;
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// The manager's priorities: the editor's, and those the view is let go of and given back at.
-    pub priority_editor: u64,
-    pub priority_let_go: u64,
-    pub priority_give_back: u64,
-    /// The manager's cameras: each one's sead::LookAtCamera and projection.
-    pub cameras: u64,
-    pub camera_stride: u64,
-    pub camera_max: u32,
-    pub look_at: u64,
-    pub projection: u64,
-    /// sead::LookAtCamera: its matrix, where it is and looks and which way is up, the first two again as doubles; and the
-    /// method that makes the matrix of them.
-    pub matrix: u64,
-    pub method_matrix: u64,
-    pub eye: u64,
-    /// sead::PerspectiveProjection: that its matrix is to be made again; and near to offset, what it is made of.
-    pub projection_dirty: u64,
-    /// A terrain component's actor, and its scene.
-    pub component_actor: u64,
-    pub component_scene: u64,
-    /// sead::PerspectiveProjection: its near and far planes, its field of view up and down (radians), and its aspect.
-    pub projection_near: u64,
-    pub projection_far: u64,
-    pub projection_fovy: u64,
-    pub projection_aspect: u64,
-    /// sead::LookAtCamera: where it is, looks and which way is up (floats), and the first two again (doubles), copied from
-    /// the camera it takes over; sead::PerspectiveProjection: what it is made of, copied likewise.
-    pub place: std::ops::Range<u64>,
-    pub place_f64: std::ops::Range<u64>,
-    pub projection_of: std::ops::Range<u64>,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("terrain_edit_camera: no layout given")
-}
-
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// Points at the static pointer to the camera manager.
-    pub manager: usize,
-    /// (int* out, priority): its place among the manager's.
-    pub priority: usize,
-    /// (manager, view's name): the camera the view has, or -1
-    pub camera_of: usize,
-    /// (manager, camera, view's name, const int& priority)
-    pub ask_for: usize,
-    /// (manager, view's name, const int& priority)
-    pub let_go: usize,
-    /// The name of the module's actor, in its configuration.
-    pub actor: usize,
-    /// sead::LookAtCamera's vtable.
-    pub look_at_camera: usize,
-    /// Where a terrain scene asks whether it is the one edited, which is loaded around the view's camera and not the player's
-    /// (its component in x19): `ldr w8, [x0, #0x948]; tbz w8, #5; tbz w8, #4; bl`.
-    pub edited: usize,
-    pub edited_code: [u32; 4],
-    /// The camera the module registers, and the view it takes over.
-    pub camera: u32,
-    pub view: &'static CStr,
-}
-
 /// The actor retail games lack, and the one they have.
 const ACTOR: &CStr = c"TerrainEditCamera";
 const ACTOR_HAD: &CStr = c"RECCamera";
 
-
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// Whether the camera has the view, and the camera that had it.
 static ON: AtomicBool = AtomicBool::new(false);
 static HAD_VIEW: AtomicU32 = AtomicU32::new(0);
 
 /// Sets this up for the game, before its code runs.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: Addrs) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: At) {
     let name = (base + addrs.actor) as *mut u8;
     let was = ACTOR.to_bytes_with_nul();
     if std::slice::from_raw_parts(name, was.len()) != was {
@@ -109,7 +36,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &was, code, 1, hook) {
         println!("[!] Editor camera: main+{site:#x}: {e}");
     }
-    if ADDRS.set(addrs).is_ok() {
+    if AT.give(addrs) {
         crate::profile::game_thread::between_frames(update);
     }
 }
@@ -135,12 +62,12 @@ fn base() -> usize {
     crate::guest::exec::crash_handler::get_guest_base()
 }
 
-fn manager(a: &Addrs) -> Option<u64> {
+fn manager(a: &At) -> Option<u64> {
     read_u64((base() + a.manager) as u64).and_then(read_u64).filter(|&m| m != 0)
 }
 
 /// A registered camera's sead::LookAtCamera and projection.
-fn camera(a: &Addrs, id: u32) -> Option<(u64, u64)> {
+fn camera(a: &At, id: u32) -> Option<(u64, u64)> {
     let entry = read_u64(manager(a)? + l().cameras + id.min(l().camera_max - 1) as u64 * l().camera_stride).filter(|&e| e != 0)?;
     let (look_at, projection) = (read_u64(entry + l().look_at)?, read_u64(entry + l().projection)?);
     let known = read_u64(look_at)? == (base() + a.look_at_camera) as u64;
@@ -149,14 +76,14 @@ fn camera(a: &Addrs, id: u32) -> Option<(u64, u64)> {
 
 /// Whether the camera has the view; None where there is none.
 pub fn state() -> Option<bool> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     camera(a, a.camera)?;
     Some(ON.load(Ordering::Relaxed))
 }
 
 /// Gives the camera the view, from where the one is that has it; or gives that the view back. On the game's main thread.
 pub fn set(on: bool) {
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let (Some(manager), Some((look_at, _))) = (manager(a), camera(a, a.camera)) else { return };
     if ON.load(Ordering::Relaxed) == on {
         return;
@@ -195,7 +122,7 @@ pub fn set(on: bool) {
 
 /// Where the view is seen from. On the game's thread.
 pub fn eye() -> Option<[f32; 3]> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     let name = [a.view.as_ptr() as u64, a.view.count_bytes() as u64 + 1];
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
@@ -226,7 +153,7 @@ fn seen() -> Option<crate::profile::engines::modulesystem::editor::objects::View
 /// The ray through a place of the view's picture (x right, y up, from -1 to 1): from where, and which way. On the game's
 /// thread.
 pub fn ray([x, y]: [f32; 2]) -> Option<([f32; 3], [f32; 3])> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     let name = [a.view.as_ptr() as u64, a.view.count_bytes() as u64 + 1];
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
@@ -249,7 +176,7 @@ pub fn ray([x, y]: [f32; 2]) -> Option<([f32; 3], [f32; 3])> {
 
 /// The view's near and far planes. On the game's thread.
 pub fn depth_range() -> Option<(f32, f32)> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     let name = [a.view.as_ptr() as u64, a.view.count_bytes() as u64 + 1];
     // SAFETY: the game's function and its live manager.
     let id = unsafe { crate::guest::call(base() + a.camera_of, &[manager(a)?, name.as_ptr() as u64]) } as u32;
@@ -267,7 +194,7 @@ pub fn distance_of(depth: f32, (near, far): (f32, f32)) -> f32 {
 
 /// Moves the camera by a drag of (x right, y up). On the game's main thread.
 pub fn drag(what: Drag, by: [f32; 2]) {
-    let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
+    let Some(a) = AT.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
     if let Some((look_at, _)) = camera(a, a.camera) {
         control::drag(look_at, what, by);
         make_matrix(look_at);
@@ -277,7 +204,7 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 /// Between two frames: the camera goes where the controller has it.
 fn update() {
     *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
-    let Some(a) = ADDRS.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
+    let Some(a) = AT.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
     if crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
         // What it loads is around the player.
         return set(false);
@@ -295,7 +222,7 @@ fn update() {
 }
 
 /// The camera sees as the one whose view it takes does. Once: the game lets the lens of one without the view be.
-fn take_projection(a: &Addrs) {
+fn take_projection(a: &At) {
     let (Some((_, to)), Some((_, from))) = (camera(a, a.camera), camera(a, HAD_VIEW.load(Ordering::Relaxed))) else { return };
     // SAFETY: the game's live projections, between two frames.
     unsafe {
@@ -314,4 +241,65 @@ fn make_matrix(look_at: u64) {
         // SAFETY: the camera's own method.
         unsafe { crate::guest::call(method as usize, &[look_at, look_at + l().matrix]) };
     }
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// The manager's priorities: the editor's, and those the view is let go of and given back at.
+    pub priority_editor: u64,
+    pub priority_let_go: u64,
+    pub priority_give_back: u64,
+    /// The manager's cameras: each one's sead::LookAtCamera and projection.
+    pub cameras: u64,
+    pub camera_stride: u64,
+    pub camera_max: u32,
+    pub look_at: u64,
+    pub projection: u64,
+    /// sead::LookAtCamera: its matrix, where it is and looks and which way is up, the first two again as doubles; and the
+    /// method that makes the matrix of them.
+    pub matrix: u64,
+    pub method_matrix: u64,
+    pub eye: u64,
+    /// sead::PerspectiveProjection: that its matrix is to be made again; and near to offset, what it is made of.
+    pub projection_dirty: u64,
+    /// A terrain component's actor, and its scene.
+    pub component_actor: u64,
+    pub component_scene: u64,
+    /// sead::PerspectiveProjection: its near and far planes, its field of view up and down (radians), and its aspect.
+    pub projection_near: u64,
+    pub projection_far: u64,
+    pub projection_fovy: u64,
+    pub projection_aspect: u64,
+    /// sead::LookAtCamera: where it is, looks and which way is up (floats), and the first two again (doubles), copied from
+    /// the camera it takes over; sead::PerspectiveProjection: what it is made of, copied likewise.
+    pub place: std::ops::Range<u64>,
+    pub place_f64: std::ops::Range<u64>,
+    pub projection_of: std::ops::Range<u64>,
+    /// Points at the static pointer to the camera manager.
+    pub manager: usize,
+    /// (int* out, priority): its place among the manager's.
+    pub priority: usize,
+    /// (manager, view's name): the camera the view has, or -1
+    pub camera_of: usize,
+    /// (manager, camera, view's name, const int& priority)
+    pub ask_for: usize,
+    /// (manager, view's name, const int& priority)
+    pub let_go: usize,
+    /// The name of the module's actor, in its configuration.
+    pub actor: usize,
+    /// sead::LookAtCamera's vtable.
+    pub look_at_camera: usize,
+    /// Where a terrain scene asks whether it is the one edited, which is loaded around the view's camera and not the player's
+    /// (its component in x19): `ldr w8, [x0, #0x948]; tbz w8, #5; tbz w8, #4; bl`.
+    pub edited: usize,
+    pub edited_code: [u32; 4],
+    /// The camera the module registers, and the view it takes over.
+    pub camera: u32,
+    pub view: &'static CStr,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("terrain_edit_camera: not given")
 }

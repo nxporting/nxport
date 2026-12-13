@@ -109,7 +109,7 @@ impl PreActor {
         self.matrices()
     }
 
-    // Added: what the development build had.
+    // Added methods.
 
     /// Has the game take its actor out (Actor::requestDelete), if it has one.
     pub fn delete_actor(&self) {
@@ -176,8 +176,6 @@ impl PreActor {
         unsafe { crate::guest::call(method as usize, &[actor, 1, 1]) };
     }
 }
-
-// Modified: none.
 
 /// Whether an actor pointer is one: what it was is marked by the lowest bits once it has gone for good.
 fn is_pointer(actor: u64) -> bool {

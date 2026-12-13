@@ -1,32 +1,102 @@
-// nn::ui2d layouts as the profiles' HUD hooks read and change them (TotK's hud.rs, BotW's hud.rs): finding a pane by
-// name, and a float field written over the game's value while keeping that value.
+// nn::ui2d: layouts and their panes, as the profiles' HUD hooks read and change them (TotK's hud.rs, BotW's hud.rs).
 
-/// The NUL-terminated string at `p`, at most `max` bytes (empty for a null pointer).
-pub(crate) unsafe fn c_str<'a>(p: usize, max: usize) -> &'a [u8] {
-    if p == 0 {
-        return &[];
+use crate::profile::given::Given;
+
+/// A layout (nn::ui2d::Layout).
+#[derive(Clone, Copy)]
+pub struct Layout(pub usize);
+
+/// A pane of a layout (nn::ui2d::Pane).
+#[derive(Clone, Copy, PartialEq)]
+pub struct Pane(pub usize);
+
+impl Layout {
+    /// Its root pane.
+    pub fn root(&self) -> Option<Pane> {
+        // SAFETY: the game's layout.
+        Some(Pane(unsafe { *((self.0 + AT.get()?.layout_root) as *const usize) }))
     }
-    let s = std::slice::from_raw_parts(p as *const u8, max);
-    &s[..s.iter().position(|&c| c == 0).unwrap_or(max)]
+
+    /// Where its name is (a layout rebuilt at the same address has another).
+    pub fn name_ptr(&self) -> Option<usize> {
+        // SAFETY: the game's layout.
+        Some(unsafe { *((self.0 + AT.get()?.layout_name) as *const usize) })
+    }
+
+    pub fn name(&self) -> &[u8] {
+        // SAFETY: the game's string, NUL-terminated.
+        self.name_ptr().map_or(&[], |p| unsafe { c_str(p, 64) })
+    }
+
+    /// Its size (width, height in layout units).
+    pub fn size(&self) -> Option<*mut [f32; 2]> {
+        Some((self.0 + AT.get()?.layout_size) as *mut [f32; 2])
+    }
 }
 
-/// The pane named `name` in the tree under `pane`. A pane's name is at `name_at` in it, the list head of its children at
-/// `children_at` (a child's node is at child + 8, its next pointer at node + 8).
-pub(crate) unsafe fn find_pane(pane: usize, name: &[u8], name_at: usize, children_at: usize) -> Option<usize> {
-    if c_str(pane + name_at, 24) == name {
-        return Some(pane);
+impl Pane {
+    pub fn name(&self) -> &[u8] {
+        let Some(at) = AT.get() else { return &[] };
+        // SAFETY: the pane's name, a NUL-terminated array of the pane's.
+        unsafe { c_str(self.0 + at.pane_name, 24) }
     }
-    let head = pane + children_at;
-    let mut node = *((head + 8) as *const usize);
-    while node != head && node != 0 {
-        let child = node - 8;
-        if let Some(p) = find_pane(child, name, name_at, children_at) {
-            return Some(p);
+
+    /// The pane named `name` in the tree under this one (itself included).
+    pub fn find(&self, name: &[u8]) -> Option<Pane> {
+        if self.name() == name {
+            return Some(*self);
         }
-        node = *((node + 8) as *const usize);
+        // The list head of its children; a child's node is at child + 8, its next pointer at node + 8.
+        let head = self.0 + AT.get()?.pane_children;
+        // SAFETY: the game's list of the pane's children.
+        let mut node = unsafe { *((head + 8) as *const usize) };
+        while node != head && node != 0 {
+            if let Some(p) = Pane(node - 8).find(name) {
+                return Some(p);
+            }
+            node = unsafe { *((node + 8) as *const usize) };
+        }
+        None
     }
-    None
+
+    /// Where its translation (x, y) and scale (x, y) are.
+    pub fn translate(&self) -> Option<[usize; 2]> {
+        let at = self.0 + AT.get()?.pane_translate;
+        Some([at, at + 4])
+    }
+
+    pub fn scale(&self) -> Option<[usize; 2]> {
+        let at = self.0 + AT.get()?.pane_scale;
+        Some([at, at + 4])
+    }
+
+    /// Where its flags are: bit 0 visible, 0x10 its matrix to recalculate.
+    pub fn flags(&self) -> Option<*mut u8> {
+        Some((self.0 + AT.get()?.pane_flags) as *mut u8)
+    }
+
+    pub fn visible(&self) -> bool {
+        // SAFETY: the pane's flags.
+        self.flags().is_some_and(|f| unsafe { *f } & 1 != 0)
+    }
+
+    pub fn set_visible(&self, on: bool) {
+        // SAFETY: the pane's flags, as the game sets them.
+        if let Some(f) = self.flags() {
+            unsafe { *f = (*f & !1) | on as u8 };
+        }
+    }
+
+    /// Has its matrix recalculated (after its translation or scale changed).
+    pub fn mark_dirty(&self) {
+        // SAFETY: the pane's flags, as the game sets them.
+        if let Some(f) = self.flags() {
+            unsafe { *f |= FLAG_MTX_DIRTY };
+        }
+    }
 }
+
+const FLAG_MTX_DIRTY: u8 = 0x10;
 
 /// A float a hook writes: the game's own value and what was last written over it.
 pub(crate) struct Field {
@@ -38,11 +108,7 @@ pub(crate) struct Field {
 impl Field {
     pub(crate) unsafe fn new(at: usize) -> Field {
         let v = *(at as *const f32);
-        Field {
-            at,
-            base: v,
-            written: f32::NAN,
-        }
+        Field { at, base: v, written: f32::NAN }
     }
 
     /// Writes f(base); returns whether the value changed. A value the game or an animation wrote since becomes the new
@@ -61,3 +127,52 @@ impl Field {
         true
     }
 }
+
+/// A pane's visibility a hook overrides: the game's own value and what was last written.
+pub(crate) struct Visibility {
+    pane: Pane,
+    base: bool,
+    written: Option<bool>,
+}
+
+impl Visibility {
+    pub(crate) fn new(pane: Pane) -> Visibility {
+        Visibility { pane, base: pane.visible(), written: None }
+    }
+
+    /// Hides the pane, or leaves it as the game has it. A value the game wrote since becomes the new base.
+    pub(crate) fn set(&mut self, hide: bool) {
+        let cur = self.pane.visible();
+        if self.written != Some(cur) {
+            self.base = cur;
+        }
+        let v = self.base && !hide;
+        self.written = Some(v);
+        if v != cur {
+            self.pane.set_visible(v);
+        }
+    }
+}
+
+/// The NUL-terminated string at `p`, at most `max` bytes (empty for a null pointer).
+pub(crate) unsafe fn c_str<'a>(p: usize, max: usize) -> &'a [u8] {
+    if p == 0 {
+        return &[];
+    }
+    let s = std::slice::from_raw_parts(p as *const u8, max);
+    &s[..s.iter().position(|&c| c == 0).unwrap_or(max)]
+}
+
+/// Where this version of nn::ui2d keeps the members (given by the game's profile).
+pub struct At {
+    pub layout_root: usize,
+    pub layout_name: usize,
+    pub layout_size: usize,
+    pub pane_translate: usize,
+    pub pane_scale: usize,
+    pub pane_flags: usize,
+    pub pane_name: usize,
+    pub pane_children: usize,
+}
+
+pub static AT: Given<At> = Given::new();

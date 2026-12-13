@@ -143,7 +143,7 @@ impl PlacementMgr {
     }
 }
 
-// Modified: the map files' loader's delegate that fills a PreActor in (fill_in_slot) now first gives the entry what the
+// Hooks: the map files' loader's delegate that fills a PreActor in (fill_in_slot) now first gives the entry what the
 // editor made of it (editor/live_edits.rs).
 
 fn base() -> u64 {

@@ -2,17 +2,10 @@
 // live.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use crate::guest::memory::readable;
 
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// The name of an NPC's actor type: (message out, const SafeString& type) -> whether there is one
-    pub name_of: usize,
-}
-
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
 /// The actor types asked about, and what the game said once it has.
 static NAMES: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
@@ -28,13 +21,13 @@ struct Message {
     id: i64,
 }
 
-pub fn install(addrs: Addrs) {
-    let _ = ADDRS.set(addrs);
+pub fn install(addrs: At) {
+    AT.give(addrs);
 }
 
 /// What actor type `name` is called, once the game has said (it is asked on its main thread).
 pub fn known_as(name: &str) -> Option<String> {
-    let a = ADDRS.get()?;
+    let a = AT.get()?;
     if !name.starts_with(NPC) {
         return None;
     }
@@ -54,7 +47,7 @@ pub fn known_as(name: &str) -> Option<String> {
     None
 }
 
-fn ask(a: &Addrs, name: &str) -> Option<String> {
+fn ask(a: &At, name: &str) -> Option<String> {
     let text = std::ffi::CString::new(name).ok()?;
     let string = [text.as_ptr() as u64, name.len() as u64 + 1];
     let mut message = Message { text: 0, length: 0, id: -1 };
@@ -71,3 +64,11 @@ fn ask(a: &Addrs, name: &str) -> Option<String> {
     let name = String::from_utf16_lossy(units.split(|&u| u < 0x20).next()?);
     (!name.trim().is_empty()).then(|| name.trim().to_string())
 }
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// The name of an NPC's actor type: (message out, const SafeString& type) -> whether there is one
+    pub name_of: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();

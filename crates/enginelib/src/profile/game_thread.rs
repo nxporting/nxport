@@ -1,5 +1,5 @@
 // Work to be done on the game's threads. Game code expects to run on a game thread (its thread-local state, its heaps), so
-// it is queued here, and the game runs it once a frame where its development tools ran: the game's profile calls
+// it is queued here, and the game runs it once a frame from a module retail leaves empty (GameToolModule): the profile calls
 // run_pending there, and run_between_frames between two frames.
 
 use std::sync::Mutex;

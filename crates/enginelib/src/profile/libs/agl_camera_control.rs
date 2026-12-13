@@ -2,47 +2,6 @@
 // sead::LookAtCamera. Retail games keep them.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::OnceLock;
-
-/// Where the game's functions are (main + offset).
-pub struct Addrs {
-    /// DevTools::controlCamera(float twist, camera, const Controller&, bool fly)
-    pub control: usize,
-    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly)
-    pub drag: usize,
-    /// How fast a controller moves and turns cameras (1 at first).
-    pub speed: usize,
-}
-
-static ADDRS: OnceLock<Addrs> = OnceLock::new();
-
-pub fn install(addrs: Addrs) {
-    let _ = ADDRS.set(addrs);
-}
-
-/// Where a version of sead keeps what this writes of a sead::Controller, given by the game's profile.
-pub struct Layout {
-    /// The buttons held, and the left and right sticks (x, y each).
-    pub buttons_held: usize,
-    pub left_stick: usize,
-    pub right_stick: usize,
-    /// The buttons that make the camera rise, sink, go nearer to what it looks at and farther (flying: slower, faster).
-    pub button_rise: u32,
-    pub button_sink: u32,
-    pub button_nearer: u32,
-    pub button_farther: u32,
-}
-
-static LAYOUT: OnceLock<Layout> = OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("agl_camera_control: no layout given")
-}
 
 /// The controller: what is read of it are the buttons held and the sticks.
 static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80];
@@ -103,7 +62,7 @@ pub fn controller() -> u64 {
 
 /// Holds the controller as `held`. On the game's main thread.
 pub fn hold(as_what: ControlType, held: Held) {
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let set = |at: usize, v: u32| CONTROLLER_STATE[at / 4].store(v, Ordering::Relaxed);
     let pressed = |on: bool, button| if on { button } else { 0 };
     set(
@@ -126,7 +85,7 @@ pub fn hold(as_what: ControlType, held: Held) {
 
 /// Moves a live camera as the controller is held, for a frame. On the game's main thread.
 pub fn control(camera: u64, as_what: ControlType) {
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let base = crate::guest::exec::crash_handler::get_guest_base();
     // SAFETY: the game's function, and a camera the caller has found to be one.
     unsafe { crate::guest::call_with_f32s(base + a.control, &[camera, controller(), (as_what == ControlType::Fly) as u64], &[0.0]) };
@@ -134,10 +93,35 @@ pub fn control(camera: u64, as_what: ControlType) {
 
 /// Moves a live camera by a drag of (x right, y up). On the game's main thread.
 pub fn drag(camera: u64, what: Drag, by: [f32; 2]) {
-    let Some(a) = ADDRS.get() else { return };
+    let Some(a) = AT.get() else { return };
     let base = crate::guest::exec::crash_handler::get_guest_base();
     let amount = |w| if what == w { 1.0 } else { 0.0 };
     let amounts = [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)];
     // SAFETY: as in control.
     unsafe { crate::guest::call_with_f32s(base + a.drag, &[camera, by.as_ptr() as u64], &amounts) };
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// The buttons held, and the left and right sticks (x, y each).
+    pub buttons_held: usize,
+    pub left_stick: usize,
+    pub right_stick: usize,
+    /// The buttons that make the camera rise, sink, go nearer to what it looks at and farther (flying: slower, faster).
+    pub button_rise: u32,
+    pub button_sink: u32,
+    pub button_nearer: u32,
+    pub button_farther: u32,
+    /// DevTools::controlCamera(float twist, camera, const Controller&, bool fly)
+    pub control: usize,
+    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly)
+    pub drag: usize,
+    /// How fast a controller moves and turns cameras (1 at first).
+    pub speed: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("agl_camera_control: not given")
 }

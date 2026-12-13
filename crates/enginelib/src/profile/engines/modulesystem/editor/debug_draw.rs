@@ -11,26 +11,6 @@ use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
 use crate::profile::libs::agl_dev_tools as dev;
 
-/// Where a version of the game keeps what this reads (offsets), given by the game's profile.
-pub struct Layout {
-    /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
-    pub camera_matrix: u64,
-    pub camera_position: u64,
-    /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
-    pub projection_matrix: u64,
-}
-
-static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
-
-pub fn set_layout(layout: Layout) {
-    let _ = LAYOUT.set(layout);
-}
-
-/// The layout given; asked for only by what the profile set up after giving it.
-fn l() -> &'static Layout {
-    LAYOUT.get().expect("debug_draw: no layout given")
-}
-
 /// The world's layer (others: the inventory's 3D models, ...).
 const WORLD_LAYER: &str = "Main_3D_0";
 
@@ -47,13 +27,6 @@ const SELECTED_WIDTH: f32 = 2.5;
 /// Segments of a drawn circle.
 const CIRCLE: usize = 24;
 
-/// Where the game's are (main + offset).
-pub struct Addrs {
-    /// Static pointer to PlacementMgr.
-    pub placement_mgr: usize,
-}
-
-static ADDRS: std::sync::OnceLock<Addrs> = std::sync::OnceLock::new();
 static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
@@ -71,8 +44,8 @@ pub fn select(selected: Option<(u64, u64)>) {
 }
 
 /// Adds the drawer to the model scenes' debug drawing.
-pub fn install(addrs: Addrs) {
-    let _ = ADDRS.set(addrs);
+pub fn install(addrs: At) {
+    AT.give(addrs);
     crate::profile::libs::gsys_model_scene::add_debug_drawer(crate::profile::libs::gsys_model_scene::Drawer { wants, draw });
 }
 
@@ -108,7 +81,7 @@ fn refresh() {
     }
     *last = Some(std::time::Instant::now());
     let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
-    let off = ADDRS.get().map_or(0, |a| a.placement_mgr) as u64;
+    let off = AT.get().map_or(0, |a| a.placement_mgr) as u64;
     let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
     let list: Vec<(u64, u64, Arc<Primitive>)> = PlacementMgr(mgr).listed(None)
         .into_iter()
@@ -272,4 +245,21 @@ fn perpendicular(axis: Vec3) -> (Vec3, Vec3) {
     let other = if n[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
     let u = normalize(cross(n, other));
     (u, cross(n, u))
+}
+
+/// Where a version of the game keeps what this reads (offsets) and its functions (main + offset), given by its profile.
+pub struct At {
+    /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
+    pub camera_matrix: u64,
+    pub camera_position: u64,
+    /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
+    pub projection_matrix: u64,
+    /// Static pointer to PlacementMgr.
+    pub placement_mgr: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+fn l() -> &'static At {
+    AT.get().expect("debug_draw: not given")
 }

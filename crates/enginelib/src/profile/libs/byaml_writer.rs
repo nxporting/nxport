@@ -1,4 +1,4 @@
-// Nintendo's BYML writer, the half of the byaml library the development tools wrote documents with: ByamlWriter and its
+// A BYML writer in the shape of Nintendo's byaml library's writing half (as Splatoon 2 has it; TotK does not): ByamlWriter and its
 // containers and data, named as the library names them (Lp::Utl::ByamlWriter, ByamlWriterHash, ByamlWriterArray,
 // ByamlWriterStringTable, ...). A writer is filled by pushing containers and adding values, then written out as a
 // little-endian version 7 document, which the game reads with its iterator (byaml.rs).

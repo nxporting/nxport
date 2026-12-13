@@ -52,8 +52,6 @@ impl Actor {
     }
 }
 
-// Modified: none.
-
 /// Where a version of the game keeps its members.
 pub struct At {
     pub state: u64,

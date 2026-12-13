@@ -11,9 +11,9 @@ impl<T> Given<T> {
         Self(OnceLock::new())
     }
 
-    /// Gives this version's (once).
-    pub fn give(&self, at: T) {
-        let _ = self.0.set(at);
+    /// Gives this version's (once); returns whether it was the first.
+    pub fn give(&self, at: T) -> bool {
+        self.0.set(at).is_ok()
     }
 
     /// This version's, once given.

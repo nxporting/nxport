@@ -72,7 +72,7 @@ impl PauseMgr {
         unsafe { crate::guest::call(base() as usize + at.release, &[hash as u64]) };
     }
 
-    // Added: what the development build had.
+    // Added methods.
 
     /// Adds a type that stops these things (hashes of their names), if the game has none of that name. The game builds
     /// its types once at boot from PauseConfig, which has none for editing the map; the new one goes into the table
@@ -119,8 +119,6 @@ impl PauseMgr {
         Some(out)
     }
 }
-
-// Modified: none.
 
 fn base() -> u64 {
     crate::guest::exec::crash_handler::get_guest_base() as u64
