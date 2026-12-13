@@ -118,6 +118,13 @@ pub fn place(pre_actor: u64) {
     }
 }
 
+/// Whether the game draws the PreActor's model now (any of its instances is shown).
+pub fn shown(pre_actor: u64) -> bool {
+    drawn(pre_actor).is_some_and(|(_, instances)| {
+        instances.iter().any(|&i| read_u32(i + l().instance_flags).is_some_and(|f| f as u16 & l().instance_shown != 0))
+    })
+}
+
 /// Draws the PreActor's model, or no more, before the game comes round to it. On the game's main thread.
 pub fn show(pre_actor: u64, on: bool) {
     let Some((model, instances)) = drawn(pre_actor) else { return };

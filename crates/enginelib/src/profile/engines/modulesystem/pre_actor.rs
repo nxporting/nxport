@@ -169,7 +169,12 @@ impl PreActor {
                 }
             }
         }
-        let Some(actor) = self.actor() else { return crate::profile::engines::modulesystem::pre_actor_renderer::place(self.0) };
+        use crate::profile::engines::modulesystem::pre_actor_renderer as renderer;
+        let Some(actor) = self.actor() else { return renderer::place(self.0) };
+        // A far or sleeping actor is drawn by its PreActor's model, which follows only the PreActor.
+        if renderer::shown(self.0) {
+            renderer::place(self.0);
+        }
         let method = read_u64(actor).and_then(|vtable| read_u64(vtable + at.actor_method_replace * 8));
         let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { return };
         // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them
