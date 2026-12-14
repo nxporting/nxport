@@ -5,6 +5,7 @@
 // reads the lists and the loader's delegate.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::editor::freeze;
@@ -54,6 +55,7 @@ static WORLD: Mutex<World> = Mutex::new(World { added: Vec::new(), edits: BTreeM
 /// at main + `fill_in_slot`) calls `load` first.
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, fill_in_slot: usize, at: At) {
+    FILL_IN.store(mem_space.make_hle_trampoline(crate::hle!(fill_in(_, _))) as usize, Ordering::Relaxed);
     let fill_in = at.fill_in;
     AT.give(at);
     match crate::guest::hook::Override::new(base, mem_space, fill_in_slot, fill_in, crate::hle!(load(_, _))) {
@@ -96,7 +98,10 @@ fn make(from_hash: u64, hash: u64, t: &Transform) {
     }
     let Some(from) = find(from_hash).filter(|_| added(hash).is_none()) else { return };
     let Some(name) = from.type_name_ptr() else { return };
-    let vtable = [fill_in as *const () as usize];
+    let vtable = [FILL_IN.load(Ordering::Relaxed)];
+    if vtable[0] == 0 {
+        return;
+    }
     let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform: *t };
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init` outlives the call.
     match unsafe { mgr.add(name, &raw const init as u64) } {
@@ -114,8 +119,11 @@ struct FillIn {
     transform: Transform,
 }
 
-unsafe extern "C" fn fill_in(this: *const FillIn, pre_actor: u64) {
-    let FillIn { from, hash, transform: t, .. } = &*this;
+/// `fill_in` as the game calls it: a trampoline (made at install), which code that runs lifted can call too.
+static FILL_IN: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn fill_in(this: u64, pre_actor: u64) {
+    let FillIn { from, hash, transform: t, .. } = &*(this as *const FillIn);
     let p = PreActor(pre_actor);
     p.copy_entry_from(*from);
     p.write_placement(t.position, rotation_matrix(t.rotation), t.scale, *hash);
