@@ -1125,7 +1125,6 @@ pub(crate) fn capture(text: impl FnOnce() -> String) -> bool {
     })
 }
 
-/// Record a decoded command (see nvn/cmd.rs). `cmd` is the NvnCommandBuffer address.
 /// Commands recorded so far into the list `cmd` is recording.
 pub(crate) unsafe fn recording_len(cmd: usize) -> Option<usize> {
     let cmd = cmd as *const NvnCommandBuffer;
@@ -1135,6 +1134,7 @@ pub(crate) unsafe fn recording_len(cmd: usize) -> Option<usize> {
     Some((*((*cmd).ops as *const Vec<RecordedNvnCommand>)).len())
 }
 
+/// Records a decoded command (see nvn/cmd.rs). `cmd` is the NvnCommandBuffer address.
 pub(crate) unsafe fn record_typed(name: &'static str, cmd: usize, typed: crate::nvn::cmd::Cmd) {
     record_hle_call(name);
     crate::nvn::frame_map::note(name, cmd);
@@ -1225,9 +1225,8 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetLineWidth(cmd: *mut NvnCommandBu
     record_generic("nvnCommandBufferSetLineWidth", cmd, width.to_bits() as u64, 0, 0, 0, 0);
 }
 
-// GetMemoryCallback/GetMemoryCallbackData are pure getters over state nothing
-// sets yet (SetMemoryCallback/SetMemoryCallbackData are no-op recorders above
-// since we don't invoke memory callbacks) -- always null is correct here.
+// Memory callbacks are never invoked here (command memory does not run out), and SetMemoryCallback / Data are not
+// kept: the getters answer null.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferGetMemoryCallback() -> usize {
     record_hle_call("hle_nvnCommandBufferGetMemoryCallback");
@@ -1240,17 +1239,16 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetMemoryCallbackData() -> usize {
     0
 }
 
-// GetCopyRowStride/GetCopyImageStride: real NVN defaults (0 = driver picks
-// the tightest valid stride); nothing has set a custom stride since
-// SetCopyRowStride/SetCopyImageStride are no-op recorders above.
+/// The row stride SetCopyRowStride set (0, the default: tightly packed rows).
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyRowStride() -> usize {
+pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyRowStride(cmd: *const NvnCommandBuffer) -> isize {
     record_hle_call("hle_nvnCommandBufferGetCopyRowStride");
-    0
+    crate::nvn::cmd::copy_strides(cmd as usize).0
 }
 
+/// The image stride SetCopyImageStride set (0, the default: tightly packed images).
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyImageStride() -> usize {
+pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyImageStride(cmd: *const NvnCommandBuffer) -> isize {
     record_hle_call("hle_nvnCommandBufferGetCopyImageStride");
-    0
+    crate::nvn::cmd::copy_strides(cmd as usize).1
 }

@@ -1888,7 +1888,8 @@ pub unsafe extern "C" fn hle_typed_cb_ReportValue(cmd: usize, value: u32, addr: 
 static COPY_STRIDES: std::sync::Mutex<Vec<(usize, isize, isize)>> =
     std::sync::Mutex::new(Vec::new());
 
-fn copy_strides(cmd: usize) -> (isize, isize) {
+/// The command buffer's (row, image) copy strides (0: tightly packed).
+pub(crate) fn copy_strides(cmd: usize) -> (isize, isize) {
     COPY_STRIDES
         .lock()
         .unwrap()
