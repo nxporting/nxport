@@ -23,10 +23,22 @@ fn contains_u16(v: &[u16], x: u16) -> bool {
     false
 }
 
+/// `n` indices at `addr` copied through the render-target guard's second mappings when they lie on a page it holds
+/// (reading them in place would end the hold); None: read them in place.
+unsafe fn guest_indices<T: Copy + Default>(addr: u64, n: usize) -> Option<Vec<T>> {
+    #[cfg(nx_native)]
+    return crate::gpu::metal::rt_guard::guest_copy::<T>(addr as usize, n);
+    #[cfg(not(nx_native))]
+    {
+        let _ = (addr, n);
+        None
+    }
+}
+
 /// NVN primitive restart for an indexed draw whose indices contain the restart value (None: draw as is). Metal restarts
 /// only strips, only on 0xFFFF / 0xFFFFFFFF, and compares after adding the base vertex: TotK's strips use restart index
-/// 0xFFFF with base vertices in the thousands, so the restart would become a real (garbage) vertex. The rewrite produces 32-bit indices with the base vertex added:
-/// strips keep a 0xFFFFFFFF restart (Metal's own), lists drop the unfinished primitive at each restart (NVN/GL rules).
+/// 0xFFFF with base vertices in the thousands, so the restart would become a real (garbage) vertex. The rewrite produces
+/// 32-bit indices with the base vertex added: strips keep a 0xFFFFFFFF restart (Metal's own), lists drop the unfinished primitive at each restart (NVN/GL rules).
 pub unsafe fn restart_rewrite(
     mode: i32,
     index_type: i32,
@@ -42,10 +54,7 @@ pub unsafe fn restart_rewrite(
     // Checked before anything is allocated: most indexed draws contain no restart index.
     let values: Vec<u32> = match index_type {
         0 => {
-            #[cfg(target_os = "macos")]
-            let held = crate::gpu::metal::rt_guard::guest_copy::<u8>(addr as usize, n);
-            #[cfg(not(target_os = "macos"))]
-            let held: Option<Vec<u8>> = None;
+            let held = guest_indices::<u8>(addr, n);
             let v = held.as_deref().unwrap_or_else(|| std::slice::from_raw_parts(addr as *const u8, n));
             if restart > 0xFF || !v.contains(&(restart as u8)) {
                 return None;
@@ -53,10 +62,7 @@ pub unsafe fn restart_rewrite(
             v.iter().map(|&x| x as u32).collect()
         }
         1 => {
-            #[cfg(target_os = "macos")]
-            let held = crate::gpu::metal::rt_guard::guest_copy::<u16>(addr as usize, n);
-            #[cfg(not(target_os = "macos"))]
-            let held: Option<Vec<u16>> = None;
+            let held = guest_indices::<u16>(addr, n);
             let v = held.as_deref().unwrap_or_else(|| std::slice::from_raw_parts(addr as *const u16, n));
             if restart > 0xFFFF || !contains_u16(v, restart as u16) {
                 return None;
@@ -64,10 +70,7 @@ pub unsafe fn restart_rewrite(
             v.iter().map(|&x| x as u32).collect()
         }
         2 => {
-            #[cfg(target_os = "macos")]
-            let held = crate::gpu::metal::rt_guard::guest_copy::<u32>(addr as usize, n);
-            #[cfg(not(target_os = "macos"))]
-            let held: Option<Vec<u32>> = None;
+            let held = guest_indices::<u32>(addr, n);
             let v = held.as_deref().unwrap_or_else(|| std::slice::from_raw_parts(addr as *const u32, n));
             if !v.contains(&restart) {
                 return None;
@@ -171,10 +174,15 @@ pub unsafe fn emulated_elements(
         return Vec::new();
     }
     let n = count as usize;
+    fn widen<T: Copy + Default + Into<u32>>(addr: u64, n: usize) -> Vec<u32> {
+        let held = unsafe { guest_indices::<T>(addr, n) };
+        let v = held.as_deref().unwrap_or_else(|| unsafe { std::slice::from_raw_parts(addr as *const T, n) });
+        v.iter().map(|&x| x.into()).collect()
+    }
     let values: Vec<u32> = match index_type {
-        0 => std::slice::from_raw_parts(addr as *const u8, n).iter().map(|&x| x as u32).collect(),
-        1 => std::slice::from_raw_parts(addr as *const u16, n).iter().map(|&x| x as u32).collect(),
-        2 => std::slice::from_raw_parts(addr as *const u32, n).to_vec(),
+        0 => widen::<u8>(addr, n),
+        1 => widen::<u16>(addr, n),
+        2 => widen::<u32>(addr, n),
         _ => return Vec::new(),
     };
     let rebase = |v: u32| (v as i64 + base_vertex as i64).clamp(0, u32::MAX as i64 - 1) as u32;
