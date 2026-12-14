@@ -55,8 +55,8 @@ pub(crate) struct RecordedNvnCommand {
 
 pub(crate) struct RecordedCommandList {
     pub(crate) ops: Vec<RecordedNvnCommand>,
-    /// (ranges written by UpdateUniformBuffer, handles called), computed on first use (see metal::ubo_updated_ranges).
-    /// Ranges its uniform updates and reports write, the lists it calls, its SAMPLES_PASSED report addresses.
+    /// (ranges its uniform updates and reports write, the lists it calls, its SAMPLES_PASSED report addresses),
+    /// computed on first use.
     pub(crate) summary: std::sync::OnceLock<(Vec<(u64, u64)>, Vec<u64>, Vec<u64>)>,
     /// Its render-pass events, computed on first use (see `pass_events`).
     pub(crate) pass_events: std::sync::OnceLock<Vec<PassEvent>>,
@@ -196,7 +196,6 @@ impl RecordedCommandList {
     }
 }
 
-/// The recorded list for `handle` without touching its eviction bookkeeping.
 /// Visits every list reachable from `handles` through CallCommands once (under one lock: a submit reaches ~4,500 lists),
 /// returning the number of distinct lists.
 ///
@@ -282,14 +281,9 @@ pub(crate) fn fetch_command_lists_at(now: u64, handles: &[u64], cache: &mut rust
     }
 }
 
-// EndRecording handles -> finalized recorded-command snapshots. A command
-// buffer gets reused across frames (BeginRecording clears it), so a snapshot
-// has to be taken at EndRecording time rather than handing back a pointer
-// into the live, mutable buffer.
-// Handle -> list, bounded: handles can be re-submitted or CallCommands'd several times, so lists are
-// not removed on use; the oldest are evicted instead of leaking forever.
-/// Recorded command lists by handle. Value: (list, last use, eviction class, estimated bytes, handles it calls). Bounded by memory: past
-/// the budget, lists are evicted by class, then least-recently-used:
+/// Recorded command lists by handle, taken at EndRecording (the command buffer is reused for the next recording). Value:
+/// (list, last use, eviction class, estimated bytes, handles it calls). Lists stay after use (a handle can be submitted
+/// or called many times); past the memory budget they are evicted by class, then least-recently-used:
 ///   LIST_DEAD       its command memory was handed out again (invalid in NVN too),
 ///   LIST_SUBMITTED  submitted to a queue and never called: the per-frame lists, one-shot in practice,
 ///   LIST_CALLED     run through CallCommands: TotK records each mesh's state/bind list once and calls it whenever the
@@ -386,6 +380,7 @@ pub(crate) fn fence_list_syncs(handles: &[u64], serial: u64) {
     }
 }
 
+/// Ticks for the lists' last use (eviction order and walk visits).
 pub(crate) static COMMAND_LIST_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Whether `handle` was ever returned by EndRecording (for diagnosing missing lists).
@@ -410,6 +405,7 @@ pub(crate) fn command_list(
     Some(e.0.clone())
 }
 
+/// The handle the next EndRecording returns.
 pub(crate) static NEXT_COMMAND_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 #[no_mangle]
@@ -820,7 +816,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemorySize(
 
 // Generic recorder for the void-returning Bind* / Set* / Draw* / Clear* / Copy* / Dispatch* / Push* / Pop* / Insert* /
 // Report* / Wait* / Signal* methods without a typed decoder (nvn/cmd.rs): x0 is the command buffer, x1-x5 are recorded
-// uninterpreted. `name` is baked in per registration by a thin per-name wrapper (the macro below), so traces can tell
+// uninterpreted. `name` is baked in by a thin per-name wrapper (nvn_command_recorders in mod.rs), so traces can tell
 // them apart.
 pub(crate) unsafe fn record_generic(
     name: &'static str,
