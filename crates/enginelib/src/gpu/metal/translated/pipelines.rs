@@ -881,22 +881,20 @@ pub(crate) fn pipeline_descriptor(
                 continue;
             }
             let blend = blends[i];
-            let src_rgb = nvn_blend_factor(((blend >> 4) & 0x3F) as u32);
-            let dst_rgb = nvn_blend_factor(((blend >> 10) & 0x3F) as u32);
-            let src_a = nvn_blend_factor(((blend >> 16) & 0x3F) as u32);
-            let dst_a = nvn_blend_factor(((blend >> 22) & 0x3F) as u32);
-            let rgb_op = nvn_blend_op(((blend >> 28) & 0xF) as u32);
-            let a_op = nvn_blend_op(((blend >> 32) & 0xF) as u32);
             let ca = desc.colorAttachments().objectAtIndexedSubscript(i);
             ca.setPixelFormat(*pf);
-            let blendable = pf_kind(*pf) == 0;
-            ca.setBlendingEnabled(blendable && (color_state >> i) & 1 != 0);
-            ca.setRgbBlendOperation(rgb_op);
-            ca.setAlphaBlendOperation(a_op);
-            ca.setSourceRGBBlendFactor(src_rgb);
-            ca.setDestinationRGBBlendFactor(dst_rgb);
-            ca.setSourceAlphaBlendFactor(src_a);
-            ca.setDestinationAlphaBlendFactor(dst_a);
+            let blending = pf_kind(*pf) == 0 && (color_state >> i) & 1 != 0;
+            ca.setBlendingEnabled(blending);
+            // Factors and equations only where blending is on: a target without a blend state of its own carries
+            // zeros, which are no NVN factor (and Metal ignores them anyway).
+            if blending {
+                ca.setRgbBlendOperation(nvn_blend_op(((blend >> 28) & 0xF) as u32));
+                ca.setAlphaBlendOperation(nvn_blend_op(((blend >> 32) & 0xF) as u32));
+                ca.setSourceRGBBlendFactor(nvn_blend_factor(((blend >> 4) & 0x3F) as u32));
+                ca.setDestinationRGBBlendFactor(nvn_blend_factor(((blend >> 10) & 0x3F) as u32));
+                ca.setSourceAlphaBlendFactor(nvn_blend_factor(((blend >> 16) & 0x3F) as u32));
+                ca.setDestinationAlphaBlendFactor(nvn_blend_factor(((blend >> 22) & 0x3F) as u32));
+            }
             // Outputs the fragment shader never writes must leave the target untouched (Maxwell keeps it; Apple GPUs
             // store undefined data, in practice zeros, which wiped G-buffer targets in passes with fewer outputs).
             let written = fs.map_or(false, |f| f.colors.contains(&(i as u32)));
