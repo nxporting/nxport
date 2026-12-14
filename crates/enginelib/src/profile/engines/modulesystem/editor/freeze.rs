@@ -67,11 +67,8 @@ pub fn apply() {
         return;
     }
     let (Some(mgr), Some(hash)) = (PauseMgr::instance(), PauseMgr::hash(PAUSE)) else { return };
-    if let Some(slow) = sp_step_rate::Manager::instance() {
-        if !on || slow.add_type(SLOW, RATE).is_some() {
-            slow.ask(SLOW, on);
-        }
-    }
+    // The pause first: the slower steps are asked for only once it holds, so a pause that cannot be had leaves the game
+    // as it was.
     if on {
         let Some(stops) = STOPS.iter().map(|t| PauseMgr::hash(t)).collect::<Option<Vec<_>>>() else { return };
         if mgr.add_type(hash, &stops).is_none() || mgr.request(hash).is_none() {
@@ -79,6 +76,11 @@ pub fn apply() {
         }
     } else {
         mgr.release(hash);
+    }
+    if let Some(slow) = sp_step_rate::Manager::instance() {
+        if !on || slow.add_type(SLOW, RATE).is_some() {
+            slow.ask(SLOW, on);
+        }
     }
     FROZEN.store(on, Ordering::Relaxed);
 }

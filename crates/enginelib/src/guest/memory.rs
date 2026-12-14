@@ -69,9 +69,8 @@ pub(crate) fn write_f32(addr: u64, val: f32) -> bool {
 }
 
 /// Whether the 4-byte instruction at `addr` is the game's code: natively a mapped, executable region (prot bit 2); where
-/// guest code is lifted its pages are data to the host, so a region of the loaded image's code (guest::exec::aot), which
-/// stays mapped while the game runs. Not VirtualQuery there: it walks the page table to the end of the region, which in
-/// the game's code is long, and editor hooks ask this per object per frame (a 1 fps TotK editor otherwise).
+/// guest code is lifted its pages are data to the host, so the loaded modules' code ranges, which stay mapped while the
+/// game runs. Answered without VirtualQuery, whose cost grows with the length of the region it is asked about.
 pub(crate) fn readable_exec(addr: usize) -> bool {
     #[cfg(nx_native)]
     {
@@ -82,7 +81,10 @@ pub(crate) fn readable_exec(addr: usize) -> bool {
     }
     #[cfg(windows)]
     {
-        crate::guest::exec::aot::in_region(addr, 4)
+        // main's text as the loader loaded it (aot registers no main.text where the game runs lifted), else a code
+        // region aot has registered (the SDK, modules).
+        let base = crate::guest::loader::main_base();
+        (base != 0 && addr >= base && addr + 4 <= base + crate::guest::loader::main_text_size()) || crate::guest::exec::aot::in_region(addr, 4)
     }
 }
 

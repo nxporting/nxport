@@ -101,9 +101,9 @@ fn api() -> Option<&'static Api> {
 
 /// Why the Unity settings cannot apply to this game, if they cannot (the menu shows it).
 pub fn unavailable() -> Option<String> {
-    // Lifted hosts: a call into the game's code from inside an HLE wait (main_thread_tick) crashes in the game's lifted
-    // code (Cuphead, 2026-12-06: even setting the texture limit to its own value; the resolver itself is right). Nested
-    // guest calls from HLE code are not safe there yet.
+    // Lifted hosts: Cuphead's lifted code crashes when these settings call into it from inside an HLE wait
+    // (main_thread_tick), even to set the texture limit to its own value (the resolver itself is right), so they stay off
+    // there until that is understood.
     if !cfg!(nx_native) {
         return Some("not yet on this platform".into());
     }

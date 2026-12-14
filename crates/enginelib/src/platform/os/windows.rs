@@ -485,8 +485,8 @@ pub fn readable_len(addr: usize, max: usize) -> usize {
     let end = addr + max;
     // In the guest heap a read always succeeds: an uncommitted chunk commits at it, a page write tracking holds is
     // read-only, one the report guard holds opens for it (report_guard_lifted::fault, host reads included). Answered
-    // without VirtualQuery, which walks the page table to the end of the region (the heap's committed run is long), and
-    // the editor reads every object of the world this way each frame.
+    // without VirtualQuery, whose cost grows with the length of the region it is asked about (the heap's committed run
+    // is long).
     if heap::end(addr).is_some_and(|heap_end| end <= heap_end) {
         return max;
     }

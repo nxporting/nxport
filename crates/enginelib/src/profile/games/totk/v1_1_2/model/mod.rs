@@ -2092,7 +2092,7 @@ impl Checked {
         let base = crate::guest::loader::main_base();
         let d = &crate::settings::get().totk.diagnostics;
         // Compare mode engages here, not at `end`: a port that handles its draw (run returns 1) skips the game's
-        // function and so its end hook, where COMPARE_KEY used to be set -- a fully-handled port would never compare.
+        // function and so its end hook, which a fully handled port never reaches.
         if d.native_render_lists && COMPARE_KEY.load(Ordering::Relaxed) == 0 && d.compare_port.as_deref() == Some(self.name) {
             COMPARE_KEY.store(self as *const Self as usize, Ordering::Relaxed);
         }

@@ -26,6 +26,14 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **win-worker, editor on Windows (late): edit mode left the game in slow motion; fixed, not yet pushed.** Windows'
+  guest::memory::readable_exec refused TotK's PauseMgr delegate (main code: aot registers no main.text on lifted
+  hosts), so PauseMgr::request failed; freeze::apply had already asked sp_step_rate for SLOW and, with FROZEN never
+  set, never asked it off: time stayed slow after leaving edit mode (player near-uncontrollable, free camera crawling).
+  Fixes: readable_exec on Windows uses main's text range from the loader (exact) + aot's regions; **freeze::apply (your
+  code) now requests the pause first and asks for SLOW only once it holds** — the old order strands SLOW on any
+  request failure, on the Mac too. Also: picking on Vulkan (gpu/vulkan/pick.rs) in progress; terrain camera copy and
+  ask_for verified working from logs.
 - **Windows health (evening, main 0ab98a5f):** check + 259 tests + release builder green after my gate fix; MK8D
   (base + v1441792, Ver. 4.0.0) builds and boots headless to a correct title screen. (MK8D base alone is a 32-bit
   main: the builder refuses it, as designed.)

@@ -334,8 +334,8 @@ pub fn any_not_lifted() -> bool {
 
 /// Per code mod added after the build (its patches reach the game through live patches): the ranges it changed, with the
 /// bytes before and after, so the Mods menu can turn it on or off while the game runs. Filled by record_mod_code at
-/// load, for enabled mods (apply, before it writes) and disabled ones (record_disabled_mods). Windows only for now (the
-/// live-patch thread-stop is Windows); mac-worker can port it.
+/// load, for enabled mods (apply, before it writes) and disabled ones (record_disabled_mods). Windows only: the
+/// live patches' thread-stop is Windows'.
 #[cfg(windows)]
 struct ModCodeRange {
     mod_name: String,

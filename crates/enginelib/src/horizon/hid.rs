@@ -706,7 +706,7 @@ pub(crate) fn send_vibration(handle: u32, v: [f32; 4]) {
 /// keyboard / gamepad, so the mode is only kept for the game to read back.
 pub(crate) static HANDHELD_ACTIVATION_MODE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-// ---- gestures, debug pad, communication mode, six-axis fusion settings, firmware update (2026-12-06) ----
+// ---- gestures, debug pad, communication mode, six-axis fusion settings, firmware update ----
 // Without these the game's SDK code asks the hid service over IPC, which nxport does not serve.
 
 /// nn::hid::InitializeGesture(): nothing to connect to.
