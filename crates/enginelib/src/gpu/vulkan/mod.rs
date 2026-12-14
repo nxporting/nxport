@@ -28,6 +28,7 @@ pub mod texture;
 mod pass_dump;
 mod window;
 mod overlay;
+mod outline_paint;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -255,7 +256,7 @@ impl Backend for Vulkan {
         if let Some(c) = self.ctx.lock().unwrap().as_mut() {
             c.write_back_rts();
             unsafe {
-                c.present_window(texture, crop);
+                c.present_window(texture, crop, n);
                 c.keep_history(texture, crop, n);
                 c.pick_frame_end(n);
             }
@@ -437,6 +438,10 @@ impl Backend for Vulkan {
 
     fn main_depth(&self, storage: u64, _viewport: Option<(i32, i32, i32, i32)>) {
         exec::set_main_depth(storage);
+    }
+
+    fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>) -> bool {
+        exec::outline_objects(objects, blocks)
     }
 
     fn read_texture(&self, texture: usize, gen: u32, level: u32, layer: u32) -> Option<Texels> {

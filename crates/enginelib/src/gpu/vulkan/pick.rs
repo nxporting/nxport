@@ -46,6 +46,11 @@ pub fn set_main_depth(storage: u64) {
     *MAIN.lock().unwrap() = (storage != 0).then_some(storage as usize);
 }
 
+/// The world's depth memory as last named (outline.rs).
+pub(super) fn main_storage() -> Option<usize> {
+    *MAIN.lock().unwrap()
+}
+
 pub(super) struct Pick {
     /// The place: x right, y down, from 0 to 1.
     at: [f32; 2],
@@ -379,6 +384,7 @@ impl Ctx {
         if self.pick.is_some() {
             self.pick_probe(&op);
         }
+        self.outline_draw(&op);
         self.rec.op(op);
     }
 }

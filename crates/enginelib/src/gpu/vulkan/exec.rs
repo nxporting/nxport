@@ -23,8 +23,11 @@ mod draw;
 mod record;
 #[path = "pick.rs"]
 mod pick;
+#[path = "outline.rs"]
+mod outline;
 #[path = "decode.rs"]
 mod decode;
+pub(super) use outline::outline_objects;
 pub(super) use pick::{pick_object, picked_object, set_main_depth};
 pub(super) use draw::{desc_streams, fragment_graphics_state, vertex_graphics_state, vertex_streams};
 
@@ -345,6 +348,12 @@ pub struct Ctx {
     cur_scissor: vk::Rect2D,
     cur_viewport: vk::Viewport,
     pick_images: Vec<pick::PickImage>,
+    /// What the editor outlines (as of the submit), the frame's outline, its images, and the views of the world's depth
+    /// it sampled, by frame (outline.rs).
+    outline_sel: Option<(Vec<u64>, Vec<u64>)>,
+    outline: Option<outline::OutlineFrame>,
+    outline_images: Vec<outline::OutlineImage>,
+    outline_world_views: Vec<(u64, vk::ImageView)>,
     warned: HashSet<String>,
     /// The pipeline cache (stage_cache.rs; made at the first pipeline), and pipelines created since it was last saved.
     pipeline_cache: Option<vk::PipelineCache>,
@@ -827,6 +836,10 @@ impl Ctx {
             cur_scissor: vk::Rect2D::default(),
             cur_viewport: vk::Viewport::default(),
             pick_images: Vec::new(),
+            outline_sel: None,
+            outline: None,
+            outline_images: Vec::new(),
+            outline_world_views: Vec::new(),
             warned: Default::default(),
             unimplemented: Default::default(),
             pipeline_cache: None,
@@ -911,6 +924,7 @@ impl Ctx {
             self.rec.cmd(move |d, cb| d.device.cmd_reset_query_pool(cb, pool, 0, Occlusion::QUERIES));
         }
         self.pick_submit_begin();
+        self.outline_submit_begin();
         if self.timestamps != vk::QueryPool::null() {
             let (pool, n) = (self.timestamps, 2 + if self.profile_passes { PASS_TIMESTAMPS } else { 0 });
             self.rec.cmd(move |d, cb| {
@@ -1309,7 +1323,7 @@ impl Ctx {
     }
 
     /// Shows the presented texture in the window, if there is one.
-    pub unsafe fn present_window(&mut self, texture: usize, crop: [i32; 4]) {
+    pub unsafe fn present_window(&mut self, texture: usize, crop: [i32; 4], n: u64) {
         if self.lost || crate::settings::get().display.headless {
             return;
         }
@@ -1333,6 +1347,7 @@ impl Ctx {
         let Some((_, t)) = crate::nvn::api::texture_snapshot(texture) else { return };
         let Some((img, level, layer)) = self.tex.get(&self.dev, &t) else { return };
         let (image, size) = (img.image, ((img.extent.width >> level).max(1), (img.extent.height >> level).max(1)));
+        let outline = self.outline_paint(n);
         if let Some(w) = self.window.as_mut() {
             {
                 // What the game presents, and at what size: a change is rare, and the first thing to check against a console.
@@ -1344,7 +1359,7 @@ impl Ctx {
                     println!("[+] Vulkan: presenting {}x{}, showing {}x{} of it", size.0, size.1, crop[2], crop[3]);
                 }
             }
-            w.present(&self.dev, image, level, layer, size, crop);
+            w.present(&self.dev, image, level, layer, size, crop, outline.as_ref());
         }
     }
 
@@ -1415,7 +1430,12 @@ impl Ctx {
             }
             Cmd::SetDepthClamp(e) => self.st.depth_clamp = *e,
             Cmd::Object(o) => self.st.object = *o,
-            Cmd::MainViewDepth => self.pick_main_view_depth(),
+            Cmd::MainViewDepth => {
+                self.pick_main_view_depth();
+                if self.outline_sel.is_some() {
+                    self.outline_main_view_depth();
+                }
+            }
             Cmd::SetRasterizerDiscard(e) => self.st.rasterizer_discard = *e,
             Cmd::SetPrimitiveRestart { enable, index } => self.st.prim_restart = enable.then_some(*index),
             Cmd::SetPolygonOffset { factor, units, clamp } => self.st.polygon_offset = (*factor, *units, *clamp),
@@ -1750,6 +1770,9 @@ impl Ctx {
         });
         if self.pick.is_some() {
             self.pick_pass_begun();
+        }
+        if self.outline_sel.is_some() {
+            self.outline_pass_begun();
         }
         true
     }

@@ -22,6 +22,9 @@ pub(super) struct Window {
     swapchain: vk::SwapchainKHR,
     images: Vec<vk::Image>,
     extent: vk::Extent2D,
+    /// The editor's selection outline painter (outline_paint.rs), made at its first use; whether that was tried.
+    painter: Option<super::outline_paint::Painter>,
+    painter_tried: bool,
     /// Whether the swapchain waits for vertical blank (FIFO): the VSync setting when it was made.
     vsync: bool,
     /// The low-latency setting when it was made (fewer images).
@@ -84,6 +87,8 @@ impl Window {
             surface,
             swapchain: vk::SwapchainKHR::null(),
             images: Vec::new(),
+            painter: None,
+            painter_tried: false,
             extent: vk::Extent2D::default(),
             vsync: true,
             low_latency: false,
@@ -167,7 +172,17 @@ impl Window {
 
     /// Shows `src` (`level` / `layer` of the game's image in the GENERAL layout), cropped to `crop` (x, y, w, h; 0 =
     /// whole) of its `size` there.
-    pub(super) unsafe fn present(&mut self, dev: &Dev, src: vk::Image, level: u32, layer: u32, size: (u32, u32), crop: [i32; 4]) {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) unsafe fn present(
+        &mut self,
+        dev: &Dev,
+        src: vk::Image,
+        level: u32,
+        layer: u32,
+        size: (u32, u32),
+        crop: [i32; 4],
+        outline: Option<&super::outline_paint::OutlinePaint>,
+    ) {
         let Some(s) = dev.surfaces.as_ref() else { return };
         let (cx, cy, cw, ch) = if crop[2] > 0 && crop[3] > 0 {
             (crop[0], crop[1], crop[2], crop[3])
@@ -284,6 +299,16 @@ impl Window {
             .dst_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
             .dst_offsets([vk::Offset3D { x: dx, y: dy, z: 0 }, vk::Offset3D { x: dx + dw, y: dy + dh, z: 1 }]);
         d.cmd_blit_image(slot.cb, src, vk::ImageLayout::GENERAL, dst, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &[region], vk::Filter::LINEAR);
+        // The editor's selection outline over the picture.
+        if let Some(paint) = outline {
+            if !self.painter_tried {
+                self.painter_tried = true;
+                self.painter = super::outline_paint::Painter::new(dev);
+            }
+            if let Some(p) = self.painter.as_mut() {
+                p.record(dev, slot.cb, dst, self.extent, [dx, dy, dw, dh], paint);
+            }
+        }
         let drawn_over = super::overlay::record(dev, slot.cb, dst, self.extent, slot_index, SLOTS);
         let (old_layout, src_access, src_stage) = if drawn_over {
             (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::AccessFlags::COLOR_ATTACHMENT_WRITE, vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)

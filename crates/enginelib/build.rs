@@ -47,6 +47,8 @@ fn main() {
     compile_shader("src/gpu/vulkan/relayout.comp", naga::ShaderStage::Compute, "relayout.spv");
     compile_shader("src/gpu/vulkan/overlay.vert", naga::ShaderStage::Vertex, "overlay_vert.spv");
     compile_shader("src/gpu/vulkan/overlay.frag", naga::ShaderStage::Fragment, "overlay_frag.spv");
+    compile_shader("src/gpu/vulkan/outline.vert", naga::ShaderStage::Vertex, "outline_vert.spv");
+    compile_shader("src/gpu/vulkan/outline.frag", naga::ShaderStage::Fragment, "outline_frag.spv");
 }
 
 /// A GLSL shader to SPIR-V in OUT_DIR (included by the Vulkan backend).
