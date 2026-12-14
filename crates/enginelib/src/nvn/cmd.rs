@@ -1,9 +1,9 @@
 // Decoded NVN command-buffer commands.
 //
 // NVN command-buffer methods are recorded when the game calls them but executed only when a
-// command handle is submitted, possibly much later and from another thread. Arguments that are
-// pointers marked NVN_NOESCAPE (render target lists, clear colours, state objects, inline
-// uniform data, ...) are only valid during the call, and float arguments arrive in vector
+// command handle is submitted, possibly much later and from another thread. Pointer arguments
+// (render target lists, clear colours, state objects, inline uniform data, ...) are only valid
+// during the call, and float arguments arrive in vector
 // registers, so each command the executor understands is decoded here at record time into an
 // owned `Cmd`. Everything else is still recorded uninterpreted by the generic recorder.
 //
@@ -223,7 +223,6 @@ pub enum Cmd {
         caller: u32,
     },
     CallCommands(smallvec::SmallVec<[u64; 2]>),
-    /// Row / image strides are the command buffer's copy strides at record time (0 = densely packed).
     DrawArraysInstanced {
         mode: i32,
         first: i32,
@@ -256,6 +255,8 @@ pub enum Cmd {
     ResetCounter {
         counter: i32,
     },
+    /// Row / image strides are the command buffer's copy strides at record time (0 = densely packed); likewise for
+    /// CopyTextureToBuffer.
     CopyBufferToTexture {
         src: u64,
         dst: Box<TexRef>,
