@@ -1069,22 +1069,26 @@ unsafe fn arbitrate_lock(r: &mut [u64; 8]) -> u64 {
         return RESULT_INVALID_ADDRESS;
     }
 
-    let cur_val = *(addr as *const u32);
-    if cur_val == (owner | WAITERS_BIT) {
+    // The value test and the registration happen under the waiter lock, which arbitrate_unlock also holds while it
+    // picks the next owner and writes the word, as the kernel does them under its scheduler lock: an unlock between the
+    // two would find no waiter and leave this thread asleep for good.
+    let waiter = {
+        let mut g = LOCK_WAITERS.lock().unwrap();
+        let cur_val = (*(addr as *const std::sync::atomic::AtomicU32)).load(std::sync::atomic::Ordering::SeqCst);
+        if cur_val != (owner | WAITERS_BIT) {
+            return RESULT_OK;
+        }
         let waiter = LockWaiter {
             tag,
             cv: Arc::new(Condvar::new()),
             woken: Arc::new(Mutex::new(false)),
         };
-        {
-            let mut g = LOCK_WAITERS.lock().unwrap();
-            let map = g.get_or_insert_with(HashMap::new);
-            map.entry(addr).or_default().push(waiter.clone());
-        }
-        let mut lock = waiter.woken.lock().unwrap();
-        while !*lock {
-            lock = waiter.cv.wait(lock).unwrap();
-        }
+        g.get_or_insert_with(HashMap::new).entry(addr).or_default().push(waiter.clone());
+        waiter
+    };
+    let mut lock = waiter.woken.lock().unwrap();
+    while !*lock {
+        lock = waiter.cv.wait(lock).unwrap();
     }
     RESULT_OK
 }
@@ -1097,8 +1101,8 @@ unsafe fn arbitrate_unlock(r: &mut [u64; 8]) -> u64 {
         return RESULT_INVALID_ADDRESS;
     }
 
+    let mut g = LOCK_WAITERS.lock().unwrap();
     let next_waiter = {
-        let mut g = LOCK_WAITERS.lock().unwrap();
         if let Some(map) = g.as_mut() {
             if let Some(list) = map.get_mut(&addr) {
                 if !list.is_empty() {
@@ -1119,13 +1123,14 @@ unsafe fn arbitrate_unlock(r: &mut [u64; 8]) -> u64 {
         }
     };
 
+    let word = &*(addr as *const std::sync::atomic::AtomicU32);
     if let Some((w, more)) = next_waiter {
-        let new_val = w.tag | if more { WAITERS_BIT } else { 0 };
-        *(addr as *mut u32) = new_val;
+        word.store(w.tag | if more { WAITERS_BIT } else { 0 }, std::sync::atomic::Ordering::SeqCst);
+        drop(g);
         *w.woken.lock().unwrap() = true;
         w.cv.notify_one();
     } else {
-        *(addr as *mut u32) = 0;
+        word.store(0, std::sync::atomic::Ordering::SeqCst);
     }
     RESULT_OK
 }
@@ -1141,6 +1146,9 @@ unsafe fn wait_for_address(r: &mut [u64; 8]) -> u64 {
         return RESULT_INVALID_ADDRESS;
     }
 
+    // The value test (and DecrementIfLessThan's decrement) and the registration happen under the waiter lock, which
+    // signal_to_address holds while it changes the value and wakes waiters: a signal between the two would be lost.
+    let mut g = ARBITER_WAITERS.lock().unwrap();
     let ok = match arb_type {
         0 => {
             // WaitIfLessThan (32-bit signed)
@@ -1206,12 +1214,8 @@ unsafe fn wait_for_address(r: &mut [u64; 8]) -> u64 {
         cv: Arc::new(Condvar::new()),
         woken: Arc::new(Mutex::new(false)),
     };
-
-    {
-        let mut g = ARBITER_WAITERS.lock().unwrap();
-        let map = g.get_or_insert_with(HashMap::new);
-        map.entry(addr).or_default().push(waiter.clone());
-    }
+    g.get_or_insert_with(HashMap::new).entry(addr).or_default().push(waiter.clone());
+    drop(g);
 
     let deadline = (timeout > 0).then(|| {
         std::time::Instant::now() + std::time::Duration::from_nanos(timeout as u64)
