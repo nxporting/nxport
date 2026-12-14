@@ -289,7 +289,14 @@ impl TrampolineIsland {
                                     let is_cmp = mnem.starts_with("cmp")
                                         || mnem.starts_with("cmn")
                                         || mnem.starts_with("tst");
-                                    let is_cond_branch = k < j && mnem.starts_with("b.");
+                                    // Every PC-relative branch inside the window (b.cond, cbz / cbnz, tbz / tbnz) leaves
+                                    // through an exit block, its offset rewritten for the stub.
+                                    let is_cond_branch = k < j
+                                        && (mnem.starts_with("b.")
+                                            || mnem.starts_with("cbz")
+                                            || mnem.starts_with("cbnz")
+                                            || mnem.starts_with("tbz")
+                                            || mnem.starts_with("tbnz"));
 
                                     let mut target_pc = 0usize;
                                     if is_cond_branch {
@@ -1231,8 +1238,8 @@ impl TrampolineIsland {
 
             if insn.is_cond_branch {
                 let branch_word_idx = words.len();
-                // Placeholder word, will be fixed up with relative offset to exit block
-                words.push(insn.word);
+                // Placeholder word, will be fixed up with relative offset to exit block (cbz / tbz may test x18).
+                words.push(rename_checked(insn.word, repl_idx));
                 exit_branches.push(ExitBranch {
                     branch_word_idx,
                     target_pc: insn.target_pc,
@@ -1270,9 +1277,7 @@ impl TrampolineIsland {
         for br in exit_branches {
             let exit_label_word_idx = words.len();
             let word_diff = (exit_label_word_idx as i32) - (br.branch_word_idx as i32);
-            let cond = words[br.branch_word_idx] & 0x1F;
-            let imm19 = (word_diff as u32) & 0x7FFFF;
-            words[br.branch_word_idx] = 0x54000000u32 | (imm19 << 5) | cond;
+            words[br.branch_word_idx] = with_branch_offset(words[br.branch_word_idx], word_diff);
 
             if br.written_before {
                 // fmov d31, scratch_idx
@@ -1488,6 +1493,17 @@ thread_local! {
 }
 
 /// rename_register_precise(fw, 18, to), checked: the result must not name x18 / w18 any more (capstone decides).
+/// Conditional branch `w` (b.cond, cbz / cbnz, tbz / tbnz) with its offset set to `words` instructions.
+fn with_branch_offset(w: u32, words: i32) -> u32 {
+    if w & 0x7E00_0000 == 0x3600_0000 {
+        // tbz / tbnz: imm14 at bits 5..19.
+        (w & !(0x3FFF << 5)) | (((words as u32) & 0x3FFF) << 5)
+    } else {
+        // b.cond, cbz / cbnz: imm19 at bits 5..24.
+        (w & !(0x7FFFF << 5)) | (((words as u32) & 0x7FFFF) << 5)
+    }
+}
+
 fn rename_checked(fw: u32, to: u32) -> u32 {
     let nw = rename_register_precise(fw, 18, to);
     CS.with(|cs| check_renamed(cs, fw, nw));
@@ -2091,5 +2107,22 @@ mod tests {
         assert!(disasm_lines[4].starts_with("ldp") && disasm_lines[4].contains("[sp], #0x10"));
         assert!(disasm_lines[5].starts_with("add") && disasm_lines[5].contains("sp, sp, #0x10"));
         assert!(disasm_lines[6].starts_with("b"));
+    }
+}
+
+#[cfg(test)]
+mod branch_offset_tests {
+    use super::with_branch_offset;
+
+    #[test]
+    fn offsets_land_in_each_form() {
+        // b.ne #0 -> b.ne #+12 (3 words)
+        assert_eq!(with_branch_offset(0x5400_0001, 3), 0x5400_0061);
+        // cbnz w8, #0 -> cbnz w8, #+8
+        assert_eq!(with_branch_offset(0x3500_0008, 2), 0x3500_0048);
+        // tbnz w0, #3, #0 -> tbnz w0, #3, #+16
+        assert_eq!(with_branch_offset(0x3718_0000, 4), 0x3718_0080);
+        // A negative offset keeps the other fields.
+        assert_eq!(with_branch_offset(0xB400_0009, -1) & 0x1F, 9);
     }
 }
