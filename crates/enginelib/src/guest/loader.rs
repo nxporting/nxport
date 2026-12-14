@@ -119,7 +119,7 @@ pub struct GuestMemorySpace {
     /// (symbol, relocation type) -> GOT slots, built on first use (got_slots).
     got_map: std::cell::RefCell<std::collections::HashMap<(String, u32), Vec<usize>>>,
     // Trampoline pool: mmap'd region of x18- and tpidr_el0-restoring HLE call stubs.
-    // Each entry is 16 words (64 bytes). See make_hle_trampoline().
+    // Each entry is TRAMPOLINE_WORDS (8) words. See make_hle_trampoline().
     trampoline_pool: *mut u32,
     trampoline_next: usize,
     /// shared_hle_trampoline's trampolines by function.
@@ -634,12 +634,6 @@ impl GuestMemorySpace {
         (self.trampoline_pool as usize, self.trampoline_capacity * TRAMPOLINE_WORDS * 4)
     }
 
-    /// Emit one HLE trampoline for `rust_fn` and return its address. Entry i is 8 words; its literal (rust_fn) is at
-    /// GEN_TRAMPOLINE_LITERALS + 16 i, in a data page, so the code holds no per-run addresses (guest/exec/aot.rs). The first
-    /// instruction is not PC-relative: mods hook these entries by replacing it.
-    ///   stp  x29, x30, [sp, #-16]!
-    ///   ldr  x16, <rust_fn>
-    ///   b    <entry stub>             ; write_hle_entry_stub
     /// The trampoline the registry's bindings of `rust_fn` share (horizon::sdk: imports, sdk references,
     /// interposition, mods); created once.
     pub fn shared_hle_trampoline(&mut self, rust_fn: *const (), id: &'static str) -> *const () {
@@ -651,7 +645,12 @@ impl GuestMemorySpace {
         t
     }
 
-    /// A new trampoline of its own (callers may use its spare words for code of their own).
+    /// A new trampoline of its own for `rust_fn` (callers may use its spare words for code of their own); its address. Entry i is 8 words; its literal (rust_fn) is at
+    /// GEN_TRAMPOLINE_LITERALS + 16 i, in a data page, so the code holds no per-run addresses (guest/exec/aot.rs). The first
+    /// instruction is not PC-relative: mods hook these entries by replacing it.
+    ///   stp  x29, x30, [sp, #-16]!
+    ///   ldr  x16, <rust_fn>
+    ///   b    <entry stub>             ; write_hle_entry_stub
     pub fn make_hle_trampoline(&mut self, rust_fn: *const ()) -> *const () {
         // A runtime without arm64 trampolines calls the function through its adapter (hle_abi): every function bound
         // here needs one.

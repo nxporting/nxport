@@ -5,7 +5,7 @@
 //   in hex (Atmosphere trims trailing zero bytes; any prefix of at least 16 hex digits matches). Offsets count the
 //   0x100-byte NSO header, so module offset = patch offset - 0x100.
 // - `*.pchtxt`: text patches. `@nsobid-<build id>` selects the module, `@flag offset_shift <n>` sets the header shift
-//   (default 0x100 like IPS... pchtxt files usually say `@flag offset_shift 0x100` themselves), `@enabled` / `@disabled`
+//   (default 0, as Ryujinx's parser; pchtxt files for NSO offsets say `@flag offset_shift 0x100` themselves), `@enabled` / `@disabled`
 //   toggle the following patches, lines `<offset> <hex bytes>` patch, `@stop` ends the file.
 //
 // Patches are applied right after the module is relocated, before the engine's own instruction rewriting, so patched
