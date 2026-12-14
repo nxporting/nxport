@@ -229,6 +229,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
         static_compound: 0xa8,
     });
+    #[cfg(nx_native)]
     crate::profile::libs::hknp_compound_shape::AT.give(crate::profile::libs::hknp_compound_shape::At {
         update_instances: 0x100a520,
         instances: 0x48,
@@ -239,6 +240,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         scale: 0x20,
         shape: 0x30,
     });
+    #[cfg(nx_native)]
     crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
         instance: 0x462ac90,
         sets_owner: 200,
