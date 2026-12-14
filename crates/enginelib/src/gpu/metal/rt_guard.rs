@@ -402,6 +402,27 @@ pub(crate) fn superseded(addr: usize, len: usize) {
     unsafe { supersede(addr, addr + len, false, Some("newer write")) };
 }
 
+/// Whether rendering into `tex` (guest storage at `storage`, NVN `format`, `samples`) is held, for the subresource
+/// bytes [at, at+size): a CPU-visible pool holds them and write_back reproduces them exactly (uncompressed single-sample
+/// 2D / 2D-array colour data). Its first and last pages may reach past the pool (pools are 4 KiB aligned, host pages
+/// 16 KiB): accesses to their other bytes wait for the write-back like any access to a held page.
+pub(super) unsafe fn holdable(tex: &Tex, storage: usize, format: i32, samples: i32, at: usize, size: usize) -> bool {
+    if !crate::nvn::api::memory_pool_cpu_writable(storage) {
+        return false;
+    }
+    let Some(info) = crate::nvn::layout::format_info(format) else {
+        return false;
+    };
+    info.block_w == 1
+        && info.block_h == 1
+        && samples <= 1
+        && tex.sampleCount() <= 1
+        && !crate::gpu::metal::copy::is_depth_stencil(tex.pixelFormat())
+        && matches!(tex.textureType(), MTLTextureType::Type2D | MTLTextureType::Type2DArray)
+        && tex.storageMode() != MTLStorageMode::Private
+        && crate::nvn::api::containing_pool(at, size).is_some()
+}
+
 /// A pass renders into `tex` (colour or depth) at `level` / `layer`: other holds on that memory are out of date, and
 /// the target is held itself when write_back can reproduce it.
 pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize) {
@@ -416,27 +437,8 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
     let a = t.storage + layer * layout.layer_stride as usize + off as usize;
     let (start, end) = (a & !(PAGE - 1), (a + size as usize + PAGE - 1) & !(PAGE - 1));
     supersede(a, a + size as usize, true, Some("render target"));
-    if !crate::nvn::api::memory_pool_cpu_writable(t.storage) {
-        return;
-    }
-    // Only what write_back reproduces exactly: uncompressed single-sample 2D / 2D-array colour data.
-    let Some(info) = crate::nvn::layout::format_info(t.format) else {
-        return;
-    };
-    if info.block_w != 1
-        || info.block_h != 1
-        || t.samples > 1
-        || tex.sampleCount() > 1
-        || crate::gpu::metal::copy::is_depth_stencil(tex.pixelFormat())
-        || !matches!(tex.textureType(), MTLTextureType::Type2D | MTLTextureType::Type2DArray)
-        || tex.storageMode() == MTLStorageMode::Private
-    {
-        // Rendered, but not reproducible: memory under it keeps no hold either (done above).
-        return;
-    }
-    // The target's bytes must lie in a pool. Its first and last pages may reach past the pool (pools are 4 KiB aligned,
-    // host pages 16 KiB): accesses to their other bytes wait for the write-back like any access to a held page.
-    if crate::nvn::api::containing_pool(a, size as usize).is_none() {
+    // Rendered, but not reproducible: memory under it keeps no hold either (done above).
+    if !holdable(tex, t.storage, t.format, t.samples, a, size as usize) {
         return;
     }
     start_thread();

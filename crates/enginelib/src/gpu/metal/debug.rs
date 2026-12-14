@@ -834,6 +834,8 @@ pub(super) fn tex_mem_report(g: &Gfx, pn: u64) {
     let st = g.state.lock().unwrap();
     let mut seen = rustc_hash::FxHashSet::default();
     let (mut rt, mut rt_n, mut copy, mut copy_n, mut resident) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    // GPU-written textures by shape: (width, height, depth or layers, Metal format, texture type) -> (count, bytes).
+    let mut shapes: HashMap<(usize, usize, usize, usize, usize), (u64, u64)> = HashMap::default();
     let mut vec = vec![0u8; 1 << 16];
     for (desc, (tex, _)) in st.tc.tex_by_desc.iter() {
         let id = Retained::as_ptr(tex) as *const () as usize;
@@ -844,6 +846,11 @@ pub(super) fn tex_mem_report(g: &Gfx, pn: u64) {
         if st.tc.gpu_written.contains(&storage_id(tex)) {
             rt += bytes;
             rt_n += 1;
+            let layers = tex.depth().max(tex.arrayLength());
+            let key = (tex.width(), tex.height(), layers, tex.pixelFormat().0, tex.textureType().0);
+            let e = shapes.entry(key).or_default();
+            e.0 += 1;
+            e.1 += bytes;
             continue;
         }
         copy += bytes;
@@ -868,6 +875,14 @@ pub(super) fn tex_mem_report(g: &Gfx, pn: u64) {
     let metal = g.device.currentAllocatedSize() as u64;
     println!("[tex-mem] f{}: Metal total {} MB; cached textures: GPU-written {} ({} MB), copies of guest data {} ({} MB) over {} MB of resident guest memory",
         pn, metal >> 20, rt_n, rt >> 20, copy_n, copy >> 20, resident >> 20);
+    let mut shapes: Vec<_> = shapes.into_iter().collect();
+    shapes.sort_by_key(|(_, (_, bytes))| std::cmp::Reverse(*bytes));
+    let top: Vec<String> = shapes
+        .iter()
+        .take(8)
+        .map(|((w, h, l, fmt, ty), (n, bytes))| format!("{w}x{h}x{l} fmt {fmt} type {ty}: {n} ({} MB)", bytes >> 20))
+        .collect();
+    println!("[tex-mem] f{}: GPU-written by shape: {}", pn, top.join(", "));
 }
 
 /// --tex-backing (metal/tex_backing.rs): every 60 frames, the storage of textures whose content is a copy of guest data.

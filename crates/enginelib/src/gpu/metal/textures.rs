@@ -1080,6 +1080,31 @@ pub(crate) fn demote_scaled(tc: &mut TexCache, tex: &Tex, guest_storage: usize, 
     bump_tex_epoch();
 }
 
+/// Whether what the GPU wrote into the texture `k` / `tex` is in guest memory, as on the Switch: render-target guard
+/// holds cover it (rt_guard.rs) and none is left over its memory. A hold ends written back, or because newer data
+/// reached that memory (then the Metal contents are out of date too).
+fn in_guest_memory(k: &TexDesc, tex: &Tex) -> bool {
+    if !rt_guard::enabled() {
+        return false;
+    }
+    let p = crate::nvn::layout::TextureParams {
+        target: k.target,
+        width: k.width,
+        height: k.height,
+        depth: k.depth,
+        levels: k.levels,
+        format: k.format,
+        flags: k.flags,
+        samples: k.samples,
+        stride: k.stride,
+    };
+    let total = crate::nvn::layout::compute_layout(&p).total as usize;
+    // SAFETY: a texture of the cache.
+    total > 0
+        && unsafe { rt_guard::holdable(tex, k.storage, k.format, k.samples, k.storage, total) }
+        && !rt_guard::overlaps_held(k.storage, total)
+}
+
 pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: Option<&RtRef>) {
     const SWEEP_EVERY: u64 = 300;
     const SWEEP_AGE: u64 = 300;
@@ -1127,7 +1152,7 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
             }
             let max_age = if per_storage.get(&k.storage).copied().unwrap_or(0) >= 2 {
                 SWEEP_AGE
-            } else if sweep_unshared || !tc.gpu_written.contains(&storage_id(tex)) {
+            } else if sweep_unshared || !tc.gpu_written.contains(&storage_id(tex)) || in_guest_memory(k, tex) {
                 UNSHARED_AGE
             } else {
                 return false;
@@ -1158,7 +1183,8 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         };
         let id = storage_id(tex);
         // A copy of guest data is made again should its object be used again.
-        let copy_alone = per_storage.get(&k.storage).copied().unwrap_or(0) < 2 && !tc.gpu_written.contains(&id);
+        let copy_alone = per_storage.get(&k.storage).copied().unwrap_or(0) < 2
+            && (!tc.gpu_written.contains(&id) || in_guest_memory(&k, tex));
         if live.contains(&id) && !copy_alone {
             continue;
         }
@@ -1248,6 +1274,9 @@ pub(crate) struct WritebackJob {
     cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     /// (level, the level's texels in rows of width x bytes per texel)
     levels: Vec<(usize, Retained<ProtocolObject<dyn MTLBuffer>>, usize)>,
+    /// The Metal texture's storage id and its GPU write count when the copy was encoded, when the copy is the whole
+    /// texture at its own size: written into guest memory with no GPU write since, it is a copy of guest data.
+    whole: Option<(u64, u64)>,
 }
 
 /// Copies last frame's write-back candidates into buffers on the GPU, after the frame's rendering (present synced the
@@ -1296,7 +1325,7 @@ unsafe fn writeback_scaled(g: &Gfx, st: &mut State, real: &Tex, t: &NvnTexture, 
     }
     b.endEncoding();
     cb.commit();
-    st.writeback_jobs.push(WritebackJob { t: *t, cb, levels: out });
+    st.writeback_jobs.push(WritebackJob { t: *t, cb, levels: out, whole: None });
     true
 }
 
@@ -1313,6 +1342,13 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
         for (level, buf, len) in &job.levels {
             let data = std::slice::from_raw_parts(buf.contents().as_ptr() as *const u8, *len);
             crate::nvn::api::guest_write_level(&job.t, *level, data);
+        }
+        // Guest memory now holds what the GPU wrote, as on the Switch: unless the GPU wrote the texture again since the
+        // copy, the Metal texture is a copy of guest data like any other (made again from guest memory once swept).
+        if let Some((id, seq)) = job.whole {
+            if job.levels.len() as i64 >= job.t.levels.max(1) as i64 && st.tc.gpu_write_seq.get(&id).copied().unwrap_or(0) == seq {
+                st.tc.gpu_written.remove(&id);
+            }
         }
     }
     let done = std::mem::replace(&mut st.writeback.1, std::mem::take(&mut st.writeback.0));
@@ -1409,7 +1445,9 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
             );
             levels.push((level, buf, len));
         }
-        st.writeback_jobs.push(WritebackJob { t, cb: cb.clone(), levels });
+        let id = storage_id(&real);
+        let whole = Some((id, st.tc.gpu_write_seq.get(&id).copied().unwrap_or(0)));
+        st.writeback_jobs.push(WritebackJob { t, cb: cb.clone(), levels, whole });
         if crate::settings::get().log.log_rt_writeback {
             println!(
                 "[writeback]   {}x{} fmt {} levels {} storage {:#x}",
