@@ -1,4 +1,4 @@
-// Mouse movement into the camera's yaw and pitch (mouse look, host/input.rs).
+// Mouse movement into the camera's yaw and pitch (mouse look, host/input/mouse.rs).
 //
 // The camera keeps its position and the point it looks at; a function turns their difference into a distance, a pitch
 // and a yaw in degrees (1.0.0: main+0xb8a1cc, called from main+0xb8a024 with x0 = where to store them and x1 = the

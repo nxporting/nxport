@@ -69,7 +69,7 @@ static mut LAYER: Option<Retained<CAMetalLayer>> = None;
 static CONTROLS_ENABLED: AtomicBool = AtomicBool::new(false);
 static mut VIRTUAL_CONTROLLER: Option<Retained<AnyObject>> = None;
 /// Touch buttons for what the virtual controller cannot show: Plus, Minus and the stick presses (TotK crouches with
-/// L3). Each button's tag is the key code it presses (host/input.rs default bindings).
+/// L3). Each button's tag is the key code it presses (host/input/bindings.rs default_bindings).
 static mut OVERLAY_BUTTONS: Vec<Retained<AnyObject>> = Vec::new();
 const OVERLAY: [(&str, u16); 4] = [("−", 27), ("+", 24), ("L3", 3), ("R3", 4)];
 
@@ -465,7 +465,7 @@ fn fit_layer(bounds: CGRect) {
     }
 }
 
-/// Reports each UITouch in `touches` (an NSSet) to host/input.rs: its object address identifies the finger for the touch's
+/// Reports each UITouch in `touches` (an NSSet) to host/input/state.rs: its object address identifies the finger for the touch's
 /// lifetime, its position is taken relative to the (letterboxed) game layer.
 unsafe fn forward_touches(vc: &GameViewController, touches: &AnyObject, ended: bool) {
     #[allow(static_mut_refs)]

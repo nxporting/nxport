@@ -611,7 +611,7 @@ impl Default for SixAxisSensorState {
     }
 }
 
-/// The first player's controller motion (host/input.rs), when it has a gyroscope; otherwise the default: flat and still.
+/// The first player's controller motion (host/input/motion.rs), when it has a gyroscope; otherwise the default: flat and still.
 pub(crate) fn with_motion(state: &mut SixAxisSensorState) {
     if let Some((acc, w, angle, dir)) = crate::host::input::motion_state(0) {
         state.acceleration = acc;
@@ -648,7 +648,7 @@ pub(crate) unsafe fn npad_states(
     if player == 0 {
         crate::host::input::before_npad_read();
     }
-    // Keyboard / controller state mapped by the user's bindings (host/input.rs).
+    // Keyboard / controller state mapped by the user's bindings (host/input/state.rs update_npad).
     let (buttons, sticks) = if connected {
         crate::host::input::player_npad_state(player)
     } else {

@@ -2,7 +2,7 @@
 // presents into its HWND from the thread that submits the game's frames (vulkan/window.rs), and the guest runs on its
 // own threads (lib.rs), as on macOS (host/display.rs).
 //
-// The event loop also does what AppKit and the 250 Hz controller timer do there: keys go to host/input.rs as macOS
+// The event loop also does what AppKit and the 250 Hz controller timer do there: keys go to host/input as macOS
 // virtual key codes (the bindings in controls.cfg are those codes on every host), the left mouse button is the touch
 // screen, game controllers are read every 4 ms and given the game's rumble (host/rumble_sdl.rs), and the title shows
 // the presented frame rate. F11 or Alt+Enter toggles full screen (borderless, at the desktop's resolution), F9 asks for a
@@ -277,7 +277,7 @@ impl Host {
             Event::GamepadAdded { which, .. } => match self.gamepads.open(which) {
                 Ok(pad) => {
                     println!("[+] Input: controller connected: {}", pad.name().unwrap_or_default());
-                    // Its gyroscope and accelerometer, if it has them: motion for the game (input.rs motion_*).
+                    // Its gyroscope and accelerometer, if it has them: motion for the game (host/input/motion.rs motion_*).
                     use sdl3::sensor::SensorType;
                     let motion = pad.sensor_set_enabled(SensorType::Gyroscope, true).is_ok()
                         && pad.sensor_set_enabled(SensorType::Accelerometer, true).is_ok();
@@ -457,7 +457,7 @@ impl Host {
         ((x as f64 - x0) / w, (y as f64 - y0) / h)
     }
 
-    /// Reads every open controller into host/input.rs's controller elements, in the order they were connected: the first
+    /// Reads every open controller into host/input's controller elements, in the order they were connected: the first
     /// is player 1 (with the keyboard), the next player 2 and so on. Sends each the game's rumble.
     fn poll_controllers(&mut self) {
         use PadElem as P;

@@ -1,7 +1,7 @@
 // The game window's keyboard and mouse view and the Controls window (app menu > Controls…, Cmd-,), where each Switch
 // input gets a keyboard key or mouse button and a controller element. Click a binding, then press a key, mouse button
 // (in the window, outside the buttons) or controller button / stick direction; Esc cancels, Delete clears. Changes apply
-// and save immediately (host/input.rs owns the bindings and the file).
+// and save immediately (host/input/bindings.rs owns the bindings and the file).
 //
 // The mouse, as on Windows (host/display_sdl.rs): with mouse look (Input menu) the window holds it (hidden, its movement
 // turns the camera, its buttons are keys controls.cfg can bind); F8 frees it, and a freed mouse is the touch screen (left
@@ -62,7 +62,7 @@ fn direct_mouse() -> bool {
 }
 
 define_class!(
-    /// Content view of the game window: forwards key and mouse state to host/input.rs (and keeps AppKit from beeping at
+    /// Content view of the game window: forwards key and mouse state to host/input (and keeps AppKit from beeping at
     /// unhandled keys).
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
