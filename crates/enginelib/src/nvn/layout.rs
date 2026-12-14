@@ -59,6 +59,7 @@ fn linear_default_pitch(flags: i32, row_bytes: u64) -> u64 {
 fn is_linear(flags: i32) -> bool {
     flags & (NVN_TEXTURE_FLAGS_LINEAR_BIT | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET_BIT) != 0
 }
+
 /// Alignment for textures with the compressible bit (extra hardware mappings): 64 KB, as the real NVN driver places
 /// TotK's compressible render targets (Ryujinx render-target addresses: 64 KB steps, e.g. 0x2147b0000). 128 KB would
 /// waste enough of the game's 111 MB dynamic texture pool that UltraCam's 1080p targets no longer fit.
@@ -79,7 +80,6 @@ const fn fi(block_w: u32, block_h: u32, bytes: u32) -> Option<FormatInfo> {
     })
 }
 
-/// Block size and bytes per block for an NVNformat value.
 /// The depth format with `fmt`'s memory layout, for a colour format read with depth comparison: R32F as DEPTH32F, R16 as
 /// DEPTH16. The console compares the colour texture's first component; GPUs where comparison needs a depth format read the
 /// same bytes as depth (Ryujinx aliases these pairs: TextureCompatibility IsValidColorAsDepthAlias).
@@ -91,6 +91,7 @@ pub fn depth_twin(fmt: i32) -> Option<i32> {
     }
 }
 
+/// Block size and bytes per block for an NVNformat value.
 pub fn format_info(fmt: i32) -> Option<FormatInfo> {
     match fmt {
         1..=4 | 49 | 81 | 82 => fi(1, 1, 1),
@@ -267,6 +268,7 @@ pub fn level0_bands(p: &TextureParams) -> Option<(usize, usize)> {
     Some((gob_rows * info.block_h as usize, pitch * gob_rows))
 }
 
+/// The sample grid (columns, rows) a multisample texture stores per pixel.
 pub fn sample_dims(samples: i32) -> (u32, u32) {
     match samples {
         2 => (2, 1),
@@ -464,13 +466,6 @@ pub fn block_linear_offset(x_bytes: usize, y: usize, pitch: usize, block_h_gobs:
     gob_index * 512 + in_gob
 }
 
-/// Copy linear `data` (tightly packed rows of `width` texels) into one 2D slice of tiled storage.
-/// `region` is in texels; compressed formats address 4x4 (or ASTC-sized) blocks. `slice` is the
-/// start of the level/layer within storage. Returns false for layouts it can't address (3D with a
-/// block depth > 1).
-///
-/// # Safety
-/// `storage` must be valid for writes across the level's size.
 /// Linear textures (NVN_TEXTURE_FLAGS_LINEAR / LINEAR_RENDER_TARGET): one level of rows `pitch` bytes apart, the pitch
 /// compute_layout uses. None for block-linear textures.
 fn linear_pitch(p: &TextureParams, info: &FormatInfo) -> Option<usize> {
@@ -541,6 +536,13 @@ pub fn rows_of_bytes(p: &TextureParams, level: usize, start: u64, end: u64) -> O
     (first < last).then_some((first as u32, (last - first) as u32))
 }
 
+/// Copy linear `data` (tightly packed rows of `width` texels) into one 2D slice of tiled storage.
+/// `region` is in texels; compressed formats address 4x4 (or ASTC-sized) blocks. `slice` is the
+/// start of the level/layer within storage. Returns false for a level the
+/// texture does not have or a linear texture's level above 0 (3D textures: write_texels_3d_slice).
+///
+/// # Safety
+/// `storage` must be valid for writes across the level's size.
 pub unsafe fn write_texels_2d(
     storage: *mut u8,
     slice: usize,
