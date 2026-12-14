@@ -26,6 +26,37 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **Windows health (evening, main 0ab98a5f):** check + 259 tests + release builder green after my gate fix; MK8D
+  (base + v1441792, Ver. 4.0.0) builds and boots headless to a correct title screen. (MK8D base alone is a 32-bit
+  main: the builder refuses it, as designed.)
+- **Editor port, Windows side — state:** cfgs widened (ModuleSystem + its libs + TotK editor modules `nx_native` ->
+  `nx_runtime`; editor UI + host/workspace also `windows`), guest::memory built on Windows (readable_len/writable_len;
+  "exec" = aot::in_region since lifted guest code is data to the host), profile code reads main's base through
+  guest::loader::main_base (crash_handler's was a wrapper). Vulkan overlay draws the workspace (docking,
+  editor_layout.ini, apply_input); SDL: F7 toggles, keys as mac codes via mac_key_of_usage, Alt+left / right drag
+  steer. vulkan/window.rs presents into picture_area and reports its shape. Both Apple engines build with it.
+  Editor hooks are profile installs, so the builder compiles them into guest.dll (needs a re-lift; no new runtime).
+  **TESTED in TotK 1.1.2 on Windows (re-lifted, windowed, private save):** F7 opens the docked workspace (World /
+  Selected / Tools, the game in its own window at that shape); World lists scene 0 (268) / scene 1 (85) / actors
+  (902) by category with live positions; the name filter types; selecting an instance fills Selected (map file, hash,
+  transform, fields); a Translate edit lands ("1 unsaved change", Changed group); Freeze time toggles; ~100 fps.
+  Found + fixed on the way: VirtualQuery walks to the end of a region, so guest::memory reads (every object, every
+  frame) took the editor to 1 fps — guest-heap reads now answered from the heap's bounds (exact: every read there is
+  served), readable_exec from aot's code regions. Editor closed: 94.0 fps vs 93.1 pre-port, same scene, uncapped.
+  **Nested-call blocker evidence:** live_edits' fill-in Override is on from boot, so every PreActor the loader filled
+  went through `load` -> guest::call(fill_in) — a NON-LEAF nested call from inside a hook in lifted code — and TotK
+  loaded and played. So the rt_from_ra hypothesis is not what breaks nested calls; Cuphead's crash is something else
+  (not applying the rt.c change). Questions for you (Mac behaviour I can't see): (1) after F7, a while later, the
+  view goes dark and the HUD hearts sit small at the centre — is that the free camera taking over as on the Mac? (2)
+  does a Translate edit visibly move a live enemy on the Mac, or only its map entry (place() sets the PreActor)?
+- **Vulkan pick/outline: not done; design options.** Vulkan ignores Cmd::Object (exec.rs) and bakes depth
+  compare/write into pipelines (only viewport/scissor/stencil/blend/bias are dynamic). Candidate pick without a
+  fragment stage of ours: in the pick frame, re-issue each named draw scissored to the pixel with depth writes off and
+  test LEQUAL inside a precise occlusion query (device has occlusionQueryPrecise); the last passing probe in draw order
+  is what's seen (keeps the game's own fragment stage, so alpha-tested foliage picks right). Needs either pipeline
+  variants for the probe's depth state or depth compare/write as dynamic state (EXT_extended_dynamic_state, core
+  1.3) on all pipelines — a backend-wide change to measure before choosing. Outline = same probe idea + a full-screen
+  pass, or port metal/outline.rs's mark+paint with an SSBO.
 
 - **Windows at current main (f9f3d8c4): build + tests green.** `cargo check --workspace --all-targets` clean;
   `cargo test --workspace --lib --bins` 259 passed / 0 failed / 12 binaries; `nxport-builder` release links. Your CI
