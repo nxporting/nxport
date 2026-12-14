@@ -460,6 +460,7 @@ pub fn set_crash_symbols(sdk: &crate::guest::sdk_loader::SdkModule) {
 /// nearest_symbol for a crash report: None instead of waiting if the module list is locked (the crashing thread may
 /// hold it). In the SDK's .text, only the function whose extent holds `addr` names it: its unexported functions have
 /// no name, rather than a far export's.
+#[cfg(windows)]
 pub fn nearest_symbol_now(addr: usize) -> Option<(String, usize)> {
     if let Some((funcs, _)) = CRASH_SYMBOLS.get().filter(|(_, text)| text.contains(&addr)) {
         return funcs.iter().find(|(_, a, s)| (*a..a + s).contains(&addr)).map(|(n, a, _)| (n.clone(), addr - a));

@@ -461,7 +461,6 @@ static GW_NEXT: AtomicUsize = AtomicUsize::new(0);
 pub(crate) const GW_KERNEL: usize = 0;
 pub(crate) const GW_STORAGE: usize = 1;
 pub(crate) const GW_TARGET: usize = 2;
-pub(crate) const GW_REPORT: usize = 3;
 
 fn guest_writes_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -488,7 +487,7 @@ pub(crate) fn dump_guest_writes(near: Option<usize>) {
     let n = GW_NEXT.load(Ordering::Relaxed);
     let now = crate::platform::clock::now_ns();
     let first = n.saturating_sub(GUEST_WRITES);
-    let names = ["kernel", "storage", "target", "report"];
+    let names = ["kernel", "storage", "target"];
     eprintln!("[guest-writes] the engine's last {} writes to guest memory{}:", n - first, near.map_or(String::new(), |a| format!(" within 64 KiB of {a:#x}")));
     for k in first..n {
         let i = k % GUEST_WRITES;

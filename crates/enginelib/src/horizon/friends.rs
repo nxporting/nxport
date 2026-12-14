@@ -42,14 +42,9 @@ pub(crate) unsafe extern "C" fn zero() -> u64 {
     0
 }
 
-pub(crate) unsafe extern "C" fn empty_ref() -> *const u8 {
-    FRIENDS_EMPTY.as_ptr()
-}
-
 pub(crate) unsafe extern "C" fn not_found() -> u32 {
     121 | (1 << 9) // a friends-module failure: there is no friend to have an image
 }
-pub(crate) static FRIENDS_EMPTY: [u8; 0x100] = [0; 0x100];
 
 /// TryPopFriendInvitationNotificationInfo(Uid*, u64*, void*, size_t): pops a pending friend invitation; there are none
 /// offline. The SDK's own version reads the friends service object, which is not created here.

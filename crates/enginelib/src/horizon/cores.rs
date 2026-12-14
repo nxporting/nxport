@@ -50,6 +50,7 @@ fn now_ns() -> u64 {
 }
 
 /// Lifted hosts: guest cores on (the dispatcher's HLE and svc entries lend the core around engine code).
+#[cfg(not(nx_native))]
 pub fn enable_lifted() {
     if crate::settings::get().guest.guest_cores && !ENABLED.swap(true, Ordering::Relaxed) {
         println!("[+] Guest cores: one guest thread per core runs game code at a time");

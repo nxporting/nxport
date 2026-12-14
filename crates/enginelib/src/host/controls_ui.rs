@@ -37,7 +37,8 @@ extern "C" {
     fn CGWarpMouseCursorPosition(p: CGPoint) -> i32;
 }
 
-/// F7, F8, F9, F10 and space as macOS virtual key codes.
+/// Escape, F7, F8, F9, F10 and space as macOS virtual key codes.
+const KEY_ESCAPE: u16 = 53;
 const KEY_F7: u16 = 98;
 const KEY_F8: u16 = 100;
 const KEY_F9: u16 = 101;
@@ -85,6 +86,11 @@ define_class!(
         fn key_down(&self, event: &NSEvent) {
             let code = event.keyCode();
             let repeat = event.isARepeat();
+            // The controller screen (host/controller_prompt.rs): Esc cancels it, the game does not see it.
+            if code == KEY_ESCAPE && crate::host::controller_prompt::active().is_some() {
+                crate::host::controller_prompt::cancel();
+                return;
+            }
             // F7: give the workspace focus, or take it back. When it takes focus, free the mouse so its windows can be clicked.
             if code == KEY_F7 {
                 if !repeat {

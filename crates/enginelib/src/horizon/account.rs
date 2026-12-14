@@ -200,14 +200,6 @@ pub(crate) unsafe extern "C" fn ensure_nsa_available(_user: *const u8) -> u32 {
     }
 }
 
-pub(crate) unsafe extern "C" fn nsa_unavailable_1(_a: *mut u8) -> u32 {
-    ACCOUNT_NSA_UNAVAILABLE
-}
-
-pub(crate) unsafe extern "C" fn nsa_unavailable_2(_a: *mut u8, _b: *const u8) -> u32 {
-    ACCOUNT_NSA_UNAVAILABLE
-}
-
 pub(crate) unsafe extern "C" fn nsa_unavailable_4(_a: *mut u8, _b: *const u8, _c: *mut u8, _d: usize) -> u32 {
     ACCOUNT_NSA_UNAVAILABLE
 }
