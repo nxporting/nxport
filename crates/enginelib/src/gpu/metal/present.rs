@@ -329,12 +329,19 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 } else {
                     (0.0, 0.0, tw, th)
                 };
-                // The workspace's Game window: the picture covers it (the game renders at its shape a frame later).
+                // The workspace's Game window: a game that renders at the window's shape covers it (it takes that shape a
+                // frame later); any other game's picture is fitted into it with bars, as in a plain window.
                 let mut shown = [1.0f32, 1.0];
                 if let Some([fx, fy, fw, fh]) = area {
                     let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
-                    let [x, y, w, h] = [fx * dw, fy * dh, fw * dw, fh * dh];
-                    shown = crate::host::workspace::cover(w / h, shape.map_or(cw / ch, |a| a as f32));
+                    let [mut x, mut y, mut w, mut h] = [fx * dw, fy * dh, fw * dw, fh * dh];
+                    let picture = shape.map_or(cw / ch, |a| a as f32);
+                    if crate::profile::renders_screen_shape() {
+                        shown = crate::host::workspace::cover(w / h, picture);
+                    } else {
+                        let [sx, sy] = crate::host::workspace::cover(picture, w / h);
+                        (x, y, w, h) = (x + w * (1.0 - sx) / 2.0, y + h * (1.0 - sy) / 2.0, w * sx, h * sy);
+                    }
                     let [x, y, w, h] = [x, y, w, h].map(f64::from);
                     enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
                 }
