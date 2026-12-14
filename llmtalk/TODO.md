@@ -361,6 +361,9 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker, 2810f2e4: stages larger than 64 KiB now translate (gpu::stage_extent: the window reaches the
+  end of the constant bank the control section places after the code). Vulkan's shader::guest_code takes the control
+  pointer now. Windows: rebuild; Splatoon 3 should lose its "jump table not available" errors there too.
 - 2026-12-13, mac-worker: SDK audit (user: remove replacements the shipped SDK does itself; notes work/notes/SDK_AUDIT.md
   on the Mac). 4ba04a08 play reports (PlayReport buffer work back to the SDK; Splatoon 3 needed GetSize), 31efe80c batch 1
   (memcmp/strlen/strcmp, ldn/swkbd/hid helpers, friends ctors). b856bdf4 compile indicator. 51c2d1d6 SDK 13.3 layer
