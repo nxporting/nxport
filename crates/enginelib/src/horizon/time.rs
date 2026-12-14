@@ -83,21 +83,6 @@ pub(crate) unsafe extern "C" fn to_calendar_time_with_rule(cal: *mut u8, info: *
     RESULT_SUCCESS
 }
 
-/// nn::time::ToCalendarTimeInUtc(const PosixTime&) -> CalendarTime (8-byte struct, returned in x0).
-pub(crate) unsafe extern "C" fn to_calendar_time_in_utc(posix: *const i64) -> u64 {
-    let tm = crate::platform::os::utc_time(if posix.is_null() { 0 } else { *posix });
-    let mut cal = [0u8; 8];
-    fill_calendar(
-        &tm,
-        cal.as_mut_ptr(),
-        std::ptr::null_mut(),
-        b"UTC",
-        false,
-        0,
-    );
-    u64::from_le_bytes(cal)
-}
-
 /// nn::time::ToPosixTime(int* count, PosixTime* out, int max, const CalendarTime&): the POSIX times at which the device's
 /// zone (the host's local zone, as ToCalendarTime has it) shows `cal`, ascending: none in a daylight-saving gap, two
 /// in an overlap. Each UTC offset in effect within a day of it gives a candidate, kept if it maps back to `cal`.

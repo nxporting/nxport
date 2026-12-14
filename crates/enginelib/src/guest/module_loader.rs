@@ -864,13 +864,6 @@ pub unsafe extern "C" fn socket_fail() -> i32 {
 pub unsafe extern "C" fn socket_get_last_errno() -> i32 {
     100 // ENetDown
 }
-pub unsafe extern "C" fn socket_inet_aton(_s: *const libc::c_char, _out: *mut u32) -> i32 {
-    0
-}
-
-pub unsafe extern "C" fn socket_inet_htons(v: u16) -> u16 {
-    v.swap_bytes()
-}
 /// nn::fs::MountSdCard: mount SD card storage.
 pub unsafe extern "C" fn fs_mount_sdcard(name: *const libc::c_char) -> u32 {
     let default_name = b"sd\0";

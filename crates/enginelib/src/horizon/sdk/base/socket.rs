@@ -10,8 +10,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn6socket8FinalizeEv", func!(crate::guest::module_loader::socket_finalize())),
     Entry("_ZN2nn6socket12GetLastErrnoEv", func!(crate::horizon::socket::get_last_errno())),
     Entry("_ZN2nn6socket12GetLastErrorEv", func!(crate::horizon::socket::get_last_errno())),
-    Entry("_ZN2nn6socket8InetAtonEPKcP7in_addr", func!(crate::guest::module_loader::socket_inet_aton(_, _))),
-    Entry("_ZN2nn6socket9InetHtonsEt", func!(crate::guest::module_loader::socket_inet_htons(_))),
     // Real networking (BSD-style entry points).
     Entry("_ZN2nn6socket6SocketEiii", func!(crate::horizon::net::socket(_, _, _))),
     Entry("_ZN2nn6socket4BindEiPK8sockaddrj", func!(crate::horizon::net::bind(_, _, _))),
@@ -42,10 +40,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("nnsocketGetPeerName", func!(crate::guest::module_loader::socket_fail())),
     Entry("nnsocketGetSockName", func!(crate::horizon::net::getsockname(_, _, _))),
     Entry("nnsocketGetSockOpt", func!(crate::horizon::net::getsockopt(_, _, _, _, _))),
-    Entry("nnsocketInetHtons", func!(crate::guest::module_loader::socket_inet_htons(_))),
-    Entry("nnsocketInetNtohs", func!(crate::guest::module_loader::socket_inet_htons(_))),
-    Entry("nnsocketInetHtonl", func!(crate::horizon::socket::inet_htonl(_))),
-    Entry("nnsocketInetNtohl", func!(crate::horizon::socket::inet_ntohl(_))),
     Entry("nnsocketPoll", func!(crate::horizon::net::poll(_, _, _))),
     Entry("nnsocketRecv", func!(crate::horizon::net::recv(_, _, _, _))),
     Entry("nnsocketResolverGetOption", func!(crate::guest::module_loader::socket_fail())),
@@ -86,10 +80,4 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn6socket12EventFdWriteEim", func!(crate::horizon::net::event_fd_write(_, _))),
     Entry("_ZN2nn6socket7RecvMsgEiP6msghdri", func!(crate::horizon::socket::fail_size())),
     // Pure byte-order / address string helpers.
-    Entry("_ZN2nn6socket8InetNtopENS0_6FamilyEPKvPcj", func!(crate::horizon::socket::inet_ntop(_, _, _, _))),
-    Entry("_ZN2nn6socket8InetPtonENS0_6FamilyEPKcPv", func!(crate::horizon::socket::inet_pton(_, _, _))),
-    Entry("_ZN2nn6socket8InetPtonEiPKcPv", func!(crate::horizon::socket::inet_pton(_, _, _))),
-    Entry("_ZN2nn6socket9InetHtonlEj", func!(crate::horizon::socket::inet_htonl(_))),
-    Entry("_ZN2nn6socket9InetNtohlEj", func!(crate::horizon::socket::inet_ntohl(_))),
-    Entry("_ZN2nn6socket9InetNtohsEt", func!(crate::horizon::socket::inet_ntohs(_))),
 ];

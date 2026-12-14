@@ -18,7 +18,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends12AsyncContextC2Ev", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends12AsyncContextD1Ev", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends12AsyncContextD2Ev", func!(crate::horizon::friends::void())),
-    Entry("_ZN2nn7friends12SetAllocatorEPFPvmEPFvS1_mE", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
     Entry("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendEiiRKNS0_12FriendFilterE", func!(crate::horizon::friends::get_friend_list(_))),
     // EOS SDK overloads, which take a NetworkServiceAccountId* in place of Friend*/the extra Uid: same int* count
@@ -38,25 +37,11 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends29DeclareCloseOnlinePlaySessionEv", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb", func!(crate::horizon::friends::get_play_history_key(_))),
-    Entry("_ZNK2nn7friends14FriendPresence9GetStatusEv", func!(crate::horizon::friends::zero())),
-    Entry("_ZNK2nn7friends14FriendPresence11GetAppValueEPKc", func!(crate::horizon::friends::empty_ref())),
-    Entry("_ZNK2nn7friends6Friend10IsFavoriteEv", func!(crate::horizon::friends::returns_false())),
-    Entry("_ZNK2nn7friends6Friend11GetNicknameEv", func!(crate::horizon::friends::empty_ref())),
-    Entry("_ZNK2nn7friends6Friend11GetPresenceEv", func!(crate::horizon::friends::empty_ref())),
-    Entry("_ZNK2nn7friends6Friend12GetAccountIdEv", func!(crate::horizon::friends::zero())),
     Entry("_ZNK2nn7friends6Friend15GetProfileImageEPmPvm", func!(crate::horizon::friends::not_found())),
-    Entry("_ZNK2nn7friends6Friend7IsNewlyEv", func!(crate::horizon::friends::returns_false())),
-    Entry("_ZNK2nn7friends6Friend7IsValidEv", func!(crate::horizon::friends::returns_false())),
 
     // UserPresence
     Entry("_ZN2nn7friends12UserPresence10InitializeERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends12UserPresence10InitializeEv", func!(crate::horizon::friends::ok())),
-    Entry("_ZN2nn7friends12UserPresence11SetAppValueEPKcS3_", func!(crate::horizon::friends::ok())),
-    Entry("_ZN2nn7friends12UserPresence14SetDescriptionEPKc", func!(crate::horizon::friends::ok())),
-    Entry("_ZN2nn7friends12UserPresence15SetAppValueImplEPKcS3_", func!(crate::horizon::friends::ok())),
-    Entry("_ZN2nn7friends12UserPresence28DeclareOpenOnlinePlaySessionEv", func!(crate::horizon::friends::void())),
-    Entry("_ZN2nn7friends12UserPresence29DeclareCloseOnlinePlaySessionEv", func!(crate::horizon::friends::void())),
-    Entry("_ZN2nn7friends12UserPresence5ClearEv", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends12UserPresence6CommitEv", func!(crate::horizon::friends::ok())),
 
     // UserPresenceView

@@ -38,10 +38,6 @@ pub(crate) unsafe extern "C" fn get_play_history_key(out_key: *mut u8) -> u32 {
     RESULT_SUCCESS
 }
 
-pub(crate) unsafe extern "C" fn returns_false() -> bool {
-    false
-}
-
 pub(crate) unsafe extern "C" fn zero() -> u64 {
     0
 }
