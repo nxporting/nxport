@@ -185,8 +185,8 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetDefaults(b: *mut NvnQueueBuilder)
     record_hle_call("hle_nvnQueueBuilderSetDefaults");
     if !b.is_null() {
         std::ptr::write_bytes(b, 0, 1);
-        // The defaults the device reports (NVN_DEVICE_INFO_QUEUE_COMMAND_MEMORY_DEFAULT_SIZE 82, 64 KB as nvn.h
-        // states; QUEUE_COMPUTE_MEMORY_DEFAULT_SIZE 85), so GetQueueMemorySize agrees with what the game reads.
+        // The defaults the device reports (device info 82, command memory: 64 KB; 85, compute memory), so
+        // GetQueueMemorySize agrees with what the game reads.
         (*b).command_mem_size = super::device::device_info(82).max(0) as usize;
         (*b).compute_mem_size = super::device::device_info(85).max(0) as usize;
         (*b).control_mem_size = 0x10000;

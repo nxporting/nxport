@@ -380,8 +380,8 @@ pub unsafe extern "C" fn hle_nvnWindowAcquireTexture(
             );
         }
         // The texture becomes available after the wait: acquire itself returns, and the sync the game is given signals
-        // then (nvn.h: acquire blocks only for the GPU's previous frame on the texture; games pace themselves by waiting
-        // on the sync before presenting). Sleeping here would hold BotW's render thread inside a lock its main thread
+        // then (acquire blocks only for the GPU's previous frame on the texture; games pace themselves by waiting on
+        // the sync before presenting). Sleeping here would hold BotW's render thread inside a lock its main thread
         // needs, every frame.
         if _fence != 0 {
             crate::nvn::api::sync::set_available_at(_fence as *mut crate::nvn::api::sync::NvnSync, wait);

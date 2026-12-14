@@ -1711,7 +1711,7 @@ pub unsafe extern "C" fn hle_nvnTextureFlushTexels(
     }
 }
 
-/// the packaged-data pointer is for the Windows reference implementation's conversion; "ignored on NX".
+/// Packaged texture data is already in the console's layout: nothing to convert.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureData(
     _builder: *mut u8,
@@ -1739,7 +1739,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetSwizzle(
     if b.is_null() {
         return;
     }
-    // SetDefaults zeroes the swizzle; NVN's default is identity (R, G, B, A = 2..5).
+    // A builder never given defaults holds zeros: it reports the identity swizzle (R, G, B, A = 2..5).
     let sw = (*b).swizzle;
     let ident = sw == [0; 4];
     for (i, out) in [r, g, bl, a].into_iter().enumerate() {
