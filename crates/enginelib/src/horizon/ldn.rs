@@ -115,17 +115,6 @@ pub(crate) unsafe extern "C" fn zero_buffer_0x40(buf: *mut u8) -> u32 {
     RESULT_SUCCESS
 }
 
-pub(crate) unsafe extern "C" fn make_ipv4(a: u8, b: u8, c: u8, d: u8) -> u32 {
-    ((a as u32) << 24) | ((b as u32) << 16) | ((c as u32) << 8) | (d as u32)
-}
-
-pub(crate) unsafe extern "C" fn make_broadcast(ip: u32, mask: u32) -> u32 {
-    ip | !mask
-}
-
-pub(crate) unsafe extern "C" fn make_network(ip: u32, mask: u32) -> u32 {
-    ip & mask
-}
 // ── nn::ldn: local wireless / ad-hoc networking ──────────────────────────────
 pub(crate) static LDN_STATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); // 0 = None
 

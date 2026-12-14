@@ -2,27 +2,6 @@
 
 use super::nn::*;
 
-/// nn::swkbd::GetRequiredWorkBufferSize(bool useDictionary): 0x1000, or 0xD000 with room for a user dictionary (the
-/// SDK's SetUserWordList fills that much of it).
-pub(crate) unsafe extern "C" fn get_required_work_buffer_size(use_dictionary: bool) -> usize {
-    if use_dictionary {
-        0xD000
-    } else {
-        0x1000
-    }
-}
-
-/// nn::swkbd::GetRequiredStringBufferSize(): 2004 bytes.
-pub(crate) unsafe extern "C" fn get_required_string_buffer_size() -> usize {
-    0x7D4
-}
-
-pub(crate) unsafe extern "C" fn make_preset(cfg: *mut u8, _preset: i32) {
-    if !cfg.is_null() {
-        std::ptr::write_bytes(cfg, 0, 0x4d0);
-    }
-}
-
 pub(crate) unsafe extern "C" fn show_keyboard(out: *mut u8, arg: *const u8) -> u32 {
     const SWKBD_CANCELED: u32 = 0x29f;
     if out.is_null() {

@@ -4,5 +4,4 @@
 pub(crate) const RESULT_SUCCESS: u32 = 0;
 
 pub(crate) unsafe extern "C" fn noop_void() {}
-pub(crate) unsafe extern "C" fn noop_obj(_this: *mut u8) {}
 

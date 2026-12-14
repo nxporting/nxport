@@ -32,11 +32,6 @@ fn steady_ns() -> i64 {
 }
 
 // ClockSnapshot is 208 bytes. Our layout: +0 user posix secs, +8 steady ns.
-pub(crate) unsafe extern "C" fn clock_snapshot_ctor(snap: *mut u8) {
-    if !snap.is_null() {
-        std::ptr::write_bytes(snap, 0, 208);
-    }
-}
 
 pub(crate) unsafe extern "C" fn clock_snapshot_create(snap: *mut u8) {
     if !snap.is_null() {
@@ -44,25 +39,6 @@ pub(crate) unsafe extern "C" fn clock_snapshot_create(snap: *mut u8) {
         *(snap as *mut i64) = unix_now();
         *(snap.add(8) as *mut i64) = steady_ns();
     }
-}
-
-pub(crate) unsafe extern "C" fn calculate_span_between(
-    out: *mut i64,
-    from: *const u8,
-    to: *const u8,
-) -> bool {
-    if out.is_null() || from.is_null() || to.is_null() {
-        return false;
-    }
-    let (a, b) = (*(from.add(8) as *const i64), *(to.add(8) as *const i64));
-    *out = b - a;
-    true
-}
-
-/// nn::time::CalculateStandardUserSystemClockDifferenceByUser(from, to) -> TimeSpan: how far the USER moved the clock
-/// between the snapshots (not the time that passed). The clock here is the host's and the game cannot set it: 0.
-pub(crate) unsafe extern "C" fn user_clock_difference(_from: *const u8, _to: *const u8) -> i64 {
-    0
 }
 
 pub(crate) unsafe extern "C" fn to_calendar_time(cal: *mut u8, info: *mut u8, posix: *const i64) -> u32 {
@@ -292,4 +268,23 @@ pub(crate) unsafe extern "C" fn to_posix_time_with_rule(count: *mut i32, out: *m
         *count = n;
     }
     RESULT_SUCCESS
+}
+
+pub(crate) unsafe extern "C" fn calculate_span_between(
+    out: *mut i64,
+    from: *const u8,
+    to: *const u8,
+) -> bool {
+    if out.is_null() || from.is_null() || to.is_null() {
+        return false;
+    }
+    let (a, b) = (*(from.add(8) as *const i64), *(to.add(8) as *const i64));
+    *out = b - a;
+    true
+}
+
+/// nn::time::CalculateStandardUserSystemClockDifferenceByUser(from, to) -> TimeSpan: how far the USER moved the clock
+/// between the snapshots (not the time that passed). The clock here is the host's and the game cannot set it: 0.
+pub(crate) unsafe extern "C" fn user_clock_difference(_from: *const u8, _to: *const u8) -> i64 {
+    0
 }

@@ -44,7 +44,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn3hid19GetTouchScreenStateILm1EEEvPNS0_16TouchScreenStateIXT_EEE", func!(crate::horizon::hid::get_touch_screen_state1(_))),
     Entry("_ZN2nn3hid19GetTouchScreenStateILm5EEEvPNS0_16TouchScreenStateIXT_EEE", func!(crate::horizon::hid::get_touch_screen_state5(_))),
     Entry("_ZN2nn3hid19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi", func!(crate::horizon::hid::send_vibration_values(_, _, _))),
-    Entry("_ZN2nn3hid20ControllerSupportArg10SetDefaultEv", func!(crate::horizon::hid::controller_support_arg_set_default(_))),
     Entry("_ZN2nn3hid20GetNpadJoyAssignmentERKj", func!(crate::horizon::hid::get_npad_joy_assignment(_))),
     Entry("_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi", func!(crate::horizon::hid::get_touch_screen_states(_, _))),
     Entry("_ZN2nn3hid20IsVibrationPermittedEPb", func!(crate::horizon::hid::is_vibration_permitted(_))),

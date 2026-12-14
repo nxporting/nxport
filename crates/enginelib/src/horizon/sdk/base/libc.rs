@@ -41,7 +41,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("__syscall_tls_set", func!(crate::guest::module_loader::sys_tls_set(_, _))),
     Entry("clock", func!(super::super::clock())),
     Entry("fflush", func!(libc::fflush(_))),
-    Entry("memcmp", func!(libc::memcmp(_, _, _))),
     Entry("memcpy", func!(crate::horizon::cxx::hle_memcpy(_, _, _))),
     Entry("memmove", func!(crate::horizon::cxx::hle_memmove(_, _, _))),
     Entry("memset", func!(crate::horizon::cxx::hle_memset(_, _, _))),
@@ -49,7 +48,5 @@ pub(super) static TABLE: &[Entry] = &[
     // glslc* are WEAK imports (STB_WEAK): retail has no glslc, so they stay null and nn::gfx's GlslcDll::Initialize()
     // fails exactly as on hardware. HLE stubs here would make the game believe the shader compiler exists.
     Entry("stdout", Bind::Data(super::super::stdout_variable)),
-    Entry("strcmp", func!(crate::horizon::cxx::hle_strcmp(_, _))),
-    Entry("strlen", func!(libc::strlen(_))),
     Entry("time", func!(libc::time(_))),
 ];

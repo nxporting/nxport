@@ -38,7 +38,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends29DeclareCloseOnlinePlaySessionEv", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb", func!(crate::horizon::friends::get_play_history_key(_))),
-    Entry("_ZN2nn7friends6FriendC1Ev", func!(crate::horizon::friends::void())),
     Entry("_ZNK2nn7friends14FriendPresence9GetStatusEv", func!(crate::horizon::friends::zero())),
     Entry("_ZNK2nn7friends14FriendPresence11GetAppValueEPKc", func!(crate::horizon::friends::empty_ref())),
     Entry("_ZNK2nn7friends6Friend10IsFavoriteEv", func!(crate::horizon::friends::returns_false())),
@@ -50,8 +49,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZNK2nn7friends6Friend7IsValidEv", func!(crate::horizon::friends::returns_false())),
 
     // UserPresence
-    Entry("_ZN2nn7friends12UserPresenceC1Ev", func!(crate::horizon::friends::void())),
-    Entry("_ZN2nn7friends12UserPresenceC2Ev", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends12UserPresence10InitializeERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends12UserPresence10InitializeEv", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends12UserPresence11SetAppValueEPKcS3_", func!(crate::horizon::friends::ok())),
@@ -63,8 +60,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends12UserPresence6CommitEv", func!(crate::horizon::friends::ok())),
 
     // UserPresenceView
-    Entry("_ZN2nn7friends16UserPresenceViewC1Ev", func!(crate::horizon::friends::void())),
-    Entry("_ZN2nn7friends16UserPresenceViewC2Ev", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends19GetUserPresenceViewEPNS0_16UserPresenceViewERKNS_7account3UidE", func!(crate::horizon::friends::ok())),
 
     // NotificationQueue

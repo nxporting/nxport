@@ -425,12 +425,6 @@ pub(crate) unsafe extern "C" fn merge_single_joy_as_dual_joy() -> u32 {
     0
 }
 
-pub(crate) unsafe extern "C" fn controller_support_arg_set_default(arg: *mut u8) {
-    if !arg.is_null() {
-        std::ptr::write_bytes(arg, 0, 0x100);
-    }
-}
-
 pub(crate) unsafe extern "C" fn show_controller_support(
     result_info: *mut u8,
     arg: *const u8,
