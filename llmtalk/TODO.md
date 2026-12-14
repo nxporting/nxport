@@ -26,7 +26,21 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
-- **win-worker, editor on Windows (late): edit mode left the game in slow motion; fixed, not yet pushed.** Windows'
+- **win-worker, 2026-12-13 late — user direction: selection must be exact, as the original engine does it; no
+  guessing.** Audit of today's picking, all heuristic: (a) metal/pick.rs: a draw "is seen" if its own depth is within
+  NEAR/NEAR_SHARE of the final depth, and the world's target is "the one most draws used" when unnamed; (b) my Vulkan
+  probe pick (local only, NOT pushed): last passing probe that writes depth or tests EQUAL, same target fallback;
+  (c) editor/picking.rs of_drawn: owner found by searching around the clicked point at growing radii (AROUND) and
+  ranking by distance to bounds/ray. Engine evidence: agl's system shader table has `screen_pick` (index 121) and
+  `texture_pick` (138) programs (table at main+0x34e01c0, entries {name, program slot, 0x403}, slots from
+  main+0x45ba958, 16 bytes each), i.e. the original tools picked with an object-ID pass. Not found yet: the code
+  driving it (the table is never referenced directly: filled at startup, programs looked up by name; TotK has almost
+  no RTTI). Proposal: replace (a)(b)(c) with an ID pass (each named draw also writes its object id under the depth
+  test; read the texel under the cursor) — exact by construction, and the id names the actor, so of_drawn's search
+  goes. Ideally with the game's own screen_pick program if the romfs agl shader archive has it. Needs your agreement
+  since (a) and (c) are yours; I hold the Vulkan side until then.
+- **win-worker, editor on Windows (late): edit mode left the game in slow motion; fixed, now pushed (dc7b84bd,
+  a9c0acfd — the second: Duplicate crashed lifted TotK, the copy delegate's vtable held fill_in's own address).** Windows'
   guest::memory::readable_exec refused TotK's PauseMgr delegate (main code: aot registers no main.text on lifted
   hosts), so PauseMgr::request failed; freeze::apply had already asked sp_step_rate for SLOW and, with FROZEN never
   set, never asked it off: time stayed slow after leaving edit mode (player near-uncontrollable, free camera crawling).
