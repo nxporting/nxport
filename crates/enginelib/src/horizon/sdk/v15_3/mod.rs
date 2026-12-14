@@ -6,7 +6,7 @@ pub(super) static LAYER: Layer = Layer {
     name: "v15_3",
     from: SdkVersion(15, 3, 0),
     tables: &[],
-    // The 15.3.2 NVN headers (TotK main+0xeac0e4 and Wonder main+0x5a48c8 require 55, >= 15).
+    // The 15.3.2 NVN headers (TotK 1.1.2 main+0xeac0e4 and Wonder 1.0.0 main+0x5a48c8 require 55, >= 15).
     nvn_api: Some((55, 15)),
     thread_tail_shift: Some(0),
     nvn_procs: &[],

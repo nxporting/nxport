@@ -6,7 +6,7 @@ pub(super) static LAYER: Layer = Layer {
     name: "v8_2",
     from: SdkVersion(8, 2, 0),
     tables: &[],
-    // Captain Toad main+0x5398a4 (sead::GameFrameworkNx::initializeGraphicsSystem) requires major 53, minor >= 312;
+    // Captain Toad's sead::GameFrameworkNx::initializeGraphicsSystem requires major 53, minor >= 312;
     // otherwise it returns without a graphics system and agl's NVNMgr reads it as null.
     nvn_api: Some((53, 312)),
     thread_tail_shift: None,
