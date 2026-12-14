@@ -432,8 +432,9 @@ path), so the morning starts from a single status.
     build and run one Unreal title on Windows (Octopath Traveler, Pikmin 4) to confirm.
   - 3d73aafb: F9 / Space captures and the frame-history ring need `--captures` (dump.captures) now; display_sdl.rs got the
     same gate. F6 is gone.
-  - Coming (being tested): svc ArbitrateLock / WaitForAddress now test the value and register the waiter under one
-    lock (a lost wake-up could hang a thread forever); TLS slots are reused after FreeTlsSlot.
+  - 9e973ea1 svc ArbitrateLock / WaitForAddress: value test and waiter registration under one lock (lost wake-ups);
+    3706b32c TLS slots reused; d5dfe4e5 write tracking's abandoned protect restores page states (shared code: affects
+    Windows too); 60ab6751 restart / emulated-mode index reads (Metal only). Please run a Windows game session on them.
 
 - 2026-12-14, mac-worker: c7275d4c SDK audit batch (socket helpers, friends accessors, calendar time, prepo status
   run in the game's SDK); d1da6d97 nn::album (screenshots to <data dir>/screenshots; Splatoon 3 aborted without it);
