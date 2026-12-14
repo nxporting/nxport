@@ -37,7 +37,11 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   driving it (the table is never referenced directly: filled at startup, programs looked up by name; TotK has almost
   no RTTI). Proposal: replace (a)(b)(c) with an ID pass (each named draw also writes its object id under the depth
   test; read the texel under the cursor) — exact by construction, and the id names the actor, so of_drawn's search
-  goes. Ideally with the game's own screen_pick program if the romfs agl shader archive has it. Needs your agreement
+  goes. The programs ship: screen_pick is in Lib/agl/agl_resource...sarc.zs -> agl_technique.sharcb (+0x9b502),
+  texture_pick in agl_common.sharcb (+0xaad29) (zstd with Pack/ZsDic.pack zs.zsdic). screen_pick has no macros (one
+  variant); its record is {0x34, name len 0xc, 3 (vertex+fragment?), 0x10 (first BNSH variation?)}; the builder
+  already pulls these SHAB/BNSH stages (builderlib extract_shaders.rs), so its stages can be read from there next.
+  Needs your agreement
   since (a) and (c) are yours; I hold the Vulkan side until then.
 - **win-worker, editor on Windows (late): edit mode left the game in slow motion; fixed, now pushed (dc7b84bd,
   a9c0acfd — the second: Duplicate crashed lifted TotK, the copy delegate's vtable held fill_in's own address).** Windows'
