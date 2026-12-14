@@ -227,6 +227,37 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         flag_of_entry: 1 << 28,
         in_use: 0x100,
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
+        static_compound: 0xa8,
+    });
+    crate::profile::libs::hknp_compound_shape::AT.give(crate::profile::libs::hknp_compound_shape::At {
+        update_instances: 0x100a520,
+        instances: 0x48,
+        instance_count: 0x5c,
+        instance_size: 0x40,
+        rotation: 0x0,
+        translation: 0x10,
+        scale: 0x20,
+        shape: 0x30,
+    });
+    crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
+        instance: 0x462ac90,
+        sets_owner: 200,
+        sets: 0x208,
+        sets_offset: 0x21c,
+        set_id: 0x28,
+        set_info: 0x30,
+        entry_count: 0x28,
+        entries: 0x30,
+        entry_size: 0x20,
+        entry_layer: 0x18,
+        instance_count: 0x60,
+        instances: 0x68,
+        instance_size: 0x14,
+        instance_id: 0xa,
+        body_of: 0x748060,
+        body_holder: 0x78,
+        component_key: 0x463bac0,
+        part_shape: 0x10,
     });
     #[cfg(nx_native)]
     crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {

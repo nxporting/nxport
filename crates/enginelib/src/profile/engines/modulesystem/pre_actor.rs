@@ -38,6 +38,11 @@ impl PreActor {
         read_u64(self.0 + AT.get()?.hash).filter(|&h| h != NO_HASH)
     }
 
+    /// Its entry in a static compound set (its collision when it has no actor): set id, entry.
+    pub fn static_compound(&self) -> Option<u64> {
+        read_u64(self.0 + AT.get()?.static_compound).filter(|&h| h != u64::MAX)
+    }
+
     /// Where it is placed.
     pub fn transform(&self) -> Option<Transform> {
         let at = AT.get()?;
@@ -113,6 +118,26 @@ impl PreActor {
 
     // Added methods.
 
+    /// Moves its collision in its static compound set as its placement moved from `old` to `new` (position, rotation by
+    /// rows): each instance turned and carried about the placement. A change of scale is not applied.
+    fn move_static_compound(&self, old: ([f32; 3], [f32; 9]), new: ([f32; 3], [f32; 9])) {
+        use crate::profile::libs::{hknp_compound_shape::InstanceTransform, phive_static_compound};
+        let Some(handle) = self.static_compound() else { return };
+        // The turn: new * old^T.
+        let d: [f32; 9] = std::array::from_fn(|i| (0..3).map(|k| new.1[(i / 3) * 3 + k] * old.1[(i % 3) * 3 + k]).sum());
+        let dq = quaternion(&d);
+        for (shape, id) in phive_static_compound::instances(handle) {
+            let Some(t) = shape.instance_transform(id) else { continue };
+            let o = [0, 1, 2].map(|k| t.translation[k] - old.0[k]);
+            let moved = InstanceTransform {
+                rotation: quaternion_product(dq, t.rotation),
+                translation: [0, 1, 2].map(|r| (0..3).map(|k| d[r * 3 + k] * o[k]).sum::<f32>() + new.0[r]),
+                scale: t.scale,
+            };
+            shape.update_instance(id, &moved);
+        }
+    }
+
     /// Has the game take its actor out (Actor::requestDelete), if it has one.
     pub fn delete_actor(&self) {
         if let Some(actor) = self.actor() {
@@ -160,6 +185,7 @@ impl PreActor {
     /// Places it somewhere else, its actor with it if that exists. On the game's main thread.
     pub fn set_transform(&self, t: &Transform) {
         let Some(at) = AT.get() else { return };
+        let old = self.matrices();
         let m = rotation_matrix(t.rotation);
         let parts = [(at.position, &t.position[..]), (at.rotation, &m[..]), (at.scale, &t.scale[..])];
         for (o, values) in parts {
@@ -168,6 +194,9 @@ impl PreActor {
                     return;
                 }
             }
+        }
+        if let Some((position, rotation, _)) = old {
+            self.move_static_compound((position, rotation), (t.position, m));
         }
         use crate::profile::engines::modulesystem::pre_actor_renderer as renderer;
         let Some(actor) = self.actor() else { return renderer::place(self.0) };
@@ -182,6 +211,34 @@ impl PreActor {
         // SAFETY: a live actor's own method, on the thread that runs actors.
         unsafe { crate::guest::call(method as usize, &[actor, 1, 1]) };
     }
+}
+
+/// The quaternion (x, y, z, w) of a rotation matrix by rows.
+fn quaternion(m: &[f32; 9]) -> [f32; 4] {
+    let trace = m[0] + m[4] + m[8];
+    if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [(m[7] - m[5]) / s, (m[2] - m[6]) / s, (m[3] - m[1]) / s, 0.25 * s]
+    } else if m[0] > m[4] && m[0] > m[8] {
+        let s = (1.0 + m[0] - m[4] - m[8]).sqrt() * 2.0;
+        [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]
+    } else if m[4] > m[8] {
+        let s = (1.0 + m[4] - m[0] - m[8]).sqrt() * 2.0;
+        [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]
+    } else {
+        let s = (1.0 + m[8] - m[0] - m[4]).sqrt() * 2.0;
+        [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s]
+    }
+}
+
+/// a * b for quaternions (x, y, z, w).
+fn quaternion_product(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
 }
 
 /// Whether an actor pointer is one: what it was is marked by the lowest bits once it has gone for good.
@@ -219,6 +276,8 @@ pub struct At {
     pub in_use: u64,
     /// What a copy of its entry takes from it: (offset, bytes).
     pub copied: [(u64, usize); 5],
+    /// Its static compound handle.
+    pub static_compound: u64,
 }
 
 pub static AT: Given<At> = Given::new();

@@ -1,0 +1,100 @@
+// hknpCompoundShape: Havok's shape made of instances of other shapes, each with its own transform, kept in a bounding
+// tree. Static scenery collision is made of them (loaded in place from the map's .bphsc files).
+
+use crate::guest::memory::{read_u32, read_u64};
+use crate::profile::given::Given;
+
+/// An hknpCompoundShape.
+#[derive(Clone, Copy, PartialEq)]
+pub struct HknpCompoundShape(pub u64);
+
+/// An instance's transform: rotation (quaternion x, y, z, w), translation, scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstanceTransform {
+    pub rotation: [f32; 4],
+    pub translation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+impl HknpCompoundShape {
+    // Members.
+
+    /// How many instances it has room for (ids are below it).
+    pub fn instance_count(&self) -> Option<u32> {
+        read_u32(self.0 + AT.get()?.instance_count)
+    }
+
+    /// Where instance `id` is.
+    pub fn instance(&self, id: u16) -> Option<u64> {
+        let at = AT.get()?;
+        (u32::from(id) < self.instance_count()?).then_some(())?;
+        // The instances are an hkRelArray: an offset from where it is kept.
+        let array = self.0 + at.instances;
+        Some(array.wrapping_add(read_u64(array)?) + u64::from(id) * at.instance_size)
+    }
+
+    pub fn instance_transform(&self, id: u16) -> Option<InstanceTransform> {
+        let at = AT.get()?;
+        let r = self.instance(id)?;
+        let f = |o: u64| read_u32(r + o).map(f32::from_bits);
+        Some(InstanceTransform {
+            rotation: [f(at.rotation)?, f(at.rotation + 4)?, f(at.rotation + 8)?, f(at.rotation + 12)?],
+            translation: [f(at.translation)?, f(at.translation + 4)?, f(at.translation + 8)?],
+            scale: [f(at.scale)?, f(at.scale + 4)?, f(at.scale + 8)?],
+        })
+    }
+
+    // Methods.
+
+    /// updateInstances: instance `id` replaced by a copy of it with transform `t`; its leaf of the bounding tree, the
+    /// cached bounds and the shape's mutation signal follow. On the thread that runs the world, at a frame boundary.
+    pub fn update_instance(&self, id: u16, t: &InstanceTransform) -> bool {
+        let Some(at) = AT.get() else { return false };
+        let Some(r) = self.instance(id) else { return false };
+        #[repr(C, align(16))]
+        struct Instance([u8; 0x40]);
+        let mut new = Instance([0; 0x40]);
+        let size = (at.instance_size as usize).min(new.0.len());
+        // SAFETY: the live instance, copied whole.
+        unsafe { std::ptr::copy_nonoverlapping(r as *const u8, new.0.as_mut_ptr(), size) };
+        let put = |new: &mut Instance, o: u64, v: &[f32]| {
+            for (k, x) in v.iter().enumerate() {
+                let o = o as usize + k * 4;
+                new.0[o..o + 4].copy_from_slice(&x.to_le_bytes());
+            }
+        };
+        put(&mut new, at.rotation, &t.rotation);
+        put(&mut new, at.translation, &t.translation);
+        put(&mut new, at.scale, &t.scale);
+        // Its shape is an hkRelPtr, an offset from where it is kept: the copy's is from the copy.
+        let s = at.shape as usize;
+        let rel = i64::from_le_bytes(new.0[s..s + 8].try_into().unwrap());
+        if rel != 0 {
+            let target = (r + at.shape) as i64 + rel;
+            let here = new.0.as_ptr() as i64 + at.shape as i64;
+            new.0[s..s + 8].copy_from_slice(&(target - here).to_le_bytes());
+        }
+        let ids = [id];
+        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+        // SAFETY: the game's function, with a live compound and an instance of the same layout as its own.
+        unsafe { crate::guest::call((base + at.update_instances) as usize, &[self.0, ids.as_ptr() as u64, 1, new.0.as_ptr() as u64]) };
+        true
+    }
+}
+
+/// Where a version keeps it (main + offset) and its members.
+pub struct At {
+    /// updateInstances(shape, const u16* ids, int count, const hknpShapeInstance* instances).
+    pub update_instances: u64,
+    /// The instances (hkRelArray), how many there is room for, and each one's size.
+    pub instances: u64,
+    pub instance_count: u64,
+    pub instance_size: u64,
+    /// An instance's rotation, translation, scale and shape (hkRelPtr).
+    pub rotation: u64,
+    pub translation: u64,
+    pub scale: u64,
+    pub shape: u64,
+}
+
+pub static AT: Given<At> = Given::new();
