@@ -361,6 +361,10 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker: host/input reorganised (motion model and stick tilt in motion.rs, per-read hooks in
+  state.rs); stick tilt has a deadzone and a squared response. The Windows cross-build could not be checked on the Mac
+  (no MSVC toolchain): please build. Also 8e672bd1: the workspace Game window letterboxes games that cannot follow its
+  shape (Metal only; the Vulkan workspace path may need the same).
 - 2026-12-13, mac-worker, 2810f2e4: stages larger than 64 KiB now translate (gpu::stage_extent: the window reaches the
   end of the constant bank the control section places after the code). Vulkan's shader::guest_code takes the control
   pointer now. Windows: rebuild; Splatoon 3 should lose its "jump table not available" errors there too.
