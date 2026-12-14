@@ -246,6 +246,14 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker, MUST DO (user): the game versions of the Captain Toad: Treasure Tracker and Cuphead dumps the
+  SDK layers were made from are not recorded anywhere. 51c2d1d6 dropped their addresses from the comments because an
+  address without its version is wrong (rule: every game address names title AND version, read from the dump's
+  control.nacp, display version at 0x3060). Find those versions (whoever has the dumps: control.nacp), check the
+  addresses against them, and put them back with the version:
+  - horizon/sdk/v8_2/mod.rs: Captain Toad main+0x5398a4 (sead::GameFrameworkNx::initializeGraphicsSystem, requires NVN
+    53 with minor >= 312), from 79d766dd.
+  - horizon/sdk/v5_5/mod.rs: Cuphead main+0x193c848 (requires NVN 53 with minor >= 209, traps otherwise), from e48f384b.
 - 2026-12-13, mac-worker: 6521f8ce Metal sweep frees GPU-written textures whose contents are in guest memory (TotK's
   260x260 terrain normal maps grew Metal memory without bound in fast flight: the user's 8.5 GB demo kill). Vulkan has
   its own texture cache: check whether it keeps GPU-written textures forever too (a long fast flight, memory trend).
