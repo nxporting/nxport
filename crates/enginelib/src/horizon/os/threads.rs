@@ -3,7 +3,6 @@
 
 use std::ffi::CStr;
 use super::*;
-use std::sync::atomic::AtomicU32;
 use std::os::raw::c_char;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::cell::RefCell;
@@ -239,7 +238,11 @@ thread_local! {
     // "clock_get_time() failed: (ipc/send) invalid reply port" inside nanosleep.
     static TSD_SHADOW: std::cell::Cell<Option<[usize; 4]>> = const { std::cell::Cell::new(None) };
 }
-pub(crate) static NEXT_TLS_SLOT: AtomicU32 = AtomicU32::new(0);
+/// TLS slots in use, one bit each (TLS_SLOTS of them).
+static USED_TLS_SLOTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// TLS slots a process can hold here: each thread keeps this many values.
+const TLS_SLOTS: u32 = 64;
 pub(crate) unsafe extern "C" fn get_current_thread() -> *mut NnThreadType {
     CURRENT_NN_THREAD.with(|cell| {
         let mut ptr = *cell.borrow();
@@ -273,8 +276,21 @@ pub(crate) unsafe extern "C" fn is_mutex_locked_by_current_thread(mutex: *const 
 /// Each TLS slot's destructor (guest code; 0: none), run for a thread's non-null values when it exits.
 static TLS_DESTRUCTORS: [std::sync::atomic::AtomicUsize; 64] = [const { std::sync::atomic::AtomicUsize::new(0) }; 64];
 
+/// nn::os::AllocateTlsSlot: the lowest free slot (freed slots are reused), or ResultOutOfResource when all are taken.
 pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, dtor: *const ()) -> i32 {
-    let slot = NEXT_TLS_SLOT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut used = USED_TLS_SLOTS.load(SeqCst);
+    let slot = loop {
+        let free = (!used).trailing_zeros();
+        if free >= TLS_SLOTS {
+            println!("[!] HLE: nn::os::AllocateTlsSlot: all {TLS_SLOTS} slots in use");
+            return 3 | (9 << 9); // nn::os::ResultOutOfResource
+        }
+        match USED_TLS_SLOTS.compare_exchange(used, used | 1 << free, SeqCst, SeqCst) {
+            Ok(_) => break free,
+            Err(now) => used = now,
+        }
+    };
     if !out_slot.is_null() {
         *out_slot = slot;
     }
@@ -304,6 +320,7 @@ pub(crate) unsafe extern "C" fn get_tls_value(slot: u32) -> u64 {
 pub(crate) unsafe extern "C" fn free_tls_slot(slot: u32) {
     if let Some(d) = TLS_DESTRUCTORS.get(slot as usize) {
         d.store(0, std::sync::atomic::Ordering::Release);
+        USED_TLS_SLOTS.fetch_and(!(1u64 << slot), std::sync::atomic::Ordering::SeqCst);
     }
 }
 
