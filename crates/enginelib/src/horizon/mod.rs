@@ -26,6 +26,7 @@ pub mod pl;
 pub mod swkbd;
 pub mod net;
 pub mod socket;
+pub mod album;
 pub mod prepo;
 pub mod nifm;
 pub mod pctl;

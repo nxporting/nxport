@@ -2,6 +2,7 @@
 // one table per library. A name ending in * matches by prefix.
 
 mod account;
+mod album;
 mod aoc;
 mod apm;
 mod audio;
@@ -58,6 +59,7 @@ pub(super) static LAYER: Layer = Layer {
 
 static TABLES: &[&[Entry]] = &[
     account::TABLE,
+    album::TABLE,
     aoc::TABLE,
     apm::TABLE,
     audio::TABLE,
