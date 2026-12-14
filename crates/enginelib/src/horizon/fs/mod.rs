@@ -21,10 +21,10 @@ pub use storage::*;
 
 use super::packed_mods::{self, ImageDirEntry, RomfsImage};
 
-/// pread: reads at `off` (Windows also moves the file position, which nothing here uses).
-/// Reads `buf.len()` bytes at `off`, or up to the end of the file: as nn::fs::ReadFile does. One pread / ReadFile may return
-/// fewer bytes than asked without being at the end (a mounted image, a FUSE or WinFsp file system, a large request), and
-/// the game's reads without a byte count take the rest of the buffer as file data.
+/// Reads `buf.len()` bytes at `off`, or up to the end of the file: as nn::fs::ReadFile does. One pread / ReadFile may
+/// return fewer bytes than asked without being at the end (a mounted image, a FUSE or WinFsp file system, a large
+/// request), and the game's reads without a byte count take the rest of the buffer as file data. Windows also moves the
+/// file position, which nothing here uses.
 fn read_at(f: &File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {
     let mut done = 0;
     while done < buf.len() {

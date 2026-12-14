@@ -49,12 +49,13 @@ pub(crate) fn address_regions() -> &'static StdMutex<rustc_hash::FxHashMap<usize
     ADDRESS_REGIONS.get_or_init(|| StdMutex::new(rustc_hash::FxHashMap::default()))
 }
 
-/// Horizon hands out address regions from a dedicated part of the address space, never interleaved with the
-/// memory heap. TotK's page-allocator heap (TotK 1.1.2 vtable main+0x45b43c8) depends on that: its isInclude() is just
-/// [lowest chunk, highest chunk end), so with regions from plain mmap() one chunk could land below the memory heap
-/// and another above it, the heap would then claim ordinary heap pointers, and sead::HeapMgr::findContainHeap would route
-/// their frees to it. All regions come from one reserved arena.
-/// Largest arena tried first; smaller ones after it (iOS apps without the extended-virtual-addressing entitlement get
+// Horizon hands out address regions from a dedicated part of the address space, never interleaved with the
+// memory heap. TotK's page-allocator heap (TotK 1.1.2 vtable main+0x45b43c8) depends on that: its isInclude() is just
+// [lowest chunk, highest chunk end), so with regions from plain mmap() one chunk could land below the memory heap
+// and another above it, the heap would then claim ordinary heap pointers, and sead::HeapMgr::findContainHeap would route
+// their frees to it. All regions come from one reserved arena.
+
+/// Region arena sizes, largest tried first; smaller ones after it (iOS apps without the extended-virtual-addressing entitlement get
 /// far less address space than macOS processes).
 #[cfg(not(target_os = "ios"))]
 pub(crate) const REGION_ARENA_SIZES: &[usize] = &[16 << 30, 8 << 30, 4 << 30, 2 << 30];
@@ -100,7 +101,7 @@ pub(crate) fn region_arena() -> &'static StdMutex<RegionArena> {
         };
         #[cfg(target_vendor = "apple")]
         let file = (size != 0 && crate::settings::get().guest.file_backed_memory)
-            // The arena is a reservation; regions in use are what the disk must hold. 2 GB covers TotK's.
+            // The arena is a reservation; regions in use are what the disk must hold: 3 GB free (TotK uses about 2).
             .then(|| crate::platform::os::sparse_file_with_room(size, 3 << 30, &std::env::temp_dir()))
             .and_then(|f| f.map_err(|e| eprintln!("[!] HLE: file-backed region arena failed ({e}); anonymous instead")).ok());
         StdMutex::new(RegionArena {

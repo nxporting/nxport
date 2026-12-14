@@ -751,11 +751,11 @@ pub(crate) unsafe extern "C" fn set_npad_communication_mode(mode: i32) {
     COMMUNICATION_MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Six-axis sensor fusion settings per SixAxisSensorHandle (u32): (enabled, revisePower, reviseRange). Stored and
-/// answered back; the host has no fusion to apply them to.
 /// A sensor's fusion settings before the game changes them: on, revisePower 0.03, reviseRange 0.4 (Reset goes back to these).
 const FUSION_DEFAULT: (bool, f32, f32) = (true, 0.03, 0.4);
 
+/// Six-axis sensor fusion settings per SixAxisSensorHandle (u32): (enabled, revisePower, reviseRange). Stored and
+/// answered back; the host has no fusion to apply them to.
 fn fusion() -> &'static std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>> {
     static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, (bool, f32, f32)>>> = std::sync::OnceLock::new();
     F.get_or_init(Default::default)

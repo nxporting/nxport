@@ -132,7 +132,8 @@ pub(crate) fn romfs_rel(guest_path: &str) -> Option<&str> {
     Some(clean_path)
 }
 
-/// resolve_path for a reader that needs a real file (the movie decoder): a file in a romfs.bin is copied out once, to the system's/// temporary folder, as nothing but this one reader needs it there.
+/// resolve_path for a reader that needs a real file (the movie decoder): a file in a romfs.bin is copied out once, to the system's
+/// temporary folder, as nothing but this one reader needs it there.
 pub(crate) fn resolve_to_file(guest_path: &str) -> Option<PathBuf> {
     let Some(ImageEntry::File(image, off, size, zs)) = image_entry(guest_path) else {
         return resolve_path(guest_path);

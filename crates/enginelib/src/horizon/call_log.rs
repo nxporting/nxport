@@ -273,8 +273,7 @@ pub(crate) fn dump_hle_call_history() {
     }
 }
 
-/// Debug aid: report (once per wait) a blocking nn::os wait that has not completed after 5s,
-/// with the guest call site, so whole-process stalls can be attributed to a specific wait.
+/// The guest call chain from frame pointer `fp` (up to six return addresses, main's as guest+offset).
 pub(crate) fn guest_chain(fp: usize) -> String {
     let base = crate::guest::loader::main_base();
     let fmt = |a: usize| {

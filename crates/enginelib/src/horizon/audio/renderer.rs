@@ -1595,8 +1595,6 @@ impl Renderer {
     }
 }
 
-/// Sample accounting of DataSourceHelper.ProcessWaveBuffers without decoding: consumes
-/// `fraction + ratio * sample_count` source samples across the channel's valid wave buffers.
 /// Where a channel's samples come from: the voice's sample format and channel layout, and for ADPCM its coefficients.
 struct Source {
     format: u8,
