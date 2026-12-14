@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// A registered texture's key: the texture pool's number above bit 20, the descriptor id below.
+const fn pool_slot_key(pool: u32, id: i32) -> i32 {
+    ((pool << 20) as i32) | id
+}
+
 // ---------------------------------------------------------------------------
 // NVN TexturePool & SamplerPool family. NVNtexturePool and NVNsamplerPool
 // are 0x20 (32) bytes each. They manage descriptor free-lists for shader

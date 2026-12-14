@@ -58,6 +58,10 @@ pub fn pools_gen() -> u64 {
     POOLS_GEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
+thread_local! {
+    static POOL_CACHE: std::cell::RefCell<PoolCache> = const { std::cell::RefCell::new(PoolCache { gen: 0, entries: [(0, 0, false); 8], next: 0 }) };
+}
+
 /// Per-thread cache of recently found pools: (base, size, cpu_writable); valid while the generation matches.
 pub(crate) struct PoolCache {
     pub(crate) gen: u64,

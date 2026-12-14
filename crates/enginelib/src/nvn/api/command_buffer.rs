@@ -895,6 +895,15 @@ pub(crate) fn drawable_cmd_probe(name: &'static str) {
     }
 }
 
+thread_local! {
+    static CAPTURE: std::cell::RefCell<Option<Capture>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// capture_note writes notes (only while a port is compared with the game).
+    static NOTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) enum Capture {
     /// Commands are collected and not recorded.
     Dry(Vec<String>),

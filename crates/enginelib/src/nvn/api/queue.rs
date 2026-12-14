@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The Get*MemorySize / GetCommandFlushThreshold getters return whether the value was set (nonzero here).
+unsafe fn queue_size_out(v: usize, out: *mut i32) -> u8 {
+    if !out.is_null() {
+        *out = v as i32;
+    }
+    (v != 0) as u8
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderSetQueueMemory(
     b: *mut NvnQueueBuilder,

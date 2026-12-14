@@ -32,19 +32,6 @@ pub(crate) use program::*;
 pub(crate) use pools::*;
 pub(crate) use sync::*;
 
-thread_local! {
-    static POOL_CACHE: std::cell::RefCell<PoolCache> = const { std::cell::RefCell::new(PoolCache { gen: 0, entries: [(0, 0, false); 8], next: 0 }) };
-}
-
-thread_local! {
-    static CAPTURE: std::cell::RefCell<Option<Capture>> = const { std::cell::RefCell::new(None) };
-}
-
-thread_local! {
-    /// capture_note writes notes (only while a port is compared with the game).
-    static NOTES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 macro_rules! nvn_command_recorders {
     ($($fn_name:ident => $nvn_name:literal),+ $(,)?) => {
         $(
@@ -164,34 +151,8 @@ nvn_command_recorders! {
     hle_nvnCommandBufferWaitSync => "nvnCommandBufferWaitSync",
 }
 
-const _: () = assert!(std::mem::size_of::<NvnTextureBuilder>() <= 0x80);
-
-const _: () = assert!(std::mem::size_of::<NvnTexture>() == 0x80);
-
-const _: () = assert!(std::mem::size_of::<NvnTextureView>() == 0x10);
-
-const _: () = assert!(std::mem::size_of::<NvnSamplerBuilder>() == 0x40);
-
-const _: () = assert!(std::mem::size_of::<NvnSampler>() <= 0x40);
-
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvn_noop_setter(_obj: usize, _a: usize, _b: usize) {}
-
-/// The Get*MemorySize / GetCommandFlushThreshold getters return whether the value was set (nonzero here).
-unsafe fn queue_size_out(v: usize, out: *mut i32) -> u8 {
-    if !out.is_null() {
-        *out = v as i32;
-    }
-    (v != 0) as u8
-}
-
-const _: () = assert!(std::mem::size_of::<NvnProgram>() == 0x80);
-
-const fn pool_slot_key(pool: u32, id: i32) -> i32 {
-    ((pool << 20) as i32) | id
-}
-
-const _: () = assert!(std::mem::size_of::<NvnQueueBuilder>() <= 0x40);
 
 // Every HLE struct is written over a guest-allocated NVN object; it must fit inside the real object (NVN object sizes),
 // or writing it would overwrite whatever the game placed next to it.
@@ -203,11 +164,11 @@ const _: () = {
     assert!(size_of::<NvnBufferBuilder>() <= 64);
     assert!(size_of::<NvnBuffer>() <= 48);
     assert!(size_of::<NvnTextureBuilder>() <= 128);
-    assert!(size_of::<NvnTexture>() <= 128);
-    assert!(size_of::<NvnTextureView>() <= 16);
-    assert!(size_of::<NvnSamplerBuilder>() <= 64);
+    assert!(size_of::<NvnTexture>() == 128);
+    assert!(size_of::<NvnTextureView>() == 16);
+    assert!(size_of::<NvnSamplerBuilder>() == 64);
     assert!(size_of::<NvnSampler>() <= 64);
-    assert!(size_of::<NvnProgram>() <= 128);
+    assert!(size_of::<NvnProgram>() == 128);
     assert!(size_of::<NvnTexturePool>() <= 32);
     assert!(size_of::<NvnSamplerPool>() <= 32);
     assert!(size_of::<NvnSync>() <= 64);
