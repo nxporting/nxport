@@ -92,12 +92,14 @@ impl Nso {
                 u32_at(&f, hdr + 4) as usize,
                 u32_at(&f, hdr + 8) as usize,
             );
+            let stored = if flags & bit != 0 { u32_at(&f, comp_size_off) as usize } else { size };
+            let bytes = f
+                .get(file_off..file_off.saturating_add(stored))
+                .ok_or_else(|| format!("{}: .{} lies past the end of the file", path.display(), name))?;
             let data = if flags & bit != 0 {
-                let comp = u32_at(&f, comp_size_off) as usize;
-                lz4_flex::decompress(&f[file_off..file_off + comp], size)
-                    .map_err(|e| format!("{}: LZ4 .{}: {}", path.display(), name, e))?
+                lz4_flex::decompress(bytes, size).map_err(|e| format!("{}: LZ4 .{}: {}", path.display(), name, e))?
             } else {
-                f[file_off..file_off + size].to_vec()
+                bytes.to_vec()
             };
             Ok(Segment { mem_off, data })
         };
