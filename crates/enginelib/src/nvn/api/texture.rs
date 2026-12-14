@@ -188,16 +188,13 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSamples(b: *mut NvnTextureBuild
     }
 }
 
+/// Which aspect (depth or stencil) a combined depth / stencil texture samples as: shader reads, not storage.
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnTextureBuilderSetDepthStencilMode(
-    _b: *mut NvnTextureBuilder,
-    _mode: i32,
-) {
-    if !_b.is_null() {
-        (*_b).depth_stencil_mode = _mode;
-    }
+pub unsafe extern "C" fn hle_nvnTextureBuilderSetDepthStencilMode(b: *mut NvnTextureBuilder, mode: i32) {
     record_hle_call("hle_nvnTextureBuilderSetDepthStencilMode");
-    // Selects which aspect (depth vs stencil) a combined depth / stencil texture samples as: shader reads, not storage.
+    if !b.is_null() {
+        (*b).depth_stencil_mode = mode;
+    }
 }
 
 #[no_mangle]
@@ -245,9 +242,9 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetStorage(
     }
 }
 
-#[no_mangle]
 /// nvnTexture(Builder)GetZCullStorageSize: memory for nvnCommandBufferSave/RestoreZCullData. ZCull (the hardware's
 /// coarse depth-culling cache) has no Metal counterpart and those commands are not executed, so nothing is needed.
+#[no_mangle]
 pub unsafe extern "C" fn hle_nvnZCullStorageSize(_obj: *const u8) -> usize {
     0
 }
@@ -277,13 +274,8 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
     tex: *mut NvnTexture,
     builder: *const NvnTextureBuilder,
 ) -> u8 {
+    // The caller, read before any call replaces the link register.
     let lr = crate::guest_reg!(x30);
-    let base = crate::guest::loader::main_base();
-    let rel_lr = if lr >= base && base != 0 {
-        lr - base
-    } else {
-        lr
-    };
     // --log-tex-init: every texture initialization (with size and storage); off by default (TotK re-initializes
     // texture objects constantly).
     static LOG_INIT: OnceLock<bool> = OnceLock::new();
@@ -295,6 +287,8 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
     let fp = crate::guest_reg!(x29);
     crate::profile::texture_initialized((*builder).width.max(0) as u32, (*builder).height.max(0) as u32, fp);
     if log_init {
+        let base = crate::guest::loader::main_base();
+        let rel_lr = if lr >= base && base != 0 { lr - base } else { lr };
         let b = &*builder;
         // Up to eight more callers through the guest frame pointers (main-relative where they are in main).
         let mut chain = String::new();

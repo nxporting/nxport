@@ -23,6 +23,8 @@ pub(crate) unsafe extern "C" fn initialize_mutex(
 
 pub(crate) unsafe extern "C" fn lock_mutex(mutex: *mut NnMutex) {
     use std::sync::atomic::Ordering;
+    // The caller, for the relock warning, read before any call replaces the link register.
+    let lr = crate::guest_reg!(x30);
     if (mutex as usize) < 0x10000 {
         return;
     }
@@ -33,7 +35,6 @@ pub(crate) unsafe extern "C" fn lock_mutex(mutex: *mut NnMutex) {
             static WARNED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !WARNED.swap(true, Ordering::Relaxed) {
-                let lr = crate::guest_reg!(x30);
                 eprintln!("[!] nn::os::LockMutex: non-recursive mutex {:p} relocked by its owner (guest_lr={:#x}); treating as recursive", mutex, lr);
             }
         }

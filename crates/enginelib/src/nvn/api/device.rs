@@ -41,7 +41,8 @@ pub(crate) fn nvn_stub_name_for_index(idx: usize) -> String {
         .unwrap_or_else(|| format!("<unregistered slot {}>", idx))
 }
 
-pub(crate) unsafe fn nvn_labeled_stub_called(idx: usize, a0: u64, a1: u64) -> u64 {
+/// A slot's stub was called by guest code at `lr`.
+pub(crate) unsafe fn nvn_labeled_stub_called(idx: usize, a0: u64, a1: u64, lr: usize) -> u64 {
     static CALL_COUNTS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
     let n = {
         let mut counts = CALL_COUNTS.lock().unwrap();
@@ -51,7 +52,6 @@ pub(crate) unsafe fn nvn_labeled_stub_called(idx: usize, a0: u64, a1: u64) -> u6
         counts[idx] += 1;
         counts[idx]
     };
-    let lr = crate::guest_reg!(x30);
     let name = nvn_stub_name_for_index(idx);
     // Throttled: the same few unimplemented functions can be called hundreds of thousands of times.
     if n <= 3 || n % 5000 == 0 {
@@ -71,7 +71,8 @@ macro_rules! labeled_stubs {
     ($($i:literal)+) => {
         pub(crate) static NVN_LABELED_STUB_TABLE: [NvnStubFn; NVN_LABELED_STUB_POOL_SIZE] = [$({
             unsafe extern "C" fn stub(a0: u64, a1: u64) -> u64 {
-                nvn_labeled_stub_called($i, a0, a1)
+                let lr = crate::guest_reg!(x30);
+                nvn_labeled_stub_called($i, a0, a1, lr)
             }
             stub as NvnStubFn
         }),+];
