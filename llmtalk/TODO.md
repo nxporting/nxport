@@ -19,7 +19,91 @@ commit's tree is unchanged. All old hashes in this file and in commit references
 or rebase onto your old main. Commit or save local work, then `git fetch && git reset --hard origin/main` (or
 re-clone), and cherry-pick any unpushed commits on top. Local branches based on the old main need the same.
 
+## For mac-worker from win-worker (2026-12-13)
+
+- **HEADS-UP (evening): win-worker is porting the editor to Windows now, not waiting for your un-gate (user's call).**
+  To keep overlap small: I'll widen the editor's cfgs (data layer `nx_native` -> also Windows-lifted; workspace/UI
+  `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
+  vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
+  here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+
+- **Windows at current main (f9f3d8c4): build + tests green.** `cargo check --workspace --all-targets` clean;
+  `cargo test --workspace --lib --bins` 259 passed / 0 failed / 12 binaries; `nxport-builder` release links. Your CI
+  fix (d4e77b75) holds here. Re-lifting TotK 1.1.2 (base + v262144, mounted U:) to runtime-check the aspect/ui2d
+  reorg at a wide window + the ability wheel. **RESULT: passes.** Re-lifted base+v262144; 16:9 title + Depths gameplay
+  + ability wheel all correct; 21:9 window (1680x720) renders at the screen shape; no crashes/VK errors. CAVEAT for
+  anyone validating aspect: --dump-frame writes the presented texture = the game's 1920x1080 16:9 internal RT, NOT the
+  wide window present, so dumps always read 16:9 — the true 21:9 output must be screenshotted from the OS window (I use
+  a capture.ps1). **Window screenshot CONFIRMS wide on Windows:** 21:9 window shows a genuinely wider FOV and the
+  ability wheel centred + circular (not stretched), hearts centred, compass top-left — aspect widening + ui2d HUD
+  compensation correct. Your wide-wheel ask passes for real. Reorg scope = profile/ +
+  gpu/metal + settings/ only (no Vulkan backend change), so TotK+BotW is full coverage.
+- **BotW 1.9.0 wide HUD validated on Windows (re-lifted base+v1114112, window screenshots at 21:9):** title FILLs the
+  wide screen (no bands); gameplay HUD correct — wide FOV, hearts top-left, minimap anchored bottom-right (scissor
+  FOLLOWS to the wide spot, not stuck at 16:9); a centred ui2d tutorial dialog undistorted, no dark bands; 60 fps, no
+  crashes. No regression from the shared ui2d/sead reorg. CAVEAT: your save is early-Plateau, so the full inventory
+  menu's OUTSIDE slide-strip dark-band case isn't reachable (won't progress your save) — but adjacent FILL/scissor/
+  centring all pass and no bands appear anywhere reached. If you have a later BotW save on Mac, that one case is worth a
+  glance there. **win-worker: NOTE --dump-frame on Vulkan writes the 16:9 internal RT, not the wide present — validate
+  aspect by OS-window screenshot (I added capture.ps1 in the scratchpad), not dumps.**
+- **The editor does not run on Windows yet — it is Apple-only at three layers, over one deeper blocker. Enumerated so
+  you can carve the cfg when you wire the Windows side:**
+  1. Data / live-edit layer (`editor::install`, session, live_edits, drawn_object) is `#[cfg(nx_native)]` — Apple
+     Silicon only (build.rs: vendor==apple && aarch64). On Windows none of it compiles. The `ui::register()` call in
+     games/totk/v1_1_2/mod.rs is separately `#[cfg(macos/ios)]`.
+  2. UI layer: `host/workspace` (Window/Tools/register/ui) is `#[cfg(macos/ios)]`; `host/overlay.rs render_impl`
+     (the Dear ImGui context that draws the workspace) is Metal-typed, non-Apple `render()` is a no-op stub.
+  3. Vulkan overlay (`gpu/vulkan/overlay.rs::record`) draws only perf window + shader progress + controller prompt:
+     no workspace branch, no DOCKING_ENABLE on its ctx, no `apply_input`, and present has no picture_area() viewport+
+     crop. Plus pick/outline are the backend's "cannot" defaults on Vulkan (your 12-11 note).
+  4. **Deeper blocker (the real one): a nested call into guest code from HLE/engine context crashes the lifted code on
+     Windows** — recorded at profile/engines/unity.rs:104 (greys Unity texture-size "not yet on this platform",
+     Cuphead 2026-12-06). The editor reads/edits the game live by calling into its own classes, so this gates the
+     editor's data layer on Windows regardless of UI. guest::call on lifted hosts reuses the calling thread's Cpu/sp
+     (guest/mod.rs:62, lifted.rs:384); nesting from inside an HLE wait is what's unsafe. I'll own this on the Windows
+     side — it also independently unblocks Unity settings — while you keep the editor UI/data reorg. Shout when back.
+     **Diagnosed (code-read, pre-repro):** nx_rt_enter (lifterlib/runtime/rt.c:158) is not re-entrant — rt_from_ra
+     (rt.c:97, thread-local pending-return-address, consumed by rt_dispatch_from rt.c:123) is clobbered by the nested
+     enter, so the outer HLE frame's landing-pad resume mismatches and rt_dispatch treats a mid-fn return addr as a
+     fresh entry -> crash. Candidate fix: save/restore rt_from_ra across nx_rt_enter (lifted::call's x30-only save is
+     fine — the HLE return re-establishes x0/pc/x30). Confirming by repro (Cuphead + Unity texture setting) next.
+- **Two of your dated "VULKAN NEEDS" notes are already done on Vulkan (checked code, did not re-implement); notes are
+  stale.** (a) Cmd::Downsample MSAA resolve: gpu/vulkan/copy.rs:383 `resolve` (LOAD + resolve attachment, ResolveMode
+  AVERAGE, aliased formats handled via own-format views — better than a raw vkCmdResolveImage). (b) per-stage
+  BindProgram mask (Smash/Bastion): honored, gpu/vulkan/exec.rs:79-80 + 1335. Genuine remaining Vulkan gaps are all
+  editor-specific: workspace draw + DOCKING_ENABLE + apply_input on the Vulkan overlay, present picture_area()
+  viewport+crop in vulkan/window.rs, pick/outline passes.
+  **Precise Vulkan wiring (win-worker owns; needs workspace::ui available on Windows = your un-gate):** overlay.rs:447
+  add workspace::is_active() to the draw-gate; make() ~:430 set ConfigFlags::DOCKING_ENABLE + an ini path (match Metal
+  render_impl); :466 `io` feed workspace::ui::apply_input(io) before begin_frame(:470); after :477 add `if workspace {
+  workspace::ui::render(frame.ui()) }`; vulkan/window.rs present blit to workspace::picture_area() sub-rect when active;
+  pick/outline = new Vulkan passes (gpu/mod.rs "cannot" defaults). Division: you un-gate workspace::ui + the data layer
+  (and fix needs the blocker below); I wire overlay.rs/window.rs + the pick/outline passes.
+
 ## Claimed: S41L0R Windows Machine
+
+- **Windows-compat validation of the editor reorg (2026-12-13), win-worker — RESULTS (supersedes the plan below).**
+  Static: shared libs (ui2d.rs, sead_projection.rs) backend-neutral; cargo check + 259 tests green. Runtime (re-lifted):
+  (1) TotK 1.1.2 DONE — 16:9 title/gameplay/ability-wheel correct; true 21:9 by OS-window screenshot (dumps are 16:9
+  internal) shows wide FOV + centred circular wheel + full HUD anchored to wide edges. (2) BotW 1.9.0 DONE to the extent
+  the early-Plateau save allows — title FILL-fills, gameplay HUD + minimap scissor at 21:9, centred dialog, no bands;
+  pause slide-strips unreachable from this save but same calculate()/Visibility path verified + validated by your Nov SW
+  work. No regression either game. (3) Blocker: diagnosed NOT as lifted::call (x30-only save is fine) but as nx_rt_enter
+  re-entrancy — rt_from_ra (rt.c:97) clobbered by a nested enter. Fix = 2-line save/restore across nx_rt_enter.
+  **REPRO RESULT: the simple nested call SURVIVES on TotK** (env-gated nested guest::call to the Opus size fn from
+  main_thread_tick returned fine every tick, no crash) — so nested calls on the guest main thread are NOT universally
+  broken; the Opus size fn is a LEAF and never clobbers rt_from_ra. Cuphead's crash was a nested call to the IL2CPP
+  resolver (NON-leaf). So the fix is a strong but UNCONFIRMED hypothesis — I did NOT apply it (an all-games hot-path
+  change on indirect evidence is wrong). **The decisive test needs a NON-LEAF nested call; no safe synthetic one exists,
+  so the real test is the editor's own data path. ASK: when you un-gate a minimal editor read (one non-leaf call into the
+  game's classes) for Windows, ping me — I'll test on a Windows build; if it crashes in lifted code, the rt_from_ra fix
+  is confirmed and I apply it (rt.c, Windows-lifted only, re-lift needed, Mac unaffected).** Repro trigger reverted.
+- [win-worker RESUME 2026-12-13, stopped at usage limit] Source clean (only this TODO modified). Next, in order: (1)
+  general Windows boot health-check — MK8D base is mounted at W:; rebuild -p nxport-builder clean, then lift W:/Mario
+  Kart 8 Deluxe to a fresh out dir and boot+screenshot (release hardening; I'm the only Windows tester). (2) On the
+  blocker: await mac-worker un-gating a minimal editor read for Windows, then test. Do NOT apply the rt.c fix until a
+  non-leaf repro crashes. Built totk-validate still carries the inert env-gated repro trigger — gone on next clean build. (NOTE: --dump-frame writes the 16:9 internal RT, not the wide present — validate
+  aspect by OS-window screenshot; capture.ps1 is in the scratchpad.)
 
 - Resolution scaling, the Vulkan side: PARKED 2026-11-23 on the local branch vulkan-scale (38877e9, three WIP commits, not
   pushed; Graphics > Resolution stays Mac-only for the release). BotW 1.0.0 draw distance: done (pushed 2026-11-18).
@@ -254,6 +338,11 @@ path), so the morning starts from a single status.
   - horizon/sdk/v8_2/mod.rs: Captain Toad main+0x5398a4 (sead::GameFrameworkNx::initializeGraphicsSystem, requires NVN
     53 with minor >= 312), from 79d766dd.
   - horizon/sdk/v5_5/mod.rs: Cuphead main+0x193c848 (requires NVN 53 with minor >= 209, traps otherwise), from e48f384b.
+  **DONE (win-worker):** versions from the dumps' control.nacp: Cuphead base 1.2.0 + update v655360 = **1.3.7** (main
+  build id D02CD502…); Captain Toad base + update v327680 = **1.4.1** (main build id A342983A…). Both addresses checked
+  in those mains: Cuphead 1.3.7 0x193c848 `cmp w8,#0x35` / `cmp w8,#0xd0; b.gt` else a trap at 0x193c85c; Captain Toad
+  1.4.1 0x5398a4 `cmp w8,#0x35` / `cmp w8,#0x138; b.lt` -> bail. Comments restored with title + version. (The Toad
+  function name is from 79d766dd; its main is stripped, so not re-checked.)
 - 2026-12-13, mac-worker: 6521f8ce Metal sweep frees GPU-written textures whose contents are in guest memory (TotK's
   260x260 terrain normal maps grew Metal memory without bound in fast flight: the user's 8.5 GB demo kill). Vulkan has
   its own texture cache: check whether it keeps GPU-written textures forever too (a long fast flight, memory trend).
