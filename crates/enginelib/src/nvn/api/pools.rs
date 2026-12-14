@@ -83,16 +83,15 @@ pub unsafe extern "C" fn hle_nvnTexturePoolGetSize(pool: *const NvnTexturePool) 
 /// A texture pool slot. Real NVN writes the texture's descriptor into the pool at RegisterTexture time, so
 /// re-initializing the NVNtexture afterwards (TotK's texture streamer reuses objects for other textures) does not
 /// affect draws that use the slot until the game registers again (resolved to the live object, materials would sample
-/// whatever texture the object holds later). The slot therefore remembers the object's generation and state at registration: while the object is
-/// unchanged it resolves to the object itself (the executor's fast, cached path); once the object has been
-/// re-initialized it resolves to a private copy of the registered state. The view is copied too: games pass views on
-/// the stack and reuse that memory.
+/// whatever texture the object holds later). The slot therefore keeps the object's generation and state at registration
+/// and resolves to a stable copy of that state (lookup_pool_texture). The view is copied too: games pass views on the
+/// stack and reuse that memory.
 pub(crate) struct PoolSlot {
     pub(crate) obj: usize,
     pub(crate) gen: u64,
     pub(crate) state: NvnTexture,
     pub(crate) view: Option<NvnTextureView>,
-    /// Created on first use after the object changed; not in the storage index (it is not a texture object and must
+    /// Made on the slot's first use; not in the storage index (it is not a texture object and must
     /// not join alias groups); the executor finds its Metal texture through the description cache.
     pub(crate) copy: Option<Box<NvnTexture>>,
 }

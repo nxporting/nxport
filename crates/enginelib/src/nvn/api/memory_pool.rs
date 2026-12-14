@@ -108,7 +108,6 @@ pub fn memory_pool_cpu_writable(addr: usize) -> bool {
     pool_info(translate_virtual(addr)).map_or(false, |p| p.2)
 }
 
-/// The registered pool range containing `addr`, if any.
 /// Guest memory ranges released since the executor last looked (pool finalized / address region freed): zero-copy
 /// Metal buffers wrapping them must not be reused.
 pub(crate) static RELEASED_RANGES: StdMutex<Vec<(usize, usize)>> = StdMutex::new(Vec::new());
@@ -170,6 +169,7 @@ pub fn flush_pending_unmaps(now: u64, frames: u64) {
     });
 }
 
+/// The registered pool range containing `addr`, if any.
 pub fn find_memory_pool(addr: usize) -> Option<(usize, usize)> {
     pool_info(addr).map(|(b, s, _)| (b, s))
 }

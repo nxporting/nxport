@@ -3,7 +3,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// NVN Sampler family. NVNsampler 0x30 (48) bytes, NVNsamplerBuilder 0x60 (96) bytes: the sampler state (filtering,
+// NVN Sampler family. NVNsampler and NVNsamplerBuilder are 0x40 (64) bytes each: the sampler state (filtering,
 // wrap mode, anisotropy, LOD) the GPU backend builds its samplers from.
 #[repr(C)]
 pub struct NvnSamplerBuilder {

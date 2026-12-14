@@ -2,14 +2,10 @@
 
 use super::*;
 
-// ── NVN Program family ──────────────────────────────────────────────────────
-// `NVNprogram` is an opaque `char reserved[128]` in NVN, so the layout inside
-// is ours to define. The game's shader-init path (guest+0x2477140, called per
-// ShaderVariation while loading a BNSH) does nvnProgramInitialize followed by
-// nvnProgramSetShaders[Ext] and treats a false return from SetShaders as
-// "this variation is unusable" -- it then falls through to the next
-// binary/IR/source probe and, with none left, executes the compiler-inserted
-// null dereference at guest+0x51400: both must succeed.
+// NVNprogram is an opaque `char reserved[128]` in NVN, so the layout inside is ours to define. Games treat a false
+// return from SetShaders as an unusable shader: TotK 1.1.2's shader-init path (main+0x2477140, per ShaderVariation while
+// loading a BNSH) then falls through to the next binary / IR / source probe and, with none left, reaches the
+// compiler-inserted null dereference at main+0x51400. Initialize and SetShaders must succeed.
 #[repr(C)]
 pub struct NvnProgram {
     device: usize,
@@ -50,8 +46,7 @@ pub unsafe extern "C" fn hle_nvnProgramSetDebugLabel(_p: *mut NvnProgram, _label
     record_hle_call("hle_nvnProgramSetDebugLabel");
 }
 
-/// The stages each program was last given (frame captures).
-/// The stages (code, control section) program `p` was last given.
+/// The stages (code, control section) program `p` was last given (frame captures).
 pub fn program_stages(p: usize) -> Vec<(u64, u64)> {
     PROGRAM_STAGES.lock().unwrap().get(&p).cloned().unwrap_or_default()
 }
