@@ -147,19 +147,23 @@ pub fn motion_state(player: usize) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32
 /// How far the virtual controller (mouse tilt, stick tilt) pitches up or down at most.
 pub(crate) const TILT_PITCH_MAX: f64 = 85.0 * std::f64::consts::PI / 180.0;
 
+/// The virtual controller's sample time: one clock for every source that sets its orientation, since motion_set derives
+/// the gyroscope from the time between samples.
+pub(crate) fn virtual_motion_ns() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+}
+
 // ---- stick tilt ----
 
 /// Degrees per second the controller turns at full stick in stick tilt (a tuning number).
 const STICK_TILT_DEG_PER_S: f64 = 150.0;
 
-/// Stick deflection that turns nothing in stick tilt: a stick at rest reads slightly off centre, and its rate would
-/// otherwise add up to a slow drift of the aim.
-const STICK_TILT_DEADZONE: f64 = 0.15;
-
-/// The turn rate's share of the full rate for a stick deflection: zero inside the deadzone, then rising with the square of
-/// the deflection past it (slow, fine turns near the centre, the full rate at the edge), with the stick's sign.
+/// The turn rate's share of the full rate for a stick deflection: the square of the deflection (slow, fine turns near the
+/// centre, the full rate at the edge), with the stick's sign. The stick values have been through the platform's
+/// deadzone already (GameController on macOS, display_sdl's dead_zone on Windows), so a stick at rest turns nothing.
 fn stick_tilt_rate(y: f64) -> f64 {
-    let m = ((y.abs() - STICK_TILT_DEADZONE) / (1.0 - STICK_TILT_DEADZONE)).clamp(0.0, 1.0);
+    let m = y.abs().min(1.0);
     (m * m).copysign(y)
 }
 
@@ -183,9 +187,7 @@ pub(crate) fn update_stick_tilt() {
         *pitch = (*pitch + stick_tilt_rate(y) * STICK_TILT_DEG_PER_S.to_radians() * dt).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
         qrot([*pitch, 0.0, 0.0])
     };
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ns = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
-    motion_set(0, q, ns);
+    motion_set(0, q, virtual_motion_ns());
 }
 
 #[cfg(test)]
@@ -193,13 +195,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stick_tilt_rate_has_a_deadzone_and_a_curve() {
-        assert_eq!(stick_tilt_rate(0.1), 0.0);
-        assert_eq!(stick_tilt_rate(-0.15), 0.0);
+    fn stick_tilt_rate_is_squared() {
+        assert_eq!(stick_tilt_rate(0.0), 0.0);
         assert_eq!(stick_tilt_rate(1.0), 1.0);
         assert_eq!(stick_tilt_rate(-1.0), -1.0);
-        let half = stick_tilt_rate(0.575);
-        assert!((half - 0.25).abs() < 1e-9, "{half}");
-        assert!(stick_tilt_rate(-0.575) < 0.0);
+        assert!((stick_tilt_rate(0.5) - 0.25).abs() < 1e-12);
+        assert!((stick_tilt_rate(-0.5) + 0.25).abs() < 1e-12);
     }
 }

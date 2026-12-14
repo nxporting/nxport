@@ -248,7 +248,5 @@ pub(crate) fn update_mouse_tilt() {
         t.pitch = (t.pitch - dy * TILT_RAD_PER_PX).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
         qmul(qrot([0.0, 0.0, t.yaw]), qrot([t.pitch, 0.0, 0.0]))
     };
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ns = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
-    motion_set(0, q, ns);
+    motion_set(0, q, virtual_motion_ns());
 }
