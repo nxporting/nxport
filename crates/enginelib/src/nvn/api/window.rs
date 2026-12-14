@@ -40,65 +40,11 @@ pub static FRAME_TARGET_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 pub unsafe extern "C" fn hle_nvnWindowSetPresentInterval(_window: usize, interval: i32) {
     #[cfg(all(nx_runtime, windows))]
     crate::guest::exec::live_patch::present_interval_set(interval);
-    // Debug: --log-pacing prints the inputs of TotK's frame-pacing decision (guest+0x8f6670): the measured frame
-    // duration in ticks at obj+0x118, the tick frequency it divides by, and the state at obj+0x248 (max, min, bias,
-    // current interval). obj is the caller's saved x19 (stored at its frame pointer + 0x38).
+    // --log-pacing: the game's own frame-pacing inputs, where its profile knows them.
     static LOG_PACING: OnceLock<bool> = OnceLock::new();
     if *LOG_PACING.get_or_init(|| crate::settings::get().log.log_pacing) {
-        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let fp = crate::guest_reg!(x29);
-        let base = crate::guest::loader::main_base();
-        let caller_fp = *(fp as *const usize);
-        if n % 10 == 0
-            && base != 0
-            && caller_fp > 0x1_0000_0000
-            && *((caller_fp + 8) as *const usize) == base + 0x8f633c
-        {
-            let obj = *((caller_fp + 0x38) as *const usize);
-            let ticks = *((obj + 0x118) as *const i64);
-            let freq = **((base + 0x462ab50) as *const *const i64);
-            let st = obj + 0x248;
-            let (mx, mn, bias, cur) = (
-                *(st as *const i32),
-                *((st + 4) as *const i32),
-                *((st + 8) as *const f32),
-                *((st + 0x14) as *const i32),
-            );
-            // Listeners that may veto lowering the interval: list at st+0x30 (sentinel), node {.., next @+8, obj @+0x10},
-            // callback = (*(obj+0x28))[0] called with x0 = obj+0x28.
-            let mut cbs = Vec::new();
-            let head = st + 0x30;
-            let mut node = *((head + 8) as *const usize);
-            while node != head && node > 0x1_0000_0000 && cbs.len() < 8 {
-                let obj = *((node + 0x10) as *const usize);
-                let vt = *((obj + 0x28) as *const usize);
-                let f = *(vt as *const usize);
-                let fmt = |f: usize| {
-                    if f >= base && f < base + 0x5000000 {
-                        format!("guest+{:#x}", f - base)
-                    } else {
-                        format!("{:#x}", f)
-                    }
-                };
-                // Delegate (guest+0x2aea334): object at d+8, member pointer at d+0x10 (virtual if d+0x18 is odd).
-                let d = obj + 0x28;
-                let (o, mp, adj) = (
-                    *((d + 8) as *const usize),
-                    *((d + 0x10) as *const usize),
-                    *((d + 0x18) as *const isize),
-                );
-                let this = (o as isize + (adj >> 1)) as usize;
-                let target = if adj & 1 != 0 && this > 0x1_0000_0000 {
-                    *((*(this as *const usize) + mp) as *const usize)
-                } else {
-                    mp
-                };
-                cbs.push(format!("{} -> {}", fmt(f), fmt(target)));
-                node = *((node + 8) as *const usize);
-            }
-            println!("[pacing] call {} set {} ticks {} freq {} -> {:.2} vblanks (+bias {:.2}) min {} max {} cur {} lowest-allowed {} cooldown {} listeners {:?}",
-                n, interval, ticks, freq, ticks as f64 / freq as f64 * 60.0, bias, mx, mn, cur, *((st + 0x18) as *const i32), *((st + 0x20) as *const i32), cbs);
+        if let Some(log) = crate::profile::active_version().and_then(|v| v.pacing_log) {
+            log(interval, crate::guest_reg!(x29));
         }
     }
     if PRESENT_INTERVAL.swap(interval, std::sync::atomic::Ordering::Relaxed) != interval {

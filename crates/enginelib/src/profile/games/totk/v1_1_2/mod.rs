@@ -25,7 +25,53 @@ pub static PROFILE: VersionProfile = VersionProfile {
     draw_item: Some(draw_item),
     #[cfg(not(nx_native))]
     draw_item: None,
+    #[cfg(nx_runtime)]
+    pacing_log: Some(pacing_log),
+    #[cfg(not(nx_runtime))]
+    pacing_log: None,
 };
+
+/// --log-pacing (every 10th call from the pacer): its inputs. The pacer (main+0x8f6670) is called from SITES.input
+/// (main+0x8f633c) with its object in the caller's saved x19 (at the caller's frame pointer + 0x38): the measured frame
+/// duration in ticks at obj+0x118, the tick frequency (through main+0x462ab50), the state at obj+0x248 (max, min, bias,
+/// current interval, lowest allowed, cooldown), and the listeners at state+0x30 that may veto lowering the interval
+/// (node {.., next @+8, obj @+0x10}; a delegate at obj+0x28, as main+0x2aea334 calls it: object at +8, member pointer
+/// at +0x10, virtual when +0x18 is odd).
+#[cfg(nx_runtime)]
+unsafe fn pacing_log(interval: i32, fp: usize) {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let base = crate::guest::loader::main_base();
+    let caller_fp = *(fp as *const usize);
+    if n % 10 != 0 || base == 0 || caller_fp <= 0x1_0000_0000 || *((caller_fp + 8) as *const usize) != base + SITES.input {
+        return;
+    }
+    let obj = *((caller_fp + 0x38) as *const usize);
+    let ticks = *((obj + 0x118) as *const i64);
+    let freq = **((base + 0x462ab50) as *const *const i64);
+    let st = obj + 0x248;
+    let (mx, mn, bias, cur) =
+        (*(st as *const i32), *((st + 4) as *const i32), *((st + 8) as *const f32), *((st + 0x14) as *const i32));
+    let fmt = |f: usize| if f >= base && f < base + 0x5000000 { format!("main+{:#x}", f - base) } else { format!("{:#x}", f) };
+    let mut cbs = Vec::new();
+    let head = st + 0x30;
+    let mut node = *((head + 8) as *const usize);
+    while node != head && node > 0x1_0000_0000 && cbs.len() < 8 {
+        let obj = *((node + 0x10) as *const usize);
+        let f = **((obj + 0x28) as *const *const usize);
+        let d = obj + 0x28;
+        let (o, mp, adj) = (*((d + 8) as *const usize), *((d + 0x10) as *const usize), *((d + 0x18) as *const isize));
+        let this = (o as isize + (adj >> 1)) as usize;
+        let target = if adj & 1 != 0 && this > 0x1_0000_0000 { *((*(this as *const usize) + mp) as *const usize) } else { mp };
+        cbs.push(format!("{} -> {}", fmt(f), fmt(target)));
+        node = *((node + 8) as *const usize);
+    }
+    println!(
+        "[pacing] call {} set {} ticks {} freq {} -> {:.2} vblanks (+bias {:.2}) min {} max {} cur {} lowest-allowed {} cooldown {} listeners {:?}",
+        n, interval, ticks, freq, ticks as f64 / freq as f64 * 60.0, bias, mx, mn, cur,
+        *((st + 0x18) as *const i32), *((st + 0x20) as *const i32), cbs
+    );
+}
 
 /// Frame pacing and game time (frame_time.rs): the pacer at main+0x8f6670, the time manager's update at main+0x7f7a28.
 pub static SITES: Sites = Sites {

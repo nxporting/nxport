@@ -9,6 +9,7 @@ pub static V1_0_0: VersionProfile = VersionProfile {
     heap_instance_offset: None,
     allocator_pool_offset: None,
     draw_item: None,
+    pacing_log: None,
 };
 
 pub static PROFILE: GameProfile = GameProfile {

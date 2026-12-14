@@ -49,6 +49,9 @@ pub struct VersionProfile {
     pub allocator_pool_offset: Option<usize>,
     /// --log-draw-items: a token for the game object whose draw is being recorded on this thread (0: none found).
     pub draw_item: Option<unsafe fn() -> u32>,
+    /// --log-pacing: the inputs of the game's own frame-pacing decision, logged as it sets the present interval
+    /// (`interval`, and the guest's frame pointer at that call).
+    pub pacing_log: Option<unsafe fn(interval: i32, fp: usize)>,
 }
 
 #[derive(Copy, Clone, Debug)]

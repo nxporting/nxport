@@ -9,6 +9,7 @@ pub static V1_4_1: VersionProfile = VersionProfile {
     heap_instance_offset: None,
     allocator_pool_offset: None,
     draw_item: None,
+    pacing_log: None,
 };
 
 fn options() -> crate::settings::SettingsPatch {
