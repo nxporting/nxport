@@ -2,8 +2,8 @@
 //
 // Each Switch motor gets a VibrationValue (low / high band amplitude and frequency).
 // The HLE stores per motor (handle 1 = left, 2 = right, as GetVibrationDeviceHandles hands them out) an intensity
-// (the larger band amplitude) and a sharpness (the high band's share). The main thread's controller poll (host/input.rs,
-// 250 Hz on macOS and iOS) feeds them to every connected controller that has haptics (GCController.haptics: one engine
+// (the larger band amplitude) and a sharpness (the high band's share). The main thread's controller poll (host/input/controllers.rs,
+// input::POLL_HZ) feeds them to every connected controller that has haptics (GCController.haptics: one engine
 // per handle where the controller has two, else one for both motors), or on iOS without such a controller to the
 // phone's own Taptic Engine. Each engine plays one looping continuous haptic event whose intensity and sharpness follow
 // the game through dynamic parameters. --no-rumble disables it; --rumble-scale=x scales intensity (default 1).
@@ -305,7 +305,7 @@ pub unsafe fn update(controllers: &[*mut AnyObject]) {
                 controller_engines(d.controller)
             };
             if d.engines.is_empty() {
-                d.retry_at = polls + 250 * 5; // no haptics here (or a failure): look again in ~5 s
+                d.retry_at = polls + crate::host::input::POLL_HZ * 5; // no haptics here (or a failure): look again in ~5 s
                 continue;
             }
             println!(
@@ -340,7 +340,7 @@ pub unsafe fn update(controllers: &[*mut AnyObject]) {
                 e.release();
             }
             d.engines.clear();
-            d.retry_at = polls + 250;
+            d.retry_at = polls + crate::host::input::POLL_HZ;
         }
     }
 }

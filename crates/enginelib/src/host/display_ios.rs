@@ -1,6 +1,6 @@
 // iOS presentation (host/display.rs is the macOS one; same interface): UIApplicationMain on the process main thread, one
 // full-screen landscape window whose root view hosts a CAMetalLayer, handed to gpu::metal like the macOS window's layer.
-// Game controllers are polled on the main thread at 250 Hz (host/input.rs, GameController.framework).
+// Game controllers are polled on the main thread at input::POLL_HZ (host/input/controllers.rs, GameController.framework).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -634,7 +634,7 @@ define_class!(
             crate::host::input::set_key(tag as u16, false);
         }
 
-        // 250 Hz controller poll (NSTimer).
+        // The controller poll (NSTimer, input::POLL_HZ).
         #[unsafe(method(poll:))]
         fn poll(&self, _timer: &AnyObject) {
             crate::host::input::poll_controllers(MainThreadMarker::from(self));
@@ -736,7 +736,7 @@ unsafe fn launch(mtm: MainThreadMarker, delegate: &AppDelegate) {
 
     let _: *mut AnyObject = msg_send![
         objc2::class!(NSTimer),
-        scheduledTimerWithTimeInterval: 1.0f64 / 120.0,
+        scheduledTimerWithTimeInterval: 1.0f64 / crate::host::input::POLL_HZ as f64,
         target: delegate,
         selector: sel!(poll:),
         userInfo: std::ptr::null::<AnyObject>(),
@@ -800,12 +800,12 @@ extern "C" {
     fn NSSetUncaughtExceptionHandler(handler: extern "C" fn(*mut AnyObject));
 }
 
-/// Once a second (from the 250 Hz poll): the device's thermal state and Low Power Mode into the log when they change. A
+/// Once a second (from the controller poll): the device's thermal state and Low Power Mode into the log when they change. A
 /// phone that heats up lowers its clocks; frame-rate reports from a device mean little without this.
 fn log_power_state() {
     static TICKS: AtomicU32 = AtomicU32::new(0);
     static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
-    if TICKS.fetch_add(1, Ordering::Relaxed) % 250 != 0 {
+    if TICKS.fetch_add(1, Ordering::Relaxed) % crate::host::input::POLL_HZ as u32 != 0 {
         return;
     }
     let Some(cls) = objc2::runtime::AnyClass::get(c"NSProcessInfo") else { return };

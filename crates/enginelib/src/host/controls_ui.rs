@@ -577,7 +577,7 @@ pub fn install(mtm: MainThreadMarker, game_window: Option<&NSWindow>) {
     unsafe {
         let _: *mut AnyObject = msg_send![
             objc2::class!(NSTimer),
-            scheduledTimerWithTimeInterval: 0.004f64,
+            scheduledTimerWithTimeInterval: 1.0f64 / input::POLL_HZ as f64,
             target: &*target,
             selector: sel!(tick:),
             userInfo: std::ptr::null::<AnyObject>(),

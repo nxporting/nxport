@@ -4,6 +4,11 @@ use super::*;
 
 // ---- game controllers (GameController.framework, main thread only) ----
 
+/// How often the main thread polls controllers (and drives rumble) on Apple platforms: macOS's timer at 4 ms, iOS's at
+/// 120 Hz. Counters of polls (rumble retries, the iOS power log) count in these.
+#[cfg(target_vendor = "apple")]
+pub const POLL_HZ: u64 = if cfg!(target_os = "ios") { 120 } else { 250 };
+
 /// Takes each connected controller's element values (`PAD_ELEMS` order), controller i for player i (player 0 also has the
 /// keyboard and stays connected without one), and refreshes the Npad state if anything changed.
 #[cfg(windows)]
