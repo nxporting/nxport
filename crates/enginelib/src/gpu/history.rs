@@ -1,4 +1,4 @@
-// Frame history (--frame-history=N): the backend keeps the last N presented frames at half resolution, and a journal
+// Frame history (--frame-history=N, with --captures): the backend keeps the last N presented frames at half resolution, and a journal
 // of engine events per frame (render passes, clears, texture creations and uploads, dispatches, occlusion reports,
 // conditional rendering). A capture (F9 / space, or --history-dump-at) writes them to the game's data folder,
 // captures/history_<frame>/ (the Vulkan backend records the frames after a capture when none are kept):
