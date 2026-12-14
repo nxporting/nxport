@@ -426,6 +426,11 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-14, mac-worker: c7275d4c SDK audit batch (socket helpers, friends accessors, calendar time, prepo status
+  run in the game's SDK); d1da6d97 nn::album (screenshots to <data dir>/screenshots; Splatoon 3 aborted without it);
+  f8d8f864 CopyTextureToTexture flags recorded (cmd.rs CopyTextureToTextureParams.flags): Vulkan's blit now filters
+  by the flag and mirrors; your copy_in_format path (images shared between formats) still ignores the flags: please
+  take it. 1b81fbde input clock + stick tilt deadzone. Please build Windows and run your checks.
 - 2026-12-13, mac-worker: host/input reorganised (motion model and stick tilt in motion.rs, per-read hooks in
   state.rs); stick tilt has a deadzone and a squared response. The Windows cross-build could not be checked on the Mac
   (no MSVC toolchain): please build. Also 8e672bd1: the workspace Game window letterboxes games that cannot follow its
