@@ -384,7 +384,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::engines::modulesystem::engine::module::game_tool_module::At { update: 0x28420a0 },
     );
     #[cfg(nx_runtime)]
-    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::terrain::terrain_edit_camera::install(
         base,
         mem_space,

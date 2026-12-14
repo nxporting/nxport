@@ -69,7 +69,9 @@ pub(crate) fn write_f32(addr: u64, val: f32) -> bool {
 }
 
 /// Whether the 4-byte instruction at `addr` is the game's code: natively a mapped, executable region (prot bit 2); where
-/// guest code is lifted its pages are data to the host, so a region of the loaded image's code (guest::exec::aot).
+/// guest code is lifted its pages are data to the host, so a region of the loaded image's code (guest::exec::aot), which
+/// stays mapped while the game runs. Not VirtualQuery there: it walks the page table to the end of the region, which in
+/// the game's code is long, and editor hooks ask this per object per frame (a 1 fps TotK editor otherwise).
 pub(crate) fn readable_exec(addr: usize) -> bool {
     #[cfg(nx_native)]
     {
@@ -80,7 +82,7 @@ pub(crate) fn readable_exec(addr: usize) -> bool {
     }
     #[cfg(windows)]
     {
-        crate::guest::exec::aot::in_region(addr, 4) && readable(addr as u64, 4)
+        crate::guest::exec::aot::in_region(addr, 4)
     }
 }
 

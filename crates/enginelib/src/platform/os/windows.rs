@@ -483,6 +483,13 @@ pub fn readable_len(addr: usize, max: usize) -> usize {
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_GUARD: u32 = 0x100;
     let end = addr + max;
+    // In the guest heap a read always succeeds: an uncommitted chunk commits at it, a page write tracking holds is
+    // read-only, one the report guard holds opens for it (report_guard_lifted::fault, host reads included). Answered
+    // without VirtualQuery, which walks the page table to the end of the region (the heap's committed run is long), and
+    // the editor reads every object of the world this way each frame.
+    if heap::end(addr).is_some_and(|heap_end| end <= heap_end) {
+        return max;
+    }
     let mut at = addr;
     while at < end {
         let mut info: MemoryBasicInformation = unsafe { std::mem::zeroed() };
