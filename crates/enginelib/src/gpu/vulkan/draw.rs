@@ -290,7 +290,7 @@ impl Ctx {
         } else {
             0
         };
-        let code = shader::guest_code(data);
+        let code = shader::guest_code(data, control);
         let prep = shader::prep(code, shader::guest_ctrl(control), index);
         let known = crate::gpu::vulkan::stage_cache::identify(code, &prep);
         // Graphics stages translate on the async workers when async pipelines are on (compute stays here: a skipped

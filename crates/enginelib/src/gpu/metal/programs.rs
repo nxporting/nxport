@@ -1,7 +1,7 @@
 // Registry of NVN programs: for each program object, its stages (code and control section, as the game gave
 // nvnProgramSetShaders[Ext]) with their translated stage from the shader cache. Draws look programs up by address.
 //
-// With --dump-shaders=dir, every distinct stage's control section and the first 64KB of code
+// With --dump-shaders=dir, every distinct stage's control section and its code with the constant bank after it
 // are written to `dir` (code size isn't passed through NVN; the Maxwell decompiler follows control
 // flow from the entry so an over-long window is fine).
 
@@ -70,8 +70,8 @@ pub fn register(program: usize, stages: &[crate::gpu::ShaderStage]) {
                 continue;
             }
             unsafe {
-                // Stages near the end of a mapping: a fixed 64 KiB window would read past it.
-                let code = std::slice::from_raw_parts(st.data as *const u8, crate::guest::exec::crash_handler::readable_len(st.data as usize, 0x10000));
+                // Stages near the end of a mapping: a fixed window would read past it.
+                let code = std::slice::from_raw_parts(st.data as *const u8, crate::guest::exec::crash_handler::readable_len(st.data as usize, crate::gpu::stage_extent(st.control)));
                 let ctrl = std::slice::from_raw_parts(
                     st.control as *const u8,
                     control_section_len(st.control as usize),
@@ -225,8 +225,8 @@ fn dump_missing(st: &StageCode, index: usize) {
             return;
         }
         let _ = std::fs::create_dir_all(dir);
-        // Stages near the end of a mapping: a fixed 64 KiB window would read past it.
-        let code = std::slice::from_raw_parts(st.data as *const u8, crate::guest::exec::crash_handler::readable_len(st.data as usize, 0x10000));
+        // Stages near the end of a mapping: a fixed window would read past it.
+        let code = std::slice::from_raw_parts(st.data as *const u8, crate::guest::exec::crash_handler::readable_len(st.data as usize, crate::gpu::stage_extent(st.control)));
         let ctrl = std::slice::from_raw_parts(
             st.control as *const u8,
             control_section_len(st.control as usize),

@@ -586,7 +586,7 @@ unsafe fn stage_hash(data: u64, control: u64) -> u64 {
         // The whole code where the control section gives its length: draws find stages by (address, this hash), and
         // BotW loads other shader archives into memory it freed, so code that differed only past the first 0x130 bytes
         // would get the stage of what was there before.
-        let code = shader::guest_code(data);
+        let code = shader::guest_code(data, control);
         // Prep::code_len: from the data's start to the end of the constant bank the translator reads.
         let len = shader::prep(code, shader::guest_ctrl(control), 0).code_len;
         code[..len.max(0x130).min(code.len())].hash(&mut h);

@@ -41,6 +41,25 @@ pub struct ShaderStage {
     pub control: u64,
 }
 
+/// How many bytes from a stage's start translation may need: the code (its size is not passed through NVN, so at least
+/// 64 KiB) and the constant bank the control section places after it (offset +0x700, size +0x6fc), which holds the
+/// jump tables of indirect branches. Large stages put that bank past 64 KiB.
+///
+/// # Safety
+/// `control` is 0 or points at a readable control section.
+pub unsafe fn stage_extent(control: u64) -> usize {
+    const MIN: usize = 0x10000;
+    if control < 0x1_0000_0000 || *(control as *const u32) != 0x9876_1234 || *((control + 0x20) as *const u32) < 0x708 {
+        return MIN;
+    }
+    let off = *((control + 0x700) as *const u32) as usize;
+    let size = *((control + 0x6fc) as *const u32) as usize;
+    if off == 0 || off > 0x10_0000 {
+        return MIN;
+    }
+    (off + size.min(0x10000)).max(MIN)
+}
+
 /// One level / layer of a texture in the guest's texel encoding (its NVN format), rows tightly packed.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Texels {

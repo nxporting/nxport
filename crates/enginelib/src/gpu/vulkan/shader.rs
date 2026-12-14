@@ -59,11 +59,13 @@ pub struct Prep {
     pub compute_fields: Option<[i32; 4]>,
 }
 
-/// The guest stage code at `data`: up to 64 KiB, within its memory pool.
-pub unsafe fn guest_code<'a>(data: u64) -> &'a [u8] {
+/// The guest stage code at `data` and what follows it that translation reads (crate::gpu::stage_extent), within its
+/// memory pool.
+pub unsafe fn guest_code<'a>(data: u64, control: u64) -> &'a [u8] {
+    let extent = crate::gpu::stage_extent(control);
     let len = match crate::nvn::api::find_memory_pool(crate::nvn::api::translate_virtual(data as usize)) {
-        Some((base, size)) => (base + size).saturating_sub(data as usize).min(0x10000),
-        None => 0x10000,
+        Some((base, size)) => (base + size).saturating_sub(data as usize).min(extent),
+        None => extent,
     };
     std::slice::from_raw_parts(data as *const u8, len)
 }
