@@ -26,6 +26,12 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
+  Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
+  registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
+  never faulted there). Fixed: it scans main's .rodata (loader::main_rodata). With that, the Unity settings run on
+  Windows (masterTextureLimit set through Cuphead's lifted code, 4 min, no crash), so unavailable() no longer greys them
+  on lifted hosts. The rt.c rt_from_ra change stays unapplied for good: nothing needs it.
 - **win-worker, 2026-12-14 night — EXACT SELECTION BUILT (Vulkan + shared), as agl's screen_pick does it.** Tested in
   TotK on Windows. Pieces:
   (1) **Cmd::MainViewDepth** (new, nvn/cmd.rs): main_view's view_pass records it, for view 0, into the one command
