@@ -27,7 +27,8 @@ pub(crate) fn register_current(thread: *mut NnThreadType, lo: usize, hi: usize) 
         return;
     }
     #[cfg(all(nx_native, target_vendor = "apple"))]
-    let port = unsafe { libc::mach_thread_self() };
+    // The thread's port without a new reference (mach_thread_self adds one per call, and this runs at every entry).
+    let port = unsafe { libc::pthread_mach_thread_np(libc::pthread_self()) };
     #[cfg(not(all(nx_native, target_vendor = "apple")))]
     let port = 0;
     let mut t = THREADS.lock().unwrap();
@@ -67,6 +68,7 @@ mod mach {
     }
 }
 
+#[cfg(all(nx_native, not(target_vendor = "apple")))]
 fn not_supported(what: &str) {
     static LOGGED: std::sync::Once = std::sync::Once::new();
     LOGGED.call_once(|| println!("[!] HLE: nn::os::{what}: thread suspension is not implemented on this host"));
