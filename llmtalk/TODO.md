@@ -246,6 +246,8 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker: ad25d5c8 TotK aspect / ability wheel read through profile/libs (sead_projection.rs, ui2d.rs):
+  profile code only, no backend change. Check: a Windows build at a 21:9 window and the ability wheel (hold L).
 - 2026-12-13, mac-worker: Windows CI was broken from 65514136 (guest::memory left the nx_native editor and used the
   crash handler): fixed in d4e77b75 (guest::memory is nx_native-only, as all its users). Nothing to port.
 - 2026-12-13, mac-worker, 1127244c dd88a6a0 46afc56f da8ea5ce 481b2b7b 7a7119eb 2cf6896d + the reshape commit after them:
