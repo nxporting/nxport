@@ -127,6 +127,10 @@ pub(crate) struct State {
     pub(crate) bc_proxies: HashMap<(usize, usize, u64), Tex>,
     /// Partial / masked texture clears: pipelines by (pixel format, channel mask) (copy.rs clear_region).
     pub(crate) clear_pipes: HashMap<(usize, u8), Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    /// Texture copies drawn (format conversion, scaling, mirroring): pipelines by destination pixel format, and the
+    /// nearest / linear samplers (copy.rs copy_by_draw).
+    pub(crate) copy_pipes: HashMap<usize, Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    pub(crate) copy_samplers: Option<[Retained<ProtocolObject<dyn objc2_metal::MTLSamplerState>>; 2]>,
     /// Render targets bound through a texture view of another format (e.g. RGBA8 drawn through an RGBA8_SRGB view).
     pub(crate) rt_format_views: HashMap<(usize, u64), Tex>,
     /// Proxies rendered in the current encoder, copied into their compressed targets when it ends: (proxy, target, level).
@@ -592,6 +596,8 @@ impl Default for State {
             depth_snapshots: Vec::new(),
             bc_proxies: HashMap::default(),
             clear_pipes: HashMap::default(),
+            copy_pipes: HashMap::default(),
+            copy_samplers: None,
             ts_pending: Vec::new(),
             rt_format_views: HashMap::default(),
             bc_pending: Vec::new(),

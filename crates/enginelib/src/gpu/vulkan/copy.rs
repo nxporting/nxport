@@ -304,7 +304,7 @@ impl Ctx {
                 let convert = converts(st_.format, s_own, dt.format, d_own);
                 if (sg.extent != dg.extent || convert) && (s_own != sfmt || d_own != dfmt) && !format::is_depth(sfmt) {
                     self.copy_in_format(&st_, si, &sg, &dt, di, &dg);
-                } else if sg.extent == dg.extent && !convert && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
+                } else if sg.extent == dg.extent && !convert && p.flags & 0x1c == 0 && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
                     let r = vk::ImageCopy::default()
                         .src_subresource(sub(&sg, saspect))
                         .src_offset(sg.offset)
@@ -313,16 +313,29 @@ impl Ctx {
                         .extent(sg.extent);
                     self.rec.cmd(move |d, cb| d.device.cmd_copy_image(cb, si, vk::ImageLayout::GENERAL, di, vk::ImageLayout::GENERAL, &[r]));
                 } else {
-                    // Different sizes (a scaled copy) or formats (a converting one).
+                    // Different sizes (a scaled copy), formats (a converting one) or a mirrored copy (NVNcopyFlags
+                    // MIRROR_X / Y / Z: the destination's corners swapped on that axis).
                     let corners = |g: &Geometry| {
                         [g.offset, vk::Offset3D { x: g.offset.x + g.extent.width as i32, y: g.offset.y + g.extent.height as i32, z: g.offset.z + g.extent.depth as i32 }]
                     };
+                    let mut dc = corners(&dg);
+                    if p.flags & 4 != 0 {
+                        (dc[0].x, dc[1].x) = (dc[1].x, dc[0].x);
+                    }
+                    if p.flags & 8 != 0 {
+                        (dc[0].y, dc[1].y) = (dc[1].y, dc[0].y);
+                    }
+                    if p.flags & 0x10 != 0 {
+                        (dc[0].z, dc[1].z) = (dc[1].z, dc[0].z);
+                    }
                     let r = vk::ImageBlit::default()
                         .src_subresource(sub(&sg, saspect))
                         .src_offsets(corners(&sg))
                         .dst_subresource(sub(&dg, format::aspects(dfmt)))
-                        .dst_offsets(corners(&dg));
-                    let filter = if format::is_depth(sfmt) || sg.extent == dg.extent { vk::Filter::NEAREST } else { vk::Filter::LINEAR };
+                        .dst_offsets(dc);
+                    // A scaled copy averages only with NVN_COPY_FLAGS_LINEAR_FILTER_BIT; else it takes the nearest texel.
+                    let linear = p.flags & 1 != 0 && sg.extent != dg.extent && !format::is_depth(sfmt);
+                    let filter = if linear { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
                     self.rec.cmd(move |d, cb| d.device.cmd_blit_image(cb, si, vk::ImageLayout::GENERAL, di, vk::ImageLayout::GENERAL, &[r], filter));
                 }
             }

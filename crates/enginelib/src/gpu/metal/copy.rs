@@ -378,11 +378,11 @@ impl Gfx {
                         g.size.height *= ks as usize;
                     }
                 }
-                if stex.pixelFormat() != dtex.pixelFormat() {
-                    warn_once(
-                        "t2t-format",
-                        format!("CopyTextureToTexture between formats {:?} and {:?} needs a conversion pass (skipped)", stex.pixelFormat(), dtex.pixelFormat()),
-                    );
+                // The copy engine converts formats, scales (nearest, or averaged with LINEAR_FILTER) and mirrors: a blit
+                // only copies texels as they are.
+                let scaled = sg.size.width != dg.size.width || sg.size.height != dg.size.height;
+                if stex.pixelFormat() != dtex.pixelFormat() || scaled || p.flags & 0x1c != 0 {
+                    self.copy_by_draw(st, cb, &stex, &sg, &dtex, &dg, p.flags);
                     return;
                 }
                 st.issuer.push(super::issuer::Op::Blit { cb: cb.retain(), label: "copy texture->texture", f: Box::new(move |blit| {
@@ -517,6 +517,145 @@ fn resolved(r: &crate::nvn::cmd::TexRef) -> crate::nvn::cmd::TexRef {
 }
 
 impl super::Gfx {
+    /// A texture copy the blit engine cannot do (other format, other size, mirrored), drawn: per layer, a triangle over the
+    /// destination region samples the source region (nearest, or linear with NVN_COPY_FLAGS_LINEAR_FILTER_BIT), and the
+    /// render target's format does the conversion. Float, unorm and snorm formats (compressed sources sample as such);
+    /// others are skipped with a warning.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_by_draw(
+        &self,
+        st: &mut super::State,
+        cb: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+        stex: &Tex,
+        sg: &Subresource,
+        dtex: &Tex,
+        dg: &Subresource,
+        flags: i32,
+    ) {
+        use objc2_metal::{MTLDevice, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerAddressMode};
+        let (spf, dpf) = (stex.pixelFormat(), dtex.pixelFormat());
+        let plain = |t: &Tex| {
+            !is_depth_stencil(t.pixelFormat())
+                && super::translated::pf_kind(t.pixelFormat()) == 0
+                && t.sampleCount() <= 1
+                && t.textureType() != MTLTextureType::Type3D
+        };
+        if !plain(stex) || !plain(dtex) || !dtex.usage().contains(MTLTextureUsage::RenderTarget) {
+            warn_once(
+                "t2t-draw",
+                format!("CopyTextureToTexture {:?} -> {:?} (other format, size or mirrored) is not drawable here (skipped)", spf, dpf),
+            );
+            return;
+        }
+        let key = dpf.0 as usize;
+        if !st.copy_pipes.contains_key(&key) {
+            let src = "#include <metal_stdlib>\nusing namespace metal;\n\
+                 struct V { float4 pos [[position]]; float2 uv; };\n\
+                 vertex V copy_vs(uint i [[vertex_id]]) { float2 p = float2((i << 1) & 2, i & 2); \
+                 V o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); o.uv = float2(p.x, 1.0 - p.y); return o; }\n\
+                 fragment float4 copy_fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], \
+                 constant float4& r [[buffer(0)]]) { return t.sample(s, r.xy + in.uv * r.zw, level(0)); }\n";
+            let Ok(lib) = self.device.newLibraryWithSource_options_error(&NSString::from_str(src), None) else {
+                return;
+            };
+            let desc = objc2_metal::MTLRenderPipelineDescriptor::new();
+            desc.setVertexFunction(lib.newFunctionWithName(&NSString::from_str("copy_vs")).as_deref());
+            desc.setFragmentFunction(lib.newFunctionWithName(&NSString::from_str("copy_fs")).as_deref());
+            unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(dpf);
+            let Ok(p) = self.device.newRenderPipelineStateWithDescriptor_error(&desc) else {
+                warn_once("t2t-pipe", format!("CopyTextureToTexture: no copy pipeline for {:?}", dpf));
+                return;
+            };
+            st.copy_pipes.insert(key, p);
+        }
+        if st.copy_samplers.is_none() {
+            let make = |f: MTLSamplerMinMagFilter| {
+                let d = MTLSamplerDescriptor::new();
+                d.setMinFilter(f);
+                d.setMagFilter(f);
+                d.setSAddressMode(MTLSamplerAddressMode::ClampToEdge);
+                d.setTAddressMode(MTLSamplerAddressMode::ClampToEdge);
+                self.device.newSamplerStateWithDescriptor(&d)
+            };
+            let (Some(n), Some(l)) = (make(MTLSamplerMinMagFilter::Nearest), make(MTLSamplerMinMagFilter::Linear)) else {
+                return;
+            };
+            st.copy_samplers = Some([n, l]);
+        }
+        let pipe = st.copy_pipes[&key].clone();
+        let sampler = st.copy_samplers.as_ref().unwrap()[(flags & 1) as usize].clone();
+        // The source region in normalized coordinates of its level; a mirrored axis runs from the far edge back.
+        let (lw, lh) = ((stex.width() >> sg.level).max(1) as f32, (stex.height() >> sg.level).max(1) as f32);
+        let mut r = [
+            sg.origin.x as f32 / lw,
+            sg.origin.y as f32 / lh,
+            sg.size.width as f32 / lw,
+            sg.size.height as f32 / lh,
+        ];
+        if flags & 4 != 0 {
+            r[0] += r[2];
+            r[2] = -r[2];
+        }
+        if flags & 8 != 0 {
+            r[1] += r[3];
+            r[3] = -r[3];
+        }
+        let bytes: Vec<u8> = r.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let Some(buf) = (unsafe {
+            self.device.newBufferWithBytes_length_options(
+                std::ptr::NonNull::new(bytes.as_ptr() as *mut libc::c_void).unwrap(),
+                bytes.len(),
+                objc2_metal::MTLResourceOptions::StorageModeShared,
+            )
+        }) else {
+            return;
+        };
+        let layers = sg.layers.min(dg.layers);
+        for i in 0..layers {
+            // One level and layer of the source as a plain 2D texture.
+            let Some(view) = (unsafe {
+                stex.newTextureViewWithPixelFormat_textureType_levels_slices(
+                    spf,
+                    MTLTextureType::Type2D,
+                    NSRange::new(sg.level, 1),
+                    NSRange::new(sg.slice0 + i, 1),
+                )
+            }) else {
+                return;
+            };
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            let att = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+            att.setTexture(Some(dtex));
+            att.setLevel(dg.level);
+            att.setSlice(dg.slice0 + i);
+            att.setLoadAction(MTLLoadAction::Load);
+            att.setStoreAction(MTLStoreAction::Store);
+            st.issuer.push(super::issuer::Op::Begin { cb: cb.retain(), desc: pass, label: "copy texture->texture (drawn)".to_string() });
+            st.issuer.push(super::issuer::Op::Pipeline(pipe.clone()));
+            st.issuer.push(super::issuer::Op::Viewport(objc2_metal::MTLViewport {
+                originX: dg.origin.x as f64,
+                originY: dg.origin.y as f64,
+                width: dg.size.width as f64,
+                height: dg.size.height as f64,
+                znear: 0.0,
+                zfar: 1.0,
+            }));
+            st.issuer.push(super::issuer::Op::FTex(view, 0));
+            st.issuer.push(super::issuer::Op::FSamp(Some(sampler.clone()), 0));
+            st.issuer.push(super::issuer::Op::FBuf(buf.clone(), 0, 0));
+            st.issuer.push(super::issuer::Op::Draw {
+                prim: objc2_metal::MTLPrimitiveType::Triangle,
+                start: 0,
+                count: 3,
+                instances: 1,
+                base_instance: 0,
+            });
+            st.issuer.push(super::issuer::Op::End);
+            self.note_encoder(st, "copy texture->texture (drawn)");
+        }
+        st.stats.copies += 1;
+    }
+
     /// A clear of part of a level, some channels, or slices of a 3D texture (ClearTexture, scissored or channel-masked
     /// ClearColor): a triangle over the level, the region as scissor and the channel mask as write mask, per slice.
     #[allow(clippy::too_many_arguments)]

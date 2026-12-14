@@ -476,6 +476,9 @@ pub struct CopyTextureToTextureParams {
     pub src_region: Region,
     pub dst: TexRef,
     pub dst_region: Region,
+    /// NVNcopyFlags: LINEAR_FILTER 1 (when scaling), MIRROR_X / Y / Z 4 / 8 / 0x10.
+    #[serde(default)]
+    pub flags: i32,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -2015,7 +2018,7 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToTexture(
     dst: usize,
     dst_view: *const u8,
     dst_region: *const i32,
-    _flags: c_int,
+    flags: c_int,
 ) {
     rec!(
         "nvnCommandBufferCopyTextureToTexture",
@@ -2025,6 +2028,7 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToTexture(
             src_region: region(src_region),
             dst: tex_ref(dst, dst_view),
             dst_region: region(dst_region),
+            flags,
         }))
     );
 }
