@@ -510,8 +510,8 @@ pub fn texture_ref_gen(addr: usize) -> u32 {
 }
 
 /// The texture object a recorded reference (`addr` as captured with generation `gen`) names: a stable copy of the recorded
-/// description (one per generation, freed with its history entry; `addr` itself when the description is gone). Super Mario Odyssey records command lists once
-/// and calls them every frame while the NVNtexture structs they named are re-initialized for other textures (its mip
+/// description (one per generation, freed with its history entry; `addr` itself when the description is gone). Super
+/// Mario Odyssey records command lists once and calls them every frame while the NVNtexture structs they named are re-initialized for other textures (its mip
 /// chain and volume passes would otherwise target levels the new textures do not have).
 pub fn resolve_texture_ref(addr: usize, gen: u32) -> usize {
     if addr == 0 || gen == 0 {
@@ -1092,10 +1092,9 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetViewOffset(
 }
 
 // ---------------------------------------------------------------------------
-// NVN Texture View family. NVNtextureView must be 0x10 bytes (or smaller): the game
-// builds views in a stack slot directly followed by a live container (count / heap /
-// array pointer at view+0x10, initialised *before* SetDefaults/SetLevels/SetLayers run
-// in the per-subresource loop at guest+0x86cc60), which a larger layout would overwrite.
+// NVN Texture View family. NVNtextureView must be 0x10 bytes (or smaller): TotK builds views in a stack slot directly
+// followed by a live container (count / heap / array pointer at view+0x10, initialised before SetDefaults / SetLevels /
+// SetLayers run in its per-subresource loop, TotK 1.1.2 main+0x86cc60), which a larger layout would overwrite.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct NvnTextureView {
@@ -1402,16 +1401,14 @@ pub(crate) unsafe fn texture_write_texels(
     let slice_data_bytes = (((r.w.max(0) as u32 + info.block_w - 1) / info.block_w) as usize)
         * (((r.h.max(0) as u32 + info.block_h - 1) / info.block_h) as usize)
         * info.bytes as usize;
-    let is_3d = t.target == crate::nvn::layout::NVN_TARGET_3D;
+    if t.target == crate::nvn::layout::NVN_TARGET_3D {
+        if !texels_3d(t, level, r, data as *mut u8, true) {
+            eprintln!("[!] nvnTextureWriteTexels: region outside the 3D texture (format {})", t.format);
+        }
+        return;
+    }
     for z in 0..r.d.max(1) {
-        let (slice_layer, z_off) = if is_3d {
-            let lvl_sz = layout.level_sizes.get(level).copied().unwrap_or(0) as usize;
-            let depth_l = ((t.depth.max(1) as usize) >> level).max(1);
-            (layer, (r.z.max(0) as usize + z as usize) * lvl_sz / depth_l)
-        } else {
-            (layer + (r.z.max(0) + z) as u32, 0)
-        };
-        let base = layout.layer_stride as usize * slice_layer as usize + z_off;
+        let base = layout.layer_stride as usize * (layer + (r.z.max(0) + z) as u32) as usize;
         let src = data.add(z as usize * slice_data_bytes);
         if !crate::nvn::layout::write_texels_2d(
             (t.storage) as *mut u8,
@@ -1431,6 +1428,49 @@ pub(crate) unsafe fn texture_write_texels(
             return;
         }
     }
+}
+
+/// Reads (`write` false) or writes `region` of a level of 3D texture `t`, `data` tightly packed. Depth slices of a
+/// block-linear 3D texture share its blocks, so the whole level is read, and written back slice by slice.
+unsafe fn texels_3d(t: &NvnTexture, level: usize, r: &NvnCopyRegion, data: *mut u8, write: bool) -> bool {
+    use crate::nvn::layout;
+    let (Some(info), Some((row_bytes, slice_bytes))) = (layout::format_info(t.format), texel_region_pitches(t, r)) else {
+        return false;
+    };
+    let params = texture_layout_params(t);
+    let (bw, bh, bpb) = (info.block_w as usize, info.block_h as usize, info.bytes as usize);
+    let lw = ((t.width.max(1) as usize) >> level).max(1).div_ceil(bw);
+    let lh = ((t.height.max(1) as usize) >> level).max(1).div_ceil(bh);
+    let ld = ((t.depth.max(1) as usize) >> level).max(1);
+    let (bx, by, z0) = (r.x.max(0) as usize / bw, r.y.max(0) as usize / bh, r.z.max(0) as usize);
+    let (cols, rows, depth) = (row_bytes / bpb, slice_bytes / row_bytes.max(1), r.d.max(1) as usize);
+    if bx + cols > lw || by + rows > lh || z0 + depth > ld || level >= t.levels.max(1) as usize {
+        return false;
+    }
+    let level_slice = lw * lh * bpb;
+    let mut buf = vec![0u8; level_slice * ld];
+    if !layout::read_texels_3d(t.storage as *const u8, &params, level, buf.as_mut_ptr()) {
+        return false;
+    }
+    for z in 0..depth {
+        for row in 0..rows {
+            let ours = data.add(z * slice_bytes + row * row_bytes);
+            let level_at = buf.as_mut_ptr().add((z0 + z) * level_slice + (by + row) * lw * bpb + bx * bpb);
+            if write {
+                std::ptr::copy_nonoverlapping(ours, level_at, row_bytes);
+            } else {
+                std::ptr::copy_nonoverlapping(level_at, ours, row_bytes);
+            }
+        }
+    }
+    if write {
+        for z in z0..z0 + depth {
+            if !layout::write_texels_3d_slice(t.storage as *mut u8, &params, level, z, buf.as_ptr().add(z * level_slice)) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Bytes of one tightly packed row and one slice of `region` (blocks for compressed formats).
@@ -1466,11 +1506,7 @@ pub(crate) unsafe fn texture_read_texels(
         return false;
     };
     if t.target == crate::nvn::layout::NVN_TARGET_3D {
-        eprintln!(
-            "[!] nvnTextureReadTexels: 3D textures not supported (format {})",
-            t.format
-        );
-        return false;
+        return texels_3d(t, level, r, data, false);
     }
     for z in 0..r.d.max(1) {
         let base = layout.layer_stride as usize * (layer + (r.z.max(0) + z) as u32) as usize;
@@ -1721,5 +1757,47 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetDepthStencilMode(
         0
     } else {
         (*b).depth_stencil_mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 3D texture written in pieces (slices and a sub-rectangle) reads back as written, whole and in parts.
+    #[test]
+    fn texels_3d_round_trip() {
+        // 40x24x12 RGBA8 (format 37): several blocks across, two block depths' worth of slices.
+        let mut t: NvnTexture = unsafe { std::mem::zeroed() };
+        (t.target, t.width, t.height, t.depth, t.levels, t.format, t.samples) = (crate::nvn::layout::NVN_TARGET_3D, 40, 24, 12, 2, 37, 1);
+        let mut storage = vec![0u8; crate::nvn::layout::storage_size(&texture_layout_params(&t))];
+        t.storage = storage.as_mut_ptr() as usize;
+        let level_bytes = 40 * 24 * 4 * 12;
+        let want: Vec<u8> = (0..level_bytes).map(|i| (i * 7 + i / 977) as u8).collect();
+        let region = |x, y, z, w, h, d| NvnCopyRegion { x, y, z, w, h, d };
+        unsafe {
+            // Slices 0..5 whole, then the rest in two column halves.
+            let first = region(0, 0, 0, 40, 24, 5);
+            assert!(texels_3d(&t, 0, &first, want.as_ptr() as *mut u8, true));
+            for (x, w) in [(0, 16), (16, 24)] {
+                let part = region(x, 0, 5, w, 24, 7);
+                let mut bytes = Vec::new();
+                for z in 5..12 {
+                    for y in 0..24 {
+                        let at = (z * 24 + y) * 40 * 4 + x as usize * 4;
+                        bytes.extend_from_slice(&want[at..at + w as usize * 4]);
+                    }
+                }
+                assert!(texels_3d(&t, 0, &part, bytes.as_mut_ptr(), true));
+            }
+            let mut got = vec![0u8; level_bytes];
+            assert!(texels_3d(&t, 0, &region(0, 0, 0, 40, 24, 12), got.as_mut_ptr(), false));
+            assert!(got == want);
+            let mut corner = vec![0u8; 3 * 2 * 4];
+            assert!(texels_3d(&t, 0, &region(37, 22, 11, 3, 2, 1), corner.as_mut_ptr(), false));
+            let at = |y: usize| (11 * 24 + y) * 160 + 37 * 4;
+            assert_eq!(corner, [&want[at(22)..at(22) + 12], &want[at(23)..at(23) + 12]].concat());
+            assert!(!texels_3d(&t, 0, &region(0, 0, 10, 40, 24, 3), got.as_mut_ptr(), false));
+        }
     }
 }
