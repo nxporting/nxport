@@ -482,7 +482,8 @@ extern "system" {
 pub fn readable_len(addr: usize, max: usize) -> usize {
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_GUARD: u32 = 0x100;
-    let end = addr + max;
+    // Ends at the top of the address space at most: past it nothing is mapped.
+    let end = addr.saturating_add(max);
     // In the guest heap a read always succeeds: an uncommitted chunk commits at it, a page write tracking holds is
     // read-only, one the report guard holds opens for it (report_guard_lifted::fault, host reads included). Answered
     // without VirtualQuery, whose cost grows with the length of the region it is asked about (the heap's committed run
@@ -534,7 +535,8 @@ pub fn read_only_ranges(addr: usize, len: usize) -> Vec<(usize, usize)> {
 pub fn writable_len(addr: usize, max: usize) -> usize {
     // PAGE_READWRITE, PAGE_WRITECOPY, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY.
     const WRITABLE: u32 = 0x04 | 0x08 | 0x40 | 0x80;
-    let end = addr + max;
+    // Ends at the top of the address space at most: past it nothing is mapped.
+    let end = addr.saturating_add(max);
     let mut at = addr;
     while at < end {
         let mut info: MemoryBasicInformation = unsafe { std::mem::zeroed() };
@@ -652,5 +654,16 @@ pub fn report_crashes() {
 pub fn on_access_fault(handler: FaultHandler) {
     if HANDLER.swap(handler as usize, std::sync::atomic::Ordering::AcqRel) == 0 {
         unsafe { AddVectoredExceptionHandler(1, vectored) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn nothing_past_the_top_of_the_address_space() {
+        for addr in [usize::MAX, usize::MAX - 8] {
+            assert_eq!(super::readable_len(addr, 96), 0, "{addr:#x}");
+            assert_eq!(super::writable_len(addr, 96), 0, "{addr:#x}");
+        }
     }
 }
