@@ -101,12 +101,6 @@ fn api() -> Option<&'static Api> {
 
 /// Why the Unity settings cannot apply to this game, if they cannot (the menu shows it).
 pub fn unavailable() -> Option<String> {
-    // Lifted hosts: Cuphead's lifted code crashes when these settings call into it from inside an HLE wait
-    // (main_thread_tick), even to set the texture limit to its own value (the resolver itself is right), so they stay off
-    // there until that is understood.
-    if !cfg!(nx_native) {
-        return Some("not yet on this platform".into());
-    }
     match version() {
         None => Some("its Unity version is unknown".into()),
         Some(v) if api().is_none() => Some(format!("Unity {}.{} predates Switch support", v.0, v.1)),
@@ -166,16 +160,17 @@ unsafe fn find_resolver() -> Option<usize> {
     Some(resolver)
 }
 
-/// Whether the game's Unity registered internal call `name`: its registration string is in the image, with the
-/// signature (newer releases) or without it (2017: "UnityEngine.QualitySettings::set_masterTextureLimit"). The wrapper
-/// raises an exception for a name it does not have, so it is only asked for names registered here.
+/// Whether the game's Unity registered internal call `name`: its registration string is in main's read-only data, with
+/// the signature (newer releases) or without it (2017: "UnityEngine.QualitySettings::set_masterTextureLimit"). The
+/// wrapper raises an exception for a name it does not have, so it is only asked for names registered here.
 fn registered(name: &str) -> bool {
     let base = crate::guest::loader::main_base();
-    let (start, end) = (base + crate::guest::loader::main_text_size(), crate::guest::loader::guest_end());
-    if base == 0 || end <= start {
+    let (offset, len) = crate::guest::loader::main_rodata();
+    if base == 0 || len == 0 {
         return false;
     }
-    let image = unsafe { std::slice::from_raw_parts(start as *const u8, end - start) };
+    // SAFETY: main's read-only data, mapped while the game runs.
+    let image = unsafe { std::slice::from_raw_parts((base + offset) as *const u8, len) };
     let bare = name.split('(').next().unwrap_or(name);
     [name, bare].iter().any(|n| {
         let mut want = n.as_bytes().to_vec();
@@ -314,7 +309,7 @@ pub fn real_time() -> bool {
 
 /// Applies the Unity settings that changed (main thread, from profile::main_thread_tick).
 pub fn tick() {
-    // Game code runs through guest::call; only natively (Apple silicon) for now: see unavailable().
+    // Game code runs through guest::call: natively on Apple silicon, through its lifted code elsewhere.
     if unavailable().is_some() || resolver().is_none() || api().is_none() || crate::gpu::try_backend().map_or(0, |b| b.presented_frames()) == 0 {
         return;
     }
