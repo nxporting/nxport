@@ -9,11 +9,7 @@ use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::guest::memory::read_u64;
 
-/// How far what is seen may be, and how big one with neither body nor model is marked (metres each way).
-const FAR: f32 = 10000.0;
-/// How far from the place clicked the one drawn there is looked for (metres), before all in sight: most objects reach less
-/// than the first from where they are placed.
-const AROUND: [f32; 2] = [100.0, 1000.0];
+/// How big one with neither body nor model is marked (metres each way).
 const HANDLE: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,9 +52,9 @@ fn update() {
         use crate::profile::engines::modulesystem::editor::main_view;
         b.main_depth(main_view::depth_storage().unwrap_or(0), main_view::viewport());
     }
-    if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
+    if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
-        *PICKED.lock().unwrap() = Some(of_drawn(drawn, depth, &blocks));
+        *PICKED.lock().unwrap() = Some(of_drawn(drawn, &blocks));
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());
     let now = selected.and_then(|(id, hash)| {
@@ -104,7 +100,6 @@ pub fn pick(at: [f32; 2]) {
     set_named(true);
     if backend.pick_object([(at[0] + 1.0) / 2.0, (1.0 - at[1]) / 2.0], NAMED_AT.load(Ordering::Relaxed)) {
         PICKING.store(true, Ordering::Relaxed);
-        *LOOKED_AT.lock().unwrap() = at;
     }
 }
 
@@ -117,70 +112,40 @@ fn set_named(on: bool) {
     }
 }
 
-/// Where the last pick looked.
-static LOOKED_AT: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
-
-/// Whose model it is. One model drawn for many objects at once (stones, pots, fences) is the one whose own uniform block
-/// the draw bound; failing that, the one whose model is around the place clicked (where the depth left there puts it), or
-/// the one the mouse is nearest.
-fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
+/// Whose model it is: the PreActor whose models include it; of a model drawn for many objects at once (stones, pots,
+/// fences), the copy whose own uniform block that draw bound. None for the ground, for what no PreActor draws (the player,
+/// effects), and where the draw does not say which one.
+fn of_drawn(unit: u64, blocks: &[u64]) -> Option<u64> {
     if unit <= drawn_object::GROUND {
         return None;
     }
+    if drawn_object::copied(unit) {
+        let copies = crate::profile::engines::modulesystem::pre_actor_renderer::copies_of(unit);
+        let own: Vec<u64> = copies
+            .into_iter()
+            .filter(|&p| crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(p).iter().any(|b| blocks.contains(b)))
+            .collect();
+        return match own[..] {
+            [one] => Some(one),
+            _ => None,
+        };
+    }
     let mgr = read_u64((crate::guest::loader::main_base() + AT.get()?.mgr) as u64)?;
-    let (from, along) = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::ray(*LOOKED_AT.lock().unwrap())?;
-    let clicked = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::depth_range().map(|range| {
-        let far = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of(depth, range);
-        [0, 1, 2].map(|k| from[k] + along[k] * far)
-    });
-    // Those drawn with the model: a model drawn many times at once lists them; else they are looked for around the place
-    // clicked, further each time (asking every PreActor for its models takes a fifth of a second), then among all in sight.
-    let owners_within = |around: [f32; 3], far: f32| -> Vec<u64> {
-        PlacementMgr(mgr).listed(Some((around, far))).into_iter().map(|s| s.pre_actor).filter(|&p| drawn_object::units(p).any(|u| u == unit)).collect()
-    };
-    let mut owners = if drawn_object::copied(unit) { crate::profile::engines::modulesystem::pre_actor_renderer::copies_of(unit) } else { Vec::new() };
-    for far in AROUND {
-        if !owners.is_empty() {
-            break;
-        }
-        owners = clicked.map(|at| owners_within(at, far)).unwrap_or_default();
-    }
-    if owners.is_empty() {
-        owners = owners_within(from, FAR);
-    }
-    let off = |p: u64| {
-        let (center, radius) = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(p).first().copied().or_else(|| Some((PreActor(p).spawned()?.position, 1.0)))?;
-        Some(match clicked {
-            // How far outside its sphere the place is (inside: less than 0).
-            Some(at) => (0..3).map(|k| (at[k] - center[k]).powi(2)).sum::<f32>().sqrt() - radius,
-            None => off_ray(center, from, along) / radius,
-        })
-    };
-    // One copy of a model drawn many times at once: the one whose own uniform block that draw bound.
-    if owners.len() > 1 && !blocks.is_empty() {
-        if let Some(&own) = owners.iter().find(|&&p| crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(p).iter().any(|b| blocks.contains(b))) {
-            return Some(own);
-        }
-    }
+    // Every PreActor placed, whether its actor exists or not (the game draws some without one).
+    let owners: Vec<u64> = PlacementMgr(mgr)
+        .listed(Some(([0.0; 3], f32::INFINITY)))
+        .into_iter()
+        .map(|s| s.pre_actor)
+        .filter(|&p| drawn_object::units(p).any(|u| u == unit))
+        .collect();
     match owners[..] {
         [one] => Some(one),
-        _ => owners.into_iter().filter_map(|p| Some((off(p)?, p))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1),
+        _ => None,
     }
-}
-
-/// How far a point is from a ray.
-fn off_ray(at: [f32; 3], from: [f32; 3], along: [f32; 3]) -> f32 {
-    let to = [0, 1, 2].map(|k| at[k] - from[k]);
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let far = (dot(to, along) / dot(along, along)).max(0.0);
-    let off = [0, 1, 2].map(|k| to[k] - along[k] * far);
-    dot(off, off).sqrt()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn a_stored_depth_is_a_distance() {
         let range = (0.5, 1000.0);
@@ -190,11 +155,6 @@ mod tests {
         assert!(d(0.9, range) > 4.0 && d(0.9, range) < 5.1, "most of the depth is near");
     }
 
-    #[test]
-    fn how_far_from_a_ray() {
-        assert_eq!(off_ray([10.0, 3.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0]), 3.0);
-        assert_eq!(off_ray([-4.0, 3.0, 0.0], [0.0; 3], [1.0, 0.0, 0.0]), 5.0, "behind");
-    }
 }
 
 /// Where a version keeps it (main + offset) and its members.

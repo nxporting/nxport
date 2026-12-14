@@ -587,12 +587,12 @@ impl Ctx {
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4);
             let Some((buf, off)) = self.arena.copy(&self.dev, bytes) else { return };
             self.index_buffer_bind(buf, off, vk::IndexType::UINT32);
-            self.rec.op(record::Op::DrawIndexed(v.len() as u32, instances as u32, 0, 0, base_instance.max(0) as u32));
+            self.draw_op(record::Op::DrawIndexed(v.len() as u32, instances as u32, 0, 0, base_instance.max(0) as u32));
             return;
         }
         match call {
             Draw::Arrays { first, count } => {
-                self.rec.op(record::Op::Draw(count.max(0) as u32, instances as u32, first.max(0) as u32, base_instance.max(0) as u32));
+                self.draw_op(record::Op::Draw(count.max(0) as u32, instances as u32, first.max(0) as u32, base_instance.max(0) as u32));
             }
             Draw::Elements { index_type, count, addr, base_vertex } => {
                 // Restart indices present: Metal-based hosts restart only strips and compare after adding the base
@@ -613,13 +613,13 @@ impl Ctx {
                     };
                     if let Some((buf, off, n)) = rewritten {
                         self.index_buffer_bind(buf, off, vk::IndexType::UINT32);
-                        self.rec.op(record::Op::DrawIndexed(n, instances as u32, 0, 0, base_instance.max(0) as u32));
+                        self.draw_op(record::Op::DrawIndexed(n, instances as u32, 0, 0, base_instance.max(0) as u32));
                         return;
                     }
                 }
                 let Some((buf, off, ty)) = self.index_buffer(index_type, count, addr) else { return };
                 self.index_buffer_bind(buf, off, ty);
-                self.rec.op(record::Op::DrawIndexed(count.max(0) as u32, instances as u32, 0, base_vertex, base_instance.max(0) as u32));
+                self.draw_op(record::Op::DrawIndexed(count.max(0) as u32, instances as u32, 0, base_vertex, base_instance.max(0) as u32));
             }
         }
     }
@@ -2089,6 +2089,9 @@ impl Ctx {
             offset: vk::Offset2D { x: x0, y: y0 },
             extent: vk::Extent2D { width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },
         };
+        // The viewport and scissor in effect, which a pick's repeated draw puts back (pick.rs).
+        self.cur_viewport = vp;
+        self.cur_scissor = sc;
         // Unchanged since the previous draw of this pass: nothing to set.
         let key = {
             use std::hash::Hasher;

@@ -71,8 +71,13 @@ unsafe extern "C" fn draw_copies(drawn: u64, context: u64, shape: u64, flags: u6
     draw(model.unwrap_or(GROUND), COPIES_DRAW.load(Ordering::Relaxed), [drawn, context, shape, flags])
 }
 
+/// The NVN command buffer a draw context records into, 0 if none.
+pub fn nvn_buffer(context: u64) -> usize {
+    read_u64(context + l().context_buffer).and_then(|w| read_u64(w + l().buffer_nvn)).unwrap_or(0) as usize
+}
+
 unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
-    let buffer = read_u64(args[1] + l().context_buffer).and_then(|w| read_u64(w + l().buffer_nvn)).unwrap_or(0) as usize;
+    let buffer = nvn_buffer(args[1]);
     crate::nvn::api::record_object(buffer, object);
     let done = crate::guest::call(method, &args);
     crate::nvn::api::record_object(buffer, 0);

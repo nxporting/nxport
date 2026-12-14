@@ -257,6 +257,7 @@ impl Backend for Vulkan {
             unsafe {
                 c.present_window(texture, crop);
                 c.keep_history(texture, crop, n);
+                c.pick_frame_end(n);
             }
         }
         self.frames.fetch_add(1, Ordering::AcqRel);
@@ -424,6 +425,18 @@ impl Backend for Vulkan {
 
     fn presented_frames(&self) -> u64 {
         self.frames.load(Ordering::Acquire)
+    }
+
+    fn pick_object(&self, at: [f32; 2], _named_from: u64) -> bool {
+        exec::pick_object(at)
+    }
+
+    fn picked_object(&self) -> Option<(u64, f32, Vec<u64>)> {
+        exec::picked_object()
+    }
+
+    fn main_depth(&self, storage: u64, _viewport: Option<(i32, i32, i32, i32)>) {
+        exec::set_main_depth(storage);
     }
 
     fn read_texture(&self, texture: usize, gen: u32, level: u32, layer: u32) -> Option<Texels> {

@@ -21,8 +21,11 @@ mod copy;
 mod draw;
 #[path = "record.rs"]
 mod record;
+#[path = "pick.rs"]
+mod pick;
 #[path = "decode.rs"]
 mod decode;
+pub(super) use pick::{pick_object, picked_object, set_main_depth};
 pub(super) use draw::{desc_streams, fragment_graphics_state, vertex_graphics_state, vertex_streams};
 
 /// Bindings by (NVN stage, index): the six stages' first N indices in place (the commands set and the draws read them
@@ -94,6 +97,8 @@ struct Nvn {
     rasterizer_discard: bool,
     polygon_offset: (f32, f32, f32),
     point_size: f32,
+    /// The object the game draws (Cmd::Object), 0 where it names none (pick.rs).
+    object: u64,
 }
 
 /// The render pass being recorded.
@@ -117,6 +122,9 @@ struct Pass {
     /// The targets to load or replace when rendering begins: each attachment's image, if the attachment is all of it.
     color_targets: Vec<Option<(texture::Desc, bool)>>,
     depth_target: Option<(texture::Desc, bool)>,
+    /// The depth target's storage, the image level and layer rendered, and the texture's size (kept past ensure_begun, which takes
+    /// depth_target; pick.rs).
+    depth_at: Option<(usize, u32, u32, (i32, i32))>,
     pub(super) draws: u32,
 }
 
@@ -223,6 +231,8 @@ pub struct Ctx {
     bindings_gen: u64,
     /// What `target` last resolved: image, whether the attachment is all of it, its size.
     last_target: Option<(texture::Desc, bool, (u32, u32))>,
+    /// The image level and layer the last target's view is of (pick.rs reads the depth target's texel there).
+    last_sub: (u32, u32),
     tex_memo: Box<[[draw::TexMemo; draw::TEX_MEMO]; 6]>,
     /// Bindless textures (vulkan/bindless.rs): the indices given out (made with the first draw), what handles resolved
     /// to across submits (draw.rs bindless_word; slots registered again are dropped when a submit begins: pools change
@@ -329,6 +339,12 @@ pub struct Ctx {
     /// Query and descriptor pools of retired submits, for reuse.
     free_occl: Vec<vk::QueryPool>,
     free_timestamps: Vec<vk::QueryPool>,
+    /// The look the editor asked for, its query pool, the scissor and viewport set last, and the pick pass's images (pick.rs).
+    pick: Option<pick::Pick>,
+    pick_pool: vk::QueryPool,
+    cur_scissor: vk::Rect2D,
+    cur_viewport: vk::Viewport,
+    pick_images: Vec<pick::PickImage>,
     warned: HashSet<String>,
     /// The pipeline cache (stage_cache.rs; made at the first pipeline), and pipelines created since it was last saved.
     pipeline_cache: Option<vk::PipelineCache>,
@@ -749,6 +765,7 @@ impl Ctx {
             bindings: Default::default(),
             bindings_gen: 1,
             last_target: None,
+            last_sub: (0, 0),
             ubo_memo_gen: 1,
             ubo_slot_memo: Box::new([[(0, (0, 0, 0), (0, 0, 0, None)); draw::UBO_MEMO]; 6]),
             tex_memo: Box::new([[Default::default(); draw::TEX_MEMO]; 6]),
@@ -805,6 +822,11 @@ impl Ctx {
             free_pools,
             free_occl: Vec::new(),
             free_timestamps: Vec::new(),
+            pick: None,
+            pick_pool: vk::QueryPool::null(),
+            cur_scissor: vk::Rect2D::default(),
+            cur_viewport: vk::Viewport::default(),
+            pick_images: Vec::new(),
             warned: Default::default(),
             unimplemented: Default::default(),
             pipeline_cache: None,
@@ -888,6 +910,7 @@ impl Ctx {
             let pool = self.occl.pool;
             self.rec.cmd(move |d, cb| d.device.cmd_reset_query_pool(cb, pool, 0, Occlusion::QUERIES));
         }
+        self.pick_submit_begin();
         if self.timestamps != vk::QueryPool::null() {
             let (pool, n) = (self.timestamps, 2 + if self.profile_passes { PASS_TIMESTAMPS } else { 0 });
             self.rec.cmd(move |d, cb| {
@@ -1391,7 +1414,8 @@ impl Ctx {
                 }
             }
             Cmd::SetDepthClamp(e) => self.st.depth_clamp = *e,
-            Cmd::Object(_) => {}
+            Cmd::Object(o) => self.st.object = *o,
+            Cmd::MainViewDepth => self.pick_main_view_depth(),
             Cmd::SetRasterizerDiscard(e) => self.st.rasterizer_discard = *e,
             Cmd::SetPrimitiveRestart { enable, index } => self.st.prim_restart = enable.then_some(*index),
             Cmd::SetPolygonOffset { factor, units, clamp } => self.st.polygon_offset = (*factor, *units, *clamp),
@@ -1585,6 +1609,7 @@ impl Ctx {
         let target = (desc, all_of_it, extent);
         let view = Textures::view(&self.dev, img, ty, fmt, level, 1, layer, 1, [2, 3, 4, 5], false)?;
         self.last_target = Some(target);
+        self.last_sub = (level, layer);
         Some((t, view, fmt, extent, samples, image))
     }
 
@@ -1644,9 +1669,11 @@ impl Ctx {
             }
         }
         let mut depth_target = None;
+        let mut depth_at = None;
         let depth = match self.st.depth {
             Some(r) if r.texture != 0 => self.target(&r).map(|(t, view, fmt, e, s, image)| {
                 depth_target = self.last_target.take();
+                depth_at = depth_target.as_ref().map(|d: &(texture::Desc, bool, (u32, u32))| (d.0.storage, self.last_sub.0, self.last_sub.1, (d.0.params.width, d.0.params.height)));
                 nvn_depth = (t.format as u32, r.view_format as u32);
                 extent = (extent.0.min(e.0), extent.1.min(e.1));
                 samples = s;
@@ -1707,6 +1734,7 @@ impl Ctx {
         self.pass = Some(Pass {
             color_targets,
             depth_target,
+            depth_at,
             images,
             colors,
             depth,
@@ -1720,6 +1748,9 @@ impl Ctx {
             depth_clear: None,
             draws: 0,
         });
+        if self.pick.is_some() {
+            self.pick_pass_begun();
+        }
         true
     }
 

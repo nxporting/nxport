@@ -75,6 +75,8 @@ impl std::fmt::Debug for AttribState {
 pub enum Cmd {
     /// The object drawn from here on (the engine's own; 0: none).
     Object(u64),
+    /// The world view's depth is drawn: the game's pass that reads it for the main view begins (the engine's own).
+    MainViewDepth,
     SetRenderTargets {
         colors: Vec<RtRef>,
         depth: Option<Box<RtRef>>,

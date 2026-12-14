@@ -59,6 +59,10 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
             DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
         }
+        // The world's depth is drawn by now: the texture last drawn into at that memory is the world's (others are made
+        // over the same memory at other times of the frame).
+        // SAFETY: into the command buffer this thread records (the one this pass records into).
+        unsafe { crate::nvn::api::record_main_view_depth() };
     }
     crate::guest::call(PASS.load(Ordering::Relaxed), &[this, w, view, ctx])
 }

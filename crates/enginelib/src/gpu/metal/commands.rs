@@ -674,6 +674,7 @@ impl Gfx {
                     st.depth_clamp = *on;
                 }
                 Cmd::Object(o) => st.object = *o,
+                Cmd::MainViewDepth => {}
                 Cmd::SetRasterizerDiscard(on) => {
                     st.rasterizer_discard = *on;
                 }

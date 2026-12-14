@@ -596,6 +596,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBeginRecording(cmd: *mut NvnCommand
         return;
     }
     (*cmd).recording = 1;
+    RECORDING_HERE.with(|r| {
+        let mut r = r.borrow_mut();
+        if !r.contains(&(cmd as usize)) {
+            r.push(cmd as usize);
+        }
+    });
     if ANY_RECORDING_FENCES.load(std::sync::atomic::Ordering::Acquire) {
         RECORDING_FENCES.lock().unwrap().remove(&(cmd as usize));
     }
@@ -613,6 +619,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBeginRecording(cmd: *mut NvnCommand
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBuffer) -> u64 {
     record_hle_call("hle_nvnCommandBufferEndRecording");
+    RECORDING_HERE.with(|r| r.borrow_mut().retain(|&c| c != cmd as usize));
     if cmd.is_null() || (*cmd).ops == 0 {
         return 0;
     }
@@ -1171,6 +1178,27 @@ pub(crate) unsafe fn record_object(cmd: usize, object: u64) {
     if !cmd.is_null() && (*cmd).ops != 0 {
         let ops = &mut *((*cmd).ops as *mut Vec<RecordedNvnCommand>);
         ops.push(RecordedNvnCommand { name: "object", typed: Some(typed), args: None });
+    }
+}
+
+thread_local! {
+    /// The command buffers this thread is recording (between its BeginRecording and EndRecording calls).
+    static RECORDING_HERE: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records that the world view's depth is drawn (Cmd::MainViewDepth), which the game's command memory knows nothing of,
+/// into the command buffer this thread is recording: when it records exactly one, that one takes what it draws now.
+pub(crate) unsafe fn record_main_view_depth() {
+    let Some(cmd) = RECORDING_HERE.with(|r| {
+        let r = r.borrow();
+        (r.len() == 1).then(|| r[0])
+    }) else {
+        return;
+    };
+    let cmd = cmd as *const NvnCommandBuffer;
+    if (*cmd).ops != 0 {
+        let ops = &mut *((*cmd).ops as *mut Vec<RecordedNvnCommand>);
+        ops.push(RecordedNvnCommand { name: "main view depth", typed: Some(crate::nvn::cmd::Cmd::MainViewDepth), args: None });
     }
 }
 
