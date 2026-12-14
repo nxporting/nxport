@@ -231,23 +231,29 @@ pub unsafe fn protect(start: usize, len: usize) -> Option<u64> {
     let page0 = start & !(PAGE - 1);
     let end = (start + len + PAGE - 1) & !(PAGE - 1);
 
-    // Order of page state and mprotect: NONE -> BUSY -> mprotect(Read) -> PROT.
+    // Order of page state and mprotect: NONE -> BUSY -> mprotect(Read) -> PROT. Each claimed page's state before the
+    // claim is kept: a page claimed while protected (PG_PROT) must go back to PG_PROT if the protect is abandoned (it is
+    // still read-only, and PG_NONE would tell the fault handler it is open: every later write would fault forever).
+    let mut before: smallvec::SmallVec<[u8; 16]> = smallvec::SmallVec::new();
+    let revert = |before: &[u8]| {
+        for (k, &st) in before.iter().enumerate() {
+            let c = f[first + k].load(Ordering::Acquire);
+            if c & STATE_MASK == PG_BUSY {
+                f[first + k].store((c & !STATE_MASK) | st, Ordering::Release);
+            }
+        }
+    };
     for p in first..=last {
         loop {
             let cur = f[p].load(Ordering::Acquire);
             if cur & GPU != 0 {
-                // Revert any pages we set to BUSY back to NONE
-                for q in first..p {
-                    let c = f[q].load(Ordering::Acquire);
-                    if c & STATE_MASK == PG_BUSY {
-                        f[q].store((c & !STATE_MASK) | PG_NONE, Ordering::Release);
-                    }
-                }
+                revert(&before);
                 return None;
             }
             let st = cur & STATE_MASK;
             if st == PG_BUSY {
                 if !busy_wait(&f[p]) {
+                    revert(&before);
                     return None;
                 }
                 continue;
@@ -257,6 +263,7 @@ pub unsafe fn protect(start: usize, len: usize) -> Option<u64> {
             // which the fault handler takes for already opened: every later write to the page would fault forever.
             let next = (cur & !STATE_MASK) | PG_BUSY | EVER;
             if f[p].compare_exchange_weak(cur, next, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                before.push(st as u8);
                 if cur & EVER == 0 {
                     ANY.fetch_add(1, Ordering::Relaxed);
                 }
@@ -268,12 +275,8 @@ pub unsafe fn protect(start: usize, len: usize) -> Option<u64> {
     let r = crate::platform::os::protect(page0, end - page0, crate::platform::os::Prot::Read);
     crate::gpu::backend().pages_reprotected(page0, end - page0);
     if r.is_err() {
-        for p in first..=last {
-            let cur = f[p].load(Ordering::Acquire);
-            if cur & STATE_MASK == PG_BUSY {
-                f[p].store((cur & !STATE_MASK) | PG_NONE, Ordering::Release);
-            }
-        }
+        // Protections unchanged: each page keeps the state it had.
+        revert(&before);
         return None;
     }
 
