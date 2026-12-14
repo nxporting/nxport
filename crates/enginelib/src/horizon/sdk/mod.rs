@@ -251,7 +251,50 @@ pub fn nvn_device_integer(pname: i32) -> Option<i32> {
     chain().layers.first()?.device_integers?.iter().find(|(p, _)| *p == pname).map(|&(_, v)| v)
 }
 
-/// The NVN API version this game's SDK reports (the newest layer that knows it).
+/// The newest of the `known` NVN API versions with `older`'s major (`older` itself if none is newer): what a game built
+/// between two layers accepts, as it requires its headers' major and at least their minor.
+fn nvn_api_estimate(known: impl Iterator<Item = (i32, i32)>, older: (i32, i32)) -> (i32, i32) {
+    known.filter(|a| a.0 == older.0).fold(older, |best, a| if a.1 > best.1 { a } else { best })
+}
+
+#[cfg(test)]
+mod nvn_api_tests {
+    use super::nvn_api_estimate;
+
+    #[test]
+    fn estimate_takes_the_newest_minor_of_the_same_major() {
+        let known = [(52, 32), (53, 5), (53, 312), (55, 12), (55, 15)];
+        // Between 13.3 (55.12) and 15.3 (55.15): 55.15.
+        assert_eq!(nvn_api_estimate(known.into_iter(), (55, 12)), (55, 15));
+        // After 8.2 (53.312), whose major ends there: unchanged.
+        assert_eq!(nvn_api_estimate(known.into_iter(), (53, 312)), (53, 312));
+        // Past every known value: the newest.
+        assert_eq!(nvn_api_estimate(known.into_iter(), (55, 15)), (55, 15));
+    }
+}
+
+/// The NVN API version this game's SDK reports: its own layer's. A release without a layer of its own gets the
+/// nearest older layer's (strict, guest.sdk_strict), or an estimate the game accepts: games require the major version
+/// of their headers and at least their minor, so the newest version known with the older layer's major (a newer
+/// layer's minor where the major stayed). Estimated from layers, never from one game.
 pub fn nvn_api_version() -> (i32, i32) {
-    chain().layers.iter().find_map(|l| l.nvn_api).unwrap_or((55, 15))
+    static V: OnceLock<(i32, i32)> = OnceLock::new();
+    *V.get_or_init(|| {
+        let older = chain().layers.iter().find_map(|l| l.nvn_api).unwrap_or((55, 15));
+        let own = match (version(), chain().layers.first()) {
+            (Some(v), Some(l)) => l.from.0 == v.0 && l.from.1 == v.1 && l.nvn_api.is_some(),
+            _ => true,
+        };
+        if own || crate::settings::get().guest.sdk_strict {
+            return older;
+        }
+        let estimate = nvn_api_estimate(LAYERS.iter().filter_map(|l| l.nvn_api), older);
+        if estimate != older {
+            println!(
+                "[!] SDK: NVN API {}.{} estimated for this release (its nearest older layer has {}.{}; guest.sdk_strict keeps that)",
+                estimate.0, estimate.1, older.0, older.1
+            );
+        }
+        estimate
+    })
 }

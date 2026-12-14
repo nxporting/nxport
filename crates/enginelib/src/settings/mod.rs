@@ -245,6 +245,10 @@ group! {
         fixed_guest_base: bool = false,
         /// The game's main memory block in an unlinked sparse file instead of anonymous memory (memory limits on iOS)
         file_backed_memory: bool = false,
+        /// SDK releases without a layer of their own get the nearest older layer's values unchanged (for testing what
+        /// layers are missing). Off, a value the game checks against its own headers (the NVN API version) is estimated
+        /// so that it is accepted, and the log says so
+        sdk_strict: bool = false,
         /// Run one guest thread per core at a time, as the console does (game code only; engine calls lend the core).
         /// Games whose threads on one core share data without locks need it
         guest_cores: bool = false,
