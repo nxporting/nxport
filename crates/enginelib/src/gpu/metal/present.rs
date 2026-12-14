@@ -24,11 +24,6 @@ pub fn display_pacing() -> bool {
     display_pacing_flag().load(Ordering::Relaxed)
 }
 
-pub fn toggle_display_pacing() {
-    let on = !display_pacing_flag().fetch_xor(true, Ordering::Relaxed);
-    println!("[+] Gfx: display pacing {}", if on { "on" } else { "off" });
-}
-
 /// How long to wait before starting the next frame so that it starts on the display's refresh grid (None: grid not known
 /// yet, or the last frame shown is too long ago to extrapolate from).
 /// The display's refresh period in seconds: from the rate the screen reports, else the smallest gap seen between frames

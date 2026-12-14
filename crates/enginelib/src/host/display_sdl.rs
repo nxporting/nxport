@@ -239,7 +239,7 @@ impl Host {
                 // F9, or space when no game input is bound to it (as on the Mac, controls_ui.rs): capture the frame history
                 // at the next present, to show a glitch from a live session.
                 let space_free = || mac_key(Scancode::Space).is_some_and(|k| !input::bindings().iter().any(|b| b.key == Some(k)));
-                if sc == Scancode::F9 || (sc == Scancode::Space && space_free()) {
+                if crate::settings::get().dump.captures && (sc == Scancode::F9 || (sc == Scancode::Space && space_free())) {
                     if !repeat {
                         crate::gpu::history::request();
                         println!("[+] Capture requested: the frame history is written at the next present");
@@ -390,7 +390,7 @@ impl Host {
             Event::KeyDown { scancode: Some(sc), .. } if matches!(sc, Scancode::F10 | Scancode::F11) => false,
             Event::KeyDown { scancode: Some(Scancode::Return), keymod, .. } if keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => false,
             // F9 captures in the workspace too (space is the workspace's there).
-            Event::KeyDown { scancode: Some(Scancode::F9), repeat, .. } => {
+            Event::KeyDown { scancode: Some(Scancode::F9), repeat, .. } if crate::settings::get().dump.captures => {
                 if !repeat {
                     crate::gpu::history::request();
                     println!("[+] Capture requested: the frame history is written at the next present");

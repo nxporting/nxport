@@ -493,7 +493,11 @@ group! {
         snapshot_depth: bool = false,
         /// Frames snapshotted after a --trace-on-shader trigger (with --snapshot-enc=trigger)
         snapshot_trigger_frames: u64 = 30,
-        /// Ring of the last N presented frames, written with the engine journal on F9 / space
+        /// Frame captures for diagnosing glitches: F9, space (when no game input uses it) and Tools > Capture Frame
+        /// History write the frame being shown, its per-draw trace and (with frame_history) the last frames. Off: those
+        /// keys reach the game
+        captures: bool = false,
+        /// Ring of the last N presented frames, written with the engine journal on a capture (with captures on)
         frame_history: usize = 0,
         /// Write the frame history at this presented frame
         history_dump_at: Option<u64> = None,

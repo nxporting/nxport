@@ -37,8 +37,7 @@ extern "C" {
     fn CGWarpMouseCursorPosition(p: CGPoint) -> i32;
 }
 
-/// F6, F8, F9, F10 and space as macOS virtual key codes.
-const KEY_F6: u16 = 97;
+/// F7, F8, F9, F10 and space as macOS virtual key codes.
 const KEY_F7: u16 = 98;
 const KEY_F8: u16 = 100;
 const KEY_F9: u16 = 101;
@@ -101,7 +100,7 @@ define_class!(
                 return;
             }
             // F9 captures in the workspace too (space is the workspace's there).
-            if code == KEY_F9 && crate::host::workspace::is_active() {
+            if code == KEY_F9 && crate::host::workspace::is_active() && captures() {
                 if !repeat {
                     request_capture();
                 }
@@ -119,12 +118,6 @@ define_class!(
             // log; with --frame-history also the last frames) to show a glitch from a live session.
             let space_free = || !input::bindings().iter().any(|b| b.key == Some(KEY_SPACE));
             match code {
-                // F6: display pacing of unlocked frame rates on / off (to compare by feel).
-                KEY_F6 => {
-                    if !repeat {
-                        crate::gpu::metal::toggle_display_pacing();
-                    }
-                }
                 // F8: mouse look frees the mouse, or takes it again.
                 KEY_F8 if input::mouse_look_on() => {
                     if !repeat {
@@ -138,7 +131,7 @@ define_class!(
                         crate::host::overlay::toggle_overlay();
                     }
                 }
-                _ if code == KEY_F9 || (code == KEY_SPACE && space_free()) => {
+                _ if captures() && (code == KEY_F9 || (code == KEY_SPACE && space_free())) => {
                     if !repeat {
                         request_capture();
                     }
@@ -245,6 +238,11 @@ define_class!(
         }
     }
 );
+
+/// Whether frame captures are on (settings dump.captures).
+fn captures() -> bool {
+    crate::settings::get().dump.captures
+}
 
 /// F9 / space: the frame capture of the backend in use.
 fn request_capture() {

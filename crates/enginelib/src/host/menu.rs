@@ -282,7 +282,10 @@ pub fn bar() -> Vec<Entry> {
     ]
     .into_iter()
     .chain(debug())
-    .chain([sub("Tools", vec![item("Capture Frame History", id::CAPTURE), item("Open Log", id::LOG)])])
+    .chain([sub(
+        "Tools",
+        crate::settings::get().dump.captures.then(|| item("Capture Frame History", id::CAPTURE)).into_iter().chain([item("Open Log", id::LOG)]).collect(),
+    )])
     .collect()
 }
 
@@ -703,7 +706,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
             (s.set)(!(s.get)());
         }
         id::SAVE_FOLDER => open(crate::settings::get().files.save_dir.clone().or_else(|| crate::profile::data_subdir("save"))),
-        id::CAPTURE => {
+        id::CAPTURE if crate::settings::get().dump.captures => {
             crate::gpu::history::request();
             println!("[+] Capture requested: the frame history is written at the next present");
         }

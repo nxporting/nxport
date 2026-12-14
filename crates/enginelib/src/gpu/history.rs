@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 /// Frames kept (0: off).
 pub fn len() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| crate::settings::get().dump.frame_history)
+    *N.get_or_init(|| if crate::settings::get().dump.captures { crate::settings::get().dump.frame_history } else { 0 })
 }
 
 /// The frame being recorded and the kept frames: (presented frame, its events one per line, how many). One string per
