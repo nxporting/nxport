@@ -177,11 +177,10 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetDefaults(b: *mut NvnQueueBuilder)
     record_hle_call("hle_nvnQueueBuilderSetDefaults");
     if !b.is_null() {
         std::ptr::write_bytes(b, 0, 1);
-        // Real NVN defaults are nonzero (a few MB each); match that order of
-        // magnitude so GetQueueMemorySize/the game's own sizing math stays sane
-        // even if it never calls the explicit Set*MemorySize overrides.
-        (*b).command_mem_size = 0x40000;
-        (*b).compute_mem_size = 0x40000;
+        // The defaults the device reports (NVN_DEVICE_INFO_QUEUE_COMMAND_MEMORY_DEFAULT_SIZE 82, 64 KB as nvn.h
+        // states; QUEUE_COMPUTE_MEMORY_DEFAULT_SIZE 85), so GetQueueMemorySize agrees with what the game reads.
+        (*b).command_mem_size = super::device::device_info(82).max(0) as usize;
+        (*b).compute_mem_size = super::device::device_info(85).max(0) as usize;
         (*b).control_mem_size = 0x10000;
         (*b).priority = 100; // NVN_QUEUE_PRIORITY_NORMAL
     }
@@ -388,7 +387,7 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, _sync: usize) -> u8 {
     record_hle_call("hle_nvnQueueWaitSync");
-    1 // a GPU-side wait: there is one Metal queue, which already runs command buffers in order
+    1 // a GPU-side wait: the backend runs submitted command buffers in order on one queue
 }
 
 #[no_mangle]

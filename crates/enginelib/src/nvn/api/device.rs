@@ -448,6 +448,13 @@ pub(crate) fn known_device_info(pname: i32) -> Option<i32> {
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetInteger(_device: *const (), pname: i32, v: *mut i32) {
     record_hle_call("hle_nvnDeviceGetInteger");
+    if !v.is_null() {
+        *v = device_info(pname);
+    }
+}
+
+/// What nvnDeviceGetInteger answers for `pname` (the engine's own defaults read it too, so they agree with the game).
+pub(crate) fn device_info(pname: i32) -> i32 {
     // Real NVNdeviceInfo values: a wrong one is silent corruption downstream (MEMORY_POOL_PAGE_SIZE in particular feeds
     // the game's own GPU memory-pool size and alignment math).
     const UNIFORM_BUFFER_ALIGNMENT: i32 = 0x4;
@@ -467,13 +474,11 @@ pub unsafe extern "C" fn hle_nvnDeviceGetInteger(_device: *const (), pname: i32,
     const MEMORY_POOL_PAGE_SIZE: i32 = 0x3A;
     const UNIFORM_BUFFER_UPDATE_ALIGNMENT: i32 = 0x3C;
 
-    if !v.is_null() {
-        // The game's own driver release first, where its answer is known to differ (horizon::sdk layers).
-        if let Some(known) = crate::horizon::sdk::nvn_device_integer(pname) {
-            *v = known;
-            return;
-        }
-        *v = match pname {
+    // The game's own driver release first, where its answer is known to differ (horizon::sdk layers).
+    if let Some(known) = crate::horizon::sdk::nvn_device_integer(pname) {
+        return known;
+    }
+    match pname {
             MEMORY_POOL_PAGE_SIZE => 0x10000, // 64KB -- Tegra X1 GPU memory pool page size
             MEMPOOL_TEXTURE_OBJECT_PAGE_ALIGNMENT => 0x1000, // 4KB on NX (textures and buffers may not share a 4KB-aligned region)
             UNIFORM_BUFFER_ALIGNMENT | UNIFORM_BUFFER_UPDATE_ALIGNMENT => 0x100,
@@ -498,7 +503,6 @@ pub unsafe extern "C" fn hle_nvnDeviceGetInteger(_device: *const (), pname: i32,
                     256
                 }
             },
-        };
     }
 }
 
