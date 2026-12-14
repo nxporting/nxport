@@ -118,8 +118,9 @@ pub(crate) fn set_picture_area(area: Option<[f32; 4]>) {
 }
 
 /// How much of a picture of shape `picture` an area of shape `area` shows when the picture covers it (width and height,
-/// as shares of the picture's): its middle, as much as fits. The picture is drawn at a shape the area had a frame before
-/// (or, for a game that cannot follow, at its own), so the area is always filled, with no bars and nothing stretched.
+/// as shares of the picture's): its middle, as much as fits. A game that renders at the area's shape covers it (it
+/// draws at the shape the area had a frame before); with the arguments swapped it is the share of the area a picture
+/// fitted into it takes, the bars around a game that cannot follow (metal/present.rs).
 pub fn cover(area: f32, picture: f32) -> [f32; 2] {
     if area > picture {
         [1.0, picture / area]
