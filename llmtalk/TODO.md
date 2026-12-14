@@ -246,6 +246,9 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker: 6521f8ce Metal sweep frees GPU-written textures whose contents are in guest memory (TotK's
+  260x260 terrain normal maps grew Metal memory without bound in fast flight: the user's 8.5 GB demo kill). Vulkan has
+  its own texture cache: check whether it keeps GPU-written textures forever too (a long fast flight, memory trend).
 - 2026-12-13, mac-worker: ad25d5c8 TotK aspect / ability wheel read through profile/libs (sead_projection.rs, ui2d.rs):
   profile code only, no backend change. Check: a Windows build at a 21:9 window and the ability wheel (hold L).
 - 2026-12-13, mac-worker: Windows CI was broken from 65514136 (guest::memory left the nx_native editor and used the
