@@ -417,7 +417,13 @@ impl Gpu {
 
 unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
     let mut ctx = imgui::Context::create();
-    let _ = ctx.set_ini_filename(None::<String>);
+    // Where the workspace's windows are: read and kept up by Dear ImGui (as host/overlay.rs on Metal).
+    let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
+    let _ = ctx.set_ini_filename(layout);
+    // The workspace docks its windows (host/workspace/ui.rs): enabled before the first frame and kept for the context's
+    // lifetime; inert for the other overlays.
+    let flags = ctx.io().config_flags() | imgui::ConfigFlags::DOCKING_ENABLE;
+    ctx.io_mut().set_config_flags(flags);
     // The system's UI font where there is one (else ImGui's own).
     #[cfg(windows)]
     let fonts = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"];
@@ -444,7 +450,8 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         .filter(|p| p.is_none() || crate::perf_stats::is_shader_indicator());
     let perf = crate::host::overlay::is_overlay_enabled();
     let prompt = crate::host::controller_prompt::active().is_some();
-    if (!perf && !prompt && !matches!(progress, Some(Some(_)))) || FAILED.with(|f| f.get()) {
+    let workspace = crate::host::workspace::is_active();
+    if (!perf && !prompt && !workspace && !matches!(progress, Some(Some(_)))) || FAILED.with(|f| f.get()) {
         return false;
     }
     STATE.with(|st| {
@@ -467,6 +474,10 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         io.set_display_size([w, h]);
         io.set_display_framebuffer_scale([1.0, 1.0]);
         io.set_delta_time(stats.frame_time_ms.max(1.0) / 1000.0);
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+        if workspace {
+            crate::host::workspace::ui::apply_input(o.ctx.io_mut());
+        }
         let frame = o.ctx.begin_frame();
         if perf {
             crate::host::overlay::draw_window(frame.ui(), w, &stats, &times[..count], progress == Some(None));
@@ -475,6 +486,10 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
             crate::perf_stats::draw_shader_progress(frame.ui(), w, h, done, total);
         }
         crate::host::controller_prompt::draw(frame.ui(), w, h);
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+        if workspace {
+            crate::host::workspace::ui::render(frame.ui());
+        }
         let pending = frame.render(&o.consumer);
         let result = o.gpu.textures(dev, cb, pending).and_then(|rendered| o.gpu.draw(dev, cb, image, extent, slot, rendered.draw_data()));
         if let Err(e) = result {

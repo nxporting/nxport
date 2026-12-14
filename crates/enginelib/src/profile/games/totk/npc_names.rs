@@ -50,7 +50,7 @@ fn ask(a: &At, name: &str) -> Option<String> {
     let text = std::ffi::CString::new(name).ok()?;
     let string = [text.as_ptr() as u64, name.len() as u64 + 1];
     let mut message = Message { text: 0, length: 0, id: -1 };
-    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let base = crate::guest::loader::main_base();
     // SAFETY: the game's function, with what it takes, on its main thread.
     let found = unsafe { crate::guest::call(base + a.name_of, &[&raw mut message as u64, string.as_ptr() as u64]) };
     let length = (message.length as u64).min(MAX);

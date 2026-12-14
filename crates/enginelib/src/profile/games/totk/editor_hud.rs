@@ -64,7 +64,7 @@ fn update() {
         return;
     }
     let Some(a) = AT.get() else { return };
-    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let base = crate::guest::loader::main_base();
     let Some(mgr) = read_u64((base + a.screens) as u64).and_then(read_u64).filter(|&m| m != 0) else { return };
     if !hide {
         for at in hidden.drain(..) {

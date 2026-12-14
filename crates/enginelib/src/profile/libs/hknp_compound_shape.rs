@@ -75,7 +75,7 @@ impl HknpCompoundShape {
             new.0[s..s + 8].copy_from_slice(&(target - here).to_le_bytes());
         }
         let ids = [id];
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+        let base = crate::guest::loader::main_base() as u64;
         // SAFETY: the game's function, with a live compound and an instance of the same layout as its own.
         unsafe { crate::guest::call((base + at.update_instances) as usize, &[self.0, ids.as_ptr() as u64, 1, new.0.as_ptr() as u64]) };
         true

@@ -11,7 +11,7 @@ use crate::profile::given::Given;
 pub fn model(pre_actor: u64) -> Option<u64> {
     let a = AT.get()?;
     let slot = read_u64(pre_actor + l().pre_actor_slot).filter(|&s| s != 0)?;
-    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let base = crate::guest::loader::main_base();
     // SAFETY: the game's query of a live slot; it only reads.
     Some(unsafe { crate::guest::call(base + a.drawn_model, &[slot]) }).filter(|&m| m != 0)
 }
@@ -110,7 +110,7 @@ pub fn place(pre_actor: u64) {
             } else if let (Some(a), Some(unit)) = (AT.get(), read_u64(model + l().model_unit)) {
                 let Some(size) = read_f32(unit + l().unit_size) else { continue };
                 let flag = read_u32(model + l().model_flags).unwrap_or(0) >> 7 & 1;
-                let base = crate::guest::exec::crash_handler::get_guest_base();
+                let base = crate::guest::loader::main_base();
                 let args = [instance, unit, instanced + l().model_instanced, flag as u64];
                 crate::guest::call_with_f32s(base + a.place_instanced, &args, &[size]);
             }

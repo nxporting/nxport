@@ -225,7 +225,7 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
         *((entry + at.entry_rotation) as *mut [f32; 3]) = t.rotation;
         *((entry + at.entry_scale) as *mut [f32; 3]) = t.scale;
     }
-    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let base = crate::guest::loader::main_base();
     crate::guest::call(base + at.fill_in, &[delegate, pre_actor]);
     if edit.is_some_and(|e| e.out) {
         PreActor(pre_actor).set_taken_out();

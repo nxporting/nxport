@@ -62,7 +62,7 @@ unsafe extern "C" fn edited(component: u64) -> u64 {
 }
 
 fn base() -> usize {
-    crate::guest::exec::crash_handler::get_guest_base()
+    crate::guest::loader::main_base()
 }
 
 fn manager(a: &At) -> Option<u64> {

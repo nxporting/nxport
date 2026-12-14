@@ -28,6 +28,11 @@ pub mod menu;
 #[path = "game_files.rs"]
 pub mod game_files;
 
+// The workspace (the map editor's docking UI), drawn by the Vulkan overlay where the game's UI is SDL's.
+#[cfg(windows)]
+#[path = "workspace/mod.rs"]
+pub mod workspace;
+
 
 pub mod overlay {
     pub use crate::perf_stats::*;

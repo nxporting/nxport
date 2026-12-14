@@ -261,7 +261,7 @@ pub unsafe extern "C" fn ground_carry(obj: usize) -> f32 {
 /// Replaces the controllers' hold-timer step (frames at 30 fps): the last step time_step took. The game's main loop
 /// gets here between two frames.
 pub unsafe extern "C" fn input_step(dest: usize) {
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::game_thread::run_between_frames();
     if dest == 0 {
         return;

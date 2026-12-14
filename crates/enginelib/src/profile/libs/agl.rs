@@ -226,7 +226,7 @@ fn name_dict() -> &'static std::collections::HashMap<u32, String> {
     static DICT: OnceLock<std::collections::HashMap<u32, String>> = OnceLock::new();
     DICT.get_or_init(|| {
         let mut m = std::collections::HashMap::new();
-        let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+        let base = crate::guest::loader::main_base() as u64;
         let (off, size) = crate::guest::loader::main_rodata();
         if base == 0 || size == 0 {
             return m;

@@ -62,7 +62,7 @@ pub static ASPECT_SITES: aspect::Sites = aspect::Sites {
 /// draw callback (return address main+0x763798); most of the frame's draws come through it.
 #[cfg(nx_native)]
 unsafe fn draw_item() -> u32 {
-    let base = crate::guest::exec::crash_handler::get_guest_base();
+    let base = crate::guest::loader::main_base();
     let mut fp: usize;
     std::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack));
     for _ in 0..16 {
@@ -118,7 +118,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // The scene's debug drawing (gsys::ModelScene::drawDebug, empty in retail) through agl's DevTools: the map editor's
     // primitive models. PlacementMgr: as for the editor below.
     // What the editor reads of the game is laid out so in this version.
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::main_view::install(base, mem_space, crate::profile::engines::modulesystem::editor::main_view::At {
         context_frame: 0x28,
         frame_scene: 0x1ec0,
@@ -131,7 +131,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pass: 0x96e6fc,
         call: 0x9529fc,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::At {
         drawn_unit: 0x8,
         context_buffer: 0x20,
@@ -144,7 +144,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copies: (0x45c2a90, 0x2a47078),
         model_class: 0x45bd1b8,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
         hash: 0x688b3c,
@@ -156,7 +156,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         things_size: 0x24,
         told: 0x48,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
         state_made: 3,
@@ -165,15 +165,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pause_groups: [0x3f4, 0x3f8],
         request_delete: 0x8126f0,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At { instance: 0x462ab30, lists: [0x3c0, 0x3d8, 0x3f0], list_node: 0x14 });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::framework::sp_step_rate::AT.give(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::At {
         instance: 0x4631410,
         type_count: 0x8,
         types: 0x10,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::pre_actor_renderer::AT.give(crate::profile::engines::modulesystem::pre_actor_renderer::At {
         pre_actor_slot: 0x28,
         pre_actor_instance_first: 0x30,
@@ -208,7 +208,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         place_instanced: 0x8b108c,
         drawn_model: 0x853de4,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::pre_actor::AT.give(crate::profile::engines::modulesystem::pre_actor::At {
         size: 0x100,
         actor_type: 0x18,
@@ -229,7 +229,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
         static_compound: 0xa8,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::libs::hknp_compound_shape::AT.give(crate::profile::libs::hknp_compound_shape::At {
         update_instances: 0x100a520,
         instances: 0x48,
@@ -240,7 +240,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         scale: 0x20,
         shape: 0x30,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
         instance: 0x462ac90,
         sets_owner: 200,
@@ -261,7 +261,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         component_key: 0x463bac0,
         part_shape: 0x10,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
         instance: 0x471f6e0,
         room: 0x140,
@@ -275,7 +275,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         ring_count: 0x2a8,
         ring_stride: 0x10,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     {
         crate::profile::libs::agl_dev_tools::AT.give(crate::profile::libs::agl_dev_tools::At {
             context_size: 0x80,
@@ -344,7 +344,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     super::editor_hud::install(super::editor_hud::At {
         count: 0x8,
         array: 0x10,
@@ -354,15 +354,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         screens: 0x462cb20,
         hash: 0x688b3c,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     super::npc_names::install(super::npc_names::At { name_of: 0xcfe800 });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     super::wm::module::AT.give(super::wm::module::At { instance: 0x462ada0, set_weather: 0x1e0e7d0, reset_weather: 0x1e0e8e0 });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     super::weather::install();
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {
         owner: 0x462b058,
         method_reference_positions: 0x90,
@@ -371,20 +371,20 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         method_set_extra: 0x48,
         method_clear_extra: 0x50,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::load_around::install(
         base,
         mem_space,
         crate::profile::engines::modulesystem::editor::load_around::At { kept: 0xb39be4, kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c] },
     );
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::module::game_tool_module::install(
         base,
         mem_space,
         crate::profile::engines::modulesystem::engine::module::game_tool_module::At { update: 0x28420a0 },
     );
-    #[cfg(nx_native)]
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::terrain::terrain_edit_camera::install(
         base,
         mem_space,
@@ -423,7 +423,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             view: c"Main_3D_0",
         },
     );
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {
         crate::profile::libs::agl_renderer::install(
             base,
@@ -458,7 +458,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::placement_mgr::AT.give(crate::profile::engines::modulesystem::placement_mgr::At {
         instance: 0x471f4a8,
         add: 0xad9714,
@@ -475,7 +475,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         group_pre_actors: 8,
         no_group: 0xffff_ffff,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::live_edits::install(
         base,
         mem_space,
@@ -490,7 +490,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             fill_in: 0x245e8f8,
         },
     );
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     {
         use crate::profile::engines::modulesystem::ares;
         ares::AT.give(ares::At {
@@ -513,7 +513,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
             slot_get_type: 0x38,
             slot_ptr: 0x58,
@@ -535,22 +535,22 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         env_type_info: 0x4714040,
         env_icon_names: 0x45b7178,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At {
             get_file: 0x30,
             try_get_file_path: 0x40,
             file_count: 0x38,
     });
     }
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::At {
         mgr: 0x471f4a8,
     });
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::install(
         crate::profile::engines::modulesystem::editor::Addrs { known_as: crate::profile::games::totk::npc_names::known_as },
     );
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     crate::profile::engines::modulesystem::editor::ui::register();
 }
 

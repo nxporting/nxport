@@ -80,7 +80,7 @@ fn refresh() {
         return;
     }
     *last = Some(std::time::Instant::now());
-    let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+    let base = crate::guest::loader::main_base() as u64;
     let off = AT.get().map_or(0, |a| a.placement_mgr) as u64;
     let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
     let list: Vec<(u64, u64, Arc<Primitive>)> = PlacementMgr(mgr).listed(None)

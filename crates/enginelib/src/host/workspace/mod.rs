@@ -3,7 +3,7 @@
 // tools). It receives the keyboard and mouse instead of the game: the game view queues input events on the main thread
 // (push_input), the overlay drains them into Dear ImGui and draws the workspace on the Presentation Thread (ui.rs).
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod ui;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,7 @@ pub struct Game {
 }
 
 /// One window of a profile's tools: its id and title, where it goes, whether it is open at first, and its drawing.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub struct Window {
     pub id: &'static str,
     pub title: &'static str,
@@ -37,7 +37,7 @@ pub struct Window {
 
 /// A profile's tools: its windows, its menus (drawn in the menu bar before View), what it adds to View, what it shows at the
 /// end of the menu bar, what it does each frame before the windows, and what it does when the workspace gets or loses focus.
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub struct Tools {
     pub windows: &'static [Window],
     pub menus: fn(&dear_imgui_rs::Ui),
@@ -47,16 +47,16 @@ pub struct Tools {
     pub focus: fn(bool),
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 static TOOLS: OnceLock<&'static Tools> = OnceLock::new();
 
 /// The running game's profile puts its tools in the workspace (once).
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub fn register(tools: &'static Tools) {
     let _ = TOOLS.set(tools);
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 fn tools() -> Option<&'static Tools> {
     TOOLS.get().copied()
 }
@@ -92,7 +92,7 @@ pub fn toggle() -> bool {
     } else {
         set_picture_area(None);
     }
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     if let Some(t) = tools() {
         (t.focus)(next);
     }

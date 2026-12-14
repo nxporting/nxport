@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod mods;
-#[cfg(nx_native)]
+#[cfg(nx_runtime)]
 pub mod mod_writer;
 mod romfs;
 pub(crate) mod romfs_patch;

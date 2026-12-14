@@ -53,7 +53,7 @@ pub fn instances(handle: u64) -> Vec<(HknpCompoundShape, u16)> {
     let (Some(count), Some(records)) = (read_u32(info + at.instance_count), read_u64(info + at.instances)) else {
         return out;
     };
-    let base = crate::guest::exec::crash_handler::get_guest_base() as u64;
+    let base = crate::guest::loader::main_base() as u64;
     let Some(key) = read_u64(base + at.component_key).filter(|&k| read_u64(k).is_some_and(|v| v != 0)) else {
         return out;
     };

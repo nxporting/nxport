@@ -57,6 +57,10 @@ struct Host {
     /// While Input > Controls waits for a binding: player 1's controller elements when it started, so only a newly
     /// pressed button or stick direction counts.
     capture_base: Option<[f32; 25]>,
+    /// Typed text for the workspace (on while it has focus).
+    text: sdl3::keyboard::TextInputUtil,
+    /// While the workspace steers its view with a mouse drag (the mouse hidden, relative movement).
+    steering: bool,
 }
 
 /// Create the window and run SDL's event loop. Must be called on the process main thread.
@@ -105,7 +109,7 @@ pub fn run_main_thread() -> ! {
     let mut window = window;
     let _ = window.set_size(w as u32, h as u32);
     let mut pump = sdl.event_pump().unwrap_or_else(|e| fail("SDL events", &e));
-    let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None };
+    let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false };
     host.hold_mouse(input::mouse_look_on());
     // Mouse look can be switched in the menu: the window takes or gives back the mouse when it is.
     let mut mouse_look = input::mouse_look_on();
@@ -200,6 +204,15 @@ impl Host {
             Event::KeyDown { scancode: Some(Scancode::Escape), .. } if crate::host::controller_prompt::active().is_some() => {
                 crate::host::controller_prompt::cancel();
             }
+            // F7: give the workspace (the editor) focus, or take it back, as on the Mac (controls_ui.rs).
+            #[cfg(windows)]
+            Event::KeyDown { scancode: Some(Scancode::F7), repeat, .. } => {
+                if !repeat {
+                    self.toggle_workspace();
+                }
+            }
+            #[cfg(windows)]
+            e if crate::host::workspace::is_active() && self.workspace_event(&e) => {}
             Event::KeyDown { scancode: Some(sc), keymod, repeat, .. } => {
                 input::set_usb_key(sc.to_i32() as usize, true);
                 let alt = keymod.intersects(Mod::LALTMOD | Mod::RALTMOD);
@@ -337,6 +350,94 @@ impl Host {
     fn hold_mouse(&mut self, hold: bool) {
         self.mouse.set_relative_mouse_mode(&self.window, hold);
         self.mouse_held = hold;
+    }
+
+    /// Gives the workspace focus or takes it back (F7). With focus the mouse is free and typed text goes to it; held game
+    /// keys are dropped so none is stuck across the handover.
+    #[cfg(windows)]
+    fn toggle_workspace(&mut self) {
+        let on = crate::host::workspace::toggle();
+        input::clear_keys();
+        if on {
+            self.hold_mouse(false);
+            self.text.start(&self.window);
+        } else {
+            self.steer(false);
+            self.text.stop(&self.window);
+        }
+    }
+
+    /// While the workspace steers its view: the mouse hidden and moving relatively, its movement steering.
+    #[cfg(windows)]
+    fn steer(&mut self, on: bool) {
+        if on != self.steering {
+            self.mouse.set_relative_mouse_mode(&self.window, on);
+            self.steering = on;
+        }
+    }
+
+    /// An event for the workspace while it has focus (host/workspace: macOS key codes, positions as fractions of the
+    /// window); false for one it leaves to the window (full screen, the performance overlay, controllers, quitting).
+    #[cfg(windows)]
+    fn workspace_event(&mut self, e: &Event) -> bool {
+        use crate::host::workspace::{push_input, steers, InputEvent};
+        let (w, h) = self.window.size();
+        let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+        let mods = |m: Mod| InputEvent::Mods {
+            shift: m.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD),
+            ctrl: m.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD),
+            alt: m.intersects(Mod::LALTMOD | Mod::RALTMOD),
+            sup: m.intersects(Mod::LGUIMOD | Mod::RGUIMOD),
+        };
+        match *e {
+            Event::KeyDown { scancode: Some(sc), .. } if matches!(sc, Scancode::F10 | Scancode::F11) => false,
+            Event::KeyDown { scancode: Some(Scancode::Return), keymod, .. } if keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => false,
+            // F9 captures in the workspace too (space is the workspace's there).
+            Event::KeyDown { scancode: Some(Scancode::F9), repeat, .. } => {
+                if !repeat {
+                    crate::gpu::history::request();
+                    println!("[+] Capture requested: the frame history is written at the next present");
+                }
+                true
+            }
+            Event::KeyDown { scancode: Some(sc), keymod, .. } | Event::KeyUp { scancode: Some(sc), keymod, .. } => {
+                push_input(mods(keymod));
+                if let Some(code) = mac_key(sc) {
+                    push_input(InputEvent::Key(code, matches!(e, Event::KeyDown { .. })));
+                }
+                true
+            }
+            Event::TextInput { ref text, .. } => {
+                text.chars().filter(|c| !c.is_control()).for_each(|c| push_input(InputEvent::Char(c as u32)));
+                true
+            }
+            Event::MouseMotion { x, y, xrel, yrel, .. } => {
+                push_input(if self.steering { InputEvent::MouseSteer(xrel / w, yrel / h) } else { InputEvent::MousePos(x / w, y / h) });
+                true
+            }
+            Event::MouseButtonDown { mouse_btn, x, y, .. } | Event::MouseButtonUp { mouse_btn, x, y, .. } => {
+                let down = matches!(e, Event::MouseButtonDown { .. });
+                let b = match mouse_btn {
+                    MouseButton::Left => 0u8,
+                    MouseButton::Right => 1,
+                    _ => 2,
+                };
+                if !self.steering {
+                    push_input(InputEvent::MousePos(x / w, y / h));
+                }
+                push_input(InputEvent::MouseButton(b, down));
+                // The left button steers with Alt only (Option on the Mac).
+                let alt = Mod::from_bits_truncate(unsafe { sdl3::sys::keyboard::SDL_GetModState() }.0).intersects(Mod::LALTMOD | Mod::RALTMOD);
+                self.steer(down && steers() && (b != 0 || alt));
+                true
+            }
+            Event::MouseWheel { x, y, .. } => {
+                // Dear ImGui's horizontal sense is SDL's reversed (as host/ui_sdl.rs).
+                push_input(InputEvent::MouseWheel(-x, y));
+                true
+            }
+            _ => false,
+        }
     }
 
     fn mouse_touch(&self, x: f32, y: f32) {

@@ -127,7 +127,7 @@ fn of_drawn(unit: u64, depth: f32, blocks: &[u64]) -> Option<u64> {
     if unit <= drawn_object::GROUND {
         return None;
     }
-    let mgr = read_u64((crate::guest::exec::crash_handler::get_guest_base() + AT.get()?.mgr) as u64)?;
+    let mgr = read_u64((crate::guest::loader::main_base() + AT.get()?.mgr) as u64)?;
     let (from, along) = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::ray(*LOOKED_AT.lock().unwrap())?;
     let clicked = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::depth_range().map(|range| {
         let far = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of(depth, range);

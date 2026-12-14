@@ -402,7 +402,7 @@ pub struct Switch {
 /// The title's development switches (the menu bar's Debug menu; edit mode sets them too).
 pub fn debug_switches() -> &'static [Switch] {
     match active().kind {
-        #[cfg(nx_native)]
+        #[cfg(nx_runtime)]
         GameKind::TotK => totk::DEBUG_SWITCHES,
         _ => &[],
     }
@@ -410,21 +410,21 @@ pub fn debug_switches() -> &'static [Switch] {
 
 /// Whether the game is drawn from agl's debug camera; None where the game has none.
 pub fn debug_camera() -> Option<bool> {
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     return libs::agl_renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
-    #[cfg(not(nx_native))]
+    #[cfg(not(nx_runtime))]
     None
 }
 
 /// Draws the game from agl's debug camera, or no more (between two frames, on the game's main thread).
 pub fn set_debug_camera(on: bool) {
-    #[cfg(nx_native)]
+    #[cfg(nx_runtime)]
     crate::profile::game_thread::post_between_frames(move || {
         if let Some(r) = libs::agl_renderer::Renderer::instance() {
             r.set_debug_camera_state(on);
         }
     });
-    #[cfg(not(nx_native))]
+    #[cfg(not(nx_runtime))]
     let _ = on;
 }
 

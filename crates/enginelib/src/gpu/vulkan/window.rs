@@ -234,9 +234,20 @@ impl Window {
             .subresource_range(range)];
         d.cmd_pipeline_barrier(slot.cb, vk::PipelineStageFlags::TOP_OF_PIPE, vk::PipelineStageFlags::TRANSFER, vk::DependencyFlags::empty(), &[], &[], &to_dst);
         let (full_w, full_h) = (self.extent.width as i32, self.extent.height as i32);
-        // The window's shape for a game that renders at it (macOS: host/display.rs follow_window_shape).
+        // Where the picture goes: the workspace's game window while it has focus (host/workspace picture_area), else
+        // the whole window.
         #[cfg(not(target_os = "macos"))]
-        crate::host::live::screen_shape(full_w as f64 / full_h as f64);
+        let (ax, ay, aw, ah) = match crate::host::workspace::picture_area() {
+            Some([x, y, w, h]) => {
+                let (fw, fh) = (full_w as f32, full_h as f32);
+                let (ax, ay) = (((x * fw).round() as i32).clamp(0, full_w - 1), ((y * fh).round() as i32).clamp(0, full_h - 1));
+                (ax, ay, ((w * fw).round() as i32).clamp(1, full_w - ax), ((h * fh).round() as i32).clamp(1, full_h - ay))
+            }
+            None => (0, 0, full_w, full_h),
+        };
+        // That area's shape for a game that renders at it (macOS: host/display.rs follow_window_shape).
+        #[cfg(not(target_os = "macos"))]
+        crate::host::live::screen_shape(aw as f64 / ah as f64);
         // The picture's place in the image: all of it on macOS (the drawable has the picture's shape), else the largest
         // rectangle of the picture's shape, centred, with the rest cleared to black.
         #[cfg(target_os = "macos")]
@@ -244,12 +255,12 @@ impl Window {
         #[cfg(not(target_os = "macos"))]
         let (dx, dy, dw, dh) = {
             let shape = crate::profile::rendered_aspect().unwrap_or(cw as f64 / ch as f64);
-            let (dw, dh) = if full_w as f64 > full_h as f64 * shape {
-                ((full_h as f64 * shape).round() as i32, full_h)
+            let (dw, dh) = if aw as f64 > ah as f64 * shape {
+                ((ah as f64 * shape).round() as i32, ah)
             } else {
-                (full_w, (full_w as f64 / shape).round() as i32)
+                (aw, (aw as f64 / shape).round() as i32)
             };
-            ((full_w - dw) / 2, (full_h - dh) / 2, dw.clamp(1, full_w), dh.clamp(1, full_h))
+            (ax + (aw - dw) / 2, ay + (ah - dh) / 2, dw.clamp(1, aw), dh.clamp(1, ah))
         };
         if (dw, dh) != (full_w, full_h) {
             let black = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] };
