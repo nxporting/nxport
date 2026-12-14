@@ -185,7 +185,7 @@ group! {
 
 group! {
     /// Controllers, keyboard, touch and rumble.
-    Input "Input" [swap_ab, swap_xy, no_touch, no_rumble, rumble_scale, direct_keyboard, direct_mouse, mouse_look, mouse_look_speed] {
+    Input "Input" [swap_ab, swap_xy, no_touch, no_rumble, rumble_scale, direct_keyboard, direct_mouse, mouse_look, mouse_look_speed, stick_tilt] {
         /// Controls file (default: the application data directory's controls.cfg)
         controls_file: Option<PathBuf> = None,
         /// Physical controllers: A and B by position, as on a Switch controller
@@ -207,6 +207,8 @@ group! {
         mouse_look: bool = false,
         /// How far the right stick moves for a mouse movement in mouse look (1 = default)
         mouse_look_speed: f32 = 1.0,
+        /// Stick tilt: the right stick's up and down also tilt the controller, for games that aim up and down by motion
+        stick_tilt: bool = false,
         /// Text the software keyboard returns (default: the game's initial text, else "Player"; "<cancel>" cancels)
         keyboard_text: Option<String> = None,
     }

@@ -53,6 +53,7 @@ pub mod id {
     pub const VIBRATION: u16 = 52;
     pub const TOUCH: u16 = 53;
     pub const MOUSE_LOOK: u16 = 54;
+    pub const STICK_TILT: u16 = 55;
     /// + the strength in percent.
     pub const STRENGTH: u16 = 500;
     pub const REAL_TIME: u16 = 60;
@@ -272,6 +273,7 @@ pub fn bar() -> Vec<Entry> {
                 Separator,
                 item("Touch Screen with Mouse", id::TOUCH),
                 item("Mouse Look (F8 frees the mouse)", id::MOUSE_LOOK),
+                item("Right Stick Also Tilts the Controller", id::STICK_TILT),
                 Separator,
                 Entry::Controls,
             ],
@@ -536,6 +538,7 @@ pub fn checked(cmd: u16) -> Option<bool> {
             (c - id::FIELD_OF_VIEW) as u32 == crate::profile::games::botw::aspect::field_of_view()
         }
         id::MOUSE_LOOK => live::mouse_look(),
+        id::STICK_TILT => live::stick_tilt(),
         id::EXACT_MOUSE_AIM => live::exact_mouse_aim(),
         id::DEBUG_CAMERA => crate::profile::debug_camera() == Some(true),
         c if switch_of(c).is_some() => (switch_of(c).unwrap().get)(),
@@ -691,6 +694,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
             println!("[+] Display: field of view {}", field_of_view_label(p));
         }
         id::MOUSE_LOOK => live::set_mouse_look(!live::mouse_look()),
+        id::STICK_TILT => live::set_stick_tilt(!live::stick_tilt()),
         id::EXACT_MOUSE_AIM => live::set_exact_mouse_aim(!live::exact_mouse_aim()),
         id::DEBUG_CAMERA => crate::profile::set_debug_camera(crate::profile::debug_camera() != Some(true)),
         c if switch_of(c).is_some() => {
@@ -750,7 +754,7 @@ mod tests {
             for b in &ranges[i + 1..] {
                 assert!(a.2 <= b.1 || b.2 <= a.1, "{} and {} overlap", a.0, b.0);
             }
-            for single in [id::VSYNC, id::LOW_LATENCY, id::PERF_OVERLAY, id::SHADER_INDICATOR, id::TOUCH, id::MOUSE_LOOK, id::EXACT_MOUSE_AIM, id::VIBRATION, id::LOG, id::CAPTURE, id::UNITY_UNAVAILABLE] {
+            for single in [id::VSYNC, id::LOW_LATENCY, id::PERF_OVERLAY, id::SHADER_INDICATOR, id::TOUCH, id::MOUSE_LOOK, id::STICK_TILT, id::EXACT_MOUSE_AIM, id::VIBRATION, id::LOG, id::CAPTURE, id::UNITY_UNAVAILABLE] {
                 assert!(!(a.1..a.2).contains(&single), "{} holds {single}", a.0);
             }
         }

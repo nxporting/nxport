@@ -254,10 +254,41 @@ pub(crate) fn update_mouse_tilt() {
     motion_set(0, q, ns);
 }
 
-/// Before the game reads player 1's controller: the debug input script, mouse look and the mouse tilt.
+// ---- stick tilt ----
+
+/// Degrees per second the controller turns at full stick in stick tilt (a tuning number).
+const STICK_TILT_DEG_PER_S: f64 = 150.0;
+
+/// Stick tilt (live::stick_tilt): the right stick's up and down also turn player 1's virtual controller about its
+/// pitch axis, at a rate (full stick 150 degrees a second, at most 85 degrees up or down), so games that aim up and down
+/// by motion can be played with the stick. Its left and right stay the stick's alone. The mouse tilt takes precedence
+/// while T is held.
+fn update_stick_tilt() {
+    static STATE: Mutex<Option<(f64, std::time::Instant)>> = Mutex::new(None);
+    if !crate::host::live::stick_tilt() || mouse_tilt_held() {
+        *STATE.lock().unwrap() = None;
+        return;
+    }
+    let y = super::state::NPAD_STICKS[0][3].load(Ordering::Acquire) as f64 / 0x7fff as f64;
+    let now = std::time::Instant::now();
+    let q = {
+        let mut s = STATE.lock().unwrap();
+        let (pitch, last) = s.get_or_insert((0.0, now));
+        let dt = now.duration_since(*last).as_secs_f64().min(0.1);
+        *last = now;
+        *pitch = (*pitch + y * STICK_TILT_DEG_PER_S.to_radians() * dt).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
+        qrot([*pitch, 0.0, 0.0])
+    };
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let ns = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
+    motion_set(0, q, ns);
+}
+
+/// Before the game reads player 1's controller: the debug input script, mouse look, the mouse tilt and the stick tilt.
 pub fn before_npad_read() {
     apply_script();
     update_mouse_tilt();
+    update_stick_tilt();
     update_mouse_look();
 }
 

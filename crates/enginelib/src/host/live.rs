@@ -22,6 +22,7 @@ struct Live {
     real_time_speed: AtomicBool,
     dynamic_aspect: AtomicBool,
     mouse_look: AtomicBool,
+    stick_tilt: AtomicBool,
     exact_mouse_aim: AtomicBool,
     fps_in_title: AtomicBool,
     /// settings unity.*: texture size (i32 bits), frame rate, LOD bias.
@@ -46,6 +47,7 @@ static LIVE: LazyLock<Live> = LazyLock::new(|| {
         real_time_speed: AtomicBool::new(s.totk.enhancements.dynamic_fps),
         dynamic_aspect: AtomicBool::new(s.totk.enhancements.dynamic_aspect_ratio),
         mouse_look: AtomicBool::new(s.input.mouse_look),
+        stick_tilt: AtomicBool::new(s.input.stick_tilt),
         exact_mouse_aim: AtomicBool::new(s.totk.enhancements.exact_mouse_aim),
         fps_in_title: AtomicBool::new(s.display.fps_in_title),
         unity_texture_size: AtomicU32::new(s.unity.unity_texture_size.clamp(-1, 3) as u32),
@@ -209,6 +211,16 @@ pub fn mouse_look() -> bool {
 pub fn set_mouse_look(on: bool) {
     LIVE.mouse_look.store(on, Relaxed);
     crate::config::remember(|p| p.input.mouse_look = Some(on));
+}
+
+/// Stick tilt (input.stick_tilt): the right stick's up and down also tilt the controller.
+pub fn stick_tilt() -> bool {
+    LIVE.stick_tilt.load(Relaxed)
+}
+
+pub fn set_stick_tilt(on: bool) {
+    LIVE.stick_tilt.store(on, Relaxed);
+    crate::config::remember(|p| p.input.stick_tilt = Some(on));
 }
 
 /// TotK, experimental (totk.enhancements.exact_mouse_aim): mouse look turns the camera by exact angles, not the stick.
