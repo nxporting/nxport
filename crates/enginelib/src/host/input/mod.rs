@@ -22,12 +22,14 @@ mod mouse;
 mod debug;
 mod controllers;
 mod key_names;
+mod motion;
 pub use bindings::*;
 pub use state::*;
 pub use mouse::*;
 pub use debug::*;
 pub use controllers::*;
 pub use key_names::*;
+pub use motion::*;
 
 #[cfg(test)]
 mod tests {

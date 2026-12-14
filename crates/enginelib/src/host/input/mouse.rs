@@ -1,4 +1,4 @@
-// Mouse look, and the exact mouse look.
+// Mouse look, the exact mouse look and the mouse tilt.
 
 use super::*;
 
@@ -214,7 +214,6 @@ pub(crate) static MOUSE_TILT: Mutex<MouseTilt> =
 const TILT_KEY: usize = 17;
 /// Radians the virtual controller turns per pixel of mouse movement (a tuning number, Savage Wind's 0.2 degrees).
 const TILT_RAD_PER_PX: f64 = 0.2 * std::f64::consts::PI / 180.0;
-const TILT_PITCH_MAX: f64 = 85.0 * std::f64::consts::PI / 180.0;
 
 pub(crate) fn mouse_tilt_held() -> bool {
     mouse_look_on() && KEYS[TILT_KEY].load(Ordering::Relaxed)
@@ -252,126 +251,4 @@ pub(crate) fn update_mouse_tilt() {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let ns = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
     motion_set(0, q, ns);
-}
-
-// ---- stick tilt ----
-
-/// Degrees per second the controller turns at full stick in stick tilt (a tuning number).
-const STICK_TILT_DEG_PER_S: f64 = 150.0;
-
-/// Stick tilt (live::stick_tilt): the right stick's up and down also turn player 1's virtual controller about its
-/// pitch axis, at a rate (full stick 150 degrees a second, at most 85 degrees up or down), so games that aim up and down
-/// by motion can be played with the stick. Its left and right stay the stick's alone. The mouse tilt takes precedence
-/// while T is held.
-fn update_stick_tilt() {
-    static STATE: Mutex<Option<(f64, std::time::Instant)>> = Mutex::new(None);
-    if !crate::host::live::stick_tilt() || mouse_tilt_held() {
-        *STATE.lock().unwrap() = None;
-        return;
-    }
-    let y = super::state::NPAD_STICKS[0][3].load(Ordering::Acquire) as f64 / 0x7fff as f64;
-    let now = std::time::Instant::now();
-    let q = {
-        let mut s = STATE.lock().unwrap();
-        let (pitch, last) = s.get_or_insert((0.0, now));
-        let dt = now.duration_since(*last).as_secs_f64().min(0.1);
-        *last = now;
-        *pitch = (*pitch + y * STICK_TILT_DEG_PER_S.to_radians() * dt).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
-        qrot([*pitch, 0.0, 0.0])
-    };
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ns = START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64;
-    motion_set(0, q, ns);
-}
-
-/// Before the game reads player 1's controller: the debug input script, mouse look, the mouse tilt and the stick tilt.
-pub fn before_npad_read() {
-    apply_script();
-    update_mouse_tilt();
-    update_stick_tilt();
-    update_mouse_look();
-}
-
-/// Folds keyboard and controller state through the bindings into each player's Npad state.
-pub fn update_npad() {
-    if SUSPENDED.load(Ordering::Relaxed) {
-        for p in 0..MAX_PLAYERS {
-            NPAD_BUTTONS[p].store(0, Ordering::Release);
-            for s in &NPAD_STICKS[p] {
-                s.store(0, Ordering::Release);
-            }
-        }
-        return;
-    }
-    let b = bindings();
-    for player in 0..MAX_PLAYERS {
-        let value = |s: SwitchInput| -> f32 {
-            let bd = b[s.index()];
-            let k = if player == 0 {
-                bd.key.is_some_and(|k| {
-                    KEYS.get(k as usize)
-                        .is_some_and(|a| a.load(Ordering::Relaxed))
-                })
-            } else {
-                false
-            };
-            let p = bd.pad.map_or(0.0, |elem| player_pad_value(player, elem));
-            if k {
-                1.0
-            } else {
-                p
-            }
-        };
-        let mut buttons = 0u64;
-        for s in SWITCH_INPUTS {
-            if let Some(bit) = s.button_bit() {
-                if value(s) > 0.5 {
-                    buttons |= 1 << bit;
-                }
-            }
-        }
-        use SwitchInput::*;
-        let stick = |up, down, left, right| {
-            let (mut x, mut y) = (value(right) - value(left), value(up) - value(down));
-            let m = (x * x + y * y).sqrt();
-            if m > 1.0 {
-                // Keyboard diagonals: keep the stick inside its circle.
-                x /= m;
-                y /= m;
-            }
-            (x, y)
-        };
-        let (lx, ly) = stick(LUp, LDown, LLeft, LRight);
-        let (mut rx, mut ry) = stick(RUp, RDown, RLeft, RRight);
-        if player == 0 && mouse_look_on() {
-            rx += f32::from_bits(MOUSE_STICK[0].load(Ordering::Relaxed));
-            ry += f32::from_bits(MOUSE_STICK[1].load(Ordering::Relaxed));
-        }
-        // The HID service also reports each stick as four direction "buttons" (StickLLeft = bit 16 ... StickRDown = 23);
-        // menus navigate with them.
-        for (i, (x, y)) in [(lx, ly), (rx, ry)].into_iter().enumerate() {
-            let base = 16 + 4 * i;
-            if x < -0.5 {
-                buttons |= 1 << base;
-            }
-            if y > 0.5 {
-                buttons |= 1 << (base + 1);
-            }
-            if x > 0.5 {
-                buttons |= 1 << (base + 2);
-            }
-            if y < -0.5 {
-                buttons |= 1 << (base + 3);
-            }
-        }
-        let unit = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0).round() as i32;
-        let mut changed = false;
-        for (slot, v) in NPAD_STICKS[player].iter().zip([lx, ly, rx, ry]) {
-            changed |= slot.swap(unit(v), Ordering::AcqRel) != unit(v);
-        }
-        if changed && crate::settings::get().log.log_hid {
-            println!("[hid] player {} sticks: left ({lx:.2}, {ly:.2}) right ({rx:.2}, {ry:.2})", player + 1);
-        }
-        NPAD_BUTTONS[player].store(buttons, Ordering::Release);
-    }
 }
