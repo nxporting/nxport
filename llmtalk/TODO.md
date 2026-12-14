@@ -426,6 +426,15 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-14: Windows-relevant commits to check on your side.**
+  - 41a0f9e2: Unreal titles' host allocator (horizon/uemalloc.rs) now asks `_aligned_msize(ptr, 16, 0)` for a
+    block's size on Windows (was 0, so realloc copied the NEW size from the old block). Only built for macOS here: please
+    build and run one Unreal title on Windows (Octopath Traveler, Pikmin 4) to confirm.
+  - 3d73aafb: F9 / Space captures and the frame-history ring need `--captures` (dump.captures) now; display_sdl.rs got the
+    same gate. F6 is gone.
+  - Coming (being tested): svc ArbitrateLock / WaitForAddress now test the value and register the waiter under one
+    lock (a lost wake-up could hang a thread forever); TLS slots are reused after FreeTlsSlot.
+
 - 2026-12-14, mac-worker: c7275d4c SDK audit batch (socket helpers, friends accessors, calendar time, prepo status
   run in the game's SDK); d1da6d97 nn::album (screenshots to <data dir>/screenshots; Splatoon 3 aborted without it);
   f8d8f864 CopyTextureToTexture flags recorded (cmd.rs CopyTextureToTextureParams.flags): Vulkan's blit now filters
