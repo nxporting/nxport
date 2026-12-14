@@ -330,6 +330,11 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- 2026-12-13, mac-worker: SDK audit (user: remove replacements the shipped SDK does itself; notes work/notes/SDK_AUDIT.md
+  on the Mac). 4ba04a08 play reports (PlayReport buffer work back to the SDK; Splatoon 3 needed GetSize), 31efe80c batch 1
+  (memcmp/strlen/strcmp, ldn/swkbd/hid helpers, friends ctors). b856bdf4 compile indicator. 51c2d1d6 SDK 13.3 layer
+  (Splatoon 3). Rule learned: judge an entry by what the SDK function calls, never by its name (MakeLanguageCode and
+  time CalculateSpanBetween are service requests). Windows: same tables, so run your games once with these.
 - 2026-12-13, mac-worker, MUST DO (user): the game versions of the Captain Toad: Treasure Tracker and Cuphead dumps the
   SDK layers were made from are not recorded anywhere. 51c2d1d6 dropped their addresses from the comments because an
   address without its version is wrong (rule: every game address names title AND version, read from the dump's
