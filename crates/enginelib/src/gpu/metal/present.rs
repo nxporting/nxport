@@ -172,12 +172,14 @@ pub(crate) fn start_startup_indicator() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             // Drive the indicator until the guest present hands off (handoff_startup_indicator sets STARTUP_STOP), the
-            // game presents on its own, or it clearly never will.
+            // game presents on its own, or it clearly never will (no shader work for 180 s).
+            let mut busy = std::time::Instant::now();
             while !STARTUP_STOP.load(Ordering::Relaxed)
                 && presented_frames() == 0
-                && start.elapsed() < std::time::Duration::from_secs(180)
+                && busy.elapsed() < std::time::Duration::from_secs(180)
             {
                 if crate::gpu::pipeline_list::compiling() {
+                    busy = std::time::Instant::now();
                     STARTUP_STATE.store(1, Ordering::Relaxed);
                     present_startup_indicator();
                 }

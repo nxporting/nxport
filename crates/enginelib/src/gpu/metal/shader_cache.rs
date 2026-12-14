@@ -523,7 +523,11 @@ fn compiled_stage(st: &'static CachedStage, source: impl FnOnce() -> Option<Stri
         return Some(st);
     }
     let src = source()?;
-    let lib = compile_msl(&src, &st.entry)?;
+    // Shader work like a translation: the compile indicator counts it.
+    crate::gpu::pipeline_list::stage_queued();
+    let lib = compile_msl(&src, &st.entry);
+    crate::gpu::pipeline_list::stage_done();
+    let lib = lib?;
     super::translated::register_dynamic_library(&st.entry, lib);
     compiled.lock().unwrap().insert(st.entry.clone());
     Some(st)
