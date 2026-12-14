@@ -23,9 +23,9 @@ fn bundle() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Redirects the log, and returns the app's folders and the Settings app's choices as settings layers.
-/// The app's environment (a layer below the game's profile) and the settings above it: what the app was built with
-/// (settings.toml in the bundle), then the Settings app's choices.
+/// Redirects the log, and returns the settings layers: the app's environment (its folders, a layer below the game's
+/// profile), and the layers above the profile: what the app was built with (settings.toml in the bundle), then the
+/// Settings app's choices.
 pub fn setup() -> (
     crate::settings::SettingsPatch,
     Vec<crate::settings::SettingsPatch>,

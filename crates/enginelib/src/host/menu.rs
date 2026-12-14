@@ -368,6 +368,7 @@ fn mod_enabled(name: &str) -> bool {
 fn toggle_mod(name: &str) {
     let mut d = DISABLED_MODS.lock().unwrap();
     let list = d.get_or_insert_with(|| crate::settings::get().files.disabled_mods.clone());
+    #[cfg_attr(not(windows), allow(unused_variables))]
     let now_enabled = if let Some(i) = list.iter().position(|n| n == name) {
         list.remove(i);
         true
@@ -451,7 +452,6 @@ pub fn anisotropy_label(samples: u32) -> String {
     }
 }
 
-/// A field of view choice's label.
 /// The Unity Frame Rate menu's choices (unity.unity_frame_rate; 0: the game's own).
 const UNITY_FRAME_RATES: [u32; 5] = [0, 30, 60, 120, crate::settings::UNITY_UNLIMITED];
 /// The Unity Level of Detail menu's choices (unity.unity_lod_bias, percent of the game's own).
@@ -461,6 +461,7 @@ const UNITY_LOD_BIASES: [u32; 4] = [100, 150, 200, 300];
 const TEXTURE_SIZES: [(i32, &str); 5] =
     [(-1, "Game's own"), (0, "Full"), (1, "Half"), (2, "Quarter"), (3, "Eighth")];
 
+/// A field of view choice's label.
 pub fn field_of_view_label(percent: u32) -> String {
     if percent == 100 {
         "Game's own (100%)".to_string()

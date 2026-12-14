@@ -343,9 +343,6 @@ impl Host {
         let _ = self.window.set_size(width, height);
     }
 
-    /// The game's picture is fitted into the window at the shape it renders at (16:9 letterboxed, or the window's own
-    /// with the dynamic aspect ratio: vulkan/window.rs), so the panel position is the cursor's fraction of that fitted
-    /// rectangle (window coordinates, y grows downwards).
     /// Mouse look: hold the mouse in the window (hidden, relative movement) or free it.
     fn hold_mouse(&mut self, hold: bool) {
         self.mouse.set_relative_mouse_mode(&self.window, hold);
@@ -445,7 +442,9 @@ impl Host {
         input::touch_moved(0, nx, ny);
     }
 
-    /// A window position in the game's picture, 0 to 1 across each side (outside the picture when it is letterboxed).
+    /// A window position in the game's picture, 0 to 1 across each side (outside the picture when it is letterboxed): the
+    /// picture is fitted into the window at the shape it renders at (16:9 letterboxed, or the window's own with the
+    /// dynamic aspect ratio: vulkan/window.rs); window coordinates, y grows downwards.
     fn game_position(&self, x: f32, y: f32) -> (f64, f64) {
         let (bw, bh) = self.window.size();
         let (bw, bh) = (bw as f64, bh as f64);
@@ -561,8 +560,7 @@ fn direct_mouse() -> bool {
     crate::settings::get().input.direct_mouse
 }
 
-/// A mouse button as a bindable key (input::MOUSE_KEYS).
-/// The key code of a mouse button (input::MOUSE_KEYS).
+/// The key code of a mouse button, as a bindable key (input::MOUSE_KEYS).
 fn mouse_code(button: MouseButton) -> Option<u16> {
     let i = match button {
         MouseButton::Left => 0,

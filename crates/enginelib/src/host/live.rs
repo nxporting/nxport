@@ -85,8 +85,7 @@ pub fn set_frame_limit(fps: u32) {
     crate::config::remember(|p| p.display.frame_limit = Some(fps));
 }
 
-/// How frames reach the screen (Display > Presentation).
-/// The presentation mode chosen in the menu.
+/// How frames reach the screen as chosen in the menu (Display > Presentation).
 pub fn chosen_present_mode() -> crate::settings::PresentMode {
     use crate::settings::PresentMode::*;
     [Standard, Adaptive, DisplayLink][LIVE.present_mode.load(Relaxed).min(2) as usize]
@@ -173,7 +172,7 @@ pub fn set_touch(on: bool) {
     crate::config::remember(|p| p.input.no_touch = Some(!on));
 }
 
-/// Physical controllers' A/B and X/Y by position, as on a Switch controller (host/input.rs applies them).
+/// Physical controllers' A/B and X/Y by position, as on a Switch controller (host/input/controllers.rs applies them).
 pub fn swaps() -> (bool, bool) {
     (LIVE.swap_ab.load(Relaxed), LIVE.swap_xy.load(Relaxed))
 }
@@ -238,8 +237,6 @@ pub fn set_real_time_speed(on: bool) {
     crate::config::remember(|p| p.totk.enhancements.dynamic_fps = Some(on));
 }
 
-/// TotK: the game renders at the window's shape and follows it (profile/games/totk/aspect.rs); off, its own 16:9 picture,
-/// letterboxed.
 /// Unity games' settings as the menu has them now (settings unity.*).
 pub struct UnityLive {
     pub texture_size: i32,
@@ -272,6 +269,8 @@ pub fn set_unity_lod_bias(percent: u32) {
     crate::config::remember(|p| p.unity.unity_lod_bias = Some(percent));
 }
 
+/// The game renders at the window's shape and follows it (a profile that can, e.g. profile/games/totk/aspect.rs); off,
+/// its own 16:9 picture, letterboxed.
 pub fn dynamic_aspect() -> bool {
     LIVE.dynamic_aspect.load(Relaxed)
 }
