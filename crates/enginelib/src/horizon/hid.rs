@@ -658,12 +658,6 @@ pub(crate) unsafe fn npad_states(
     static LOG_BUTTONS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if buttons != 0 && *LOG_BUTTONS.get_or_init(|| crate::settings::get().log.log_hid_buttons) {
         let fp = crate::guest_reg!(x29);
-        let lr = if fp > 0x10000 {
-            *((fp + 8) as *const usize)
-        } else {
-            0
-        };
-        let _ = lr;
         println!(
             "[hid-buttons] frame {} id {:#x} player {} buttons {:#x} attrs {:#x} callers: {}",
             crate::gpu::backend().presented_frames(),

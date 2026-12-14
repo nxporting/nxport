@@ -358,7 +358,7 @@ pub fn lookup(name: &str) -> Option<usize> {
 }
 
 /// nn::audio::GetAudioOutName(const AudioOut*): the name OpenDefaultAudioOut gave it ("DeviceOut").
-pub(crate) unsafe extern "C" fn audio_out_name(o: *const AudioOutHead) -> *const u8 {
+unsafe extern "C" fn audio_out_name(o: *const AudioOutHead) -> *const u8 {
     if o.is_null() {
         std::ptr::null()
     } else {

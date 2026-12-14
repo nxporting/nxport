@@ -359,15 +359,6 @@ unsafe extern "C" fn request_update(
     }
 }
 
-/// Channel frames that ran out of queued wave buffers mid-sound (--audio-debug prints them).
-static STARVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Aux frames processed and frames that read return data the game had not written yet (--audio-debug prints them).
-static AUX_STATS: [std::sync::atomic::AtomicU64; 2] = [
-    std::sync::atomic::AtomicU64::new(0),
-    std::sync::atomic::AtomicU64::new(0),
-];
-
 fn anomaly(msg: String) {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 60 {
@@ -1548,16 +1539,6 @@ impl Renderer {
         }
         let write_base = std::ptr::read_volatile(send_info.add(1)) as usize;
         let read_base = std::ptr::read_volatile(ret_info) as usize;
-        // Return-ring health: samples the game has written ahead of our read position (its write offset is in the CPU half
-        // of the header). Reading a frame it has not written yet plays stale samples.
-        {
-            let cpu_write = std::ptr::read_volatile((ret as *const u32).add(1)) as usize;
-            let ahead = (cpu_write + count_max - read_base) % count_max;
-            AUX_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if ahead < chans * n {
-                AUX_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        }
         for c in 0..chans {
             let (i, o) = (p[c] as usize, p[0x18 + c] as usize);
             if i >= count || o >= count {
@@ -1708,11 +1689,7 @@ fn process_wave_buffers(
     let mut y = 0;
     while y < needed {
         if !ch.valid[ch.wave_buffer_index] {
-            // Starving: plays silence until the game appends more data. Counted when it happens after the voice played
-            // something (a voice that ran to its end is not starving).
-            if ch.played_sample_count > 0 {
-                STARVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
+            // Starving: plays silence until the game appends more data.
             break;
         }
         let idx = ch.wave_buffer_index;

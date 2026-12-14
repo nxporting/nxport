@@ -14,8 +14,6 @@ pub struct DirectoryEntryRaw {
 }
 
 pub(crate) struct OpenDir {
-    #[allow(dead_code)]
-    path: String,
     entries: Vec<DirectoryEntryRaw>,
     read_index: usize,
 }
@@ -94,7 +92,6 @@ pub unsafe extern "C" fn open_directory(
     let mut dirs = OPEN_DIRS.lock().unwrap();
     let handle_idx = dirs.len();
     dirs.push(Some(OpenDir {
-        path: path_str.to_string(),
         entries,
         read_index: 0,
     }));
