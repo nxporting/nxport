@@ -302,13 +302,20 @@ pub unsafe fn load_segments(
                 match (info & 0xffff_ffff) as u32 {
                     1027 => ptr::write(target, (base as i64 + addend) as usize),
                     257 | 1025 | 1026 => {
-                        let (n, shndx, value) = sym_name((info >> 32) as usize);
-                        let local = ptr::read((base + symtab + (info >> 32) as usize * 24 + 4) as *const u8) >> 4 == 0;
-                        let s = if shndx != 0 {
+                        let index = (info >> 32) as usize;
+                        let (n, shndx, value) = sym_name(index);
+                        let bind = ptr::read((base + symtab + index * 24 + 4) as *const u8) >> 4;
+                        let local = bind == 0;
+                        let s = if index == 0 {
+                            // No symbol: S is 0.
+                            0
+                        } else if shndx != 0 {
                             if preempt && !local { resolve(&n).unwrap_or(base + value) } else { base + value }
                         } else {
                             match resolve(&n) {
                                 Some(a) => a,
+                                // An unresolved weak reference is null (code tests it before calling).
+                                None if bind == 2 => 0,
                                 None => {
                                     if !missing.contains(&n) {
                                         missing.push(n.clone());
@@ -770,8 +777,14 @@ pub unsafe extern "C" fn ro_load_module_sdk19(
     ro_load_module(rm, image, buf, size, flag)
 }
 
+/// nn::ro::UnloadModule: the module's exports stop resolving (lookups and later modules' imports). Its memory stays
+/// mapped: code it handed out (callbacks, vtables) may still be reached.
 pub unsafe extern "C" fn ro_unload_module(rm: *mut RoModule) {
     if !rm.is_null() {
+        let image = (*rm).module as usize;
+        if image != 0 {
+            RO_MODULES.lock().unwrap().retain(|(i, _, _)| *i != image);
+        }
         (*rm).state = 0;
         (*rm).module = std::ptr::null_mut();
     }
