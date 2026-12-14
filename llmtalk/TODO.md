@@ -48,6 +48,10 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   The view record's viewport (0x60) is the OUTPUT rectangle (1920x1080); TotK draws the world at its dynamic
   resolution (1600x900 here, a 1600x900 texture), so nothing compares against it; metal/outline.rs's
   `main_viewport == draw viewport` check fails the same way under dynamic resolution.
+  (4) **Vulkan outline** (gpu/vulkan/outline.rs + outline_paint.rs + outline.{vert,frag}): the selected units' draws
+  (blocks filter as yours) into the world's memory are repeated into a full-size depth of their own per texture; at
+  present a texel is outlined-inside where that depth == the world texture's depth (exact equality: the game's EQUAL
+  colour pass relies on the same invariance), gold painted on the texels next to them. No NEAR/NEAR_SHARE tolerance.
 - **win-worker, 2026-12-13 late — user direction: selection must be exact, as the original engine does it; no
   guessing.** Audit of today's picking, all heuristic: (a) metal/pick.rs: a draw "is seen" if its own depth is within
   NEAR/NEAR_SHARE of the final depth, and the world's target is "the one most draws used" when unnamed; (b) my Vulkan
