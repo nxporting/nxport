@@ -40,7 +40,6 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("__syscall_tls_get", func!(crate::guest::module_loader::sys_tls_get(_))),
     Entry("__syscall_tls_set", func!(crate::guest::module_loader::sys_tls_set(_, _))),
     Entry("clock", func!(super::super::clock())),
-    Entry("fflush", func!(libc::fflush(_))),
     Entry("memcpy", func!(crate::horizon::cxx::hle_memcpy(_, _, _))),
     Entry("memmove", func!(crate::horizon::cxx::hle_memmove(_, _, _))),
     Entry("memset", func!(crate::horizon::cxx::hle_memset(_, _, _))),

@@ -34,16 +34,10 @@ pub(crate) unsafe extern "C" fn initialize_hardware_opus_decoder(
 ) -> u32 {
     record_hle_call("codec::initialize_hardware_opus_decoder");
     if !dec.is_null() {
-        if OPUS_HANDLE.load(std::sync::atomic::Ordering::Relaxed) == 0 {
-            OPUS_HANDLE.store(
-                Box::into_raw(Box::new(OPUS_HANDLE_VTABLE.as_ptr() as usize)) as usize,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
         std::ptr::write(
             dec as *mut OpusDecoderType,
             OpusDecoderType {
-                handle: OPUS_HANDLE.load(std::sync::atomic::Ordering::Relaxed),
+                handle: &raw const OPUS_HANDLE as usize,
                 buffer: _work as usize,
                 size: _work_size,
                 sample_rate: rate,
@@ -370,7 +364,8 @@ pub(crate) unsafe extern "C" fn opus_handle_noop() -> u32 {
 
 pub(crate) static OPUS_HANDLE_VTABLE: [unsafe extern "C" fn() -> u32; 16] = [opus_handle_noop; 16];
 
-pub(crate) static OPUS_HANDLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The decoder handle: an object whose first word is OPUS_HANDLE_VTABLE.
+static OPUS_HANDLE: &[unsafe extern "C" fn() -> u32; 16] = &OPUS_HANDLE_VTABLE;
 
 /// HardwareOpusDecoderType: _handle, _buffer, _size, _sampleRate, _channelCount,
 /// _perf, _isResetRequested. Inline getters read these fields.

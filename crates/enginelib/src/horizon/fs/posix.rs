@@ -153,7 +153,8 @@ pub(crate) unsafe extern "C" fn fwrite(buf: *const u8, size: usize, count: usize
 /// fseek(FILE*, long, whence): SEEK_SET 0, SEEK_CUR 1, SEEK_END 2.
 pub(crate) unsafe extern "C" fn fseek(f: usize, off: i64, whence: i32) -> i32 {
     let pos = match whence {
-        0 => SeekFrom::Start(off.max(0) as u64),
+        0 if off < 0 => return -1,
+        0 => SeekFrom::Start(off as u64),
         1 => SeekFrom::Current(off),
         2 => SeekFrom::End(off),
         _ => return -1,
@@ -169,8 +170,10 @@ pub(crate) unsafe extern "C" fn ftell(f: usize) -> i64 {
     with_file(f, |h| h.file.stream_position().map_or(-1, |p| p as i64)).unwrap_or(-1)
 }
 
+/// fflush(FILE*): a file opened here flushes itself; anything else (the host's stdout, or NULL: every stream) goes to the
+/// host C library, whose streams the game's stdout is.
 pub(crate) unsafe extern "C" fn fflush(f: usize) -> i32 {
-    with_file(f, |h| h.file.flush().map_or(-1, |_| 0)).unwrap_or(0)
+    with_file(f, |h| h.file.flush().map_or(-1, |_| 0)).unwrap_or_else(|| libc::fflush(f as *mut libc::FILE))
 }
 
 /// fgets(char*, int, FILE*): a line, at most n - 1 bytes, NUL-terminated; null at end of file.
@@ -181,9 +184,13 @@ pub(crate) unsafe extern "C" fn fgets(buf: *mut c_char, n: i32, f: usize) -> *mu
     let got = with_file(f, |h| {
         let mut line = Vec::new();
         let mut b = [0u8; 1];
+        let mut pos = h.file.stream_position().unwrap_or(0);
         while line.len() + 1 < n as usize {
             match h.file.read(&mut b) {
                 Ok(1) => {
+                    // Patched byte by byte, so a line ends where the patched file has its newline.
+                    super::romfs_patch::patch_read(&h.path, pos, &mut b);
+                    pos += 1;
                     line.push(b[0]);
                     if b[0] == b'\n' {
                         break;

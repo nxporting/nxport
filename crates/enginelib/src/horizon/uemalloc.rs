@@ -7,7 +7,6 @@
 // host posix_memalign / malloc_size.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI64, Ordering};
 
 const NSLOT: usize = 32;
 
@@ -127,24 +126,6 @@ const TARGETS: &[UeTarget] = &[
 ];
 
 static mut HOST_VTABLE: [*const c_void; NSLOT] = [std::ptr::null(); NSLOT];
-static USED_BYTES: AtomicI64 = AtomicI64::new(0);
-static PEAK_BYTES: AtomicI64 = AtomicI64::new(0);
-
-fn track_alloc(size: usize) {
-    let s = size as i64;
-    let after = USED_BYTES.fetch_add(s, Ordering::Relaxed) + s;
-    let mut peak = PEAK_BYTES.load(Ordering::Relaxed);
-    while after > peak {
-        match PEAK_BYTES.compare_exchange_weak(peak, after, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(p) => peak = p,
-        }
-    }
-}
-
-fn track_free(size: usize) {
-    USED_BYTES.fetch_sub(size as i64, Ordering::Relaxed);
-}
 
 fn align_up(a: u32) -> usize {
     if a > 16 {
@@ -164,10 +145,6 @@ unsafe fn host_alloc(n: usize, alignment: u32) -> *mut c_void {
         if ret != 0 || ptr.is_null() {
             return std::ptr::null_mut();
         }
-        #[cfg(target_os = "macos")]
-        track_alloc(libc::malloc_size(ptr));
-        #[cfg(not(target_os = "macos"))]
-        track_alloc(n);
         ptr
     };
     #[cfg(windows)]
@@ -175,11 +152,7 @@ unsafe fn host_alloc(n: usize, alignment: u32) -> *mut c_void {
         extern "C" {
             fn _aligned_malloc(size: usize, alignment: usize) -> *mut c_void;
         }
-        let ptr = _aligned_malloc(n, align);
-        if !ptr.is_null() {
-            track_alloc(n);
-        }
-        ptr
+        _aligned_malloc(n, align)
     };
     ptr
 }
@@ -189,13 +162,7 @@ unsafe fn host_free(ptr: *mut c_void) {
         return;
     }
     #[cfg(unix)]
-    {
-        #[cfg(target_os = "macos")]
-        track_free(libc::malloc_size(ptr));
-        #[cfg(not(target_os = "macos"))]
-        track_free(0);
-        libc::free(ptr);
-    }
+    libc::free(ptr);
     #[cfg(windows)]
     {
         extern "C" {
@@ -205,17 +172,26 @@ unsafe fn host_free(ptr: *mut c_void) {
     }
 }
 
+/// The usable size of a block from host_alloc.
 unsafe fn host_size(ptr: *mut c_void) -> usize {
     if ptr.is_null() {
         return 0;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(target_vendor = "apple")]
     {
         libc::malloc_size(ptr)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     {
-        0
+        libc::malloc_usable_size(ptr)
+    }
+    #[cfg(windows)]
+    {
+        extern "C" {
+            fn _aligned_msize(ptr: *mut c_void, alignment: usize, offset: usize) -> usize;
+        }
+        // The size comes from the block's own header; the alignment argument is only checked to be a power of two.
+        _aligned_msize(ptr, 16, 0)
     }
 }
 
@@ -236,8 +212,7 @@ unsafe fn host_realloc(p: *mut c_void, n: usize, alignment: u32) -> *mut c_void 
     if q.is_null() {
         return std::ptr::null_mut();
     }
-    let copy_len = if old != 0 && old < n { old } else { n };
-    std::ptr::copy_nonoverlapping(p as *const u8, q as *mut u8, copy_len);
+    std::ptr::copy_nonoverlapping(p as *const u8, q as *mut u8, old.min(n));
     host_free(p);
     q
 }

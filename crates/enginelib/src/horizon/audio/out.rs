@@ -255,8 +255,9 @@ unsafe extern "C" fn append(o: *mut AudioOutHead, b: *mut AudioOutBuffer) -> boo
         );
         crate::host::audio::push_audio_out(pcm, (*o).channel_count.max(1) as usize);
     }
+    let sample_bytes = sample_byte_size((*o).sample_format).max(1) as u64;
     with(o, |s| {
-        let frames = size / (2 * s.channels.max(1) as u64);
+        let frames = size / (sample_bytes * s.channels.max(1) as u64);
         let d = Duration::from_nanos(frames * 1_000_000_000 / s.rate.max(1) as u64);
         s.queue.push_back((b as usize, None, d, frames));
         s.schedule(Instant::now());

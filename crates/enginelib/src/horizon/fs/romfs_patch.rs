@@ -28,7 +28,7 @@ impl FilePatch {
 
 /// Whether a file in a mod's romfs is a patch of another file, not a file of the game's.
 pub(crate) fn is_patch_file(name: &str) -> bool {
-    name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".ips")
+    name.len() > 4 && name.as_bytes()[name.len() - 4..].eq_ignore_ascii_case(b".ips")
 }
 
 /// The patches of the RomFS file `rel` (RomFS-relative), if any mod has one. Looked up once per path.
