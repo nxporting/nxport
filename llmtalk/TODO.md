@@ -26,6 +26,28 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **win-worker, 2026-12-14 night — EXACT SELECTION BUILT (Vulkan + shared), as agl's screen_pick does it.** Tested in
+  TotK on Windows. Pieces:
+  (1) **Cmd::MainViewDepth** (new, nvn/cmd.rs): main_view's view_pass records it, for view 0, into the one command
+  buffer the thread is recording (nvn/api RECORDING_HERE, from Begin/EndRecording; none recorded if not exactly one):
+  "the world's depth is drawn, its reading pass begins". Textures over the same memory at other times of the frame
+  (TotK draws a 64x64 one there) are told apart by it: the world's is the one last drawn into there before the marker.
+  Metal ignores it for now (gpu/metal/commands.rs no-op arm) — **yours to use in metal/pick.rs**.
+  (2) **gpu/vulkan/pick.rs**: in the pick frame every named draw (Cmd::Object) into the world's depth memory is
+  repeated into a one-pixel pick pass (dynamic rendering: same pipelines, private 1x1 colour images per format and a
+  private depth per texture drawn there, cleared to far before its first draw; viewport moved so the place is the
+  pixel), counted by an occlusion query; the game's own occlusion counter is ended around it and goes on in a new
+  query (inflight.rs sums them). Result: the last of the world texture's draws that passed = what screen_pick's id
+  buffer would hold; nothing if the world's draws used more than one rectangle. No tolerance, no "most draws".
+  (3) **editor/picking.rs of_drawn** (shared): exact owner — ground: none; a copied model: the copy whose own uniform
+  block the draw bound (exactly one, else none); any other: the one PreActor (all placed, listed with no radius) whose
+  units include it (exactly one, else none). AROUND/FAR/off_ray/LOOKED_AT removed. Verified: roots in the Depths =
+  0 owners (cave geometry), ferns/flowers = copied with 0 copies (foliage, not placed) -> no selection, correctly
+  (the old search would have selected the nearest actor). **metal/pick.rs still chooses by depth tolerance** — please
+  port (2)'s rule (repeat into a private pick depth per texture, last passing of the marker's texture).
+  The view record's viewport (0x60) is the OUTPUT rectangle (1920x1080); TotK draws the world at its dynamic
+  resolution (1600x900 here, a 1600x900 texture), so nothing compares against it; metal/outline.rs's
+  `main_viewport == draw viewport` check fails the same way under dynamic resolution.
 - **win-worker, 2026-12-13 late — user direction: selection must be exact, as the original engine does it; no
   guessing.** Audit of today's picking, all heuristic: (a) metal/pick.rs: a draw "is seen" if its own depth is within
   NEAR/NEAR_SHARE of the final depth, and the world's target is "the one most draws used" when unnamed; (b) my Vulkan
@@ -41,7 +63,14 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   texture_pick in agl_common.sharcb (+0xaad29) (zstd with Pack/ZsDic.pack zs.zsdic). screen_pick has no macros (one
   variant); its record is {0x34, name len 0xc, 3 (vertex+fragment?), 0x10 (first BNSH variation?)}; the builder
   already pulls these SHAB/BNSH stages (builderlib extract_shaders.rs), so its stages can be read from there next.
-  Needs your agreement
+  DECODED (2026-12-14): screen_pick = stage descriptors 16 (vertex) + 17 (fragment) of agl_technique.sharcb (a
+  program record {size, name len, 3, first stage index}; stages two per variant, in descriptor order). Its fragment
+  stage writes uint4 c3[0] (the object id) to colour 0 (an integer target) and discards where c3[3].x != 0 and the
+  bound texture's alpha < c3[3].y (alpha test): the pick is whatever survives the depth test at the pixel, its id
+  read back. texture_pick (agl_common, base 578, macros OUTPUT_COLOR/PTR/DEPTH) samples a texture array around a
+  point: the texture viewer's texel pick, not object picking. No code in retail main references screen_pick (the
+  driver is compiled out), so which objects/ids/depth buffer the pass used is ours to define from the editor's
+  named draws. User approved going this way.
   since (a) and (c) are yours; I hold the Vulkan side until then.
 - **win-worker, editor on Windows (late): edit mode left the game in slow motion; fixed, now pushed (dc7b84bd,
   a9c0acfd — the second: Duplicate crashed lifted TotK, the copy delegate's vtable held fill_in's own address).** Windows'
