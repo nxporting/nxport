@@ -1,4 +1,4 @@
-// nn::ui2d: layouts and their panes, as the profiles' HUD hooks read and change them (TotK's hud.rs, BotW's hud.rs).
+// nn::ui2d: layouts, their panes and their animations, as the profiles' hooks read and change them.
 
 use crate::profile::given::Given;
 
@@ -28,6 +28,20 @@ impl Layout {
     pub fn name(&self) -> &[u8] {
         // SAFETY: the game's string, NUL-terminated.
         self.name_ptr().map_or(&[], |p| unsafe { c_str(p, 64) })
+    }
+
+    /// Its animations' resources (each AnimTransform's ResAnimationBlock), in the order of its list.
+    pub fn anim_resources(&self) -> Vec<usize> {
+        let Some((head_at, link, resource)) = AT.get().and_then(|at| at.anim_list) else { return Vec::new() };
+        let head = self.0 + head_at;
+        let mut out = Vec::new();
+        // SAFETY: the layout's list of its AnimTransforms (prev, next), each linked at `link`.
+        let mut node = unsafe { *((head + 8) as *const usize) };
+        while node != 0 && node != head && out.len() < 64 {
+            out.push(unsafe { *((node - link + resource) as *const usize) });
+            node = unsafe { *((node + 8) as *const usize) };
+        }
+        out
     }
 
     /// Its size (width, height in layout units).
@@ -177,6 +191,8 @@ pub struct At {
     pub pane_flags: usize,
     pub pane_name: usize,
     pub pane_children: usize,
+    /// The layout's list of AnimTransforms (its head), where a transform is linked into it, and its resource; where known.
+    pub anim_list: Option<(usize, usize, usize)>,
 }
 
 pub static AT: Given<At> = Given::new();

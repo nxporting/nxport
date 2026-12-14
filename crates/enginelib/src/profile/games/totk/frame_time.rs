@@ -181,26 +181,17 @@ pub unsafe extern "C" fn time_step(timer: usize, interval: i32) {
 /// animation advances, as at 30 fps, and the rest of the animation keeps its timing. Called before each layout
 /// calculation (aspect.rs's hook).
 pub unsafe fn short_cut_bg_keys(layout: usize) {
-    const NAME: &[u8] = b"ShortCutBG_00\0";
-    let name = *((layout + 0x30) as *const usize);
-    if name == 0 || std::slice::from_raw_parts(name as *const u8, NAME.len()) != NAME {
+    let layout = crate::profile::libs::ui2d::Layout(layout);
+    if layout.name() != b"ShortCutBG_00" {
         return;
     }
-    // nn::ui2d::Layout: the animation list's head at +8 (prev, next); an AnimTransform's link is at +8, its resource
-    // (the pai1 block) at +0x18.
-    let head = layout + 8;
-    let mut node = *((head + 8) as *const usize);
-    let mut guard = 0;
-    while node != 0 && node != head && guard < 64 {
-        let res = *((node - 8 + 0x18) as *const usize);
+    for res in layout.anim_resources() {
         if res != 0 && patch_visibility_steps(res) {
             static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if !LOGGED.swap(true, Ordering::Relaxed) {
                 println!("[+] Ability wheel: its background is captured on the first update after opening, at any frame rate");
             }
         }
-        node = *((node + 8) as *const usize);
-        guard += 1;
     }
 }
 

@@ -95,6 +95,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // 1. Screen shapes, installed whatever the settings: the dynamic aspect ratio is switched while the game runs
     //    (host/live.rs), and a lifted game keeps the hooks it was lifted with.
     crate::profile::libs::ui2d::AT.give(super::UI2D);
+    crate::profile::libs::sead_projection::AT.give(super::SEAD_PROJECTION);
     aspect::install(base, mem_space, &ASPECT_SITES);
     // 2. Game time from real time, and the pacer unlocked; the frame-rate setting caps it while the game runs.
     // Installed whatever the setting, as the aspect hooks.

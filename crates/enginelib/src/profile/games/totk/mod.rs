@@ -21,6 +21,10 @@ pub mod v1_1_2;
 
 pub use options::{Options, OptionsPatch};
 
+/// Where the game's sead keeps a PerspectiveProjection's members (1.0.0 and 1.1.2).
+pub const SEAD_PROJECTION: crate::profile::libs::sead_projection::At =
+    crate::profile::libs::sead_projection::At { dirty: 0x8, fovy: 0xa0, aspect: 0xb0 };
+
 /// Where the game's nn::ui2d keeps a layout's and a pane's members (1.0.0 and 1.1.2).
 pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At {
     layout_root: 0x18,
@@ -31,6 +35,7 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
     pane_flags: 0x58,
     pane_name: 0xb0,
     pane_children: 0x20,
+    anim_list: Some((0x8, 0x8, 0x18)),
 };
 
 /// The development switches: the HUD, the weather and blood moons as the game's own would have them.

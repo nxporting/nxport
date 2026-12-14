@@ -26,6 +26,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
+use crate::profile::libs::sead_projection::PerspectiveProjection;
+use crate::profile::libs::ui2d::{Layout as UiLayout, Pane};
 use crate::profile::readable;
 
 /// Where one version's code is (offsets in main). Each site is checked against the code it expects before any is
@@ -61,16 +63,6 @@ const SIXTEEN_NINTHS: f32 = 16.0 / 9.0;
 /// The narrowest shape (9:21).
 const NARROWEST: f32 = 9.0 / 21.0;
 
-// sead::PerspectiveProjection: the matrix dirty flag +8, fovy +0xa0, sin / cos / tan of fovy / 2 +0xa4 / +0xa8 / +0xac,
-// aspect +0xb0.
-const PROJ_DIRTY: usize = 8;
-const PROJ_FOVY: usize = 0xa0;
-const PROJ_ASPECT: usize = 0xb0;
-// Pane fields (hud.rs): translation +0x30 (x, y, z), flags +0x58 (bit 0 visible, 0x10 matrix dirty).
-const PANE_TRANSLATE: usize = 0x30;
-const PANE_FLAGS: usize = 0x58;
-// Layout: its root pane.
-const LAYOUT_ROOT: usize = 0x18;
 
 /// The aspect the game renders at (f32 bits); 0 until one is set: the hooks then keep the game's own behaviour.
 static ASPECT: AtomicU32 = AtomicU32::new(0);
@@ -116,14 +108,12 @@ pub fn set_aspect(aspect: f64) {
     for (p, vt) in PROJECTIONS.iter().zip(&VTABLES) {
         let p = p.load(Ordering::Relaxed);
         unsafe {
-            if p != 0
-                && readable(p, PROJ_ASPECT + 4)
-                && *(p as *const usize) == vt.load(Ordering::Relaxed)
-                && (*((p + PROJ_ASPECT) as *const AtomicU32))
-                    .compare_exchange(old, a, Ordering::Relaxed, Ordering::Relaxed)
-                    .is_ok()
+            let proj = PerspectiveProjection(p);
+            let Some(aspect) = proj.aspect().filter(|_| p != 0 && readable(p, proj.size())) else { continue };
+            if *(p as *const usize) == vt.load(Ordering::Relaxed)
+                && (*(aspect as *const AtomicU32)).compare_exchange(old, a, Ordering::Relaxed, Ordering::Relaxed).is_ok()
             {
-                *((p + PROJ_DIRTY) as *mut u8) = 1;
+                proj.mark_dirty();
             }
         }
     }
@@ -151,10 +141,12 @@ fn record(p: usize) {
 /// and sin, cos and fovy derived from it. Other projections keep the game's values.
 unsafe fn vert_plus(p: usize) {
     let a = ASPECT.load(Ordering::Relaxed);
-    if a == 0 || f32::from_bits(a) >= SIXTEEN_NINTHS || *((p + PROJ_ASPECT) as *const u32) != a {
+    let proj = PerspectiveProjection(p);
+    let (Some(aspect), Some(f)) = (proj.aspect(), proj.fovy()) else { return };
+    if a == 0 || f32::from_bits(a) >= SIXTEEN_NINTHS || *(aspect as *const u32) != a {
         return;
     }
-    let f = (p + PROJ_FOVY) as *mut f32;
+    let f = f as *mut f32;
     let tan = *f.add(3) * (SIXTEEN_NINTHS / f32::from_bits(a));
     let cos = 1.0 / (1.0 + tan * tan).sqrt();
     *f = 2.0 * tan.atan();
@@ -180,8 +172,11 @@ pub unsafe extern "C" fn view_ratio(this: usize, proj: usize, w: f32, h: f32) ->
         0 => w / h,
         a => f32::from_bits(a),
     };
-    *((proj + PROJ_DIRTY) as *mut u8) = 1;
-    *((proj + PROJ_ASPECT) as *mut f32) = r;
+    let p = PerspectiveProjection(proj);
+    p.mark_dirty();
+    if let Some(aspect) = p.aspect() {
+        *aspect = r;
+    }
     record(proj);
     this
 }
@@ -194,15 +189,18 @@ pub unsafe extern "C" fn camera_aspect(proj: usize, cam_aspect: *const f32) {
     if a != 0 && v.to_bits() == LAUNCH.load(Ordering::Relaxed) {
         v = f32::from_bits(a);
     }
-    *((proj + PROJ_DIRTY) as *mut u8) = 1;
-    *((proj + PROJ_ASPECT) as *mut f32) = v;
+    let p = PerspectiveProjection(proj);
+    p.mark_dirty();
+    if let Some(aspect) = p.aspect() {
+        *aspect = v;
+    }
     record(proj);
     vert_plus(proj);
 }
 
 /// The end of setFovy_ (tan stored): the matrix marked dirty, then Vert+.
 pub unsafe extern "C" fn fovy_set(proj: usize) {
-    *((proj + PROJ_DIRTY) as *mut u8) = 1;
+    PerspectiveProjection(proj).mark_dirty();
     vert_plus(proj);
 }
 
@@ -211,17 +209,20 @@ pub unsafe extern "C" fn fovy_set(proj: usize) {
 unsafe fn place(pane: usize, src: *const f32) -> f32 {
     let (fx, fy) = factors();
     let (x, y) = (*src * fx, *src.add(1) * fy);
-    let t = (pane + PANE_TRANSLATE) as *mut f32;
-    *t = x;
-    *t.add(1) = y;
-    *(t.add(2) as *mut u32) = 0;
-    *((pane + PANE_FLAGS) as *mut u8) |= 0x10;
+    let pane = Pane(pane);
+    if let Some([tx, _]) = pane.translate() {
+        let t = tx as *mut f32;
+        *t = x;
+        *t.add(1) = y;
+        *(t.add(2) as *mut u32) = 0;
+        pane.mark_dirty();
+    }
     y
 }
 
 /// A pane shown at a projected point: made visible, then placed. Returns the y (s0: one caller keeps it).
 pub unsafe extern "C" fn pane_show_at(pane: usize, src: *const f32) -> f32 {
-    *((pane + PANE_FLAGS) as *mut u8) |= 1;
+    Pane(pane).set_visible(true);
     place(pane, src)
 }
 
@@ -246,7 +247,8 @@ pub unsafe extern "C" fn floor_point(src: *const f32) -> crate::guest::exec::hle
 pub unsafe extern "C" fn layout_calculate(layout: usize, arg: u64) -> crate::guest::exec::hle_abi::U64Pair {
     super::frame_time::short_cut_bg_keys(layout);
     super::hud::calculate(layout);
-    crate::guest::exec::hle_abi::U64Pair(*((layout + LAYOUT_ROOT) as *const usize) as u64, arg)
+    let root = UiLayout(layout).root().map_or(0, |p| p.0);
+    crate::guest::exec::hle_abi::U64Pair(root as u64, arg)
 }
 
 // The draw context's NVN command buffer (the context VideoRenderer records its copies into).

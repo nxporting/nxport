@@ -139,6 +139,7 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
     pane_flags: 0x58,
     pane_name: 0xb8,
     pane_children: 0x20,
+    anim_list: None,
 };
 
 pub static HUD_V1_9_0: hud::Sites = hud::Sites {
