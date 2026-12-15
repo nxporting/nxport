@@ -24,6 +24,14 @@ pub(crate) unsafe extern "C" fn out_true(out: *mut bool) -> u32 {
     RESULT_SUCCESS
 }
 
+/// AsyncContext::HasDone(bool* out) (this in x0): nothing runs asynchronously offline, so every operation is done.
+pub(crate) unsafe extern "C" fn async_has_done(_this: *mut u8, out: *mut bool) -> u32 {
+    if !out.is_null() {
+        *out = true;
+    }
+    RESULT_SUCCESS
+}
+
 pub(crate) unsafe extern "C" fn get_friend_list(out_count: *mut i32) -> u32 {
     if !out_count.is_null() {
         *out_count = 0;
