@@ -182,6 +182,22 @@ pub(crate) fn device_info(pname: i32) -> i32 {
     if let Some(known) = crate::horizon::sdk::nvn_device_integer(pname) {
         return known;
     }
+    // API 55 drivers: the 55.15 driver's own table (the API version itself is the game's).
+    let api = crate::horizon::sdk::nvn_api_version();
+    if api.0 == 55 {
+        return match pname {
+            0 => api.0,
+            1 => api.1,
+            p => match NVN_55_DEVICE_TABLE.get(p as usize) {
+                Some(&v) => v as i32,
+                None => {
+                    println!("[!] nvnDeviceGetInteger: pname {p} is past the driver's table; answering 0");
+                    0
+                }
+            },
+        };
+    }
+    // Older drivers: the X1's values as far as they are known; their tables have not been read.
     match pname {
             MEMORY_POOL_PAGE_SIZE => 0x10000, // 64KB -- Tegra X1 GPU memory pool page size
             MEMPOOL_TEXTURE_OBJECT_PAGE_ALIGNMENT => 0x1000, // 4KB on NX (textures and buffers may not share a 4KB-aligned region)
@@ -211,7 +227,8 @@ pub(crate) fn device_info(pname: i32) -> i32 {
 }
 
 /// What the NVN 55.15 driver (BotW 1.8.2's) answers for each device info, as Savage Wind (MIT) read it from the
-/// driver's table: the answer for queries nxport has no reasoned value of its own for (above). Indices 23 / 24 are the
+/// driver's table: every answer for games on API 55 (after their release's known differences), and for older drivers
+/// the answer to queries with no value of their own (above). Indices 23 / 24 are the
 /// scratch memory scale factors (minimum, recommended), 85 the default per-queue compute memory size.
 pub(crate) const NVN_55_DEVICE_TABLE: [u32; 105] = [
     55, 15, 14, 0x10000, 0x100, 8, 0x10, 4, 0x10, 0x20, // 0-9
