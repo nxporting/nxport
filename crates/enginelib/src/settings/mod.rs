@@ -153,7 +153,7 @@ group! {
 
 group! {
     /// The window and presentation.
-    Window "Display" [no_vsync, low_latency, frame_limit, present_mode, perf_overlay, shader_indicator, fps_in_title, launch_aspect, stretch, field_of_view] {
+    Window "Display" [no_vsync, low_latency, frame_limit, present_mode, perf_overlay, shader_indicator, fps_in_title, launch_aspect, stretch] {
         /// No window (frame dumps still work)
         headless: bool = false,
         /// VSync off: frames go to the screen without waiting for its refresh (lower latency, possible tearing)
@@ -177,9 +177,6 @@ group! {
         launch_aspect: Option<Aspect> = None,
         /// Fill the window edge to edge
         stretch: bool = false,
-        /// Breath of the Wild: the field of view in play, percent of the game's own (70 to 150; 100: the game's).
-        /// Cutscenes, conversations and other events keep the game's framing
-        field_of_view: u32 = 100,
     }
 }
 
@@ -286,9 +283,6 @@ group! {
         /// Anisotropic filtering: samples for mip-mapped textures seen at an angle, such as the ground and paths
         /// (1: the game's own; 2, 4, 8 or 16)
         anisotropy: u32 = 1,
-        /// Draw distance, in percent of the game's own (100 to 150): how far away placed actors (trees, rocks,
-        /// buildings, enemies) appear, in Breath of the Wild
-        draw_distance: u32 = 100,
         /// Render the game's scene at this multiple of its own resolution (1-4; games whose profile knows their scene
         /// size; applies at launch)
         resolution_scale: u32 = 1,
@@ -679,6 +673,7 @@ group! {
 
 pub(crate) use group;
 
+use crate::profile::games::botw::{Options as BotwOptions, OptionsPatch as BotwOptionsPatch};
 use crate::profile::games::totk::{Options as TotkOptions, OptionsPatch as TotkOptionsPatch};
 
 /// Every setting.
@@ -736,6 +731,10 @@ pub struct Settings {
     #[patch(nesting)]
     #[patch(attribute(command(flatten)))]
     pub totk: TotkOptions,
+    /// The Legend of Zelda: Breath of the Wild.
+    #[patch(nesting)]
+    #[patch(attribute(command(flatten)))]
+    pub botw: BotwOptions,
     #[patch(nesting)]
     #[patch(attribute(command(flatten)))]
     pub unity: Unity,

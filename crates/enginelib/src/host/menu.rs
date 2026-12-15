@@ -656,7 +656,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => {
             let p = (c - id::DRAW_DISTANCE) as u32 * 25;
             crate::profile::games::botw::draw_distance::set_percent(p);
-            crate::config::remember(|s| s.graphics.draw_distance = Some(p));
+            crate::config::remember(|s| s.botw.enhancements.draw_distance = Some(p));
             println!("[+] Graphics: draw distance {p}%");
         }
         c if (id::ANISOTROPY..id::ANISOTROPY + 17).contains(&c) => {
@@ -694,7 +694,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
             let p = (c - id::FIELD_OF_VIEW) as u32;
             crate::profile::games::botw::aspect::set_field_of_view(p);
-            crate::config::remember(|s| s.display.field_of_view = Some(p));
+            crate::config::remember(|s| s.botw.enhancements.field_of_view = Some(p));
             println!("[+] Display: field of view {}", field_of_view_label(p));
         }
         id::MOUSE_LOOK => live::set_mouse_look(!live::mouse_look()),

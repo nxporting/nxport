@@ -6,7 +6,10 @@ pub mod aspect;
 pub mod frame_time;
 pub mod draw_distance;
 pub mod hud;
+pub mod options;
 pub mod render_size;
+
+pub use options::{Options, OptionsPatch};
 
 pub static V1_0_0: VersionProfile = VersionProfile {
     version_string: "1.0.0",

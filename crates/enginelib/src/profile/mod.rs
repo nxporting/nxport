@@ -251,6 +251,7 @@ pub fn option_sections<'a>(
 ) -> Vec<(&'static str, &'a mut dyn crate::settings::edit::Section)> {
     match p.kind {
         GameKind::TotK => s.totk.sections(),
+        GameKind::BotW => s.botw.sections(),
         _ => Vec::new(),
     }
 }
@@ -259,6 +260,9 @@ pub fn option_sections<'a>(
 pub fn keep_own_options(p: Option<&GameProfile>, patch: &mut crate::settings::SettingsPatch) {
     if !p.is_some_and(|p| p.kind == GameKind::TotK) {
         patch.totk = totk::OptionsPatch::default();
+    }
+    if !p.is_some_and(|p| p.kind == GameKind::BotW) {
+        patch.botw = botw::OptionsPatch::default();
     }
 }
 

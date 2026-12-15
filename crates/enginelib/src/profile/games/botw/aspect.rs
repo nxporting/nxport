@@ -23,7 +23,7 @@
 // against the code. Savage Wind takes the world camera to be a projection whose far plane is over 10000; here it is
 // the game's own object instead.
 //
-// The field of view (set_field_of_view, settings display.field_of_view: 70 to 150% of the game's) scales the world
+// The field of view (set_field_of_view, settings botw.enhancements.field_of_view: 70 to 150% of the game's) scales the world
 // camera's in play, in the same hook: its fovy and the sine, cosine and tangent of its half are written into that
 // projection before the aspect is applied, so the game's copies of it (getFovy / setFovy) and the shadow cascades
 // fitted to it see the view drawn. The world camera's projection is the game's own object, not a guess from its
@@ -352,11 +352,11 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     INSTALLED.store(true, Ordering::Relaxed);
     let settings = crate::settings::get();
     if has_field_of_view() {
-        set_field_of_view(settings.display.field_of_view);
+        set_field_of_view(settings.botw.enhancements.field_of_view);
         if field_of_view() != 100 {
             println!("[+] Aspect: the world camera's field of view in play is {}% of the game's", field_of_view());
         }
-    } else if settings.display.field_of_view != 100 {
+    } else if settings.botw.enhancements.field_of_view != 100 {
         println!("[!] Aspect: no field of view setting for this version; the game's is kept");
     }
     if settings.totk.enhancements.dynamic_aspect_ratio {

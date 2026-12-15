@@ -20,7 +20,7 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// The draw distance setting in percent of the game's own (100).
 pub fn percent() -> u32 {
     match PERCENT.load(Ordering::Relaxed) {
-        0 => crate::settings::get().graphics.draw_distance.clamp(50, 150),
+        0 => crate::settings::get().botw.enhancements.draw_distance.clamp(50, 150),
         p => p,
     }
 }
