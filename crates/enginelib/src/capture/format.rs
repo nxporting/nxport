@@ -117,6 +117,16 @@ pub fn read_bin<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
     bincode::deserialize_from(z).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The version a frame.bin was written with: its first field, read before the rest so that a capture of another layout
+/// is reported as such rather than failing to decode.
+pub fn read_version(path: &Path) -> Result<u32, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut z = zstd::Decoder::new(std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
+    let mut v = [0u8; 4];
+    z.read_exact(&mut v).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(u32::from_le_bytes(v))
+}
+
 /// Writes a sequence of values to one zstd stream (textures.bin): each value prefixed by a 1, then a 0.
 pub struct SeqWriter(zstd::Encoder<'static, std::io::BufWriter<std::fs::File>>);
 

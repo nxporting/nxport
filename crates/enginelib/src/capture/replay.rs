@@ -394,15 +394,15 @@ fn tolerance(dir: &Path, backend: &str) -> Result<Tolerance, String> {
 /// Runs the capture in `dir` on the installed backend. Must be called once per process, before anything else used
 /// the frontend or the backend.
 pub fn run(dir: &Path, opts: &Options) -> Result<Report, String> {
-    let frame: Frame = format::read_bin(&dir.join("frame.bin"))?;
-    if frame.version != format::VERSION {
+    let version = format::read_version(&dir.join("frame.bin"))?;
+    if version != format::VERSION {
         return Err(format!(
-            "{}: capture version {}, this build reads {}",
+            "{}: capture version {version}, this build reads {}: record the capture again",
             dir.display(),
-            frame.version,
             format::VERSION
         ));
     }
+    let frame: Frame = format::read_bin(&dir.join("frame.bin"))?;
     let tol = tolerance(dir, &opts.backend)?;
     let t0 = std::time::Instant::now();
     let (ranges, bytes) = match MAPPED.get() {
