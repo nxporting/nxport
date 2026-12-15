@@ -130,6 +130,8 @@ struct AtomicSequence {
     end_idx: usize,
     insns: Vec<AtomicSeqInsn>,
     reg_used: [bool; 32],
+    /// Some instruction of the window addresses or names sp (the stub then cannot move sp around it).
+    uses_sp: bool,
     needs_tls_load: bool,
     needs_tls_store: bool,
 }
@@ -266,6 +268,7 @@ impl TrampolineIsland {
                             if touches {
                                 let mut seq_insns = Vec::new();
                                 let mut reg_used = [false; 32];
+                                let mut uses_sp = false;
                                 let mut needs_tls_load = false;
                                 let mut needs_tls_store = false;
                                 let mut x18_written = false;
@@ -309,6 +312,14 @@ impl TrampolineIsland {
 
                                     let mut written_here = false;
                                     let mut read_here = false;
+                                    if insn
+                                        .op_str()
+                                        .unwrap_or("")
+                                        .split(|c: char| !c.is_ascii_alphanumeric())
+                                        .any(|t| t == "sp" || t == "wsp")
+                                    {
+                                        uses_sp = true;
+                                    }
 
                                     for r in
                                         detail.regs_read().iter().chain(detail.regs_write().iter())
@@ -397,6 +408,7 @@ impl TrampolineIsland {
                                         end_idx: j,
                                         insns: seq_insns,
                                         reg_used,
+                                        uses_sp,
                                         needs_tls_load,
                                         needs_tls_store,
                                     },
@@ -1192,9 +1204,11 @@ impl TrampolineIsland {
         Ok(words.len())
     }
 
-    /// Emits a zero-store atomic sequence stub (ldxr .. stxr):
-    /// Preserves caller-saved scratch registers in FP/SIMD register d31 with zero memory stores,
-    /// ensuring the hardware exclusive monitor is never reset during the atomic window.
+    /// Emits the stub of an exclusive sequence (ldxr .. stxr) that uses x18: the sequence with x18 renamed to `repl_idx`,
+    /// a register it does not use. No store may run between ldxr and stxr (it can clear the exclusive monitor), so
+    /// `repl_idx` and the `scratch_idx` the TLS accesses need are saved before the ldxr and restored after the stxr or at
+    /// an exit: on the stack (stp before, ldp after). A window that addresses sp keeps them in d30 / d31 instead, which
+    /// loses the guest's v30 / v31 (no such window seen so far; logged).
     unsafe fn emit_atomic_sequence_stub(
         &mut self,
         seq: &AtomicSequence,
@@ -1205,21 +1219,42 @@ impl TrampolineIsland {
         let stub_ptr = stub_addr as *mut u32;
         let mut words: Vec<u32> = Vec::with_capacity(32);
         let imm_scaled = (self.pthread_key_offset / 8) as u32;
-
-        // 0. Preserve repl_idx in FP register d30 (scratch register preserved with zero memory stores)
-        words.push(0x9E670000u32 | (repl_idx << 5) | 30); // fmov d30, repl_idx
-
-        // 1. Entry: Load x18 from TLS into repl_idx if needed (BEFORE ldxr)
-        if seq.needs_tls_load {
-            // fmov d31, scratch_idx
-            words.push(0x9E670000u32 | (scratch_idx << 5) | 31);
-            // mrs scratch_idx, tpidrro_el0
+        let on_stack = !seq.uses_sp;
+        if !on_stack {
+            eprintln!(
+                "[!] x18: the exclusive sequence at {:#x} addresses sp: its stub keeps registers in d30 / d31",
+                seq.insns[0].pc
+            );
+        }
+        // mrs scratch, tpidrro_el0; ldr / str repl, [scratch, #x18 slot]
+        let tls = |words: &mut Vec<u32>, store: bool| {
             words.push(0xD53BD060u32 | scratch_idx);
-            // ldr repl_idx, [scratch_idx, #pthread_key_offset]
-            words
-                .push(0xF9400000u32 | ((imm_scaled & 0xFFF) << 10) | (scratch_idx << 5) | repl_idx);
-            // fmov scratch_idx, d31
-            words.push(0x9E660000u32 | (31 << 5) | scratch_idx);
+            let op = if store { 0xF9000000u32 } else { 0xF9400000u32 };
+            words.push(op | ((imm_scaled & 0xFFF) << 10) | (scratch_idx << 5) | repl_idx);
+        };
+        // The guest's repl / scratch registers back (and sp, on the stack path).
+        let restore = |words: &mut Vec<u32>| {
+            if on_stack {
+                // ldp repl, scratch, [sp], #16
+                words.push(0xA8C00000u32 | (2 << 15) | (scratch_idx << 10) | (31 << 5) | repl_idx);
+            } else {
+                words.push(0x9E660000u32 | (31 << 5) | scratch_idx); // fmov scratch, d31
+                words.push(0x9E660000u32 | (30 << 5) | repl_idx); // fmov repl, d30
+            }
+        };
+
+        // 0. Save repl and scratch (before the ldxr: stores are fine here).
+        if on_stack {
+            // stp repl, scratch, [sp, #-16]!
+            words.push(0xA9800000u32 | (0x7E << 15) | (scratch_idx << 10) | (31 << 5) | repl_idx);
+        } else {
+            words.push(0x9E670000u32 | (repl_idx << 5) | 30); // fmov d30, repl
+            words.push(0x9E670000u32 | (scratch_idx << 5) | 31); // fmov d31, scratch
+        }
+
+        // 1. The guest's x18 from TLS into repl, if the sequence reads it before writing it.
+        if seq.needs_tls_load {
+            tls(&mut words, false);
         }
 
         struct ExitBranch {
@@ -1230,12 +1265,11 @@ impl TrampolineIsland {
         let mut exit_branches: Vec<ExitBranch> = Vec::new();
         let mut written_so_far = false;
 
-        // 2. Sequence body: straight-line execution between ldxr and stxr
+        // 2. Sequence body: straight-line execution between ldxr and stxr, no stores of ours.
         for insn in &seq.insns {
             if insn.writes_x18 {
                 written_so_far = true;
             }
-
             if insn.is_cond_branch {
                 let branch_word_idx = words.len();
                 // Placeholder word, will be fixed up with relative offset to exit block (cbz / tbz may test x18).
@@ -1246,25 +1280,15 @@ impl TrampolineIsland {
                     written_before: written_so_far,
                 });
             } else {
-                let modified = rename_checked(insn.word, repl_idx);
-                words.push(modified);
+                words.push(rename_checked(insn.word, repl_idx));
             }
         }
 
-        // 3. Normal completion exit (after stxr)
+        // 3. Normal completion exit (after stxr): x18 back to TLS if written, then the guest's registers.
         if seq.needs_tls_store {
-            // fmov d31, scratch_idx
-            words.push(0x9E670000u32 | (scratch_idx << 5) | 31);
-            // mrs scratch_idx, tpidrro_el0
-            words.push(0xD53BD060u32 | scratch_idx);
-            // str repl_idx, [scratch_idx, #pthread_key_offset]
-            words
-                .push(0xF9000000u32 | ((imm_scaled & 0xFFF) << 10) | (scratch_idx << 5) | repl_idx);
-            // fmov scratch_idx, d31
-            words.push(0x9E660000u32 | (31 << 5) | scratch_idx);
+            tls(&mut words, true);
         }
-        // Restore caller's original repl_idx register from d30
-        words.push(0x9E660000u32 | (30 << 5) | repl_idx); // fmov repl_idx, d30
+        restore(&mut words);
 
         let end_pc = seq.insns.last().unwrap().pc;
         let normal_return_pc = end_pc + 4;
@@ -1273,27 +1297,15 @@ impl TrampolineIsland {
         let imm26 = ((diff >> 2) as u32) & 0x03FF_FFFF;
         words.push(0x1400_0000u32 | imm26);
 
-        // 4. Exit blocks for conditional branches
+        // 4. Exit blocks for conditional branches (the window is left: stores are fine again).
         for br in exit_branches {
             let exit_label_word_idx = words.len();
             let word_diff = (exit_label_word_idx as i32) - (br.branch_word_idx as i32);
             words[br.branch_word_idx] = with_branch_offset(words[br.branch_word_idx], word_diff);
-
             if br.written_before {
-                // fmov d31, scratch_idx
-                words.push(0x9E670000u32 | (scratch_idx << 5) | 31);
-                // mrs scratch_idx, tpidrro_el0
-                words.push(0xD53BD060u32 | scratch_idx);
-                // str repl_idx, [scratch_idx, #pthread_key_offset]
-                words.push(
-                    0xF9000000u32 | ((imm_scaled & 0xFFF) << 10) | (scratch_idx << 5) | repl_idx,
-                );
-                // fmov scratch_idx, d31
-                words.push(0x9E660000u32 | (31 << 5) | scratch_idx);
+                tls(&mut words, true);
             }
-            // Restore caller's original repl_idx register from d30
-            words.push(0x9E660000u32 | (30 << 5) | repl_idx); // fmov repl_idx, d30
-
+            restore(&mut words);
             let exit_stub_pc = stub_addr + (words.len() * 4);
             let return_diff = (br.target_pc as i64) - (exit_stub_pc as i64);
             let imm26 = ((return_diff >> 2) as u32) & 0x03FF_FFFF;
