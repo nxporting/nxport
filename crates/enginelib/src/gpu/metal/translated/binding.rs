@@ -195,15 +195,39 @@ impl Gfx {
                 1
             });
         }
-        desc.setUsage(MTLTextureUsage::ShaderRead);
+        // A depth dummy is cleared once below (render-target usage: private textures start undefined).
+        desc.setUsage(if shadow { MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget } else { MTLTextureUsage::ShaderRead });
         desc.setStorageMode(if shadow {
             MTLStorageMode::Private
         } else {
             MTLStorageMode::Shared
         });
         let t = self.device.newTextureWithDescriptor(&desc)?;
+        // A depth dummy: cleared to 0 once, every face, before anything samples it.
+        if shadow && matches!(tt, MTLTextureType::Type2D | MTLTextureType::Type2DArray | MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray) {
+            let faces = if matches!(tt, MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray) { 6 } else { 1 };
+            if let Some(cb) = self.queue.commandBuffer() {
+                for slice in 0..faces {
+                    let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+                    unsafe {
+                        let att = pass.depthAttachment();
+                        att.setTexture(Some(&t));
+                        att.setSlice(slice);
+                        att.setLoadAction(MTLLoadAction::Clear);
+                        att.setClearDepth(0.0);
+                        att.setStoreAction(MTLStoreAction::Store);
+                    }
+                    if let Some(enc) = cb.renderCommandEncoderWithDescriptor(&pass) {
+                        enc.endEncoding();
+                    }
+                }
+                cb.commit();
+                cb.waitUntilCompleted();
+            }
+        }
+        // Zeros, as an unbound or invalid descriptor samples on the console (Ryujinx's dummy texture is cleared too).
         if !shadow {
-            let px = [255u8; 4];
+            let px = [0u8; 4];
             let faces = if matches!(tt, MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray) {
                 6
             } else {
