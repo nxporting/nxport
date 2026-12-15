@@ -5,12 +5,12 @@
 // then need the screen's shape:
 // - Panes drawn over the whole screen (FILL: fades, the loading screen's background, the menus' backgrounds) should
 //   fill it: their scale is multiplied by F = screen aspect / 16:9 along x (narrower: by 16:9 / aspect along y). The
-//   layout library calculates each layout once per frame (Layout::Calculate, main+0xf62598, and the same code in the
-//   game's layout class, main+0x25c64): right after the draw info takes the layout, hooks there call `calculate`,
+//   layout library calculates each layout once per frame (Layout::Calculate, 1.9.0 main+0xf62598, and the same code in the
+//   game's layout class, 1.9.0 main+0x25c64): right after the draw info takes the layout, hooks there call `calculate`,
 //   which writes the panes' scale and marks them for recalculation. A value the game or an animation wrote since
 //   becomes the new base.
 // - Panes that clip what they hold (the minimap) turn their rectangle into a scissor of the 16:9 canvas
-//   (main+0xf66f0c): that rectangle is moved to where the layout is shown (scissor_pane), else the clip would stay at the
+//   (1.9.0 main+0xf66f0c): that rectangle is moved to where the layout is shown (scissor_pane), else the clip would stay at the
 //   16:9 place while the minimap moves inward.
 // - Panes the game keeps just past the 16:9 screen's right edge (OUTSIDE: the pause menu's strips that show its pages
 //   sliding in, captured from beyond the screen) come into view on a wider screen, as dark bands: they are hidden
@@ -18,7 +18,7 @@
 // - Textures projected from the screen (the pause menu's blurred picture of the game: a capture pane copies the screen,
 //   P_Capture_00 shows it with texture coordinates projected from its place on the screen) are fitted to the layout's
 //   size, as the 16:9 screen in layout units. The screen shows the layout F times as wide (1 / f as tall), so they are
-//   fitted to that (layout_fit, in the texture projection's choice of the size, main+0x2df24): the copy already holds
+//   fitted to that (layout_fit, in the texture projection's choice of the size, 1.9.0 main+0x2df24): the copy already holds
 //   the whole screen, and would show it 1 / F as narrow.
 // The panes are the layouts' own (names, sizes and places as the game's layout files have them: each FILL pane is as
 // large as the 1280x720 layout, each OUTSIDE pane lies wholly right of x = 640).

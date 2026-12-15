@@ -127,7 +127,7 @@ pub fn installed() -> bool {
 }
 
 // The terrain's distant trees (tera's tree object, 1.9.0 [[main+0x1e57bd8] + 0x360] + 0x140): drawn as far as the
-// ranges at +0x14cb0 say, five floats the constructor (main+0x13c76d8) sets: where they fade in and that fade (100 m,
+// ranges at +0x14cb0 say, five floats the constructor (1.9.0 main+0x13c76d8) sets: where they fade in and that fade (100 m,
 // 100 m), how far they go (4000 m), their fade out there (500 m) and where their blocks change detail (4000 m). Only
 // how far they go is set again in play, by a setter (1.9.0 main+0x13cbe9c, 1.5.0 main+0x10839c4: 4000 + 4000 x clamp(t, 0, 1), stored with
 // `str s0, [x0, x8]; ret`). The setting scales the last three, as Savage Wind does (its tree_ranges, at most its far
