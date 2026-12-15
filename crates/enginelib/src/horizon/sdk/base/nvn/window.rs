@@ -3,8 +3,8 @@
 use super::super::super::Entry;
 
 pub(super) static PROCS: &[Entry] = &[
-    Entry("nvnWindowBuilderSetPresentInterval", func!(crate::nvn::api::hle_nvnWindowSetPresentInterval(_, _))),
-    Entry("nvnWindowBuilderGetPresentInterval", func!(crate::nvn::api::hle_nvnWindowGetPresentInterval(_))),
+    Entry("nvnWindowBuilderSetPresentInterval", func!(crate::nvn::api::hle_nvnWindowBuilderSetPresentInterval(_, _))),
+    Entry("nvnWindowBuilderGetPresentInterval", func!(crate::nvn::api::hle_nvnWindowBuilderGetPresentInterval(_))),
     Entry("nvnWindowSetPresentInterval", func!(crate::nvn::api::hle_nvnWindowSetPresentInterval(_, _))),
     Entry("nvnWindowGetPresentInterval", func!(crate::nvn::api::hle_nvnWindowGetPresentInterval(_))),
     Entry("nvnWindowSetPresentInterval2", func!(crate::nvn::api::hle_nvn_noop_setter(_, _, _))),

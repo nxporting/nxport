@@ -150,6 +150,7 @@ pub(crate) struct NvnWindowBuilder {
     textures: [usize; 4], // NVN swap chains are typically double/triple buffered; 4 is generous
     texture_count: i32,
     num_active: i32, // nvnWindowBuilderSetNumActiveTextures; 0 = all
+    present_interval: i32, // nvnWindowBuilderSetPresentInterval; SetDefaults sets 1
 }
 
 #[repr(C)]
@@ -168,7 +169,21 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetDefaults(b: *mut NvnWindowBuilde
     record_hle_call("hle_nvnWindowBuilderSetDefaults");
     if !b.is_null() {
         std::ptr::write_bytes(b, 0, 1);
+        (*b).present_interval = 1;
     }
+}
+
+/// nvnWindowBuilderSetPresentInterval / GetPresentInterval: the interval the window starts with.
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnWindowBuilderSetPresentInterval(b: *mut NvnWindowBuilder, interval: i32) {
+    if !b.is_null() {
+        (*b).present_interval = interval;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnWindowBuilderGetPresentInterval(b: *const NvnWindowBuilder) -> i32 {
+    if b.is_null() { 0 } else { (*b).present_interval }
 }
 
 #[no_mangle]
@@ -229,6 +244,7 @@ pub unsafe extern "C" fn hle_nvnWindowInitialize(
             crop,
         },
     );
+    hle_nvnWindowSetPresentInterval(w as usize, b.present_interval);
     if crate::settings::get().system.fps == crate::settings::FpsMode::Stock30 {
         PRESENT_INTERVAL.store(2, std::sync::atomic::Ordering::Relaxed);
     }
