@@ -408,7 +408,8 @@ impl Gfx {
                     tc.refresh_memo.insert(tex_addr, memo);
                 }
                 let tex_swizzle = info.map_or([2, 3, 4, 5], |(_, snap)| snap.swizzle);
-                let v = texture_for_binding(&mut tc.view_cache, &t, view.as_ref(), want, tex_swizzle);
+                let tex_format = info.map_or(0, |(_, snap)| snap.format);
+                let v = texture_for_binding(&mut tc.view_cache, &t, view.as_ref(), want, tex_swizzle, tex_format);
                 // Depth comparison of a colour texture: its memory read as depth (layout::depth_twin).
                 match (tb.shadow, v, info) {
                     (true, Some(v), Some((gen, snap))) => self.depth_twin(tc, &t, &v, gen, &snap).or(Some(v)),
@@ -658,6 +659,7 @@ pub(crate) unsafe fn texture_for_binding(
     view: Option<&crate::nvn::api::NvnTextureView>,
     want: MTLTextureType,
     tex_swizzle: [u8; 4],
+    tex_format: i32,
 ) -> Option<Tex> {
     let have = t.textureType();
     let levels_total = t.mipmapLevelCount();
@@ -701,6 +703,11 @@ pub(crate) unsafe fn texture_for_binding(
     }
     if let Some(m) = packed_channels(t.pixelFormat()) {
         eff = eff.map(|c| if (2..=5).contains(&c) { m[(c - 2) as usize] } else { c });
+    }
+    // A format without alpha (the view's, else the texture's) reads alpha as one.
+    let fmt = view.map(|v| v.format as i32).filter(|&f| f != 0).unwrap_or(tex_format);
+    if nvn_alpha_is_one(fmt) {
+        eff = eff.map(|c| if c == 5 { 1 } else { c });
     }
     let swz = {
         let sw = |x: u8| match x {

@@ -368,7 +368,7 @@ impl Gfx {
                     warn_once(format!("kimg-usage-{:x}", tex_addr), format!("image {:#x} bound for {} was not created with NVN_TEXTURE_FLAGS_IMAGE", tex_addr, cached.entry));
                     return None;
                 }
-                texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(tb.declared as _), [2, 3, 4, 5])
+                texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(tb.declared as _), [2, 3, 4, 5], 0)
             });
             let Some(tex) = tex else {
                 warn_once(

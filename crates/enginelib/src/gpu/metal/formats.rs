@@ -47,6 +47,12 @@ pub(crate) fn nvn_blend_factor(code: u32) -> MTLBlendFactor {
     }
 }
 
+/// Whether sampling NVN format `fmt` reads alpha as one whatever is stored: the formats without an alpha component (the
+/// RGBX family, BGRX8 and RGB DXT1), whose texture descriptors the driver writes with a constant-one alpha.
+pub(crate) fn nvn_alpha_is_one(fmt: i32) -> bool {
+    matches!(fmt, 55 | 65 | 69 | 109..=120 | 153 | 155)
+}
+
 /// NVNformat -> Metal pixel format for render targets / sampled textures.
 pub(crate) fn metal_format(fmt: i32) -> (MTLPixelFormat, Option<MTLPixelFormat>) {
     // (format, optional non-sRGB twin used to pass raw bytes through when presenting)
@@ -87,6 +93,18 @@ pub(crate) fn metal_format(fmt: i32) -> (MTLPixelFormat, Option<MTLPixelFormat>)
         18 => (MTLPixelFormat::RG16Unorm, None),
         22 => (MTLPixelFormat::RG32Float, None),
         37 | 109 => (MTLPixelFormat::RGBA8Unorm, None),
+        // RGBX formats: stored as their RGBA twins, the X component ignored (alpha reads one: nvn_alpha_is_one).
+        110 => (MTLPixelFormat::RGBA8Snorm, None),
+        111 => (MTLPixelFormat::RGBA8Uint, None),
+        112 => (MTLPixelFormat::RGBA8Sint, None),
+        113 => (MTLPixelFormat::RGBA16Float, None),
+        114 => (MTLPixelFormat::RGBA16Unorm, None),
+        115 => (MTLPixelFormat::RGBA16Snorm, None),
+        116 => (MTLPixelFormat::RGBA16Uint, None),
+        117 => (MTLPixelFormat::RGBA16Sint, None),
+        118 => (MTLPixelFormat::RGBA32Float, None),
+        119 => (MTLPixelFormat::RGBA32Uint, None),
+        120 => (MTLPixelFormat::RGBA32Sint, None),
         55 => (
             MTLPixelFormat::RGBA8Unorm_sRGB,
             Some(MTLPixelFormat::RGBA8Unorm),
