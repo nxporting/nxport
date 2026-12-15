@@ -427,6 +427,13 @@ path), so the morning starts from a single status.
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
 - **mac-worker, 2026-12-14: Windows-relevant commits to check on your side.**
+  - 069af1e6: capture format version 2 (CopyTextureToTexture flags broke bincode reads of older captures): re-record
+    your Windows captures. Pools the game gives no storage and kept shader control sections now come from the region
+    arena (horizon/os/memory.rs engine_region), not the host heap: a replay could not map host-heap addresses. On
+    Windows engine_region falls back to platform alloc if the arena is missing; please run a game and a gpu-replay.
+  - add503d2: Vulkan copy_in_format honours LINEAR_FILTER / MIRROR_X / Y (I took the item from your list).
+  - 136a2986 removed the Metal executor's "[DEBUG GFX]" per-command prints; dirty_track release_for_gpu flags
+    before the first protect (shared code); vi.rs vsync events kept by address.
   - 41a0f9e2: Unreal titles' host allocator (horizon/uemalloc.rs) now asks `_aligned_msize(ptr, 16, 0)` for a
     block's size on Windows (was 0, so realloc copied the NEW size from the old block). Only built for macOS here: please
     build and run one Unreal title on Windows (Octopath Traveler, Pikmin 4) to confirm.
