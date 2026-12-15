@@ -347,7 +347,7 @@ group! {
         tiny_compute: bool = true,
         /// Draws that sample their own pass's colour targets at their own pixel read the tile instead of ending the pass
         tile_feedback: bool = false,
-        /// Unlocked frame rates (present interval 0): start frames on the display's refresh (F6 toggles)
+        /// Unlocked frame rates (present interval 0): start frames on the display's refresh
         display_pacing: bool = true,
         /// Largest tiny-pass rectangle, in pixels
         tiny_max_px: u64 = 640 * 360,
@@ -367,9 +367,6 @@ group! {
         ubo_zero_copy: bool = false,
         /// Vulkan: graphics stages sample textures through global descriptor arrays indexed by push constants (where the device has descriptor indexing)
         vk_bindless_textures: bool = true,
-        /// No longer has an effect: textures over memory another image wrote always see those bytes (kept so settings files
-        /// and command lines naming it still load)
-        exact_texture_overlaps: bool = false,
         /// Which work the GPU executor does
         gfx_mode: GfxMode = GfxMode::All,
         /// The GPU backend

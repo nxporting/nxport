@@ -9,19 +9,14 @@ use super::*;
 /// start on the refresh grid instead, learned from when drawables actually reached the screen: the time a frame measures is then whole refreshes, as long as frames stay on screen
 /// (--log-frame-pacing shows the spread). Presenting each frame a fixed time after its start does not work: Metal does
 /// not keep the times, and frames held back stall the drawable queue. --display-pacing (default on), F6 toggles.
-pub(super) static DISPLAY_PACING: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
 /// Host time (seconds, f64 bits) of the latest frame shown, and the display's refresh period.
 pub(super) static SHOWN_LAST: AtomicU64 = AtomicU64::new(0);
 pub(super) static SHOWN_PERIOD: AtomicU64 = AtomicU64::new(0);
 /// Host time the current frame started (left nvnWindowAcquireTexture), for --log-frame-pacing.
 pub(super) static FRAME_START: AtomicU64 = AtomicU64::new(0);
 
-pub(super) fn display_pacing_flag() -> &'static std::sync::atomic::AtomicBool {
-    DISPLAY_PACING.get_or_init(|| std::sync::atomic::AtomicBool::new(crate::settings::get().graphics.display_pacing))
-}
-
 pub fn display_pacing() -> bool {
-    display_pacing_flag().load(Ordering::Relaxed)
+    crate::settings::get().graphics.display_pacing
 }
 
 /// How long to wait before starting the next frame so that it starts on the display's refresh grid (None: grid not known
