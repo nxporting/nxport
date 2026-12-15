@@ -66,7 +66,7 @@ pub(crate) unsafe extern "C" fn initialize_hardware_opus_decoder(
         return res;
     }
 
-    crate::horizon::audio::opus::destroy(dec as usize); // re-initialized: a fresh libopus decoder on the next decode
+    crate::horizon::audio::opus::destroy(dec as usize); // re-initialized: a fresh decoder on the next decode
     let mut t = HLE_OPUS_DECODERS.lock().unwrap();
     t.retain(|(a, _, _)| *a != dec as usize);
     t.push((dec as usize, rate, channels));
@@ -466,8 +466,7 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_processin
 // As with audren, the decoder object lives in another sysmodule, so every
 // entry point that touches it is HLE. Per-decoder state (sample rate, channels)
 // is kept in a side table keyed by address and the getters are HLE too. Decoding goes through
-// the SDK's software Opus decoder (zero external dependencies), falling back to libopus
-// (horizon/audio/opus.rs), or silence with correct accounting;
+// the SDK's software Opus decoder where the sdk module has one, else through horizon/audio/opus.rs;
 // nn::codec::GetOpusPacketSize is pure CPU and stays in the sdk module.
 pub(crate) static HLE_OPUS_DECODERS: StdMutex<Vec<(usize, i32, i32)>> = StdMutex::new(Vec::new()); // (addr, rate, channels)
 

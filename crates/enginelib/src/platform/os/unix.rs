@@ -1,4 +1,4 @@
-// The OS layer on Unix hosts: mmap, mprotect, signals.
+// The OS layer on Unix hosts: mmap, mprotect, pthread keys, dlopen, time.
 
 use super::*;
 

@@ -35,7 +35,8 @@ pub fn guest_tls_offset() -> usize {
 }
 
 /// Fixed TSD keys: their offsets are baked into patched guest code, which must be the same on every launch (AOT
-/// images, guest/exec/aot.rs). pthread_key_create hands out the lowest free key, so keys are created until these come up.
+/// images, guest/exec/aot.rs). pthread_key_create hands out the lowest free key, so keys are created until these come up:
+/// the four must be asked for in ascending order (startup does, first thing), else the lower ones are used up.
 const GUEST_TLS_KEY: Key = 400;
 const ERRNO_SAVE_KEY: Key = 401;
 const X18_KEY: Key = 402;
