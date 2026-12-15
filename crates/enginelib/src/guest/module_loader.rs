@@ -875,9 +875,6 @@ pub unsafe extern "C" fn socket_finalize() -> u32 {
 pub unsafe extern "C" fn socket_fail() -> i32 {
     -1
 }
-pub unsafe extern "C" fn socket_get_last_errno() -> i32 {
-    100 // ENetDown
-}
 /// nn::fs::MountSdCard: mount SD card storage.
 pub unsafe extern "C" fn fs_mount_sdcard(name: *const libc::c_char) -> u32 {
     let default_name = b"sd\0";

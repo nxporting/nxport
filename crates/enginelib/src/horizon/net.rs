@@ -36,6 +36,7 @@ mod sys {
         pub fn setsockopt(s: Raw, level: i32, opt: i32, val: *const u8, len: i32) -> i32;
         pub fn getsockopt(s: Raw, level: i32, opt: i32, val: *mut u8, len: *mut i32) -> i32;
         pub fn getsockname(s: Raw, addr: *mut u8, len: *mut i32) -> i32;
+        pub fn getpeername(s: Raw, addr: *mut u8, len: *mut i32) -> i32;
         pub fn WSAPoll(fds: *mut WsaPollFd, n: u32, timeout: i32) -> i32;
         pub fn WSAGetLastError() -> i32;
         pub fn WSASetLastError(e: i32);
@@ -109,6 +110,9 @@ mod sys {
     }
     pub unsafe fn getsockname(s: Raw, addr: *mut u8, len: *mut i32) -> i32 {
         libc::getsockname(s, addr as *mut sockaddr, len as *mut socklen_t)
+    }
+    pub unsafe fn getpeername(s: Raw, addr: *mut u8, len: *mut i32) -> i32 {
+        libc::getpeername(s, addr as *mut sockaddr, len as *mut socklen_t)
     }
     pub unsafe fn closesocket(s: Raw) -> i32 {
         libc::close(s)
@@ -708,6 +712,23 @@ pub unsafe extern "C" fn getsockname(fd: i32, addr: *mut u8, addrlen: *mut i32) 
     0
 }
 
+/// GetPeerName(fd, sockaddr*, socklen_t*): the address a connected socket's peer has.
+pub unsafe extern "C" fn getpeername(fd: i32, addr: *mut u8, addrlen: *mut i32) -> i32 {
+    let Some(h) = host_of(fd) else {
+        set_socket_errno(9);
+        return -1;
+    };
+    let mut hb = [0u8; 16];
+    let mut hl = 16i32;
+    if sys::getpeername(h, hb.as_mut_ptr(), &mut hl) == sys::ERROR {
+        let e = fail_errno();
+        log!("getpeername(fd={fd}) -> errno {e}");
+        return -1;
+    }
+    host_to_guest_addr(&hb, addr, addrlen);
+    0
+}
+
 /// Fcntl(fd, cmd, arg): only F_GETFL (3) / F_SETFL (4) with O_NONBLOCK (0x4), as the games use.
 pub unsafe extern "C" fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32 {
     let host = with_fds(|fds| fds.map.get(&fd).map(|e| (e.host, e.nonblock)));
@@ -1049,6 +1070,24 @@ mod tests {
         assert_eq!(map_errno(10035), 11);
         #[cfg(not(windows))]
         assert_eq!(map_errno(libc::EAGAIN), 11);
+    }
+
+    /// A connected TCP socket reports its peer's address (here a host listener on loopback).
+    #[test]
+    fn tcp_peer_name() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().to_be_bytes();
+        unsafe {
+            let fd = socket(2, 1, 0);
+            assert!(fd >= 0);
+            let a = [16u8, 2, port[0], port[1], 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(connect(fd, a.as_ptr(), 16), 0);
+            let (mut peer, mut len) = ([0u8; 16], 16i32);
+            assert_eq!(getpeername(fd, peer.as_mut_ptr(), &mut len), 0);
+            assert_eq!(&peer[1..8], &a[1..8]);
+            assert_eq!(close(fd), 0);
+            assert_eq!(getpeername(fd, peer.as_mut_ptr(), &mut len), -1);
+        }
     }
 
     /// Loopback UDP through the guest entry points: PEEK leaves the datagram queued, DONTWAIT on an empty blocking
