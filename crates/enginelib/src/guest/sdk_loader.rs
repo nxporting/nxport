@@ -55,34 +55,37 @@ impl SdkModule {
             println!("[interpose] {name}");
         }
         // The long patch is 16 bytes: a shorter function (a thunk, a field setter) would have its neighbour's first
-        // instructions overwritten (Kirby's 12-byte ResetHardwareOpusDecoder is followed by GetWorkBufferSize). Short
-        // functions get a single `b` to a 16-byte stub in
-        // a code island within branch range instead.
-        if let Some(&size) = self.sizes.get(&addr) {
-            if size != 0 && size < 16 {
-                return unsafe { self.interpose_short(addr, target) };
-            }
-        }
-        if addr < self.text_start || addr + 16 > self.text_start + self.text_size {
+        // instructions overwritten (a 12-byte ResetHardwareOpusDecoder followed by GetWorkBufferSize). Short functions
+        // get a single `b` to a 16-byte stub in a code island within branch range instead.
+        let short = self.sizes.get(&addr).is_some_and(|&size| size != 0 && size < 16);
+        let len = if short { 4 } else { 16 };
+        if addr < self.text_start || addr + len > self.text_start + self.text_size {
             return false;
+        }
+        if short {
+            return unsafe { self.interpose_short(addr, target) };
         }
         unsafe {
             let page = addr & !0x3fff;
             let span = ((addr + 16 + 0x3fff) & !0x3fff) - page;
             let _ = crate::platform::os::protect(page as usize, span, crate::platform::os::Prot::ReadWrite);
-            let p = addr as *mut u32;
-            // The target comes from a literal (data), not the code: patched code must be the same on every launch
-            // (AOT images, guest/exec/aot.rs).
-            let [adrp, ldr] = crate::guest::exec::aot::adrp_ldr(addr, crate::guest::exec::aot::literal(target), 16);
-            ptr::write(p, adrp);
-            ptr::write(p.add(1), ldr);
-            ptr::write(p.add(2), 0xD61F_0200); // br x16
-            ptr::write(p.add(3), 0xD503_201F); // nop
+            write_jump_stub(addr, target);
             crate::guest::exec::aot::protect_rx(page, span);
             crate::platform::os::flush_icache(addr as usize, 16);
         }
         true
     }
+}
+
+/// `adrp x16; ldr x16, <literal: target>; br x16; nop` at `at` (writable). The target comes from a literal (data), not
+/// the code: patched code must be the same on every launch (AOT images, guest/exec/aot.rs).
+unsafe fn write_jump_stub(at: usize, target: usize) {
+    let p = at as *mut u32;
+    let [adrp, ldr] = crate::guest::exec::aot::adrp_ldr(at, crate::guest::exec::aot::literal(target), 16);
+    ptr::write(p, adrp);
+    ptr::write(p.add(1), ldr);
+    ptr::write(p.add(2), 0xD61F_0200); // br x16
+    ptr::write(p.add(3), 0xD503_201F); // nop
 }
 
 /// Code island for interposing short SDK functions: (base, used bytes).
@@ -122,15 +125,9 @@ impl SdkModule {
         let Some(b) = crate::guest::exec::aot::encode_b(addr, stub) else {
             return false;
         };
-        // Stub: adrp x16; ldr x16, <literal: target>; br x16; nop
         let page = stub & !0x3fff;
         let _ = crate::platform::os::protect(page as usize, 0x4000, crate::platform::os::Prot::ReadWrite);
-        let p = stub as *mut u32;
-        let [adrp, ldr] = crate::guest::exec::aot::adrp_ldr(stub, crate::guest::exec::aot::literal(target), 16);
-        ptr::write(p, adrp);
-        ptr::write(p.add(1), ldr);
-        ptr::write(p.add(2), 0xD61F_0200);
-        ptr::write(p.add(3), 0xD503_201F);
+        write_jump_stub(stub, target);
         crate::guest::exec::aot::make_exec("sdk.short_island", page, 0x4000);
         crate::platform::os::flush_icache(stub as usize, 16);
         let fpage = addr & !0x3fff;
@@ -594,7 +591,9 @@ fn apply_relocations_from_mod0(
     // Copy the tables before applying them: some entries target .rodata (vtables), which would corrupt entries not
     // read yet if applied in place.
     let mut rela_bytes: Vec<u8> = Vec::new();
-    for (off, size) in [(rela, relasz), (jmprel, pltrelsz)] {
+    // Linkers may place .rela.plt inside .rela.dyn's range: those entries are applied once, with .rela.dyn.
+    let own_jmprel = jmprel.filter(|&j| !rela.is_some_and(|r| j >= r && j < r + relasz));
+    for (off, size) in [(rela, relasz), (own_jmprel, pltrelsz)] {
         let Some(off) = off else { continue };
         if off.saturating_add(size) > total_size {
             eprintln!("[!] SDK: relocation table sdk+0x{off:x}+0x{size:x} outside the module");
