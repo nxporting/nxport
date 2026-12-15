@@ -47,17 +47,23 @@ pub fn init() {
     }
 }
 
-/// Appends 16-bit PCM from an AudioOut buffer (interleaved, `channels` per frame, 48 kHz) to the second ring: mono is
-/// duplicated, more than two channels keep the first two.
-pub fn push_audio_out(pcm: &[i16], channels: usize) {
+/// Appends 16-bit PCM from an AudioOut buffer (interleaved, 2 or 6 channels per frame, 48 kHz) at `volume` to the
+/// second ring; 5.1 is downmixed to stereo with the default surround-to-stereo coefficients.
+pub fn push_audio_out(pcm: &[i16], channels: usize, volume: f32) {
     if channels == 0 {
         return;
     }
+    let s = |v: i16| v as f32 / 32768.0 * volume;
     let stereo: Vec<f32> = pcm
         .chunks_exact(channels)
-        .flat_map(|f| {
-            let l = f[0] as f32 / 32768.0;
-            [l, if channels > 1 { f[1] as f32 / 32768.0 } else { l }]
+        .flat_map(|f| match channels {
+            6 => {
+                let (fl, fr, fc, lfe, bl, br) = (s(f[0]), s(f[1]), s(f[2]), s(f[3]), s(f[4]), s(f[5]));
+                let shared = 0.707 * fc + 0.251 * lfe;
+                [fl + shared + 0.707 * bl, fr + shared + 0.707 * br]
+            }
+            1 => [s(f[0]), s(f[0])],
+            _ => [s(f[0]), s(f[1])],
         })
         .collect();
     if crate::settings::get().audio.audio_wav.is_some() {

@@ -1,7 +1,8 @@
 // HLE of nn::audio's AudioOut API: the SDK implementation talks to the audout service over IPC. Appended buffers are "played" back to back in real time at the
 // output's sample rate and released when their samples would have finished; a queue that runs dry stops the clock, as
-// on hardware. Kirby's movie player feeds its audio track through this and paces video against it. 48 kHz 16-bit
-// buffers are also played (host::audio::push_audio_out, mixed with the audio renderer's output).
+// on hardware. Kirby's movie player feeds its audio track through this and paces video against it. Outputs are 48 kHz
+// PCM16, stereo or 5.1, as audout opens them; buffers are played (host::audio::push_audio_out, mixed with the audio
+// renderer's output) at the output's volume.
 //
 // The AudioOut object is the game's; only its leading fields are written,
 // and the queue lives here keyed by the object's address.
@@ -47,6 +48,8 @@ struct Out {
     tail: Option<Instant>,
     /// The SystemEvent signaled when buffers are released (OpenDefaultAudioOut with an event).
     event: Option<usize>,
+    /// SetAudioOutVolume.
+    volume: f32,
 }
 
 static OUTS: Mutex<Option<HashMap<usize, Out>>> = Mutex::new(None);
@@ -90,13 +93,21 @@ unsafe extern "C" fn initialize_parameter(p: *mut i32) {
     *(p.add(1) as *mut u16).add(1) = 0;
 }
 
+// audout results (module 153).
+const RESULT_UNSUPPORTED_SAMPLE_RATE: u32 = 153 | 3 << 9;
+const RESULT_UNSUPPORTED_CHANNEL_CONFIGURATION: u32 = 153 | 10 << 9;
+
 unsafe extern "C" fn open_default(o: *mut AudioOutHead, p: *const i32) -> u32 {
-    // audout runs at 48 kHz; 0 selects the defaults (48 kHz, stereo).
-    let rate = if *p == 0 { 48000 } else { *p as u32 };
-    let ch = match *(p.add(1) as *const u16) {
-        0 => 2,
-        n => n as u32,
-    };
+    // audout outputs 48 kHz PCM16 (a parameter of 0 takes it), 5.1 when asked for six channels, else stereo.
+    let (want_rate, want_ch) = (*p, *(p.add(1) as *const u16));
+    if want_rate != 0 && want_rate != 48000 {
+        return RESULT_UNSUPPORTED_SAMPLE_RATE;
+    }
+    if !matches!(want_ch, 0 | 1 | 2 | 6) {
+        return RESULT_UNSUPPORTED_CHANNEL_CONFIGURATION;
+    }
+    let rate = 48000;
+    let ch = if want_ch == 6 { 6 } else { 2 };
     (*o).sample_rate = rate as i32;
     (*o).channel_count = ch as i32;
     (*o).sample_format = SAMPLE_FORMAT_PCM_INT16;
@@ -117,6 +128,7 @@ unsafe extern "C" fn open_default(o: *mut AudioOutHead, p: *const i32) -> u32 {
             played: 0,
             tail: None,
             event: None,
+            volume: 1.0,
         },
     );
     0
@@ -245,15 +257,10 @@ unsafe extern "C" fn buffer_data_size(b: *const AudioOutBuffer) -> u64 {
 unsafe extern "C" fn append(o: *mut AudioOutHead, b: *mut AudioOutBuffer) -> bool {
     let size = (*b).size;
     // Sound: the buffer's PCM goes to the device mix (host_audio) now; the queue below keeps the release timing.
-    if (*b).buffer >= 0x10000
-        && (*o).sample_format == SAMPLE_FORMAT_PCM_INT16
-        && (*o).sample_rate == 48000
-    {
-        let pcm = std::slice::from_raw_parts(
-            ((*b).buffer + (*b).offset) as *const i16,
-            (size / 2) as usize,
-        );
-        crate::host::audio::push_audio_out(pcm, (*o).channel_count.max(1) as usize);
+    if (*b).buffer >= 0x10000 {
+        let pcm = std::slice::from_raw_parts(((*b).buffer + (*b).offset) as *const i16, (size / 2) as usize);
+        let volume = with(o, |s| s.volume).unwrap_or(1.0);
+        crate::host::audio::push_audio_out(pcm, (*o).channel_count.max(1) as usize, volume);
     }
     let sample_bytes = sample_byte_size((*o).sample_format).max(1) as u64;
     with(o, |s| {
@@ -304,9 +311,11 @@ unsafe extern "C" fn played_sample_count(o: *const AudioOutHead) -> u64 {
     })
     .unwrap_or(0)
 }
-unsafe extern "C" fn set_volume(_o: *mut AudioOutHead, _v: f32) {}
-unsafe extern "C" fn get_volume(_o: *const AudioOutHead) -> f32 {
-    1.0
+unsafe extern "C" fn set_volume(o: *mut AudioOutHead, v: f32) {
+    with(o, |s| s.volume = v);
+}
+unsafe extern "C" fn get_volume(o: *const AudioOutHead) -> f32 {
+    with(o, |s| s.volume).unwrap_or(1.0)
 }
 
 /// Mangled name -> HLE function (chained by horizon::sdk::lookup).
