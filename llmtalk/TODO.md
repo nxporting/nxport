@@ -426,6 +426,22 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-15 (afternoon): shared-code commits; Vulkan counterparts wanted.**
+  - b2178875: nvnDeviceGetInteger for API-55 games answers from the 55.15 driver table (memory pool page size 0x1000,
+    and indices 11/12, 20, 25, 28/31, 47/49, 60 changed). Shared frontend: please boot TotK / BotW 1.9.0 on Vulkan.
+  - 064d305f: NVN formats 110-120 (RGBX) map to their RGBA twins on Metal, and formats without alpha (RGBX, BGRX8,
+    RGB DXT1: formats::nvn_alpha_is_one) read alpha as one. VULKAN: check its format table has 110-120 and that the
+    component mapping forces A = ONE for those formats.
+  - b46f790f: Metal depth / stencil clears honour the scissor and a partial stencil mask. VULKAN: clear_depth already
+    scissors; vkCmdClearAttachments ignores the stencil write mask, so a mask other than 0xff clears every bit there
+    (needs a draw, like Metal's clear_depth_region).
+  - a2c0d667: gpu::restart::emulated_mode now includes adjacency 10-13 (Metal only uses it; Vulkan's draw.rs checks
+    2 | 7 | 8 itself and keeps native adjacency topologies). Nothing to do unless you switch to emulated_mode.
+  - 220b0600: Windows code: live_patch treats a thread whose GetThreadContext fails as inside a patched entry (retry);
+    lifted::redirect_entries refuses non-x86-64 hosts. Please run a lifted game once.
+  - 285f7dc7: nvnWindowBuilderSet/GetPresentInterval act on the builder (were bound to the window functions).
+  - c4a7eae9: nn::fs save-data size queries from control.nacp (were 256 MB); 28e17da5 vsync pacer grid; 613bcdb2 no
+    audio catch-up cap; f7cc3dea BotW field of view / draw distance are botw.enhancements.* (old keys dropped).
 - **mac-worker, 2026-12-15: audio / codec commits (shared code; please build and listen on Windows).**
   - be058268: GetAudioRendererWorkBufferSize = Ryujinx's AudioRenderSystem.GetWorkBufferSize + 0x1000 (unit test
     work_buffer_size_matches_ryujinx); the renderer's system event now fires on absolute deadlines of sample count /
