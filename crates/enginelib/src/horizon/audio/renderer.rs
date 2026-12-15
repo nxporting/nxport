@@ -801,12 +801,9 @@ impl Renderer {
         let frame =
             std::time::Duration::from_secs_f64(self.sample_count as f64 / self.sample_rate as f64);
         let now = std::time::Instant::now();
-        let mut frames = (now.duration_since(last).as_secs_f64() / frame.as_secs_f64()) as u32;
-        // After a long host stall, catch up a little rather than fast-forwarding every stream.
-        if frames > 8 {
-            self.last_frame_at = Some(now - frame * 8);
-            frames = 8;
-        }
+        // Every frame the DSP would have rendered since: it runs on its own clock, and voices whose queued wave
+        // buffers run out during a long gap play silence until the game queues more.
+        let frames = (now.duration_since(last).as_secs_f64() / frame.as_secs_f64()) as u32;
         for _ in 0..frames {
             self.render_frame();
         }
