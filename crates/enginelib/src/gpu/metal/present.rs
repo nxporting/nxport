@@ -3,24 +3,23 @@
 
 use super::*;
 
-/// Unlocked frame rates (present interval 0): the game measures each frame's time step from one frame start to the
-/// next. Started whenever the previous frame was done, a frame that just missed a display refresh would stay on screen
-/// a whole extra refresh the game had not counted, so motion would run ahead and fall behind in a slow wave. Frames
-/// start on the refresh grid instead, learned from when drawables actually reached the screen: the time a frame measures is then whole refreshes, as long as frames stay on screen
-/// (--log-frame-pacing shows the spread). Presenting each frame a fixed time after its start does not work: Metal does
-/// not keep the times, and frames held back stall the drawable queue. --display-pacing (default on), F6 toggles.
 /// Host time (seconds, f64 bits) of the latest frame shown, and the display's refresh period.
 pub(super) static SHOWN_LAST: AtomicU64 = AtomicU64::new(0);
 pub(super) static SHOWN_PERIOD: AtomicU64 = AtomicU64::new(0);
 /// Host time the current frame started (left nvnWindowAcquireTexture), for --log-frame-pacing.
 pub(super) static FRAME_START: AtomicU64 = AtomicU64::new(0);
 
+/// Unlocked frame rates (present interval 0): the game measures each frame's time step from one frame start to the
+/// next. Started whenever the previous frame was done, a frame that just missed a display refresh would stay on screen
+/// a whole extra refresh the game had not counted, so motion would run ahead and fall behind in a slow wave. Frames
+/// start on the refresh grid instead, learned from when drawables actually reached the screen: the time a frame
+/// measures is then whole refreshes, as long as frames stay on screen (--log-frame-pacing shows the spread). Presenting
+/// each frame a fixed time after its start does not work: Metal does not keep the times, and frames held back stall
+/// the drawable queue. graphics.display_pacing (default on).
 pub fn display_pacing() -> bool {
     crate::settings::get().graphics.display_pacing
 }
 
-/// How long to wait before starting the next frame so that it starts on the display's refresh grid (None: grid not known
-/// yet, or the last frame shown is too long ago to extrapolate from).
 /// The display's refresh period in seconds: from the rate the screen reports, else the smallest gap seen between frames
 /// shown. The smallest gap alone is the frame rate's on a display faster than the game (a 120 Hz screen under a 60 fps
 /// game reads as 60 Hz).
@@ -33,6 +32,8 @@ pub fn display_period() -> Option<f64> {
     (p > 0.0).then_some(p)
 }
 
+/// How long to wait before starting the next frame so that it starts on the display's refresh grid (None: grid not known
+/// yet, or the last frame shown is too long ago to extrapolate from).
 pub fn display_pacing_wait() -> Option<std::time::Duration> {
     let (last, period) = (f64::from_bits(SHOWN_LAST.load(Ordering::Acquire)), display_period().unwrap_or(0.0));
     let now = host_secs();
@@ -448,7 +449,6 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
             crate::horizon::call_log::summarize_hle_call_history();
         }
         if pn == 1 || pn % 100 == 0 {
-            println!("[DEBUG GFX] present #{} nvn_tex=0x{:x}", pn, nvn_tex);
             if translated::enabled() {
                 let st = g.state.lock().unwrap();
                 println!(
@@ -488,42 +488,6 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                         depth
                     );
                 }
-            }
-        }
-        if crate::settings::get().dump.dump_first_nonzero {
-            if pn % 10 == 0 {
-                if let Some(cb) = g.queue.commandBuffer() {
-                    cb.commit();
-                    cb.waitUntilCompleted();
-                }
-                if has_non_zero_pixel(&src) {
-                    dump_ppm(&src, &format!("/tmp/nxport_frame_FIRST_NONZERO_{}.ppm", pn));
-                    println!("[*** SUCCESS ***] Found non-zero pixels at frame {}! Dumped to /tmp/nxport_frame_FIRST_NONZERO_{}.ppm", pn, pn);
-                    { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
-                }
-                let st = g.state.lock().unwrap();
-                for (&addr, t) in &st.tc.textures {
-                    if (addr == 0x303602020 || addr == 0x3036020c0)
-                        && addr != nvn_tex
-                        && has_non_zero_pixel(t)
-                    {
-                        dump_ppm(
-                            t,
-                            &format!("/tmp/nxport_frame_FIRST_NONZERO_{}_backbuffer.ppm", pn),
-                        );
-                        println!("[*** SUCCESS ***] Found non-zero pixels in swapchain backbuffer 0x{:x} at frame {}!", addr, pn);
-                        { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
-                    }
-                }
-            }
-            if pn >= 1500 {
-                if let Some(cb) = g.queue.commandBuffer() {
-                    cb.commit();
-                    cb.waitUntilCompleted();
-                }
-                dump_ppm(&src, "/tmp/nxport_frame_1500.ppm");
-                println!("[+] Reached frame 1500, dumped to /tmp/nxport_frame_1500.ppm");
-                { crate::host::overlay::drop_thread_state(); std::process::exit(0); }
             }
         }
         translated::ASYNC_WAITED_US.store(0, Ordering::Relaxed);
@@ -589,19 +553,6 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 cb.waitUntilCompleted();
             }
             dump_ppm(&src, &format!("/tmp/nxport_frame_{}.ppm", pn));
-            {
-                let st = g.state.lock().unwrap();
-                for (&addr, t) in &st.tc.textures {
-                    if (addr == 0x303602020 || addr == 0x3036020c0) && addr != nvn_tex {
-                        dump_ppm(t, &format!("/tmp/nxport_frame_{}_other.ppm", pn));
-                        println!(
-                            "[+] Gfx: dumped other swapchain buffer 0x{:x} (non-zero={})",
-                            addr,
-                            has_non_zero_pixel(t)
-                        );
-                    }
-                }
-            }
             // --dump-mem=0xADDR:LEN[,..]: print guest memory as f32 once the frame's GPU work has completed.
             for &crate::settings::MemRange { addr, len } in &crate::settings::get().dump.dump_mem {
                 {

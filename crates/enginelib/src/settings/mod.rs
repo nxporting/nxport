@@ -460,8 +460,6 @@ group! {
         exit_on_dump: bool = false,
         /// Dump N frames after a triggered (traced) frame
         dump_on_trigger: Option<u64> = None,
-        /// Dump the first presented frame with a non-zero pixel
-        dump_first_nonzero: bool = false,
         /// Keep alpha in frame dumps
         dump_alpha: bool = false,
         /// Dump every cached texture of these sizes with the frame

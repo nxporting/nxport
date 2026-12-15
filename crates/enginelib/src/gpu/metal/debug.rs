@@ -3,29 +3,6 @@
 
 use super::*;
 
-pub(super) fn has_non_zero_pixel(tex: &Tex) -> bool {
-    let (w, h) = (tex.width(), tex.height());
-    let mut raw = vec![0u8; w * h * 4];
-    let region = MTLRegion {
-        origin: MTLOrigin { x: 0, y: 0, z: 0 },
-        size: MTLSize {
-            width: w,
-            height: h,
-            depth: 1,
-        },
-    };
-    unsafe {
-        tex.getBytes_bytesPerRow_fromRegion_mipmapLevel(
-            std::ptr::NonNull::new(raw.as_mut_ptr().cast()).unwrap(),
-            w * 4,
-            region,
-            0,
-        );
-    }
-    raw.chunks_exact(4)
-        .any(|px| px[0] != 0 || px[1] != 0 || px[2] != 0)
-}
-
 /// Debug: writes any common color format as a PPM (floats clamped to 0..1) and returns a short value summary
 /// ("empty" when every channel is zero). Private textures cannot be read back and are skipped.
 pub(super) fn dump_any(tex: &Tex, path: &str) -> String {
