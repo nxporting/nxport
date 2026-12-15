@@ -124,7 +124,6 @@ pub(super) fn wait_while_suspended() {
     }
 }
 
-
 /// nvnQueueSubmitCommands: execute the given command handles in order.
 ///
 /// Safety net: a GPU hang ("progress timeout") makes macOS reset the GPU and, if work keeps arriving, freeze the whole
@@ -160,8 +159,6 @@ pub fn submit(handles: &[u64]) {
     *TL_LAST_SUBMIT_END.lock().unwrap() = Some(std::time::Instant::now());
 }
 
-/// Starts a submit: records the uniform-buffer ranges any UpdateUniformBuffer in it writes (all lists reachable from
-/// `handles`), returning the command buffer to encode into. See `ubo_updated`.
 /// Bumped when texture() drops or re-points other objects' Metal textures: invalidates every binding memo (global, so
 /// encoding threads check it without the texture cache's lock).
 pub(super) static TEX_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -177,10 +174,13 @@ pub(super) fn bump_tex_epoch() {
 /// Gfx::texture memo: [hits, misses with the table epoch unchanged, misses after table changes].
 pub(super) static TEX_MEMO_STATS: [std::sync::atomic::AtomicU64; 3] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 3];
-/// Table-epoch changes seen per frame by the encoder (nvn::api::tex_table_epoch deltas at submit starts).
+/// Uniform-buffer copies entered in the invalidation index (state.rs), and command lists walked at submit starts (the
+/// fps line's per-frame counts).
 pub(super) static UBO_INDEXED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(super) static LISTS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Starts a submit: records the uniform-buffer ranges any UpdateUniformBuffer in it writes (all lists reachable from
+/// `handles`), returning the command buffer to encode into. See `ubo_updated`.
 pub(super) fn cur_cb_and_ranges(
     st: &mut State,
     cb: &Retained<ProtocolObject<dyn MTLCommandBuffer>>,
