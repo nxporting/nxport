@@ -75,7 +75,7 @@ pub(crate) unsafe extern "C" fn get_six_axis_sensor_state(out: *mut u8, _handle:
         return;
     }
     crate::host::input::log_hid("GetSixAxisSensorState", if _handle.is_null() { u32::MAX } else { *_handle }, 1);
-    let samp = (crate::horizon::os::get_system_tick() / 96_000) as i64; // ~5ms ticks at 19.2MHz
+    let samp = six_axis_sample_number();
     let mut state = SixAxisSensorState::default();
     state.sampling_number = samp;
     with_motion(&mut state);
@@ -93,7 +93,7 @@ pub(crate) unsafe extern "C" fn get_six_axis_sensor_states(
     // (the handle's first word: its type and npad id, as the game made it)
     crate::host::input::log_hid("GetSixAxisSensorStates", if _handle.is_null() { u32::MAX } else { *_handle }, count);
     let n = count.min(16) as usize;
-    let samp = (crate::horizon::os::get_system_tick() / 96_000) as i64;
+    let samp = six_axis_sample_number();
     let states_ptr = out as *mut SixAxisSensorState;
     for i in 0..n {
         let mut state = SixAxisSensorState::default();
@@ -609,6 +609,12 @@ impl Default for SixAxisSensorState {
             _pad: 0,
         }
     }
+}
+
+/// The six-axis sensor's sample count: one sample every 5 ms (200 Hz), from the host clock (the system tick's rate is
+/// the host counter's, not the console's 19.2 MHz).
+fn six_axis_sample_number() -> i64 {
+    (crate::platform::clock::now_ns() / 5_000_000) as i64
 }
 
 /// The first player's controller motion (host/input/motion.rs), when it has a gyroscope; otherwise the default: flat and still.
