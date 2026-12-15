@@ -80,7 +80,16 @@ pub fn register_domain(base: usize, len: usize) {
     let base = base & !(PAGE - 1);
     let pages = (len + PAGE - 1) / PAGE;
     let map = |bytes: usize| unsafe { crate::platform::os::alloc(bytes, crate::platform::os::Prot::ReadWrite) };
-    let (Ok(g), Ok(f)) = (map(pages * 4), map(pages)) else {
+    let free = |p: Option<*mut u8>, bytes: usize| {
+        if let Some(p) = p {
+            unsafe { crate::platform::os::free(p, bytes) }
+        }
+    };
+    let (g, f) = (map(pages * 4).ok(), map(pages).ok());
+    let (Some(g), Some(f)) = (g, f) else {
+        println!("[!] Dirty tracking: no memory for domain {base:#x} (+{len:#x}); writes there are not tracked");
+        free(g, pages * 4);
+        free(f, pages);
         return;
     };
     // A slot is claimed by its base (threads register heap blocks at the same time: two taking one free slot mixed
@@ -100,6 +109,10 @@ pub fn register_domain(base: usize, len: usize) {
             return;
         }
     }
+    // Memory outside every domain is checked at every use (protect and generation give None).
+    println!("[!] Dirty tracking: all {} domains in use; {base:#x} (+{len:#x}) is not tracked", DOMAIN_TABLE.len());
+    free(Some(g), pages * 4);
+    free(Some(f), pages);
 }
 
 /// The domain arrays and first page index for [addr, addr+len), if wholly inside one domain.
