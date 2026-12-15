@@ -72,12 +72,29 @@ unsafe fn retained_control(control: u64) -> u64 {
     if let Some(&p) = map.get(bytes) {
         return p;
     }
-    // Leaked: programs and the backends' caches keep the address for the process's life. Words, for the readers'
-    // aligned loads; zero-padded to 0x800 bytes, as readers take fixed spans (Vulkan's guest_ctrl 0x780, Metal 0x400).
-    let copy: &'static mut [u64] = Box::leak(vec![0u64; len.max(0x800).div_ceil(8)].into_boxed_slice());
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy.as_mut_ptr() as *mut u8, len);
-    map.insert(bytes.into(), copy.as_ptr() as u64);
-    copy.as_ptr() as u64
+    // Never freed: programs and the backends' caches keep the address for the process's life. 8-byte aligned, for the
+    // readers' aligned loads; zero-padded to 0x800 bytes, as readers take fixed spans (Vulkan's guest_ctrl 0x780, Metal
+    // 0x400). In guest-visible memory, which frame captures record.
+    let Some(copy) = control_copy_space(len.max(0x800).next_multiple_of(8)) else { return control };
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy as *mut u8, len);
+    map.insert(bytes.into(), copy as u64);
+    copy as u64
+}
+
+/// `len` zeroed bytes for a kept control section, from engine regions filled one after another (called under
+/// retained_control's lock).
+unsafe fn control_copy_space(len: usize) -> Option<usize> {
+    const CHUNK: usize = 0x40000;
+    static NEXT: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+    let mut next = NEXT.lock().unwrap();
+    if next.1 - next.0 < len {
+        let size = len.max(CHUNK);
+        let base = crate::horizon::os::memory::engine_region(size)?;
+        *next = (base, base + size);
+    }
+    let p = next.0;
+    next.0 += len;
+    Some(p)
 }
 
 pub(crate) unsafe fn program_set_shaders(

@@ -380,14 +380,9 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
     let mut memory = (*builder).memory;
     let mut owns_memory = 0u8;
     if memory == 0 {
-        // VIRTUAL pools (and any caller that didn't supply backing storage)
-        // get real host memory of their own -- matches real NVN semantics
-        // for a pool with no caller-supplied storage.
-        let out = std::alloc::alloc_zeroed(owned_pool_layout(size));
-        if out.is_null() {
-            return 0;
-        }
-        memory = out as usize;
+        // A pool given no storage (VIRTUAL pools) gets memory of its own.
+        let Some(out) = crate::horizon::os::memory::engine_region(size) else { return 0 };
+        memory = out;
         owns_memory = 1;
     }
     std::ptr::write(
@@ -466,14 +461,12 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
     MEMORY_POOLS.lock().unwrap().remove(&base);
     bump_pools_gen();
     if (*pool).owns_memory != 0 && (*pool).memory != 0 {
-        std::alloc::dealloc((*pool).memory as *mut u8, owned_pool_layout((*pool).size));
+        crate::horizon::os::memory::release_address_region(
+            (*pool).memory,
+            (*pool).size.next_multiple_of(crate::horizon::os::memory::REGION_ALIGN),
+        );
     }
     std::ptr::write_bytes(pool, 0, 1);
-}
-
-/// The memory of a pool given none by the game, aligned to NVN's pool page (NVN_DEVICE_INFO_MEMORY_POOL_PAGE_SIZE).
-pub(crate) fn owned_pool_layout(size: usize) -> std::alloc::Layout {
-    std::alloc::Layout::from_size_align(size, 0x10000).expect("pool size")
 }
 
 #[no_mangle]

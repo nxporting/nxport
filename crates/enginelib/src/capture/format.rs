@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::gpu::Texels;
 use crate::nvn::cmd::Cmd;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// Granularity of memory.bin's pages and of the ranges it holds.
 pub const PAGE: usize = 0x4000;
 /// Ranges start and end on this boundary, so a replay can reserve them where the host allocates in 64 KiB units.

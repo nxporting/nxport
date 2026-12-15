@@ -34,7 +34,7 @@ fn unavailable(text: &str) -> bool {
 }
 
 fn summary(text: &str) -> String {
-    text.lines().filter(|l| l.starts_with("[gpu-replay] DIFFERS") || l.contains(" checked in ")).collect::<Vec<_>>().join("\n")
+    text.lines().filter(|l| l.starts_with("[gpu-replay] DIFFERS") || l.starts_with("Error") || l.contains(" checked in ")).collect::<Vec<_>>().join("\n")
 }
 
 #[test]

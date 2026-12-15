@@ -164,6 +164,21 @@ pub(crate) fn region_arena_free(addr: usize, size: usize) {
     a.free.insert(start, len);
 }
 
+/// Zeroed memory the engine gives guest-visible objects (memory pools the game gave no storage, kept shader control
+/// sections), from the region arena as the game's own regions are: a frame capture's replay maps it at the same
+/// address, which the host heap's addresses do not allow. Freed with release_address_region(addr, size rounded up to
+/// REGION_ALIGN).
+pub(crate) unsafe fn engine_region(size: usize) -> Option<usize> {
+    let size = size.next_multiple_of(REGION_ALIGN);
+    if let Some(addr) = region_arena_alloc(size) {
+        if region_arena_commit(addr, size).is_ok() {
+            return Some(addr);
+        }
+        region_arena_free(addr, size);
+    }
+    crate::platform::os::alloc(size, crate::platform::os::Prot::ReadWrite).ok().map(|p| p as usize)
+}
+
 /// Returns a freed region's memory to the system (and its addresses to the arena).
 pub(crate) unsafe fn release_address_region(addr: usize, size: usize) {
     if in_region_arena(addr) {
