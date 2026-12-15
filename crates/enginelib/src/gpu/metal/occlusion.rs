@@ -15,8 +15,8 @@ pub(super) fn log_occl() -> bool {
 /// (NVNcounterData {u64 value, u64 timestamp}). Metal counts per visibility-buffer slot and, at the end of a render pass,
 /// overwrites the slots that pass used (others keep their values). So each stretch of counted draws inside one encoder
 /// gets its own slot, and a report is the sum of the slots used since the last reset. Reports are written to guest
-/// memory once the command buffer has completed (`resolve`, when `submit` or a sync wait retires it), like a query read
-/// a frame or two late on hardware.
+/// memory once the command buffer has completed (`resolve`, when `submit` or a sync wait retires it). The console's GPU
+/// writes each report when it reaches it: report_guard makes the game's reads of report pages wait until then.
 pub(super) struct Occlusion {
     pub(super) buf: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
     /// Next free slot in `buf` (a ring; one command buffer in flight uses a few hundred).
