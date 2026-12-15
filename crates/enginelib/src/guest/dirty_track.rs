@@ -488,9 +488,7 @@ pub unsafe fn before_host_write(addr: usize, len: usize) {
 /// pages and never protect them again until released: GPU writes into read-only memory would be lost.
 pub fn release_for_gpu(addr: usize, len: usize) {
     crate::gpu::backend().release_for_gpu(addr, len);
-    if ANY.load(Ordering::Relaxed) == 0 {
-        return;
-    }
+    // Flagged also before any page was ever protected: a later protect must not make GPU-written pages read-only.
     for_each_overlap(addr, len, |g, f, first, last, base| unsafe {
         unprotect_pages(g, f, first, last, base, GPU)
     });
