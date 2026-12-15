@@ -292,9 +292,26 @@ pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColor(
     _format: i32,
 ) -> u8 {
     record_hle_call("hle_nvnDeviceRegisterFastClearColor");
-    // Pure performance hint (lets the driver recognize a fast-clear-eligible
-    // color); correctness doesn't depend on it.
+    fast_clear_format(_format)
+}
+
+/// nvnDeviceRegisterFastClearColori / Colorui: as RegisterFastClearColor, for integer clear values.
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColorInt(_device: usize, _color: *const i32, format: i32) -> u8 {
+    fast_clear_format(format)
+}
+
+/// nvnDeviceRegisterFastClearDepth: a bandwidth hint to the driver; clears here cost the same either way, so every
+/// value is accepted (NVN_TRUE, as the driver answers for a value it registered).
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearDepth(_device: usize, _depth: f32) -> u8 {
     1
+}
+
+/// A fast clear colour registration is accepted for formats of more than 16 bits per pixel (nvn.h); the registration
+/// itself is a bandwidth hint with no effect here.
+fn fast_clear_format(format: i32) -> u8 {
+    crate::nvn::layout::format_info(format).is_some_and(|i| i.block_w == 1 && i.bytes > 2) as u8
 }
 
 #[no_mangle]
