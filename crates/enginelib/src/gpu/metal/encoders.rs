@@ -644,7 +644,27 @@ impl Gfx {
         if depth.is_none() && stencil.is_none() {
             return;
         }
-        let _ = cb;
+        // Scissored clears and clears of some stencil bits (the mask names the bits cleared) are drawn, in order with
+        // everything else; whole-level clears stay deferred, to be folded into the next pass.
+        let (lw, lh) = ((tex.width() >> level).max(1), (tex.height() >> level).max(1));
+        let k = tex_scale(&tex) as i32;
+        let (sx, sy, sw, sh) = st
+            .scissor
+            .map(|(x, y, w, h)| (x * k, y * k, w * k, h * k))
+            .unwrap_or((0, 0, lw as i32, lh as i32));
+        let scissored = sx > 0 || sy > 0 || (sx + sw) < lw as i32 || (sy + sh) < lh as i32;
+        let partial_stencil = stencil.is_some() && stencil_mask & 0xff != 0xff;
+        if scissored || partial_stencil {
+            if sw <= 0 || sh <= 0 || sx >= lw as i32 || sy >= lh as i32 {
+                return;
+            }
+            self.end_encoder(st);
+            let (x0, y0) = (sx.max(0) as usize, sy.max(0) as usize);
+            let (x1, y1) = ((sx + sw).min(lw as i32) as usize, (sy + sh).min(lh as i32) as usize);
+            let stencil = stencil.map(|v| (v, stencil_mask as u8));
+            self.clear_depth_region(st, cb, &tex, level, slice, (x0, y0, x1, y1), depth, stencil);
+            return;
+        }
         let root = cached_root_id(st, &tex);
         if st
             .enc_depth

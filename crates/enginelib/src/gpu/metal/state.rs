@@ -127,6 +127,9 @@ pub(crate) struct State {
     pub(crate) bc_proxies: HashMap<(usize, usize, u64), Tex>,
     /// Partial / masked texture clears: pipelines by (pixel format, channel mask) (copy.rs clear_region).
     pub(crate) clear_pipes: HashMap<(usize, u8), Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    /// Partial depth / stencil clears: depth-stencil states by (depth written, stencil write mask) (copy.rs
+    /// clear_depth_region).
+    pub(crate) clear_ds_states: HashMap<(bool, u8), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
     /// Texture copies drawn (format conversion, scaling, mirroring): pipelines by destination pixel format, and the
     /// nearest / linear samplers (copy.rs copy_by_draw).
     pub(crate) copy_pipes: HashMap<usize, Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
@@ -596,6 +599,7 @@ impl Default for State {
             depth_snapshots: Vec::new(),
             bc_proxies: HashMap::default(),
             clear_pipes: HashMap::default(),
+            clear_ds_states: HashMap::default(),
             copy_pipes: HashMap::default(),
             copy_samplers: None,
             ts_pending: Vec::new(),

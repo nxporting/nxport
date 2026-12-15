@@ -798,4 +798,123 @@ impl super::Gfx {
             self.note_encoder(st, "clear texture region");
         }
     }
+
+    /// A depth / stencil clear of part of a level, or of some stencil bits (scissored ClearDepthStencil, or a stencil
+    /// mask other than 0xff): a triangle at the clear depth over the level, the region as scissor, the stencil value
+    /// written through the mask as reference with compare Always and pass op Replace.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn clear_depth_region(
+        &self,
+        st: &mut super::State,
+        cb: &ProtocolObject<dyn objc2_metal::MTLCommandBuffer>,
+        tex: &super::Tex,
+        level: usize,
+        slice: usize,
+        (x0, y0, x1, y1): (usize, usize, usize, usize),
+        depth: Option<f32>,
+        stencil: Option<(u32, u8)>,
+    ) {
+        use objc2_metal::MTLDevice;
+        let pf = tex.pixelFormat();
+        let has_stencil = matches!(pf, MTLPixelFormat::Depth32Float_Stencil8 | MTLPixelFormat::Stencil8);
+        let has_depth = pf != MTLPixelFormat::Stencil8;
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        // Colour clear pipelines use channel masks 1..15: 0x80 marks the depth / stencil one of a format.
+        let key = (pf.0 as usize, 0x80u8);
+        if !st.clear_pipes.contains_key(&key) {
+            let src = "#include <metal_stdlib>\nusing namespace metal;\n\
+                 vertex float4 clear_ds_vs(uint i [[vertex_id]], constant float& z [[buffer(0)]]) { return float4(float((i << 1) & 2) * 2.0 - 1.0, float(i & 2) * 2.0 - 1.0, z, 1.0); }\n";
+            let Ok(lib) = self.device.newLibraryWithSource_options_error(&NSString::from_str(src), None) else {
+                return;
+            };
+            let desc = objc2_metal::MTLRenderPipelineDescriptor::new();
+            desc.setVertexFunction(lib.newFunctionWithName(&NSString::from_str("clear_ds_vs")).as_deref());
+            if has_depth {
+                desc.setDepthAttachmentPixelFormat(pf);
+            }
+            if has_stencil {
+                desc.setStencilAttachmentPixelFormat(pf);
+            }
+            let Ok(p) = self.device.newRenderPipelineStateWithDescriptor_error(&desc) else {
+                warn_once("cleards-pipe", format!("ClearDepthStencil: no clear pipeline for {:?}", pf));
+                return;
+            };
+            st.clear_pipes.insert(key, p);
+        }
+        let pipe = st.clear_pipes[&key].clone();
+        let write_depth = depth.is_some() && has_depth;
+        let smask = stencil.filter(|_| has_stencil).map_or(0, |(_, m)| m);
+        let ds_key = (write_depth, smask);
+        if !st.clear_ds_states.contains_key(&ds_key) {
+            let desc = objc2_metal::MTLDepthStencilDescriptor::new();
+            desc.setDepthCompareFunction(objc2_metal::MTLCompareFunction::Always);
+            desc.setDepthWriteEnabled(write_depth);
+            if has_stencil {
+                let sd = objc2_metal::MTLStencilDescriptor::new();
+                sd.setStencilCompareFunction(objc2_metal::MTLCompareFunction::Always);
+                sd.setStencilFailureOperation(objc2_metal::MTLStencilOperation::Replace);
+                sd.setDepthFailureOperation(objc2_metal::MTLStencilOperation::Replace);
+                sd.setDepthStencilPassOperation(objc2_metal::MTLStencilOperation::Replace);
+                sd.setReadMask(0xff);
+                sd.setWriteMask(smask as u32);
+                desc.setFrontFaceStencil(Some(&sd));
+                desc.setBackFaceStencil(Some(&sd));
+            }
+            let Some(d) = self.device.newDepthStencilStateWithDescriptor(&desc) else {
+                return;
+            };
+            st.clear_ds_states.insert(ds_key, d);
+        }
+        let ds = st.clear_ds_states[&ds_key].clone();
+        let z = super::clear_depth_value(pf, depth.unwrap_or(0.0)) as f32;
+        let Some(buf) = (unsafe {
+            self.device.newBufferWithBytes_length_options(
+                std::ptr::NonNull::new(z.to_le_bytes().as_ptr() as *mut libc::c_void).unwrap(),
+                4,
+                objc2_metal::MTLResourceOptions::StorageModeShared,
+            )
+        }) else {
+            return;
+        };
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        if has_depth {
+            let d = pass.depthAttachment();
+            d.setTexture(Some(tex));
+            d.setLevel(level);
+            d.setSlice(slice);
+            d.setLoadAction(MTLLoadAction::Load);
+            d.setStoreAction(MTLStoreAction::Store);
+        }
+        if has_stencil {
+            let s = pass.stencilAttachment();
+            s.setTexture(Some(tex));
+            s.setLevel(level);
+            s.setSlice(slice);
+            s.setLoadAction(MTLLoadAction::Load);
+            s.setStoreAction(MTLStoreAction::Store);
+        }
+        let value = stencil.map_or(0, |(v, _)| v & 0xff);
+        st.issuer.push(super::issuer::Op::Begin { cb: cb.retain(), desc: pass, label: "clear depth region".to_string() });
+        st.issuer.push(super::issuer::Op::Pipeline(pipe));
+        st.issuer.push(super::issuer::Op::DepthStencil(ds));
+        st.issuer.push(super::issuer::Op::StencilRef(value, value));
+        st.issuer.push(super::issuer::Op::Scissor(objc2_metal::MTLScissorRect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }));
+        st.issuer.push(super::issuer::Op::VBuf(buf, 0, 0));
+        st.issuer.push(super::issuer::Op::Draw {
+            prim: objc2_metal::MTLPrimitiveType::Triangle,
+            start: 0,
+            count: 3,
+            instances: 1,
+            base_instance: 0,
+        });
+        st.issuer.push(super::issuer::Op::End);
+        self.note_encoder(st, "clear depth region");
+    }
 }
