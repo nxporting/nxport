@@ -326,8 +326,9 @@ pub fn all_mods() -> Vec<(String, PathBuf)> {
     v
 }
 
-/// Puts the folders a mod carries for the SD card (UltraCam/TOTK/Config) on the game's SD card, for the mod's code to
-/// find. A file already there stays: the mod or the player may have changed it, and higher priority mods come first.
+/// Puts the folders a mod carries for the SD card (its folders other than romfs / exefs / cheats) on the game's SD
+/// card, for the mod's code to find. A file already there stays: the mod or the player may have changed it, and higher
+/// priority mods come first.
 pub fn seed_sd_card() {
     let sd = Path::new(save_root()).join("mount_sd");
     for (name, dir) in mods() {

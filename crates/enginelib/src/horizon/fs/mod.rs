@@ -135,27 +135,6 @@ pub(crate) unsafe fn register_writable_mount(kind: &str, name: *const c_char) {
                 e
             );
         }
-        if name == "sd" {
-            // UltraCam's config from the mods, when the SD card has none yet.
-            let target_cfg = root.join("UltraCam/TOTK/Config/maxlastbreath.ini");
-            if !target_cfg.exists() {
-                for (_, mod_path) in mods() {
-                    let src_cfg = mod_subdir(mod_path, "romfs").join("UltraCam/maxlastbreath.ini");
-                    if src_cfg.exists() {
-                        if let Some(parent) = target_cfg.parent() {
-                            let _ = std::fs::create_dir_all(parent);
-                        }
-                        if let Ok(_) = std::fs::copy(&src_cfg, &target_cfg) {
-                            println!(
-                                "[+] HLE: seeded UltraCam config to {}",
-                                target_cfg.display()
-                            );
-                        }
-                        break;
-                    }
-                }
-            }
-        }
         let mut mounts = EXTRA_MOUNTS.lock().unwrap();
         if !mounts.contains(&name) {
             mounts.push(name);
