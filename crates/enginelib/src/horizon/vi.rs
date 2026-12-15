@@ -116,8 +116,14 @@ pub(crate) fn nn_vi_start_vsync_pacer(addr: usize, ev: std::sync::Arc<HleSystemE
                 if next > now {
                     std::thread::sleep(on_refresh(next - now));
                 }
-                // A late wake-up (or a change of rate) starts the grid again rather than signalling to catch up.
-                next = (next + period()).max(std::time::Instant::now());
+                // The refreshes stay on one grid: a late wake-up skips the ones it missed (one signal stands for
+                // them, as the auto-clear event would); a new rate takes over from the last refresh.
+                let p = period();
+                next += p;
+                let now = std::time::Instant::now();
+                if next <= now {
+                    next += p * ((now - next).as_nanos() / p.as_nanos().max(1) + 1) as u32;
+                }
                 // The flip this vsync makes, before the game it wakes reads the frame history.
                 frame_vsync(crate::platform::clock::ticks());
                 for (_, e) in EVENTS.lock().unwrap().iter() {
