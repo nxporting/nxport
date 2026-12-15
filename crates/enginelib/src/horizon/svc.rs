@@ -27,6 +27,8 @@ const RESULT_SESSION_CLOSED: u64 = 0xF601;
 const RESULT_INVALID_STATE: u64 = 0xFA01;
 const RESULT_OUT_OF_MEMORY: u64 = 0xD401;
 const RESULT_LIMIT_REACHED: u64 = 0x10801;
+/// svcGetInfo with a sub-id the info type does not have (InvalidCombination, kernel description 116).
+const RESULT_INVALID_COMBINATION: u64 = 0xE801;
 
 const WAITERS_BIT: u32 = 0x4000_0000;
 /// The memory the console gives an application.
@@ -458,7 +460,19 @@ unsafe fn get_info(r: &mut [u64; 8]) -> u64 {
         6 => APP_POOL as u64,        // total memory (application pool)
         7 => (heap_size + 0x400_0000).min(APP_POOL) as u64, // used memory
         8 => 0,                      // debugger attached
-        11 => 0x1234_5678_9abc_def0, // random entropy
+        // Random entropy: four random words (sub-id 0..3), fixed for the process as the kernel's are.
+        11 => {
+            static ENTROPY: std::sync::OnceLock<[u64; 4]> = std::sync::OnceLock::new();
+            let e = ENTROPY.get_or_init(|| {
+                let mut b = [0u8; 32];
+                crate::platform::os::random_bytes(&mut b);
+                std::array::from_fn(|i| u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap()))
+            });
+            match e.get(r[3] as usize) {
+                Some(&v) => v,
+                None => return RESULT_INVALID_COMBINATION,
+            }
+        }
         12 => alias_start as u64, // ASLR region: our reservation, the only space a mod may map into
         13 => alias_size as u64,
         14 => 0, // stack region: none reserved
@@ -473,11 +487,8 @@ unsafe fn get_info(r: &mut [u64; 8]) -> u64 {
         21 => APP_POOL as u64,       // total non-system memory
         22 => (heap_size + 0x400_0000).min(APP_POOL) as u64, // used non-system memory
         23 => 1,                     // is application
-        24 => {
-            // Free thread count (SDK 11+, Unity 2022+ JobSystem checks >= 1). Limit is 96 threads.
-            let active = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
-            (96usize.saturating_sub(active).max(1)) as u64
-        }
+        // Free thread count (SDK 11+; Unity 2022+'s JobSystem checks >= 1): as nn::os::GetFreeThreadCount counts it.
+        24 => crate::horizon::os::threads::get_free_thread_count() as u64,
         // 65000+ are Mesosphere (Atmosphere kernel) extensions; Nintendo's kernel rejects them, as we do.
         65000.. => return 0xF001 | (0 << 9),
         _ => {
