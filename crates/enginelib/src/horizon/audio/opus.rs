@@ -1,19 +1,40 @@
-// Real Opus decoding for the HLE'd hardware Opus decoder (horizon/hle.rs, nn::codec::DecodeOpusInterleavedWithHardware): TotK
-// streams its music and ambience as Opus and mixes them on the CPU, so a decoder that only accounts for samples leaves
-// every stream silent.
+// Opus decoding for the HLE'd hardware Opus decoders (horizon/codec.rs, nn::codec::DecodeOpusInterleavedWithHardware and
+// its multistream form) where the sdk module has no software decoder of its own to run them on. TotK streams its music
+// and ambience as Opus and mixes them on the CPU.
 //
-// One decoder per guest HardwareOpusDecoderType (keyed by its address), created on first use with the guest's sample rate
-// and channel count, reset by ResetHardwareOpusDecoder and destroyed by FinalizeHardwareOpusDecoder.
+// One decoder per guest decoder object (keyed by its address): single-stream ones made on first use with the guest's
+// sample rate and channel count, multistream ones at initialization; reset and destroyed with the guest object.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use opus_decoder::OpusDecoder;
+pub use opus_decoder::OpusError;
+use opus_decoder::{OpusDecoder, OpusMultistreamDecoder};
+
+enum Decoder {
+    Single(OpusDecoder),
+    Multi(OpusMultistreamDecoder),
+}
 
 /// Guest decoder address -> decoder.
-static DECODERS: Mutex<Option<HashMap<usize, OpusDecoder>>> = Mutex::new(None);
+static DECODERS: Mutex<Option<HashMap<usize, Decoder>>> = Mutex::new(None);
 
-/// Decodes one packet into interleaved 16-bit samples; returns samples per channel, or None (caller writes silence).
+/// Creates the multistream decoder for a guest HardwareOpusMultiStreamDecoderType.
+pub fn create_multi_stream(
+    guest: usize,
+    rate: i32,
+    channels: i32,
+    streams: i32,
+    stereo: i32,
+    mapping: &[u8],
+) -> Result<(), OpusError> {
+    let d = OpusMultistreamDecoder::new(rate as u32, channels as usize, streams as usize, stereo as usize, mapping)?;
+    DECODERS.lock().unwrap().get_or_insert_with(HashMap::new).insert(guest, Decoder::Multi(d));
+    Ok(())
+}
+
+/// Decodes one packet into interleaved 16-bit samples; returns samples per channel. A single-stream decoder is made on
+/// first use with the guest's sample rate and channel count; a multistream one must have been created.
 ///
 /// # Safety
 /// `out` holds `out_frames_max` frames of `channels` samples.
@@ -24,37 +45,25 @@ pub unsafe fn decode(
     packet: &[u8],
     out: *mut i16,
     out_frames_max: usize,
-) -> Option<usize> {
+) -> Result<usize, OpusError> {
     let mut map = DECODERS.lock().unwrap();
     let map = map.get_or_insert_with(HashMap::new);
     if !map.contains_key(&guest) {
-        match OpusDecoder::new(rate as u32, channels as usize) {
-            Ok(d) => {
-                map.insert(guest, d);
-            }
-            Err(e) => {
-                println!("[!] opus: a decoder for {rate} Hz, {channels} channels: {e:?}");
-                return None;
-            }
-        }
+        map.insert(guest, Decoder::Single(OpusDecoder::new(rate as u32, channels as usize)?));
     }
-    let dec = map.get_mut(&guest)?;
     let out = std::slice::from_raw_parts_mut(out, out_frames_max * channels as usize);
-    match dec.decode(packet, out, false) {
-        Ok(n) => Some(n),
-        Err(e) => {
-            static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            if REPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 5 {
-                println!("[!] opus: decoding a {}-byte packet: {e:?}", packet.len());
-            }
-            None
-        }
+    match map.get_mut(&guest) {
+        Some(Decoder::Single(d)) => d.decode(packet, out, false),
+        Some(Decoder::Multi(d)) => d.decode(packet, out, false),
+        None => Err(OpusError::InternalError),
     }
 }
 
 pub fn reset(guest: usize) {
-    if let Some(d) = DECODERS.lock().unwrap().as_mut().and_then(|m| m.get_mut(&guest)) {
-        d.reset();
+    match DECODERS.lock().unwrap().as_mut().and_then(|m| m.get_mut(&guest)) {
+        Some(Decoder::Single(d)) => d.reset(),
+        Some(Decoder::Multi(d)) => d.reset(),
+        None => {}
     }
 }
 
@@ -74,13 +83,13 @@ mod tests {
         let packet = [0xFC, 0xFF, 0xFE];
         let mut pcm = vec![1i16; 960 * 2];
         let n = unsafe { decode(0x1000, 48000, 2, &packet, pcm.as_mut_ptr(), 960) };
-        assert_eq!(n, Some(960));
+        assert_eq!(n.ok(), Some(960));
         assert!(pcm.iter().all(|&s| s.unsigned_abs() < 8), "not silence");
         reset(0x1000);
         destroy(0x1000);
         reset(0x1000);
         destroy(0x1000);
-        // A rate the format does not have: no decoder, the caller writes silence.
-        assert_eq!(unsafe { decode(0x2000, 44100, 2, &packet, pcm.as_mut_ptr(), 960) }, None);
+        // A rate the format does not have: no decoder.
+        assert!(unsafe { decode(0x2000, 44100, 2, &packet, pcm.as_mut_ptr(), 960) }.is_err());
     }
 }

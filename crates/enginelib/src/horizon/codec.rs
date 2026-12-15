@@ -7,13 +7,13 @@ use super::hle::*;
 pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_work_buffer_size(
     rate: i32,
     channels: i32,
-    _streams: i32,
+    flags: i32,
 ) -> usize {
     record_hle_call("codec::get_hardware_opus_decoder_work_buffer_size");
-    if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii") {
-        return crate::guest::call(sym, &[rate as u64, channels as u64]) as usize;
+    match hwopus_work_buffer_size(rate, channels, flags) {
+        Ok(size) => crate::horizon::audio::api::align_up(size, 0x1000),
+        Err(result) => panic!("nn::codec::GetHardwareOpusDecoderWorkBufferSize({rate}, {channels}, {flags}): hwopus answers {result:#x}; the sdk module aborts on it"),
     }
-    crate::horizon::audio::api::align_up(0x10000 + 0x4000 * channels.max(1) as usize, 0x1000)
 }
 
 /// GetHardwareOpusDecoderWorkBufferSize(sampleRate, channelCount): the overload without the stream count.
@@ -21,7 +21,7 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_work_buffer_size2(
     rate: i32,
     channels: i32,
 ) -> usize {
-    crate::horizon::codec::get_hardware_opus_decoder_work_buffer_size(rate, channels, 1)
+    crate::horizon::codec::get_hardware_opus_decoder_work_buffer_size(rate, channels, 0)
 }
 
 pub(crate) unsafe extern "C" fn initialize_hardware_opus_decoder(
@@ -33,6 +33,9 @@ pub(crate) unsafe extern "C" fn initialize_hardware_opus_decoder(
     _extra: i32,
 ) -> u32 {
     record_hle_call("codec::initialize_hardware_opus_decoder");
+    if let Err(result) = hwopus_work_buffer_size(rate, channels, 0) {
+        return result;
+    }
     if !dec.is_null() {
         std::ptr::write(
             dec as *mut OpusDecoderType,
@@ -48,14 +51,15 @@ pub(crate) unsafe extern "C" fn initialize_hardware_opus_decoder(
         );
     }
 
-    if let Some(init_sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm") {
-        let soft_buf = Box::into_raw(vec![0u8; 512].into_boxed_slice()) as *mut u8 as usize;
-        let mut map_guard = SOFT_OPUS_MAP.lock().unwrap();
-        let map = map_guard.get_or_insert_with(std::collections::HashMap::new);
-        if let Some((old_buf, _)) = map.insert(dec as usize, (soft_buf, false)) {
-            drop(Box::from_raw(std::slice::from_raw_parts_mut(old_buf as *mut u8, 512)));
-        }
-        let res = crate::guest::call(init_sym, &[soft_buf as u64, rate as u64, channels as u64, _work as u64, _work_size as u64]) as u32;
+    if let (Some(init_sym), Some(size_sym)) = (
+        crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec21InitializeOpusDecoderEPNS0_15OpusDecoderTypeEiiPvm"),
+        crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii"),
+    ) {
+        let work_size = crate::guest::call(size_sym, &[rate as u64, channels as u64]) as usize;
+        let soft = SoftDecoder::new(work_size, false);
+        let (obj, work) = (soft.object(), soft.work());
+        SOFT_OPUS_MAP.lock().unwrap().get_or_insert_with(std::collections::HashMap::new).insert(dec as usize, soft);
+        let res = crate::guest::call(init_sym, &[obj as u64, rate as u64, channels as u64, work as u64, work_size as u64]) as u32;
         let mut t = HLE_OPUS_DECODERS.lock().unwrap();
         t.retain(|(a, _, _)| *a != dec as usize);
         t.push((dec as usize, rate, channels));
@@ -85,11 +89,10 @@ pub(crate) unsafe extern "C" fn finalize_hardware_opus_decoder(dec: *mut ()) {
     record_hle_call("codec::finalize_hardware_opus_decoder");
     let mut map_guard = SOFT_OPUS_MAP.lock().unwrap();
     if let Some(map) = map_guard.as_mut() {
-        if let Some((soft_buf, _)) = map.remove(&(dec as usize)) {
+        if let Some(soft) = map.remove(&(dec as usize)) {
             if let Some(fini_sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec19FinalizeOpusDecoderEPNS0_15OpusDecoderTypeE") {
-                crate::guest::call(fini_sym, &[soft_buf as u64]);
+                crate::guest::call(fini_sym, &[soft.object() as u64]);
             }
-            drop(Box::from_raw(std::slice::from_raw_parts_mut(soft_buf as *mut u8, 512)));
         }
     }
     crate::horizon::audio::opus::destroy(dec as usize);
@@ -105,9 +108,9 @@ pub(crate) unsafe extern "C" fn finalize_hardware_opus_decoder(dec: *mut ()) {
 pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_sample_rate(dec: *const ()) -> i32 {
     record_hle_call("codec::get_hardware_opus_decoder_sample_rate");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec24GetOpusDecoderSampleRateEPKNS0_15OpusDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
     hle_opus_decoder(dec as usize).map(|(r, _)| r).unwrap_or(0)
@@ -116,9 +119,9 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_sample_rate(dec: *cons
 pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_channel_count(dec: *const ()) -> i32 {
     record_hle_call("codec::get_hardware_opus_decoder_channel_count");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec26GetOpusDecoderChannelCountEPKNS0_15OpusDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
     hle_opus_decoder(dec as usize).map(|(_, c)| c).unwrap_or(0)
@@ -127,9 +130,9 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_decoder_channel_count(dec: *co
 pub(crate) unsafe extern "C" fn reset_hardware_opus_decoder(dec: *mut ()) {
     record_hle_call("codec::reset_hardware_opus_decoder");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec16ResetOpusDecoderEPNS0_15OpusDecoderTypeE") {
-            crate::guest::call(sym, &[*soft_buf as u64]);
+            crate::guest::call(sym, &[soft_buf as u64]);
             return;
         }
     }
@@ -150,51 +153,59 @@ pub(crate) unsafe extern "C" fn decode_opus_interleaved_with_hardware(
 ) -> u32 {
     record_hle_call("codec::decode_opus_interleaved_with_hardware");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, false)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).filter(|d| !d.multi_stream).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec21DecodeOpusInterleavedEPNS0_15OpusDecoderTypeEPmPiPsmPKvm") {
-            return crate::guest::call(sym, &[*soft_buf as u64, out_consumed as u64, out_samples as u64, out_buf as u64, out_buf_size as u64, input as u64, input_size as u64]) as u32;
+            return crate::guest::call(sym, &[soft_buf as u64, out_consumed as u64, out_samples as u64, out_buf as u64, out_buf_size as u64, input as u64, input_size as u64]) as u32;
         }
     }
     drop(map_guard);
 
-    let Some((rate, channels)) = hle_opus_decoder(dec as usize) else {
-        return 0x4E;
+    hwopus_decode(dec as usize, out_consumed, out_samples, out_buf, out_buf_size, input, input_size)
+}
+
+/// IHardwareOpusDecoder::DecodeInterleaved on our own decoders (horizon/audio/opus.rs), with hwopus's checks and results.
+unsafe fn hwopus_decode(
+    dec: usize,
+    out_consumed: *mut usize,
+    out_samples: *mut i32,
+    out_buf: *mut i16,
+    out_buf_size: usize,
+    input: *const u8,
+    input_size: usize,
+) -> u32 {
+    let Some((rate, channels)) = hle_opus_decoder(dec) else {
+        return RESULT_OPUS_BAD_ARG;
     };
     if input.is_null() || input_size < 8 {
-        return 0x4E;
+        return RESULT_INVALID_LENGTH;
     }
     let inp = std::slice::from_raw_parts(input, input_size);
     let pkt_size = u32::from_be_bytes([inp[0], inp[1], inp[2], inp[3]]) as usize;
     if 8 + pkt_size > input_size {
-        return 0x4E;
+        return RESULT_INVALID_LENGTH;
     }
-    let mut samples = opus_packet_samples(&inp[8..8 + pkt_size], rate);
+    let packet = &inp[8..8 + pkt_size];
+    if packet.is_empty() {
+        return RESULT_OPUS_BAD_ARG;
+    }
     let frame_bytes = channels.max(1) as usize * 2;
-    let bytes = samples * frame_bytes;
-    if bytes > out_buf_size {
-        return 0x4E;
+    if opus_packet_samples(packet, rate) * frame_bytes > out_buf_size || out_buf.is_null() {
+        return RESULT_INVALID_LENGTH;
     }
-    // Real decoding (horizon/audio/opus.rs); silence with the same accounting for what it cannot decode.
-    match (!out_buf.is_null())
-        .then(|| {
-            crate::horizon::audio::opus::decode(
-                dec as usize,
-                rate,
-                channels,
-                &inp[8..8 + pkt_size],
-                out_buf,
-                out_buf_size / frame_bytes,
-            )
-        })
-        .flatten()
-    {
-        Some(n) => samples = n,
-        None => {
-            if !out_buf.is_null() {
-                std::ptr::write_bytes(out_buf as *mut u8, 0, bytes);
+    let samples = match crate::horizon::audio::opus::decode(dec, rate, channels, packet, out_buf, out_buf_size / frame_bytes) {
+        Ok(n) => n,
+        Err(e) => {
+            static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if REPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 5 {
+                println!("[!] hwopus: decoding a {}-byte packet: {e:?}", packet.len());
             }
+            return match e {
+                crate::horizon::audio::opus::OpusError::InvalidPacket => RESULT_OPUS_INVALID_PACKET,
+                crate::horizon::audio::opus::OpusError::InvalidArgument(_) => RESULT_OPUS_BAD_ARG,
+                _ => RESULT_INVALID_LENGTH,
+            };
         }
-    }
+    };
     if !out_consumed.is_null() {
         *out_consumed = 8 + pkt_size;
     }
@@ -217,10 +228,7 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_work_buff
     streams: i32,
     stereo: i32,
 ) -> usize {
-    if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec39GetOpusMultiStreamDecoderWorkBufferSizeEiiii") {
-        return crate::guest::call(sym, &[rate as u64, channels as u64, streams as u64, stereo as u64]) as usize;
-    }
-    crate::horizon::audio::api::align_up(0x10000 + 0x4000 * channels.max(1) as usize, 0x1000)
+    crate::horizon::codec::get_hardware_opus_multi_stream_decoder_work_buffer_size5(rate, channels, streams, stereo, 0)
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_work_buffer_size5(
@@ -228,9 +236,77 @@ pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_work_buff
     channels: i32,
     streams: i32,
     stereo: i32,
-    _option: i32,
+    flags: i32,
 ) -> usize {
-    crate::horizon::codec::get_hardware_opus_multi_stream_decoder_work_buffer_size(rate, channels, streams, stereo)
+    record_hle_call("codec::get_hardware_opus_multi_stream_decoder_work_buffer_size");
+    match hwopus_multi_stream_work_buffer_size(rate, channels, streams, stereo, flags) {
+        Ok(size) => crate::horizon::audio::api::align_up(size, 0x1000),
+        Err(result) => panic!("nn::codec::GetHardwareOpusMultiStreamDecoderWorkBufferSize({rate}, {channels}, {streams}, {stereo}, {flags}): hwopus answers {result:#x}; the sdk module aborts on it"),
+    }
+}
+
+// hwopus results (module 111).
+const RESULT_INVALID_LENGTH: u32 = 111 | 3 << 9;
+const RESULT_OPUS_BAD_ARG: u32 = 111 | 130 << 9;
+const RESULT_OPUS_INVALID_PACKET: u32 = 111 | 133 << 9;
+const RESULT_INVALID_NUMBER_OF_STREAMS: u32 = 111 | 1000 << 9;
+const RESULT_INVALID_SAMPLE_RATE: u32 = 111 | 1001 << 9;
+const RESULT_INVALID_CHANNEL_COUNT: u32 = 111 | 1002 << 9;
+
+/// hwopus's decoder state: Opus decoder, SILK and CELT state sizes of its libopus build.
+fn hwopus_decoder_size(channels: usize) -> usize {
+    let alloc = channels * 0x800 + 0x4800;
+    let celt = (0x2030 + 120 * 4) * channels + 21 * 16 + 0x54;
+    (alloc | 0x50) + 0x2160 + celt
+}
+
+/// Output frame space: 20 ms (120 ms with the large-frame flag, bit 0) of samples at the decoder's rate.
+fn hwopus_frame_size(rate: i32, channels: usize, flags: i32) -> usize {
+    let mono_48k = if flags & 1 != 0 { 5760 } else { 1920 };
+    let ratio = 48000 / rate as usize;
+    crate::horizon::audio::api::align_up(channels * mono_48k / ratio, 64)
+}
+
+fn hwopus_rate_ok(rate: i32) -> bool {
+    matches!(rate, 8000 | 12000 | 16000 | 24000 | 48000)
+}
+
+/// IHardwareOpusDecoderManager::GetWorkBufferSize(Ex).
+pub(crate) fn hwopus_work_buffer_size(rate: i32, channels: i32, flags: i32) -> Result<usize, u32> {
+    if !(1..=2).contains(&channels) {
+        return Err(RESULT_INVALID_CHANNEL_COUNT);
+    }
+    if !hwopus_rate_ok(rate) {
+        return Err(RESULT_INVALID_SAMPLE_RATE);
+    }
+    let channels = channels as usize;
+    Ok(hwopus_decoder_size(channels) + 1536 + hwopus_frame_size(rate, channels, flags))
+}
+
+/// IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStream(Ex).
+pub(crate) fn hwopus_multi_stream_work_buffer_size(
+    rate: i32,
+    channels: i32,
+    streams: i32,
+    stereo: i32,
+    flags: i32,
+) -> Result<usize, u32> {
+    if !(1..=255).contains(&channels) {
+        return Err(RESULT_INVALID_CHANNEL_COUNT);
+    }
+    if !hwopus_rate_ok(rate) {
+        return Err(RESULT_INVALID_SAMPLE_RATE);
+    }
+    if streams < 1 || stereo < 0 || stereo > streams || streams + stereo > channels {
+        // hwopus reports a bad stream split with the sample-rate result.
+        return Err(RESULT_INVALID_SAMPLE_RATE);
+    }
+    let (streams, stereo) = (streams as usize, stereo as usize);
+    let mono = crate::horizon::audio::api::align_up(hwopus_decoder_size(1) - (0x800 + 0x4800), 4);
+    let coupled = crate::horizon::audio::api::align_up(hwopus_decoder_size(2) - (2 * 0x800 + 0x4800), 4);
+    let decoder = mono * (streams - stereo) + coupled * stereo + 0xb920;
+    let stream_space = crate::horizon::audio::api::align_up(streams * 1500, 64);
+    Ok(decoder + stream_space + hwopus_frame_size(rate, channels as usize, flags))
 }
 
 pub(crate) unsafe extern "C" fn initialize_hardware_opus_multi_stream_decoder(
@@ -245,79 +321,122 @@ pub(crate) unsafe extern "C" fn initialize_hardware_opus_multi_stream_decoder(
     _option: i32,
 ) -> u32 {
     record_hle_call("codec::initialize_hardware_opus_multi_stream_decoder");
-    if let Some(init_sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec32InitializeOpusMultiStreamDecoderEPNS0_26OpusMultiStreamDecoderTypeEiiiiPKhPvm") {
-        let soft_buf = Box::into_raw(vec![0u8; 512].into_boxed_slice()) as *mut u8 as usize;
-        let mut map_guard = SOFT_OPUS_MAP.lock().unwrap();
-        let map = map_guard.get_or_insert_with(std::collections::HashMap::new);
-        if let Some((old_buf, _)) = map.insert(dec as usize, (soft_buf, true)) {
-            drop(Box::from_raw(std::slice::from_raw_parts_mut(old_buf as *mut u8, 512)));
-        }
-        return crate::guest::call(init_sym, &[soft_buf as u64, rate as u64, channels as u64, streams as u64, stereo as u64, mapping as u64, work as usize as u64, work_size as u64]) as u32;
+    if let Err(result) = hwopus_multi_stream_work_buffer_size(rate, channels, streams, stereo, 0) {
+        return result;
     }
-    NN_RESULT_SUCCESS
+    if streams + stereo > 255 || mapping.is_null() {
+        return RESULT_INVALID_NUMBER_OF_STREAMS;
+    }
+    if !dec.is_null() {
+        std::ptr::write(
+            dec as *mut MultiStreamDecoderType,
+            MultiStreamDecoderType {
+                handle: &raw const OPUS_HANDLE as usize,
+                buffer: work as usize,
+                size: work_size,
+                sample_rate: rate,
+                channel_count: channels,
+                total_stream_count: streams,
+                stereo_stream_count: stereo,
+                perf: 0,
+                reset_requested: false,
+            },
+        );
+    }
+    {
+        let mut t = HLE_OPUS_DECODERS.lock().unwrap();
+        t.retain(|(a, _, _)| *a != dec as usize);
+        t.push((dec as usize, rate, channels));
+    }
+    if let (Some(init_sym), Some(size_sym)) = (
+        crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec32InitializeOpusMultiStreamDecoderEPNS0_26OpusMultiStreamDecoderTypeEiiiiPKhPvm"),
+        crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec39GetOpusMultiStreamDecoderWorkBufferSizeEiiii"),
+    ) {
+        let soft_size = crate::guest::call(size_sym, &[rate as u64, channels as u64, streams as u64, stereo as u64]) as usize;
+        let soft = SoftDecoder::new(soft_size, true);
+        let (obj, soft_work) = (soft.object(), soft.work());
+        SOFT_OPUS_MAP.lock().unwrap().get_or_insert_with(std::collections::HashMap::new).insert(dec as usize, soft);
+        return crate::guest::call(init_sym, &[obj as u64, rate as u64, channels as u64, streams as u64, stereo as u64, mapping as u64, soft_work as u64, soft_size as u64]) as u32;
+    }
+    let mapping = std::slice::from_raw_parts(mapping, channels as usize);
+    match crate::horizon::audio::opus::create_multi_stream(dec as usize, rate, channels, streams, stereo, mapping) {
+        Ok(()) => NN_RESULT_SUCCESS,
+        Err(_) => RESULT_OPUS_BAD_ARG,
+    }
 }
 
 pub(crate) unsafe extern "C" fn finalize_hardware_opus_multi_stream_decoder(dec: *mut ()) {
     record_hle_call("codec::finalize_hardware_opus_multi_stream_decoder");
     let mut map_guard = SOFT_OPUS_MAP.lock().unwrap();
     if let Some(map) = map_guard.as_mut() {
-        if let Some((soft_buf, _)) = map.remove(&(dec as usize)) {
+        if let Some(soft) = map.remove(&(dec as usize)) {
             if let Some(fini_sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec30FinalizeOpusMultiStreamDecoderEPNS0_26OpusMultiStreamDecoderTypeE") {
-                crate::guest::call(fini_sym, &[soft_buf as u64]);
+                crate::guest::call(fini_sym, &[soft.object() as u64]);
             }
-            drop(Box::from_raw(std::slice::from_raw_parts_mut(soft_buf as *mut u8, 512)));
         }
+    }
+    drop(map_guard);
+    crate::horizon::audio::opus::destroy(dec as usize);
+    HLE_OPUS_DECODERS.lock().unwrap().retain(|(a, _, _)| *a != dec as usize);
+    if !dec.is_null() {
+        std::ptr::write_bytes(dec as *mut MultiStreamDecoderType, 0, 1);
     }
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_sample_rate(dec: *const ()) -> i32 {
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec35GetOpusMultiStreamDecoderSampleRateEPKNS0_26OpusMultiStreamDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
-    0
+    drop(map_guard);
+    (*(dec as *const MultiStreamDecoderType)).sample_rate
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_channel_count(dec: *const ()) -> i32 {
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec37GetOpusMultiStreamDecoderChannelCountEPKNS0_26OpusMultiStreamDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
-    0
+    drop(map_guard);
+    (*(dec as *const MultiStreamDecoderType)).channel_count
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_total_stream_count(dec: *const ()) -> i32 {
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec41GetOpusMultiStreamDecoderTotalStreamCountEPKNS0_26OpusMultiStreamDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
-    0
+    drop(map_guard);
+    (*(dec as *const MultiStreamDecoderType)).total_stream_count
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_stereo_stream_count(dec: *const ()) -> i32 {
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec42GetOpusMultiStreamDecoderStereoStreamCountEPKNS0_26OpusMultiStreamDecoderTypeE") {
-            return crate::guest::call(sym, &[*soft_buf as u64]) as i32;
+            return crate::guest::call(sym, &[soft_buf as u64]) as i32;
         }
     }
-    0
+    drop(map_guard);
+    (*(dec as *const MultiStreamDecoderType)).stereo_stream_count
 }
 
 pub(crate) unsafe extern "C" fn reset_hardware_opus_multi_stream_decoder(dec: *mut ()) {
     record_hle_call("codec::reset_hardware_opus_multi_stream_decoder");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec27ResetOpusMultiStreamDecoderEPNS0_26OpusMultiStreamDecoderTypeE") {
-            crate::guest::call(sym, &[*soft_buf as u64]);
+            crate::guest::call(sym, &[soft_buf as u64]);
         }
     }
+    drop(map_guard);
+    crate::horizon::audio::opus::reset(dec as usize);
 }
 
 pub(crate) unsafe extern "C" fn decode_opus_multi_stream_interleaved_with_hardware(
@@ -331,12 +450,13 @@ pub(crate) unsafe extern "C" fn decode_opus_multi_stream_interleaved_with_hardwa
 ) -> u32 {
     record_hle_call("codec::decode_opus_multi_stream_interleaved_with_hardware");
     let map_guard = SOFT_OPUS_MAP.lock().unwrap();
-    if let Some((soft_buf, _)) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))) {
+    if let Some(soft_buf) = map_guard.as_ref().and_then(|m| m.get(&(dec as usize))).map(SoftDecoder::object) {
         if let Some(sym) = crate::guest::sdk_loader::sdk_symbol("_ZN2nn5codec32DecodeOpusMultiStreamInterleavedEPNS0_26OpusMultiStreamDecoderTypeEPmPiPsmPKvm") {
-            return crate::guest::call(sym, &[*soft_buf as u64, out_consumed as u64, out_samples as u64, out_buf as u64, out_buf_size as u64, input as u64, input_size as u64]) as u32;
+            return crate::guest::call(sym, &[soft_buf as u64, out_consumed as u64, out_samples as u64, out_buf as u64, out_buf_size as u64, input as u64, input_size as u64]) as u32;
         }
     }
-    0x4E
+    drop(map_guard);
+    hwopus_decode(dec as usize, out_consumed, out_samples, out_buf, out_buf_size, input, input_size)
 }
 
 pub(crate) unsafe extern "C" fn get_hardware_opus_multi_stream_decoder_processing_time(_dec: *const ()) -> i64 {
@@ -353,8 +473,28 @@ pub(crate) static HLE_OPUS_DECODERS: StdMutex<Vec<(usize, i32, i32)>> = StdMutex
 
 // The SDK's own Opus functions are guest code: they run through guest::call (natively a call, lifted through the guest
 // library), never as host function pointers.
-/// Address of guest decoder -> (software decoder buffer address, is_multistream)
-pub(crate) static SOFT_OPUS_MAP: StdMutex<Option<std::collections::HashMap<usize, (usize, bool)>>> = StdMutex::new(None);
+/// Guest decoder address -> the SDK software decoder standing in for it.
+pub(crate) static SOFT_OPUS_MAP: StdMutex<Option<std::collections::HashMap<usize, SoftDecoder>>> = StdMutex::new(None);
+
+/// An SDK software decoder (OpusDecoderType / OpusMultiStreamDecoderType, at most 512 bytes) and the work buffer
+/// it asked for. The game's own work buffer is sized for hwopus and stays untouched, as on the console.
+pub(crate) struct SoftDecoder {
+    object: Box<[u64; 64]>,
+    work: Box<[u64]>,
+    pub(crate) multi_stream: bool,
+}
+
+impl SoftDecoder {
+    fn new(work_size: usize, multi_stream: bool) -> Self {
+        Self { object: Box::new([0; 64]), work: vec![0u64; work_size.div_ceil(8)].into_boxed_slice(), multi_stream }
+    }
+    pub(crate) fn object(&self) -> usize {
+        self.object.as_ptr() as usize
+    }
+    fn work(&self) -> usize {
+        self.work.as_ptr() as usize
+    }
+}
 
 /// Stand-in for the decoder's service object (HardwareOpusDecoderType::_handle): code that releases it calls
 /// through its vtable, so every entry is a no-op.
@@ -376,6 +516,20 @@ pub(crate) struct OpusDecoderType {
     pub(crate) size: usize,
     pub(crate) sample_rate: i32,
     pub(crate) channel_count: i32,
+    pub(crate) perf: i64,
+    pub(crate) reset_requested: bool,
+}
+
+/// HardwareOpusMultiStreamDecoderType: HardwareOpusDecoderType's fields with the stream counts after the channel count.
+#[repr(C)]
+pub(crate) struct MultiStreamDecoderType {
+    pub(crate) handle: usize,
+    pub(crate) buffer: usize,
+    pub(crate) size: usize,
+    pub(crate) sample_rate: i32,
+    pub(crate) channel_count: i32,
+    pub(crate) total_stream_count: i32,
+    pub(crate) stereo_stream_count: i32,
     pub(crate) perf: i64,
     pub(crate) reset_requested: bool,
 }
@@ -404,4 +558,23 @@ pub(crate) fn opus_packet_samples(pkt: &[u8], rate: i32) -> usize {
         _ => pkt.get(1).map(|b| (b & 0x3f) as u32).unwrap_or(0),
     };
     (frame_us as u64 * frames as u64 * rate.max(0) as u64 / 1_000_000) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hwopus_work_buffer_sizes() {
+        // Decoder state (Opus 0x5850 / 0x5050, SILK 0x2160, CELT 17860 / 9140) + 1536 + the 20 ms frame.
+        assert_eq!(hwopus_work_buffer_size(48000, 2, 0), Ok(22608 + 8544 + 17860 + 1536 + 3840));
+        assert_eq!(hwopus_work_buffer_size(48000, 1, 0), Ok(20560 + 8544 + 9140 + 1536 + 1920));
+        assert_eq!(hwopus_work_buffer_size(24000, 2, 1), Ok(22608 + 8544 + 17860 + 1536 + 5760));
+        assert_eq!(hwopus_work_buffer_size(44100, 2, 0), Err(RESULT_INVALID_SAMPLE_RATE));
+        assert_eq!(hwopus_work_buffer_size(48000, 3, 0), Err(RESULT_INVALID_CHANNEL_COUNT));
+        // Two stereo streams of four channels: per-stream state without the Opus allocation, plus 0xb920.
+        let coupled = 0x50 + 8544 + 17860;
+        assert_eq!(hwopus_multi_stream_work_buffer_size(48000, 4, 2, 2, 0), Ok(coupled * 2 + 0xb920 + 3008 + 7680));
+        assert_eq!(hwopus_multi_stream_work_buffer_size(48000, 2, 2, 1, 0), Err(RESULT_INVALID_SAMPLE_RATE));
+    }
 }
