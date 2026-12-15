@@ -241,14 +241,6 @@ impl Drop for SlowTimer {
     }
 }
 
-
-
-
-
-/// Executes nvnCommandBufferReportCounter / ReportValue: writes an NVNcounterData {u64 counter, u64 timestamp} to the
-/// guest buffer. The GPU would write it in stream order; doing it when the command is executed is equivalent for the
-/// game, which only reads it after the fence. Timestamps are real; SAMPLES_PASSED normally goes through `Occlusion`
-/// (this only writes the --fake-samples value); the other statistics counters read as zero.
 /// Counts CPU-side writes the executor makes to guest memory (counters, report values, uniform buffer updates):
 /// uniform buffer copies cached within a submit are dropped when it changes.
 pub(super) static GUEST_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -267,6 +259,10 @@ pub(super) fn note_ubo_pages(addr: u64, len: usize) {
     }
 }
 
+/// Executes nvnCommandBufferReportCounter / ReportValue: writes an NVNcounterData {u64 counter, u64 timestamp} to the
+/// guest buffer. The GPU would write it in stream order; doing it when the command is executed is equivalent for the
+/// game, which only reads it after the fence. Timestamps are real; SAMPLES_PASSED counts come from `Occlusion`
+/// (`value`); the other statistics counters read as zero.
 fn write_counter(counter: i32, addr: u64, value: Option<u64>) {
     if addr < 0x10000 {
         return;
