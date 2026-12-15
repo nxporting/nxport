@@ -112,13 +112,14 @@ pub unsafe fn restart_rewrite(
 }
 
 /// Whether NVN primitive mode `mode` has no Metal equivalent and is drawn as a list (emulated_indices): line loops,
-/// triangle fans, quads, quad strips and polygons.
+/// triangle fans, quads, quad strips, polygons and the adjacency modes (without a geometry stage the adjacent vertices
+/// are only inputs to it, so these rasterize as the plain primitives).
 pub fn emulated_mode(mode: i32) -> bool {
-    matches!(mode, 2 | 6 | 7 | 8 | 9)
+    matches!(mode, 2 | 6..=13)
 }
 
-/// The list (lines for a line loop, else triangles) that draws `vertices` in NVN primitive mode `mode`, restarting at each
-/// `restart` value (GL rules: the unfinished primitive is dropped).
+/// The list (lines for a line loop and the line adjacency modes, else triangles) that draws `vertices` in NVN primitive
+/// mode `mode`, restarting at each `restart` value (GL rules: the unfinished primitive is dropped).
 pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart: Option<u32>) -> Vec<u32> {
     let mut out = Vec::new();
     let mut seg: Vec<u32> = Vec::new();
@@ -144,6 +145,33 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
                 for i in (0..s.len().saturating_sub(3)).step_by(2) {
                     let (a, b, c, d) = (s[i], s[i + 1], s[i + 3], s[i + 2]);
                     out.extend_from_slice(&[a, b, c, a, c, d]);
+                }
+            }
+            // LINES_ADJACENCY: each 4 vertices, the line from the second to the third.
+            10 => {
+                for q in s.chunks_exact(4) {
+                    out.extend_from_slice(&[q[1], q[2]]);
+                }
+            }
+            // LINE_STRIP_ADJACENCY: the first and last vertices are adjacency only.
+            11 => {
+                for i in 1..s.len().saturating_sub(2) {
+                    out.extend_from_slice(&[s[i], s[i + 1]]);
+                }
+            }
+            // TRIANGLES_ADJACENCY: each 6 vertices, the triangle of the even ones.
+            12 => {
+                for q in s.chunks_exact(6) {
+                    out.extend_from_slice(&[q[0], q[2], q[4]]);
+                }
+            }
+            // TRIANGLE_STRIP_ADJACENCY: triangle j of the even vertices 2j, 2j + 2, 2j + 4, every other one wound the other
+            // way (GL's table for the mode).
+            13 => {
+                let n = s.len().saturating_sub(4) / 2;
+                for j in 0..n {
+                    let (a, b, c) = (s[2 * j], s[2 * j + 2], s[2 * j + 4]);
+                    out.extend_from_slice(&if j % 2 == 0 { [a, b, c] } else { [b, a, c] });
                 }
             }
             _ => {}
@@ -200,6 +228,11 @@ mod emulated_tests {
         assert_eq!(e(2, 0..3, None), vec![0, 1, 1, 2, 2, 0]);
         assert_eq!(e(6, [0, 1, 2, 9, 3, 4, 5, 6].into_iter(), Some(9)), vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
         assert_eq!(e(7, 0..6, None), vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(e(10, 0..8, None), vec![1, 2, 5, 6]);
+        assert_eq!(e(11, 0..5, None), vec![1, 2, 2, 3]);
+        assert_eq!(e(12, 0..12, None), vec![0, 2, 4, 6, 8, 10]);
+        assert_eq!(e(13, 0..6, None), vec![0, 2, 4]);
+        assert_eq!(e(13, 0..10, None), vec![0, 2, 4, 4, 2, 6, 4, 6, 8]);
     }
 }
 

@@ -1651,7 +1651,7 @@ impl Gfx {
         if details {
             enc.push(Op::PushGroup(pair.clone()));
         }
-        // Modes Metal lacks (line loops, fans, quads, quad strips, polygons) draw as lists through generated indices.
+        // Modes Metal lacks (line loops, fans, quads, quad strips, polygons, adjacency) draw as lists through generated indices.
         if crate::gpu::restart::emulated_mode(mode) {
             let (v, instances, base_instance) = match call {
                 DrawKind::Arrays { first, count, base_instance, instances } => (
