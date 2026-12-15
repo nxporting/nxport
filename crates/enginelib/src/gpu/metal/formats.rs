@@ -243,20 +243,10 @@ pub(crate) fn texture_params(t: &NvnTexture) -> crate::nvn::layout::TextureParam
     }
 }
 
+/// Formats a binding view may take over a texture's: the same, or its sRGB twin (the views Metal makes without
+/// PixelFormatView usage).
 pub(crate) fn is_view_compatible(a: MTLPixelFormat, b: MTLPixelFormat) -> bool {
-    match (a, b) {
-        (MTLPixelFormat::RGBA8Unorm, MTLPixelFormat::RGBA8Unorm_sRGB)
-        | (MTLPixelFormat::RGBA8Unorm_sRGB, MTLPixelFormat::RGBA8Unorm)
-        | (MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::BGRA8Unorm_sRGB)
-        | (MTLPixelFormat::BGRA8Unorm_sRGB, MTLPixelFormat::BGRA8Unorm)
-        | (MTLPixelFormat::BC1_RGBA, MTLPixelFormat::BC1_RGBA_sRGB)
-        | (MTLPixelFormat::BC1_RGBA_sRGB, MTLPixelFormat::BC1_RGBA)
-        | (MTLPixelFormat::BC3_RGBA, MTLPixelFormat::BC3_RGBA_sRGB)
-        | (MTLPixelFormat::BC3_RGBA_sRGB, MTLPixelFormat::BC3_RGBA)
-        | (MTLPixelFormat::BC7_RGBAUnorm, MTLPixelFormat::BC7_RGBAUnorm_sRGB)
-        | (MTLPixelFormat::BC7_RGBAUnorm_sRGB, MTLPixelFormat::BC7_RGBAUnorm) => true,
-        _ => a == b,
-    }
+    a == b || srgb_pair(a, b)
 }
 
 /// --log-view-formats: prints each distinct (texture format, view format) pair that needs MTLTextureUsagePixelFormatView
