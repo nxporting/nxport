@@ -43,7 +43,7 @@ pub(crate) unsafe extern "C" fn get_display_vsync_event(
         // The vsync event is an auto-clear readable event signaled once per refresh (60Hz).
         // Register it in the SystemEvent table so Wait/TryWait work, and drive it from a pacer.
         let ev = hle_system_event_register(out_event as usize);
-        nn_vi_start_vsync_pacer(ev);
+        nn_vi_start_vsync_pacer(out_event as usize, ev);
     }
     0
 }
@@ -92,10 +92,16 @@ fn on_refresh(wait: std::time::Duration) -> std::time::Duration {
     wait
 }
 
-pub(crate) fn nn_vi_start_vsync_pacer(ev: std::sync::Arc<HleSystemEvent>) {
-    static EVENTS: StdMutex<Vec<std::sync::Arc<HleSystemEvent>>> = StdMutex::new(Vec::new());
+/// Signals the vsync event registered at `addr` (with the others) once per vsync, from a pacer thread started the first time.
+pub(crate) fn nn_vi_start_vsync_pacer(addr: usize, ev: std::sync::Arc<HleSystemEvent>) {
+    static EVENTS: StdMutex<Vec<(usize, std::sync::Arc<HleSystemEvent>)>> = StdMutex::new(Vec::new());
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    EVENTS.lock().unwrap().push(ev);
+    {
+        // A game asking again for an event object at the same address replaces it (registering made a new event there).
+        let mut events = EVENTS.lock().unwrap();
+        events.retain(|(a, _)| *a != addr);
+        events.push((addr, ev));
+    }
     if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -114,7 +120,7 @@ pub(crate) fn nn_vi_start_vsync_pacer(ev: std::sync::Arc<HleSystemEvent>) {
                 next = (next + period()).max(std::time::Instant::now());
                 // The flip this vsync makes, before the game it wakes reads the frame history.
                 frame_vsync(crate::platform::clock::ticks());
-                for e in EVENTS.lock().unwrap().iter() {
+                for (_, e) in EVENTS.lock().unwrap().iter() {
                     hle_system_event_signal(e);
                 }
             }
