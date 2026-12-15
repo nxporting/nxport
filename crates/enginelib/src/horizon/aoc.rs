@@ -1,4 +1,4 @@
-// nn::aoc as the game calls it: add-on content, listed from the game's own data.
+// nn::aoc as the game calls it: add-on content, none installed.
 
 pub(crate) unsafe extern "C" fn aoc_list(_out_indices: *mut i32, _offset: i32, _count: i32) -> i32 {
     0

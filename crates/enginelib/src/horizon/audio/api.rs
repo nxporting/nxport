@@ -51,7 +51,7 @@ pub(crate) unsafe extern "C" fn open_audio_renderer(
         }
     }
     NN_AUDIO_RENDERER_STATE.store(1, std::sync::atomic::Ordering::SeqCst);
-    println!("[+] HLE: nn::audio::OpenAudioRenderer -> audren service object (timing only, no audio output)");
+    println!("[+] HLE: nn::audio::OpenAudioRenderer -> audren service object");
     NN_RESULT_SUCCESS
 }
 

@@ -203,46 +203,6 @@ struct OpenFile {
 
 static OPEN_FILES: Mutex<Vec<Option<OpenFile>>> = Mutex::new(Vec::new());
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[no_mangle]
 pub unsafe extern "C" fn query_mount_rom_cache_size(out_size: *mut usize) -> i32 {
     if !out_size.is_null() {
@@ -703,39 +663,6 @@ pub unsafe extern "C" fn unmount(name: *const c_char) -> i32 {
     }
     0
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 #[no_mangle]
 pub unsafe extern "C" fn write_file(
