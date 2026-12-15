@@ -5,8 +5,8 @@
 // buffer, which a CPU-side replaceRegion would not. Buffers are the guest's own memory, wrapped zero-copy from the
 // memory pools (metal::translated `guest_buffer`).
 //
-// Not handled (logged once): partial-region texture clears, integer clears, depth/stencil copies, 3D sources whose
-// storage we cannot upload, buffer textures.
+// Not handled (logged once): buffer <-> texture copies of depth / stencil textures, drawn texture copies between
+// integer, depth, multisample or 3D textures, Downsample between formats.
 
 use super::*;
 

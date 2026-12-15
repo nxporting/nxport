@@ -6,8 +6,9 @@
 // the exact `size` bytes are hashed and compared (the stage's real length isn't known to the engine, and
 // whatever follows it in memory must not influence the key).
 //
-// The cache directory comes from --shader-cache (default: the app's, else the game's data directory's shader_cache/). With no cache every lookup
-// misses and nothing is drawn.
+// The cache directory comes from --shader-cache (default: the app's, else the game's data directory's shader_cache/).
+// A stage it lacks is looked up in the source set, then among the stages translated on earlier starts, then translated
+// here (graphics.dynamic_shaders, on by default; off, its draws are skipped).
 
 use objc2_foundation::NSString;
 use objc2_metal::MTLDevice;

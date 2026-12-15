@@ -4,8 +4,6 @@
 use super::*;
 
 impl Gfx {
-    /// Ends the render encoder kept open for consecutive draws, if any. Everything that needs the command buffer for
-    /// something else (clears, copies, other passes, commit) calls this first.
     /// Records what the next encoder is for. Call once per encoder creation, in creation order.
     pub(super) fn note_encoder(&self, st: &mut State, label: impl Into<String>) {
         st.lb.enc_labels.push(label.into());
@@ -311,6 +309,8 @@ impl Gfx {
         }
     }
 
+    /// Ends the render encoder kept open for consecutive draws, if any, leaving pending clears deferred. Everything that
+    /// needs the command buffer for something else (clears, copies, other passes, commit) ends it first.
     #[track_caller]
     pub(super) fn end_encoder_keep_clears(&self, st: &mut State) {
         if st.enc.is_some() && enc_stats_enabled() {

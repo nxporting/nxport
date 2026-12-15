@@ -130,6 +130,7 @@ pub(crate) fn enc_stats_enabled() -> bool {
     static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *E.get_or_init(|| crate::settings::get().log.enc_stats)
 }
+/// --enc-stats: render encoders ended, by the call site that ended them (printed every 600 presents).
 pub(super) static ENC_END_SITES: std::sync::Mutex<std::collections::BTreeMap<(&'static str, u32), u64>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 pub(crate) static ENC_REOPEN_SAME: std::sync::atomic::AtomicU64 =

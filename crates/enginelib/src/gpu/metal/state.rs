@@ -656,9 +656,6 @@ pub(crate) struct Stats {
     pub(crate) passes: u64,
 }
 
-// Debug: --enc-stats prints, every 600 presents, which call sites ended render encoders and how many translated
-// passes reopened the targets of the pass just ended (merge candidates).
-/// A clear waiting to be folded into the next pass on its target or encoded on its own (`Gfx::defer_clear`).
 /// A cached repacked vertex stream: its buffer, vertices covered, hash of the source bytes, frame last validated.
 pub(crate) struct RepackEntry {
     pub(super) buf: Retained<ProtocolObject<dyn MTLBuffer>>,
@@ -685,6 +682,7 @@ pub(crate) struct BindMemo {
     pub(super) root: Option<u64>,
 }
 
+/// A clear waiting to be folded into the next pass on its target or encoded on its own (`Gfx::defer_clear`).
 pub(crate) struct PendingClear {
     pub(super) tex: Tex,
     /// translated::root_id(&tex), computed once (each new clear is compared with every pending one).
@@ -733,9 +731,9 @@ impl PendingClear {
 
 /// Uniform buffer copies by (guest address, length), with an address-ordered index so the executor's inline uniform
 /// updates (~thousands per frame) drop the overlapping copies without scanning them all.
-#[derive(Default)]
 /// Keys are (guest address, copied length | zero-padding bytes << 32): a padded copy (translated::cbuf_zero_pad) is
 /// valid only for bindings with the same bound size. Invalidation uses the low half (the guest bytes copied).
+#[derive(Default)]
 pub(crate) struct UboCopies {
     map: HashMap<(u64, usize), (Retained<ProtocolObject<dyn MTLBuffer>>, usize)>,
     by_addr: std::collections::BTreeSet<(u64, usize)>,
