@@ -11,7 +11,7 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn7friends36GetFriendInvitationNotificationEventEv", func!(crate::horizon::friends::get_friend_invitation_notification_event())),
     Entry("_ZN2nn7friends10InitializeEv", func!(crate::horizon::friends::void())),
     Entry("_ZN2nn7friends12AsyncContext6CancelEv", func!(crate::horizon::friends::ok())),
-    Entry("_ZN2nn7friends12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", func!(crate::horizon::friends::get_system_event(_))),
+    Entry("_ZN2nn7friends12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", func!(crate::horizon::friends::async_get_system_event(_, _))),
     Entry("_ZNK2nn7friends12AsyncContext9GetResultEv", func!(crate::horizon::friends::ok())),
     Entry("_ZN2nn7friends12AsyncContext7HasDoneEPb", func!(crate::horizon::friends::async_has_done(_, _))),
     Entry("_ZN2nn7friends12AsyncContextC1Ev", func!(crate::horizon::friends::void())),

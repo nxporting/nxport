@@ -24,6 +24,12 @@ pub(crate) unsafe extern "C" fn out_true(out: *mut bool) -> u32 {
     RESULT_SUCCESS
 }
 
+/// AsyncContext::GetSystemEvent(os::SystemEvent* out) (this in x0): the completion event, signaled at once (nothing
+/// runs asynchronously offline).
+pub(crate) unsafe extern "C" fn async_get_system_event(_this: *mut u8, event: *mut ()) -> u32 {
+    get_system_event(event)
+}
+
 /// AsyncContext::HasDone(bool* out) (this in x0): nothing runs asynchronously offline, so every operation is done.
 pub(crate) unsafe extern "C" fn async_has_done(_this: *mut u8, out: *mut bool) -> u32 {
     if !out.is_null() {
