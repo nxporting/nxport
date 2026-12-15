@@ -555,18 +555,6 @@ pub unsafe extern "C" fn read_file(
             "[+] HLE: nn::fs::ReadFile handle={} '{}' off={} sz={} -> read={} buf={:p}",
             handle, entry.path, offset, size, bytes_read, buffer
         );
-        // Verify ZSTD magic for .zs files (0xFD2FB528 little-endian = 28 B5 2F FD) at offset 0
-        if entry.path.ends_with(".zs") && bytes_read >= 4 && offset == 0 {
-            let magic = unsafe { *(buffer as *const u32) };
-            if magic == 0xFD2FB528 {
-                println!("[+]   ZSTD magic OK @ {:p}", buffer);
-            } else {
-                eprintln!(
-                    "[-]   ZSTD magic MISSING @ {:p}: got 0x{:08x}",
-                    buffer, magic
-                );
-            }
-        }
         0
     } else {
         eprintln!("[-] HLE: nn::fs::ReadFile invalid handle {}", handle);
