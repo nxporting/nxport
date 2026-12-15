@@ -208,18 +208,46 @@ impl Gfx {
                         }),
                     });
                     self.note_encoder(st, "copy (blit)");
-                } else if *dst > 0x10000 {
-                    // A repeating 32-bit pattern has no blit equivalent; write it directly (not ordered against the GPU).
-                    warn_once(
-                        "clearbuf-pattern",
-                        "ClearBuffer with a non-uniform 32-bit value is written on the CPU"
-                            .to_string(),
-                    );
-                    for i in 0..(*size / 4) {
-                        let a = *dst as usize + 4 * i;
-                        (super::fence_guard::engine_write_ptr(a) as *mut u32)
-                            .write_unaligned(*value);
+                } else {
+                    // A repeating 32-bit pattern: copies of one block of it, blitted in stream order like the fill above.
+                    super::note_gpu_guest_write(super::GuestWrite::Copy, *dst, *size);
+                    let size = *size & !3;
+                    let r = {
+                        let mut g = shm.lock().unwrap();
+                        self.guest_buffer(&mut g, &mut st.cx, *dst, size)
+                    };
+                    let Some((db, off)) = r else {
+                        warn_once(
+                            "clearbuf",
+                            format!("ClearBuffer 0x{:x} ({} bytes) is outside every memory pool", dst, size),
+                        );
+                        return;
+                    };
+                    let block = size.min(0x10000);
+                    if block == 0 {
+                        return;
                     }
+                    let pattern = value.to_le_bytes();
+                    let Some((pb, poff)) = st.cx.arena.alloc_with(&self.device, block, |d| {
+                        for c in d.chunks_exact_mut(4) {
+                            c.copy_from_slice(&pattern);
+                        }
+                    }) else {
+                        return;
+                    };
+                    st.issuer.push(super::issuer::Op::Blit {
+                        cb: cb.retain(),
+                        label: "fill buffer (pattern)",
+                        f: Box::new(move |blit| {
+                            let mut at = 0;
+                            while at < size {
+                                let n = block.min(size - at);
+                                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&pb, poff, &db, off + at, n);
+                                at += n;
+                            }
+                        }),
+                    });
+                    self.note_encoder(st, "copy (blit)");
                 }
             }
             Cmd::CopyBufferToTexture {

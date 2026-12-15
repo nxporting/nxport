@@ -696,7 +696,7 @@ impl Arena {
     }
 
     /// Allocates `len` bytes and lets `fill` write them in place (it must write all of them: the memory is reused).
-    fn alloc_with(
+    pub(in crate::gpu::metal) fn alloc_with(
         &mut self,
         device: &Device,
         len: usize,
