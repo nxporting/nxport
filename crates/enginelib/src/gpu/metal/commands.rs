@@ -215,61 +215,6 @@ impl Gfx {
                 *st.ignored_cmds.entry(op.name).or_insert(0) += 1;
                 continue;
             };
-            if st.stats.submits <= 3 {
-                match cmd {
-                    Cmd::SetRenderTargets { colors, .. } => {
-                        for (i, c) in colors.iter().enumerate() {
-                            println!("[DEBUG GFX] SetRT[{}] tex=0x{:x}", i, c.texture);
-                        }
-                    }
-                    Cmd::ClearColor { index, rgba, .. } => {
-                        let rt_addr = st
-                            .colors
-                            .get(*index as usize)
-                            .map(|c| c.texture)
-                            .unwrap_or(0);
-                        println!("[DEBUG GFX] ClearColor rt=0x{:x} rgba={:?}", rt_addr, rgba);
-                    }
-                    Cmd::DrawElements {
-                        mode,
-                        count,
-                        base_vertex,
-                        ..
-                    } => {
-                        let rt_addr = st.colors.first().map(|c| c.texture).unwrap_or(0);
-                        println!(
-                            "[DEBUG GFX] DrawElements rt=0x{:x} count={} mode={} base_vtx={}",
-                            rt_addr, count, mode, base_vertex
-                        );
-                    }
-                    Cmd::DrawArrays {
-                        mode, first, count, ..
-                    } => {
-                        let rt_addr = st.colors.first().map(|c| c.texture).unwrap_or(0);
-                        println!(
-                            "[DEBUG GFX] DrawArrays rt=0x{:x} first={} count={} mode={}",
-                            rt_addr, first, count, mode
-                        );
-                    }
-                    Cmd::BindVertexBuffer { index, addr, size } => {
-                        println!(
-                            "[DEBUG GFX] BindVB[{}] addr=0x{:x} size={}",
-                            index, addr, size
-                        );
-                    }
-                    Cmd::BindTexture {
-                        stage,
-                        index,
-                        handle,
-                    } => {
-                        println!(
-                            "[DEBUG GFX] BindTex stage={} index={} handle=0x{:x}",
-                            stage, index, handle
-                        );
-                    }
-                    _ => {}
-                }
-            }
             if st.rasterizer_discard
                 && matches!(
                     cmd,
