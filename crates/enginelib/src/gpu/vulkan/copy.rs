@@ -81,6 +81,7 @@ impl Ctx {
         dt: &NvnTexture,
         di: vk::Image,
         dg: &Geometry,
+        flags: i32,
     ) {
         let (Some(ts), Some(td)) = (self.scale_temp(st, sg.extent), self.scale_temp(dt, dg.extent)) else { return };
         let color = |level, layer| {
@@ -94,11 +95,19 @@ impl Ctx {
             .dst_offset(zero)
             .extent(sg.extent);
         let end = |e: vk::Extent3D| vk::Offset3D { x: e.width as i32, y: e.height as i32, z: 1 };
+        // NVNcopyFlags MIRROR_X / Y: the destination's corners swapped on that axis (the temporaries are 2D).
+        let mut dc = [zero, end(dg.extent)];
+        if flags & 4 != 0 {
+            (dc[0].x, dc[1].x) = (dc[1].x, dc[0].x);
+        }
+        if flags & 8 != 0 {
+            (dc[0].y, dc[1].y) = (dc[1].y, dc[0].y);
+        }
         let blit = vk::ImageBlit::default()
             .src_subresource(color(0, 0))
             .src_offsets([zero, end(sg.extent)])
             .dst_subresource(color(0, 0))
-            .dst_offsets([zero, end(dg.extent)]);
+            .dst_offsets(dc);
         let from_temp = vk::ImageCopy::default()
             .src_subresource(color(0, 0))
             .src_offset(zero)
@@ -106,7 +115,9 @@ impl Ctx {
             .dst_offset(dg.offset)
             .extent(dg.extent);
         let float = |f| matches!(format::kind(f), format::Kind::Float);
-        let filter = if float(st.format) && float(dt.format) && sg.extent != dg.extent { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
+        // A scaled copy averages only with NVN_COPY_FLAGS_LINEAR_FILTER_BIT; else it takes the nearest texel.
+        let linear = flags & 1 != 0 && float(st.format) && float(dt.format) && sg.extent != dg.extent;
+        let filter = if linear { vk::Filter::LINEAR } else { vk::Filter::NEAREST };
         self.rec.cmd(move |d, cb| {
             let g = vk::ImageLayout::GENERAL;
             d.device.cmd_copy_image(cb, si, g, ts, g, &[to_temp]);
@@ -303,7 +314,7 @@ impl Ctx {
                 // copies its RGB10A2 course renders into RGBA8 thumbnails); a bit-for-bit copy left RGB10A2 bits in RGBA8.
                 let convert = converts(st_.format, s_own, dt.format, d_own);
                 if (sg.extent != dg.extent || convert) && (s_own != sfmt || d_own != dfmt) && !format::is_depth(sfmt) {
-                    self.copy_in_format(&st_, si, &sg, &dt, di, &dg);
+                    self.copy_in_format(&st_, si, &sg, &dt, di, &dg, p.flags);
                 } else if sg.extent == dg.extent && !convert && p.flags & 0x1c == 0 && (sfmt == dfmt || format::aspects(dfmt) == saspect) {
                     let r = vk::ImageCopy::default()
                         .src_subresource(sub(&sg, saspect))
