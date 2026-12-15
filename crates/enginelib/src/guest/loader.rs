@@ -164,7 +164,14 @@ impl GuestMemorySpace {
         let slot = match unsafe { crate::platform::os::reserve(at, total_reserve) } {
             Ok(p) => p,
             Err(e) if fixed => {
-                eprintln!("[-] the guest needs {:#x} (AOT image with mods): {}", expected_base, e);
+                let why = if !crate::guest::exec::aot::native_rewrites() {
+                    "lifted code"
+                } else if crate::settings::get().guest.fixed_guest_base {
+                    "fixed_guest_base"
+                } else {
+                    "AOT image with mods"
+                };
+                eprintln!("[-] the guest needs {:#x} ({why}): {}", expected_base, e);
                 return Err("guest address space: fixed base unavailable".into());
             }
             Err(e) => {

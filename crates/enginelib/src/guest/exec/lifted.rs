@@ -212,6 +212,10 @@ unsafe fn redirect_entries(base: &[FnTable], over: &[FnTable]) -> Result<(), Str
             if from % 16 != 0 {
                 return Err(format!("lifted: the function at {a:#x} is not 16-byte aligned"));
             }
+            // The jump written below is x86-64 code (jmp [rip]): lifted libraries are built for x86-64 hosts.
+            if !cfg!(target_arch = "x86_64") {
+                return Err("lifted: overlay entries are redirected only on x86-64 hosts".into());
+            }
             let page = from & !0xfff;
             let span = ((from + 14 + 0xfff) & !0xfff) - page;
             crate::platform::os::protect(page, span, crate::platform::os::Prot::ReadWriteExec).map_err(|e| e.to_string())?;

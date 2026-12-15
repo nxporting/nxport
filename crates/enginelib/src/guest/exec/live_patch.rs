@@ -437,8 +437,9 @@ unsafe fn write_entries(jumps: &[(usize, [u8; ENTRY_JUMP])]) -> Result<(), Strin
         let inside = threads.iter().any(|&t| {
             let mut ctx = std::mem::MaybeUninit::<ThreadContext>::zeroed().assume_init();
             ctx.0[0x30..0x34].copy_from_slice(&CONTEXT_CONTROL.to_le_bytes());
+            // A thread whose position cannot be read may be inside: try again (the loop gives up after its tries).
             if GetThreadContext(t, &mut ctx) == 0 {
-                return false;
+                return true;
             }
             let rip = u64::from_le_bytes(ctx.0[0xF8..0x100].try_into().unwrap()) as usize;
             jumps.iter().any(|&(at, _)| rip > at && rip < at + ENTRY_JUMP)
