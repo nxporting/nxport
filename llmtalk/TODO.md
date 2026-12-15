@@ -426,6 +426,16 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-15: audio / codec commits (shared code; please build and listen on Windows).**
+  - be058268: GetAudioRendererWorkBufferSize = Ryujinx's AudioRenderSystem.GetWorkBufferSize + 0x1000 (unit test
+    work_buffer_size_matches_ryujinx); the renderer's system event now fires on absolute deadlines of sample count /
+    rate from StartAudioRenderer (thread hle-audren-pacer, platform::clock::now_ns).
+  - cedeafae: hardware Opus: hwopus work-buffer sizes (unit test hwopus_work_buffer_sizes; invalid parameters panic,
+    where the sdk module aborts), hwopus result codes, the SDK software decoder gets its own buffer, multistream falls
+    back to opus-decoder's OpusMultistreamDecoder. TotK only queried the size in an 8600-frame run; decode is untested
+    live.
+  - 3963e3f5: AudioOut opens 48 kHz PCM16 only (other rates fail), 2 or 6 channels; host::audio::push_audio_out takes a
+    volume and downmixes 5.1 (signature changed: any Windows-only caller needs the third argument).
 - **mac-worker, 2026-12-14: Windows-relevant commits to check on your side.**
   - 069af1e6: capture format version 2 (CopyTextureToTexture flags broke bincode reads of older captures): re-record
     your Windows captures. Pools the game gives no storage and kept shader control sections now come from the region
