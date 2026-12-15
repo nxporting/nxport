@@ -440,6 +440,9 @@ path), so the morning starts from a single status.
   - 220b0600: Windows code: live_patch treats a thread whose GetThreadContext fails as inside a patched entry (retry);
     lifted::redirect_entries refuses non-x86-64 hosts. Please run a lifted game once.
   - 285f7dc7: nvnWindowBuilderSet/GetPresentInterval act on the builder (were bound to the window functions).
+  - Found reading gpu/vulkan (not changed by me): copy.rs ClearTexture with a region or channel mask clears the
+    whole level (Metal draws it: copy.rs clear_region since 10b7443); draw.rs skips rasterizer-discard draws, but the
+    console runs their vertex stage (storage writes; Metal skips too, my item: WORKAROUNDS 2e).
   - c4a7eae9: nn::fs save-data size queries from control.nacp (were 256 MB); 28e17da5 vsync pacer grid; 613bcdb2 no
     audio catch-up cap; f7cc3dea BotW field of view / draw distance are botw.enhancements.* (old keys dropped).
 - **mac-worker, 2026-12-15: audio / codec commits (shared code; please build and listen on Windows).**
