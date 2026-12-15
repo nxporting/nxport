@@ -168,17 +168,20 @@ pub unsafe extern "C" fn mount_cache_storage_no_index(name: *const c_char) -> i3
     0
 }
 
+/// Sizes of the cache storages created this run, by index.
+static CACHE_STORAGE_SIZES: std::sync::Mutex<Vec<(i32, i64, i64)>> = std::sync::Mutex::new(Vec::new());
+
 #[no_mangle]
-pub unsafe extern "C" fn create_cache_storage(
-    _index: i32,
-    _size: i64,
-    _journal_size: i64,
-) -> i32 {
+pub unsafe extern "C" fn create_cache_storage(index: i32, size: i64, journal_size: i64) -> i32 {
+    let mut sizes = CACHE_STORAGE_SIZES.lock().unwrap();
+    sizes.retain(|e| e.0 != index);
+    sizes.push((index, size, journal_size));
     0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn delete_cache_storage(_index: i32) -> i32 {
+pub unsafe extern "C" fn delete_cache_storage(index: i32) -> i32 {
+    CACHE_STORAGE_SIZES.lock().unwrap().retain(|e| e.0 != index);
     0
 }
 
@@ -303,55 +306,62 @@ pub unsafe extern "C" fn ensure_save_data(_uid: *const u8) -> i32 {
     0
 }
 
+/// The user account save data's size set by ExtendSaveData this run (data, journal).
+static EXTENDED_SAVE_SIZE: std::sync::Mutex<Option<(i64, i64)>> = std::sync::Mutex::new(None);
+
+/// The user account save data's current data and journal sizes: the control data's, or what ExtendSaveData set.
+fn user_save_size() -> (i64, i64) {
+    let c = crate::game::save_sizes();
+    EXTENDED_SAVE_SIZE.lock().unwrap().unwrap_or((c.user, c.user_journal))
+}
+
+unsafe fn write_pair(a: *mut i64, b: *mut i64, (va, vb): (i64, i64)) {
+    if !a.is_null() {
+        *a = va;
+    }
+    if !b.is_null() {
+        *b = vb;
+    }
+}
+
+/// nn::fs::GetSaveDataSizeMax: the control data's extension maxima (0 where the game sets none).
 #[no_mangle]
 pub unsafe extern "C" fn get_save_data_size_max(size: *mut i64, journal: *mut i64) -> i32 {
-    if !size.is_null() {
-        *size = 256 << 20; // 256 MB data
-    }
-    if !journal.is_null() {
-        *journal = 256 << 20; // 256 MB journal
-    }
+    let c = crate::game::save_sizes();
+    write_pair(size, journal, (c.user_max, c.user_journal_max));
     0
 }
 
+/// nn::fs::GetCacheStorageSize(index): the sizes it was created with; the index-less cache storage the system creates
+/// has the control data's sizes.
 #[no_mangle]
-pub unsafe extern "C" fn get_cache_storage_size(size: *mut i64, journal: *mut i64, _index: i32) -> i32 {
-    if !size.is_null() {
-        *size = 256 << 20;
-    }
-    if !journal.is_null() {
-        *journal = 256 << 20;
-    }
+pub unsafe extern "C" fn get_cache_storage_size(size: *mut i64, journal: *mut i64, index: i32) -> i32 {
+    let c = crate::game::save_sizes();
+    let created = CACHE_STORAGE_SIZES.lock().unwrap().iter().find(|e| e.0 == index).map(|e| (e.1, e.2));
+    write_pair(size, journal, created.unwrap_or((c.cache, c.cache_journal)));
     0
 }
 
-// Save-data size/flag queries: their SDK impls open fsp-srv by IPC and crash (Smash's blockers deep in save init). The
-// host has no real quota, so report a generous size and clear flags.
+// Save-data size / flag queries: their SDK implementations ask fsp-srv by IPC.
+/// nn::fs::GetSaveDataSize(size, journal size, uid): the user account save data's current sizes.
 #[no_mangle]
-pub unsafe extern "C" fn get_save_data_size(total: *mut i64, available: *mut i64, _uid: *const u8) -> i32 {
-    if !total.is_null() {
-        *total = 256 << 20;
-    }
-    if !available.is_null() {
-        *available = 256 << 20;
-    }
+pub unsafe extern "C" fn get_save_data_size(size: *mut i64, journal: *mut i64, _uid: *const u8) -> i32 {
+    write_pair(size, journal, user_save_size());
     0
 }
 
+/// GetSaveDataAvailableSize(id): the save data's data size (its extra data's, as LibHac reads it).
 #[no_mangle]
 pub unsafe extern "C" fn get_save_data_available_size(out: *mut i64, _id: u64) -> i32 {
     if !out.is_null() {
-        *out = 256 << 20;
+        *out = user_save_size().0;
     }
     0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn get_save_data_available_size_sp(out: *mut i64, _space: u32, _id: u64) -> i32 {
-    if !out.is_null() {
-        *out = 256 << 20;
-    }
-    0
+pub unsafe extern "C" fn get_save_data_available_size_sp(out: *mut i64, _space: u32, id: u64) -> i32 {
+    get_save_data_available_size(out, id)
 }
 
 #[no_mangle]
@@ -386,8 +396,11 @@ pub unsafe extern "C" fn get_free_space_size(out: *mut i64, _path: *const c_char
     0
 }
 
+/// nn::fs::ExtendSaveData(uid, size, journal size): the new sizes hold for the rest of the run (the console keeps them
+/// in the save's extra data).
 #[no_mangle]
-pub unsafe extern "C" fn extend_save_data(_uid: *const (), _size: i64, _journal: i64) -> i32 {
+pub unsafe extern "C" fn extend_save_data(_uid: *const (), size: i64, journal: i64) -> i32 {
+    *EXTENDED_SAVE_SIZE.lock().unwrap() = Some((size, journal));
     0
 }
 

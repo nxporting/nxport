@@ -102,6 +102,53 @@ pub fn control_of(dir: &Path) -> Option<Control> {
     })
 }
 
+/// Save-data sizes from a game's control data, in bytes (0 where the game sets none).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct SaveSizes {
+    pub user: i64,
+    pub user_journal: i64,
+    pub device: i64,
+    pub device_journal: i64,
+    pub user_max: i64,
+    pub user_journal_max: i64,
+    pub temporary: i64,
+    pub cache: i64,
+    pub cache_journal: i64,
+    pub cache_max: i64,
+    pub cache_index_max: u16,
+}
+
+/// The save-data sizes in control data `d`: user account and device save data at 0x3080..0x30a0, the extension
+/// maxima, temporary and cache storage at 0x3148..0x318a.
+pub fn save_sizes_of(d: &[u8]) -> SaveSizes {
+    let q = |at: usize| d.get(at..at + 8).map_or(0, |b| i64::from_le_bytes(b.try_into().unwrap()));
+    SaveSizes {
+        user: q(0x3080),
+        user_journal: q(0x3088),
+        device: q(0x3090),
+        device_journal: q(0x3098),
+        user_max: q(0x3148),
+        user_journal_max: q(0x3150),
+        temporary: q(0x3168),
+        cache: q(0x3170),
+        cache_journal: q(0x3178),
+        cache_max: q(0x3180),
+        cache_index_max: d.get(0x3188..0x318a).map_or(0, |b| u16::from_le_bytes([b[0], b[1]])),
+    }
+}
+
+/// The running game's save-data sizes (zero without control data).
+pub fn save_sizes() -> SaveSizes {
+    static S: OnceLock<SaveSizes> = OnceLock::new();
+    *S.get_or_init(|| {
+        ["control.nacp", "Control/control.nacp", "control/control.nacp"]
+            .iter()
+            .find_map(|p| std::fs::read(dir().join(p)).ok())
+            .map(|d| save_sizes_of(&d))
+            .unwrap_or_default()
+    })
+}
+
 /// The process's default core (main.npdm META 0x0f, the main thread's core): where a thread created without a core
 /// runs (Horizon's ideal core -2, "use the process value"). None without a readable npdm.
 pub fn default_core() -> Option<i32> {
@@ -145,4 +192,26 @@ pub fn npdm_program_id(path: &Path) -> Option<u64> {
     Some(u64::from_le_bytes(
         d.get(i + 0x10..i + 0x18)?.try_into().ok()?,
     ))
+}
+
+#[cfg(test)]
+mod save_size_tests {
+    use super::*;
+
+    #[test]
+    fn save_sizes_from_control_data() {
+        // TotK 1.1.2's sizes at their offsets.
+        let mut d = vec![0u8; 0x4000];
+        let mut put = |at: usize, v: u64| d[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        put(0x3078, 0x0100f2c0115b6000);
+        put(0x3080, 0x6690000);
+        put(0x3088, 0x33c000);
+        put(0x3168, 0x33c000);
+        put(0x3180, 0x33dc000);
+        d[0x3188] = 7;
+        let s = save_sizes_of(&d);
+        assert_eq!((s.user, s.user_journal, s.temporary, s.cache_max, s.cache_index_max), (0x6690000, 0x33c000, 0x33c000, 0x33dc000, 7));
+        assert_eq!((s.device, s.user_max, s.cache), (0, 0, 0));
+        assert_eq!(save_sizes_of(&[]), SaveSizes::default());
+    }
 }
