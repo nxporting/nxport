@@ -143,6 +143,11 @@ impl Gfx {
                 nvn_tex, t.target, t.width, t.height, t.depth, t.levels, t.format, t.samples, t.storage
             );
         }
+        // Buffer textures: the translator has no texture_buffer form yet.
+        if t.target == crate::nvn::layout::NVN_TARGET_BUFFER {
+            super::copy::warn_once("buffer-texture", "buffer textures (NVN_TARGET_BUFFER) are not supported: their bindings read nothing".to_string());
+            return None;
+        }
         if t.width <= 0 || t.height <= 0 || t.width > 16384 || t.height > 16384 {
             return None;
         }
@@ -165,7 +170,7 @@ impl Gfx {
             crate::nvn::layout::NVN_TARGET_CUBEMAP_ARRAY => {
                 (MTLTextureType::TypeCubeArray, (layers / 6).max(1))
             }
-            _ => return None, // buffer textures are not expressible as sampled Metal textures here
+            _ => return None,
         };
         let multisample = matches!(
             tt,
