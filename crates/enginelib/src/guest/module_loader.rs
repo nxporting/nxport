@@ -483,9 +483,11 @@ pub unsafe extern "C" fn ro_initialize() -> u32 {
 
 pub unsafe extern "C" fn ro_finalize() {}
 
+/// nn::ro::GetBufferSize: the image's BSS size, a whole number of 4 KiB pages; ResultInvalidNroImage (0x816) for an
+/// image without the NRO magic.
 pub unsafe extern "C" fn ro_get_buffer_size(out: *mut usize, image: *const u8) -> u32 {
     if image.is_null() {
-        return 0x816; // RO_NOT_NRO
+        return 0x816;
     }
     let magic = std::slice::from_raw_parts(image.add(0x10), 4);
     if magic != b"NRO0" {
@@ -493,7 +495,7 @@ pub unsafe extern "C" fn ro_get_buffer_size(out: *mut usize, image: *const u8) -
     }
     let bss_size = ptr::read_unaligned(image.add(0x38) as *const u32) as usize;
     if !out.is_null() {
-        *out = bss_size;
+        *out = (bss_size + 0xfff) & !0xfff;
     }
     0
 }
