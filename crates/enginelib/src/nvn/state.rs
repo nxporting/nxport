@@ -123,11 +123,15 @@ pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedOverlap(s: *mut BlendState,
     setbits!(*s, 42, 3, overlap as u64);
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedPremultipliedSrc(s: *mut BlendState, v: u8) {
+pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedPremultipliedSrc(s: *mut BlendState, v_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let v = v_raw as u8;
     setbits!(*s, 45, 1, (v != 0) as u64);
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedNormalizedDst(s: *mut BlendState, v: u8) {
+pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedNormalizedDst(s: *mut BlendState, v_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let v = v_raw as u8;
     setbits!(*s, 46, 1, (v != 0) as u64);
 }
 #[no_mangle]
@@ -202,11 +206,16 @@ pub unsafe extern "C" fn hle_nvnChannelMaskStateSetDefaults(s: *mut ChannelMaskS
 pub unsafe extern "C" fn hle_nvnChannelMaskStateSetChannelMask(
     s: *mut ChannelMaskState,
     index: c_int,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
+    r_raw: u32,
+    g_raw: u32,
+    b_raw: u32,
+    a_raw: u32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let r = r_raw as u8;
+    let g = g_raw as u8;
+    let b = b_raw as u8;
+    let a = a_raw as u8;
     if !(0..8).contains(&index) {
         return;
     }
@@ -260,8 +269,10 @@ pub unsafe extern "C" fn hle_nvnColorStateSetDefaults(s: *mut ColorState) {
 pub unsafe extern "C" fn hle_nvnColorStateSetBlendEnable(
     s: *mut ColorState,
     index: c_int,
-    enable: u8,
+    enable_raw: u32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     if !(0..8).contains(&index) {
         return;
     }
@@ -332,15 +343,19 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDefaults(s: *mut DepthStenci
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthTestEnable(
     s: *mut DepthStencilState,
-    e: u8,
+    e_raw: u32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let e = e_raw as u8;
     setbits!(*s, 0, 1, (e != 0) as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthWriteEnable(
     s: *mut DepthStencilState,
-    e: u8,
+    e_raw: u32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let e = e_raw as u8;
     setbits!(*s, 1, 1, (e != 0) as u64);
 }
 #[no_mangle]
@@ -350,8 +365,10 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthFunc(s: *mut DepthStenc
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateSetStencilTestEnable(
     s: *mut DepthStencilState,
-    e: u8,
+    e_raw: u32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let e = e_raw as u8;
     setbits!(*s, 6, 1, (e != 0) as u64);
 }
 #[no_mangle]
@@ -764,6 +781,18 @@ pub unsafe extern "C" fn hle_nvnDeviceGetSeparateSamplerHandle(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn narrow_arguments_use_only_their_low_bits() {
+        // A guest caller may leave bits above an NVNboolean set: 0x100 is false, 0x1FF true.
+        let mut s = ColorState { bits: 0 };
+        unsafe {
+            hle_nvnColorStateSetBlendEnable(&mut s, 2, 0x1FF);
+            assert_eq!(s.bits & 4, 4);
+            hle_nvnColorStateSetBlendEnable(&mut s, 2, 0x100);
+            assert_eq!(s.bits & 4, 0);
+        }
+    }
     use super::*;
 
     #[test]

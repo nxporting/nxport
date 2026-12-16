@@ -848,15 +848,15 @@ impl Port {
         let mut mask = 0u32;
         let cm = self.m.r32(g + 0x1c);
         for i in 0..8 {
-            let v = (cm >> (i * 4)) as u8;
+            let v = (cm >> (i * 4)) & 0xF;
             hle_nvnChannelMaskStateSetChannelMask(&mut mask as *mut u32 as *mut ChannelMaskState, i, v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1);
         }
         let mut ds = 0u64;
         let d = &mut ds as *mut u64 as *mut DepthStencilState;
-        hle_nvnDepthStencilStateSetDepthTestEnable(d, b(0));
-        hle_nvnDepthStencilStateSetDepthWriteEnable(d, b(1));
+        hle_nvnDepthStencilStateSetDepthTestEnable(d, b(0) as u32);
+        hle_nvnDepthStencilStateSetDepthWriteEnable(d, b(1) as u32);
         hle_nvnDepthStencilStateSetDepthFunc(d, b(0x64) as i32);
-        hle_nvnDepthStencilStateSetStencilTestEnable(d, b(3));
+        hle_nvnDepthStencilStateSetStencilTestEnable(d, b(3) as u32);
         hle_nvnDepthStencilStateSetStencilFunc(d, 3, b(0x6a) as i32);
         hle_nvnDepthStencilStateSetStencilOp(d, 3, b(0x67) as i32, b(0x68) as i32, b(0x69) as i32);
         let mut poly = 0u32;

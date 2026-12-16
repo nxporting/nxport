@@ -844,10 +844,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferClearColorui(cmd: usize, index: c_i
 pub unsafe extern "C" fn hle_nvnCommandBufferClearDepthStencil(
     cmd: usize,
     depth: f32,
-    depth_mask: u8,
+    depth_mask_raw: u32,
     stencil: c_int,
     stencil_mask: c_int,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let depth_mask = depth_mask_raw as u8;
     rec!(
         "nvnCommandBufferClearDepthStencil",
         cmd,
@@ -940,7 +942,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetScissors(
     }
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_typed_cb_SetDepthBounds(cmd: usize, enable: u8, min: f32, max: f32) {
+pub unsafe extern "C" fn hle_typed_cb_SetDepthBounds(cmd: usize, enable_raw: u32, min: f32, max: f32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     rec!(
         "nvnCommandBufferSetDepthBounds",
         cmd,
@@ -1015,9 +1019,11 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthRanges(
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetPrimitiveRestart(
     cmd: usize,
-    enable: u8,
+    enable_raw: u32,
     index: c_int,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     rec!(
         "nvnCommandBufferSetPrimitiveRestart",
         cmd,
@@ -1028,7 +1034,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetPrimitiveRestart(
     );
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnCommandBufferSetRasterizerDiscard(cmd: usize, discard: u8) {
+pub unsafe extern "C" fn hle_nvnCommandBufferSetRasterizerDiscard(cmd: usize, discard_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let discard = discard_raw as u8;
     rec!(
         "nvnCommandBufferSetRasterizerDiscard",
         cmd,
@@ -1036,7 +1044,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetRasterizerDiscard(cmd: usize, di
     );
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthClamp(cmd: usize, enable: u8) {
+pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthClamp(cmd: usize, enable_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     rec!(
         "nvnCommandBufferSetDepthClamp",
         cmd,
@@ -1392,7 +1402,9 @@ pub unsafe extern "C" fn hle_typed_cb_BindTexturesDeferred(
     );
 }
 #[no_mangle]
-pub unsafe extern "C" fn hle_typed_cb_SetRenderEnable(cmd: usize, enable: u8) {
+pub unsafe extern "C" fn hle_typed_cb_SetRenderEnable(cmd: usize, enable_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     rec!(
         "nvnCommandBufferSetRenderEnable",
         cmd,

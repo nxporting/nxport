@@ -246,7 +246,7 @@ impl Env {
     unsafe fn color_state(&mut self, blend: bool) {
         let s = self.alloc(0x40) as *mut state::ColorState;
         state::hle_nvnColorStateSetDefaults(s);
-        state::hle_nvnColorStateSetBlendEnable(s, 0, blend as u8);
+        state::hle_nvnColorStateSetBlendEnable(s, 0, blend as u32);
         cmd::hle_nvnCommandBufferBindColorState(self.cmd, s as *const u32);
     }
 
@@ -263,8 +263,8 @@ impl Env {
     unsafe fn depth_state(&mut self, test: bool, func: i32) {
         let s = self.alloc(0x40) as *mut state::DepthStencilState;
         state::hle_nvnDepthStencilStateSetDefaults(s);
-        state::hle_nvnDepthStencilStateSetDepthTestEnable(s, test as u8);
-        state::hle_nvnDepthStencilStateSetDepthWriteEnable(s, test as u8);
+        state::hle_nvnDepthStencilStateSetDepthTestEnable(s, test as u32);
+        state::hle_nvnDepthStencilStateSetDepthWriteEnable(s, test as u32);
         state::hle_nvnDepthStencilStateSetDepthFunc(s, func);
         cmd::hle_nvnCommandBufferBindDepthStencilState(self.cmd, s as *const u64);
     }

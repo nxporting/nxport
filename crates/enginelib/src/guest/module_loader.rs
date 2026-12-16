@@ -780,7 +780,7 @@ pub unsafe extern "C" fn ro_load_module_sdk19(
     buf: *mut u8,
     size: usize,
     flag: i32,
-    _b: bool,
+    _b: u32,
 ) -> u32 {
     ro_load_module(rm, image, buf, size, flag)
 }

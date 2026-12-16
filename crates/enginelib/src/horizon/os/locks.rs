@@ -5,9 +5,11 @@ use super::*;
 
 pub(crate) unsafe extern "C" fn initialize_mutex(
     mutex: *mut NnMutex,
-    recursive: bool,
+    recursive_raw: u32,
     level: i32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let recursive = recursive_raw as u8 != 0;
     if (mutex as usize) >= 0x10000 {
         (*mutex).state = 1;
         (*mutex).is_recursive = recursive;

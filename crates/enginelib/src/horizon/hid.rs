@@ -770,7 +770,9 @@ unsafe fn sensor(h: *const u32) -> u32 {
 }
 
 /// nn::hid::EnableSixAxisSensorFusion(const SixAxisSensorHandle&, bool).
-pub(crate) unsafe extern "C" fn enable_six_axis_sensor_fusion(h: *const u32, on: bool) {
+pub(crate) unsafe extern "C" fn enable_six_axis_sensor_fusion(h: *const u32, on_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let on = on_raw as u8 != 0;
     fusion().lock().unwrap().entry(sensor(h)).or_insert(FUSION_DEFAULT).0 = on;
 }
 
@@ -830,7 +832,7 @@ mod more_hid_tests {
         let h = 0x1234u32;
         unsafe {
             assert!(is_six_axis_sensor_fusion_enabled(&h));
-            enable_six_axis_sensor_fusion(&h, false);
+            enable_six_axis_sensor_fusion(&h, 0);
             assert!(!is_six_axis_sensor_fusion_enabled(&h));
             set_six_axis_sensor_fusion_parameters(&h, 0.5, 0.25);
             let (mut p, mut r) = (0f32, 0f32);

@@ -700,7 +700,9 @@ pub(crate) unsafe extern "C" fn destroy_system_event(event: *mut ()) {
 
 // ── nn::os::Event ────────────────────────────────────────────────────────────────────────────
 // EventClearMode: 0 = ManualClear, 1 = AutoClear.
-pub(crate) unsafe extern "C" fn initialize_event(ev: *mut u8, initially_signaled: bool, clear_mode: i32) {
+pub(crate) unsafe extern "C" fn initialize_event(ev: *mut u8, initially_signaled_raw: u32, clear_mode: i32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let initially_signaled = initially_signaled_raw as u8 != 0;
     let mut g = lock();
     g.as_mut().unwrap().events.insert(
         ev as usize,

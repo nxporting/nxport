@@ -158,7 +158,9 @@ pub unsafe extern "C" fn hle_nvnProgramSetSubroutineLinkage(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnProgramSetSampleShading(p: *mut NvnProgram, enable: u8) {
+pub unsafe extern "C" fn hle_nvnProgramSetSampleShading(p: *mut NvnProgram, enable_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enable = enable_raw as u8;
     record_hle_call("hle_nvnProgramSetSampleShading");
     if !p.is_null() {
         (*p).sample_shading = enable as u32;

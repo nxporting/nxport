@@ -8,7 +8,7 @@ pub(crate) unsafe extern "C" fn restriction_enabled() -> bool {
 }
 
 /// TryBeginFreeCommunication / CheckFreeCommunicationPermission (show_ui): allowed.
-pub(crate) unsafe extern "C" fn free_communication_allowed(_show_ui: bool) -> bool {
+pub(crate) unsafe extern "C" fn free_communication_allowed(_show_ui: u32) -> bool {
     true
 }
 

@@ -24,18 +24,24 @@ pub(crate) unsafe extern "C" fn set_performance_configuration(mode: i32, config:
     );
 }
 
-pub(crate) unsafe extern "C" fn set_resume_notification_enabled(enabled: bool) {
+pub(crate) unsafe extern "C" fn set_resume_notification_enabled(enabled_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enabled = enabled_raw as u8 != 0;
     println!("[+] HLE: nn::oe::SetResumeNotificationEnabled({})", enabled);
 }
 
-pub(crate) unsafe extern "C" fn set_operation_mode_changed_notification_enabled(enabled: bool) {
+pub(crate) unsafe extern "C" fn set_operation_mode_changed_notification_enabled(enabled_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enabled = enabled_raw as u8 != 0;
     println!(
         "[+] HLE: nn::oe::SetOperationModeChangedNotificationEnabled({})",
         enabled
     );
 }
 
-pub(crate) unsafe extern "C" fn set_performance_mode_changed_notification_enabled(enabled: bool) {
+pub(crate) unsafe extern "C" fn set_performance_mode_changed_notification_enabled(enabled_raw: u32) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let enabled = enabled_raw as u8 != 0;
     println!(
         "[+] HLE: nn::oe::SetPerformanceModeChangedNotificationEnabled({})",
         enabled
@@ -75,7 +81,7 @@ pub(crate) unsafe extern "C" fn get_current_focus_state() -> i32 {
     1 // InFocus
 }
 
-pub(crate) unsafe extern "C" fn set_user_inactivity_detection_time_extended(_extended: bool) {}
+pub(crate) unsafe extern "C" fn set_user_inactivity_detection_time_extended(_extended: u32) {}
 
 pub(crate) unsafe extern "C" fn get_desired_language() -> u64 {
     u64::from_le_bytes(*b"en-US\0\0\0")
