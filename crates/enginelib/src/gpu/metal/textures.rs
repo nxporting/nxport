@@ -479,6 +479,12 @@ impl Gfx {
         }
         let layout = layout_of(&snap);
         let len = layout.total as usize;
+        // Its pool was finalized since (a stale descriptor): the memory is not the texture's any more.
+        if crate::nvn::api::containing_pool(snap.storage, len).is_none() {
+            why("outside every live pool");
+            tc.tex_checked.insert(key, frame);
+            return;
+        }
         // --tex-backing holds its whole pages: no CPU access since then (tex_backing::holds).
         if tex_backing::holds(snap.storage as usize, len) {
             tc.tex_checked.insert(key, frame);
