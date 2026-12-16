@@ -47,9 +47,15 @@ pub fn dir() -> Option<&'static PathBuf> {
                 .or_else(|| crate::profile::data_subdir("vulkan_stages"))
         })?;
         let build = sass2spv::SOURCE_HASH;
+        // Older translator builds' stage caches go; nothing else in the directory (it may be shared with other caches).
         if let Ok(entries) = std::fs::read_dir(&root) {
             for e in entries.flatten() {
-                if e.file_name().to_string_lossy() != build {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let old_build = name != build
+                    && name.len() == build.len()
+                    && name.bytes().all(|b| b.is_ascii_hexdigit())
+                    && e.path().join("stages.txt").is_file();
+                if old_build {
                     let _ = std::fs::remove_dir_all(e.path());
                 }
             }
