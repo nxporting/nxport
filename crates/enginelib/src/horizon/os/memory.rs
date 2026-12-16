@@ -301,11 +301,15 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
     // As on Horizon, a region is address space only; AllocateMemoryPages backs the pages the game uses. Windows counts
     // committed memory against RAM + page file, so committing up front fails for the big regions Unreal reserves
     // (Fortnite: 62 GB): there the region stays reserved and AllocateMemoryPages commits. Elsewhere committed memory
-    // is backed on first touch, and the Apple arena is file-backed, so regions stay committed up front.
+    // is backed on first touch, and the Apple arena is file-backed, so regions are committed up front, with no access
+    // until AllocateMemoryPages (an access to a page the game never assigned faults, as on the console).
     let up_front = !cfg!(windows);
     let aligned_addr = match region_arena_alloc(aligned_size) {
         Some(addr) => {
-            if up_front && region_arena_commit(addr, aligned_size).is_err() {
+            if up_front
+                && (region_arena_commit(addr, aligned_size).is_err()
+                    || crate::platform::os::protect(addr, aligned_size, crate::platform::os::Prot::None).is_err())
+            {
                 region_arena_free(addr, aligned_size);
                 println!(
                     "[!] HLE: nn::os::AllocateAddressRegion(size={}) FAILED",
@@ -327,7 +331,7 @@ pub(crate) unsafe extern "C" fn allocate_address_region(
                 if !up_front {
                     return Ok(addr);
                 }
-                crate::platform::os::commit(addr, aligned_size, crate::platform::os::Prot::ReadWrite).map(|()| addr)
+                crate::platform::os::commit(addr, aligned_size, crate::platform::os::Prot::None).map(|()| addr)
             });
             match region {
                 Ok(addr) => addr,
@@ -457,7 +461,7 @@ pub(crate) unsafe extern "C" fn free_address_region(address: usize) -> u32 {
         crate::nvn::api::PENDING_UNMAPS.lock().unwrap().push((
             address,
             size,
-            crate::gpu::backend().presented_frames(),
+            crate::gpu::try_backend().map_or(0, |b| b.presented_frames()),
         ));
     }
     println!("[+] HLE: nn::os::FreeAddressRegion(addr=0x{:x})", address);
@@ -484,7 +488,11 @@ pub(crate) unsafe extern "C" fn free_memory_pages(address: usize, size: usize) -
     for host in first_host..last_host {
         let base = host * per_host;
         if (base..base + per_host).all(|p| !mapped.contains(&p)) {
+            // Unassigned again: write tracking forgets the page, then it faults on access, as on the console.
+            crate::guest::dirty_track::release(host * HOST_PAGE, HOST_PAGE);
             crate::platform::os::discard(host * HOST_PAGE, HOST_PAGE);
+            #[cfg(not(windows))]
+            let _ = crate::platform::os::protect(host * HOST_PAGE, HOST_PAGE, crate::platform::os::Prot::None);
             // File-backed: the file's block goes too (madvise leaves file pages in place).
             #[cfg(target_vendor = "apple")]
             if in_region_arena(host * HOST_PAGE) {
