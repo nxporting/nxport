@@ -177,9 +177,11 @@ pub(crate) unsafe extern "C" fn timed_peek_light_message_queue(
 
 pub(crate) unsafe extern "C" fn initialize_light_event(
     ev: *mut (),
-    initially_signaled: bool,
+    initially_signaled_raw: u32,
     clear_mode: i32,
 ) {
+    // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
+    let initially_signaled = initially_signaled_raw as u8 != 0;
     // In place when the object already has state: a thread may already be waiting on it (a wait before the
     // initialization creates the state lazily), and a replaced state would never see the signals meant for it.
     let mut table = light_event_table().lock().unwrap();
@@ -663,7 +665,7 @@ pub(crate) unsafe extern "C" fn wait_system_event(event: *mut ()) {
 
 /// nn::os::CreateSystemEvent(SystemEventType*, EventClearMode, bool interprocess): an event the game signals and waits
 /// on itself (EventClearMode 0 ManualClear, 1 AutoClear). The SDK's version creates a kernel event by syscall.
-pub(crate) unsafe extern "C" fn create_system_event(event: *mut (), clear_mode: i32, _interprocess: bool) -> u32 {
+pub(crate) unsafe extern "C" fn create_system_event(event: *mut (), clear_mode: i32, _interprocess: u32) -> u32 {
     if crate::settings::try_get().is_some_and(|s| s.log.log_sysevent_waits) {
         println!("[sysevent] Create({event:p}, clear_mode={clear_mode})");
     }
