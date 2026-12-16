@@ -241,188 +241,191 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         };
         pass_graph::at_present(presented_frames() + 1, &src);
         if let Some(layer) = g.layer.get().filter(|_| gfx_mode() != GfxMode::Dry) {
-            // The aspect this picture was drawn at, when the game renders at another screen shape.
-            let shape = crate::profile::presented_aspect();
-            // The drawable (and on iOS the letterboxed layer) follows the shape the game presents: mods render other aspect
-            // ratios (UltraCam at the iPhone's 19.5:9).
-            {
-                let (w, h) = if crop[2] > 0 && crop[3] > 0 {
-                    (crop[2] as u64, crop[3] as u64)
-                } else {
-                    (src.width() as u64, src.height() as u64)
-                };
-                #[cfg(target_os = "macos")]
+            // Not shown this time (no drawable in time, a link being made): the frame's bookkeeping below still runs.
+            'show: {
+                // The aspect this picture was drawn at, when the game renders at another screen shape.
+                let shape = crate::profile::presented_aspect();
+                // The drawable (and on iOS the letterboxed layer) follows the shape the game presents: mods render other aspect
+                // ratios (UltraCam at the iPhone's 19.5:9).
                 {
-                    crate::host::display::follow_window_shape(layer);
-                    crate::host::display::content_size_changed(layer, w as f64, h as f64, shape);
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    static CONTENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                    if CONTENT.swap(w << 32 | h, Ordering::Relaxed) != w << 32 | h {
-                        crate::host::display::content_size_changed(layer, w as f64, h as f64);
-                    }
-                }
-            }
-            // Display link: the drawable for the next refresh it scheduled (and when that is); else the layer's.
-            let mode = crate::host::live::present_mode();
-            let mut link_shown = None;
-            let drawable = if mode == crate::settings::PresentMode::DisplayLink {
-                let limit = if crate::host::overlay::fps_mode() == crate::settings::FpsMode::Stock30 {
-                    30
-                } else {
-                    crate::host::live::frame_limit()
-                };
-                let hz = crate::host::live::refresh_hz().max(60.0);
-                super::display_link::run(layer, limit as f32, hz);
-                // No drawable in time: the frame is not shown (the layer's own nextDrawable is not allowed while a
-                // display link is attached).
-                let Some((d, t)) = super::display_link::next(std::time::Duration::from_millis(100)) else { return };
-                link_shown = Some(t);
-                d
-            } else {
-                super::display_link::stop();
-                if super::display_link::active() {
-                    return; // a link being made right now: skip this frame rather than raise
-                }
-                let Some(d) = layer.nextDrawable() else {
-                    return;
-                };
-                d
-            };
-            // While the workspace has focus the picture goes into its Game window; the rest is under its windows.
-            let area = crate::host::workspace::picture_area();
-            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            unsafe {
-                let att = pass.colorAttachments().objectAtIndexedSubscript(0);
-                att.setTexture(Some(&drawable.texture()));
-                if area.is_some() {
-                    att.setLoadAction(MTLLoadAction::Clear);
-                    att.setClearColor(MTLClearColor { red: 0.1, green: 0.1, blue: 0.1, alpha: 1.0 });
-                } else {
-                    att.setLoadAction(MTLLoadAction::DontCare);
-                }
-                att.setStoreAction(MTLStoreAction::Store);
-            }
-            let Some(cb) = g.queue.commandBuffer() else {
-                return;
-            };
-            if let Some(enc) = cb.renderCommandEncoderWithDescriptor(&pass) {
-                let tw = src.width() as f32;
-                let th = src.height() as f32;
-                let (cx, cy, cw, ch) = if crop[2] > 0 && crop[3] > 0 {
-                    (
-                        crop[0] as f32,
-                        crop[1] as f32,
-                        crop[2] as f32,
-                        crop[3] as f32,
-                    )
-                } else {
-                    (0.0, 0.0, tw, th)
-                };
-                // The workspace's Game window: a game that renders at the window's shape covers it (it takes that shape a
-                // frame later); any other game's picture is fitted into it with bars, as in a plain window.
-                let mut shown = [1.0f32, 1.0];
-                if let Some([fx, fy, fw, fh]) = area {
-                    let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
-                    let [mut x, mut y, mut w, mut h] = [fx * dw, fy * dh, fw * dw, fh * dh];
-                    let picture = shape.map_or(cw / ch, |a| a as f32);
-                    if crate::profile::renders_screen_shape() {
-                        shown = crate::host::workspace::cover(w / h, picture);
+                    let (w, h) = if crop[2] > 0 && crop[3] > 0 {
+                        (crop[2] as u64, crop[3] as u64)
                     } else {
-                        let [sx, sy] = crate::host::workspace::cover(picture, w / h);
-                        (x, y, w, h) = (x + w * (1.0 - sx) / 2.0, y + h * (1.0 - sy) / 2.0, w * sx, h * sy);
+                        (src.width() as u64, src.height() as u64)
+                    };
+                    #[cfg(target_os = "macos")]
+                    {
+                        crate::host::display::follow_window_shape(layer);
+                        crate::host::display::content_size_changed(layer, w as f64, h as f64, shape);
                     }
-                    let [x, y, w, h] = [x, y, w, h].map(f64::from);
-                    enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        static CONTENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                        if CONTENT.swap(w << 32 | h, Ordering::Relaxed) != w << 32 | h {
+                            crate::host::display::content_size_changed(layer, w as f64, h as f64);
+                        }
+                    }
                 }
-                enc.setRenderPipelineState(&g.blit);
-                unsafe { enc.setFragmentTexture_atIndex(Some(&src), 0) };
-                let is_lower_left = crate::nvn::api::window_origin_mode() == 0;
-                let crop_uv: [f32; 4] = if is_lower_left {
-                    // NVN LOWER_LEFT window origin (Kirby; TotK uses UPPER_LEFT): rendering keeps the Switch's memory row order
-                    // (clip y is negated, see translated::y_negate), where the first row is the bottom of the screen.
-                    // Display rectangle starts at y = cy (bottom) and ends at y = cy + ch (top).
-                    // Screen top (in.uv.y = 0) maps to (cy + ch) / th; screen bottom (in.uv.y = 1) maps to cy / th.
-                    [cx / tw, (cy + ch) / th, cw / tw, -ch / th]
+                // Display link: the drawable for the next refresh it scheduled (and when that is); else the layer's.
+                let mode = crate::host::live::present_mode();
+                let mut link_shown = None;
+                let drawable = if mode == crate::settings::PresentMode::DisplayLink {
+                    let limit = if crate::host::overlay::fps_mode() == crate::settings::FpsMode::Stock30 {
+                        30
+                    } else {
+                        crate::host::live::frame_limit()
+                    };
+                    let hz = crate::host::live::refresh_hz().max(60.0);
+                    super::display_link::run(layer, limit as f32, hz);
+                    // No drawable in time: the frame is not shown (the layer's own nextDrawable is not allowed while a
+                    // display link is attached).
+                    let Some((d, t)) = super::display_link::next(std::time::Duration::from_millis(100)) else { break 'show };
+                    link_shown = Some(t);
+                    d
                 } else {
-                    // UPPER_LEFT (TotK): row 0 is the top of the screen.
-                    // Screen top (in.uv.y = 0) maps to cy / th; screen bottom (in.uv.y = 1) maps to (cy + ch) / th.
-                    [cx / tw, cy / th, cw / tw, ch / th]
+                    super::display_link::stop();
+                    if super::display_link::active() {
+                        break 'show; // a link being made right now: skip this frame rather than raise
+                    }
+                    let Some(d) = layer.nextDrawable() else {
+                        break 'show;
+                    };
+                    d
                 };
-                let [sx, sy] = shown;
-                let crop_uv = [
-                    crop_uv[0] + crop_uv[2] * (1.0 - sx) / 2.0,
-                    crop_uv[1] + crop_uv[3] * (1.0 - sy) / 2.0,
-                    crop_uv[2] * sx,
-                    crop_uv[3] * sy,
-                ];
+                // While the workspace has focus the picture goes into its Game window; the rest is under its windows.
+                let area = crate::host::workspace::picture_area();
+                let pass = MTLRenderPassDescriptor::renderPassDescriptor();
                 unsafe {
-                    enc.setFragmentBytes_length_atIndex(
-                        std::ptr::NonNull::from(&crop_uv).cast(),
-                        16,
-                        0,
-                    )
+                    let att = pass.colorAttachments().objectAtIndexedSubscript(0);
+                    att.setTexture(Some(&drawable.texture()));
+                    if area.is_some() {
+                        att.setLoadAction(MTLLoadAction::Clear);
+                        att.setClearColor(MTLClearColor { red: 0.1, green: 0.1, blue: 0.1, alpha: 1.0 });
+                    } else {
+                        att.setLoadAction(MTLLoadAction::DontCare);
+                    }
+                    att.setStoreAction(MTLStoreAction::Store);
+                }
+                let Some(cb) = g.queue.commandBuffer() else {
+                    break 'show;
                 };
-                unsafe {
-                    enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3)
+                if let Some(enc) = cb.renderCommandEncoderWithDescriptor(&pass) {
+                    let tw = src.width() as f32;
+                    let th = src.height() as f32;
+                    let (cx, cy, cw, ch) = if crop[2] > 0 && crop[3] > 0 {
+                        (
+                            crop[0] as f32,
+                            crop[1] as f32,
+                            crop[2] as f32,
+                            crop[3] as f32,
+                        )
+                    } else {
+                        (0.0, 0.0, tw, th)
+                    };
+                    // The workspace's Game window: a game that renders at the window's shape covers it (it takes that shape a
+                    // frame later); any other game's picture is fitted into it with bars, as in a plain window.
+                    let mut shown = [1.0f32, 1.0];
+                    if let Some([fx, fy, fw, fh]) = area {
+                        let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
+                        let [mut x, mut y, mut w, mut h] = [fx * dw, fy * dh, fw * dw, fh * dh];
+                        let picture = shape.map_or(cw / ch, |a| a as f32);
+                        if crate::profile::renders_screen_shape() {
+                            shown = crate::host::workspace::cover(w / h, picture);
+                        } else {
+                            let [sx, sy] = crate::host::workspace::cover(picture, w / h);
+                            (x, y, w, h) = (x + w * (1.0 - sx) / 2.0, y + h * (1.0 - sy) / 2.0, w * sx, h * sy);
+                        }
+                        let [x, y, w, h] = [x, y, w, h].map(f64::from);
+                        enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });
+                    }
+                    enc.setRenderPipelineState(&g.blit);
+                    unsafe { enc.setFragmentTexture_atIndex(Some(&src), 0) };
+                    let is_lower_left = crate::nvn::api::window_origin_mode() == 0;
+                    let crop_uv: [f32; 4] = if is_lower_left {
+                        // NVN LOWER_LEFT window origin (Kirby; TotK uses UPPER_LEFT): rendering keeps the Switch's memory row order
+                        // (clip y is negated, see translated::y_negate), where the first row is the bottom of the screen.
+                        // Display rectangle starts at y = cy (bottom) and ends at y = cy + ch (top).
+                        // Screen top (in.uv.y = 0) maps to (cy + ch) / th; screen bottom (in.uv.y = 1) maps to cy / th.
+                        [cx / tw, (cy + ch) / th, cw / tw, -ch / th]
+                    } else {
+                        // UPPER_LEFT (TotK): row 0 is the top of the screen.
+                        // Screen top (in.uv.y = 0) maps to cy / th; screen bottom (in.uv.y = 1) maps to (cy + ch) / th.
+                        [cx / tw, cy / th, cw / tw, ch / th]
+                    };
+                    let [sx, sy] = shown;
+                    let crop_uv = [
+                        crop_uv[0] + crop_uv[2] * (1.0 - sx) / 2.0,
+                        crop_uv[1] + crop_uv[3] * (1.0 - sy) / 2.0,
+                        crop_uv[2] * sx,
+                        crop_uv[3] * sy,
+                    ];
+                    unsafe {
+                        enc.setFragmentBytes_length_atIndex(
+                            std::ptr::NonNull::from(&crop_uv).cast(),
+                            16,
+                            0,
+                        )
+                    };
+                    unsafe {
+                        enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3)
+                    };
+                    enc.endEncoding();
+                }
+                handoff_startup_indicator();
+                // Skip only if the startup thread still holds the imgui context (handoff timed out): a second context panics.
+                if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
+                    crate::host::overlay::render(&g.device, &cb, &drawable.texture());
+                }
+                {
+                    let (n, start, presented, paced, step) = (
+                        presented_frames() + 1,
+                        f64::from_bits(FRAME_START.load(Ordering::Acquire)),
+                        host_secs(),
+                        display_pacing(),
+                        crate::profile::frame_step::last_step_seconds() as f64,
+                    );
+                    let handler = block2::RcBlock::new(
+                        move |d: std::ptr::NonNull<ProtocolObject<dyn objc2_metal::MTLDrawable>>| {
+                            on_shown(unsafe { d.as_ref() }, n, start, presented, paced, step)
+                        },
+                    );
+                    unsafe { objc2_metal::MTLDrawable::addPresentedHandler(&*drawable, block2::RcBlock::as_ptr(&handler)) };
+                }
+                // A frame time of n >= 2 refreshes: the frame stays on screen n refreshes, as a console's present interval
+                // holds it. The game presents a few ms into its frame, and a plain present would flip a frame ready early one
+                // refresh after the previous one. Displays flip only at refreshes, so any minimum between n - 1 and n periods
+                // means n; the middle one leaves the most margin both ways.
+                let target = crate::nvn::api::FRAME_TARGET_NS.load(Ordering::Relaxed) as f64 / 1e9;
+                let refreshes = display_period().map_or(0.0, |p| (target / p).round());
+                if let Some(t) = link_shown {
+                    super::display_link::presented(t);
+                    cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
+                } else if mode == crate::settings::PresentMode::Adaptive {
+                    // A minimum time on screen (the limit's frame, a little under it; none without a limit): presenting this
+                    // way lets a variable-refresh display follow the frames instead of its fixed refresh.
+                    cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (target - 0.002).max(0.0));
+                } else if refreshes >= 2.0 && display_pacing() && crate::host::overlay::paces_to_refresh() {
+                    let period = display_period().unwrap_or_default();
+                    cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (refreshes - 0.5) * period);
+                } else {
+                    cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
+                }
+                cb.commit();
+                // Remember it: it is never waited on, so check how it ended when the next frame is presented. A failure here
+                // would make the next rendering buffer an "innocent victim" in `submit`'s report.
+                let prev_present = {
+                    let mut st = g.state.lock().unwrap();
+                    st.present_cb.replace(cb.clone())
                 };
-                enc.endEncoding();
-            }
-            handoff_startup_indicator();
-            // Skip only if the startup thread still holds the imgui context (handoff timed out): a second context panics.
-            if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
-                crate::host::overlay::render(&g.device, &cb, &drawable.texture());
-            }
-            {
-                let (n, start, presented, paced, step) = (
-                    presented_frames() + 1,
-                    f64::from_bits(FRAME_START.load(Ordering::Acquire)),
-                    host_secs(),
-                    display_pacing(),
-                    crate::profile::frame_step::last_step_seconds() as f64,
-                );
-                let handler = block2::RcBlock::new(
-                    move |d: std::ptr::NonNull<ProtocolObject<dyn objc2_metal::MTLDrawable>>| {
-                        on_shown(unsafe { d.as_ref() }, n, start, presented, paced, step)
-                    },
-                );
-                unsafe { objc2_metal::MTLDrawable::addPresentedHandler(&*drawable, block2::RcBlock::as_ptr(&handler)) };
-            }
-            // A frame time of n >= 2 refreshes: the frame stays on screen n refreshes, as a console's present interval
-            // holds it. The game presents a few ms into its frame, and a plain present would flip a frame ready early one
-            // refresh after the previous one. Displays flip only at refreshes, so any minimum between n - 1 and n periods
-            // means n; the middle one leaves the most margin both ways.
-            let target = crate::nvn::api::FRAME_TARGET_NS.load(Ordering::Relaxed) as f64 / 1e9;
-            let refreshes = display_period().map_or(0.0, |p| (target / p).round());
-            if let Some(t) = link_shown {
-                super::display_link::presented(t);
-                cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
-            } else if mode == crate::settings::PresentMode::Adaptive {
-                // A minimum time on screen (the limit's frame, a little under it; none without a limit): presenting this
-                // way lets a variable-refresh display follow the frames instead of its fixed refresh.
-                cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (target - 0.002).max(0.0));
-            } else if refreshes >= 2.0 && display_pacing() && crate::host::overlay::paces_to_refresh() {
-                let period = display_period().unwrap_or_default();
-                cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (refreshes - 0.5) * period);
-            } else {
-                cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
-            }
-            cb.commit();
-            // Remember it: it is never waited on, so check how it ended when the next frame is presented. A failure here
-            // would make the next rendering buffer an "innocent victim" in `submit`'s report.
-            let prev_present = {
-                let mut st = g.state.lock().unwrap();
-                st.present_cb.replace(cb.clone())
-            };
-            if let Some(p) = prev_present {
-                if p.status() == MTLCommandBufferStatus::Error {
-                    let victim = p.error().map_or(false, |e| {
-                        e.localizedDescription().to_string().contains("victim")
-                    });
-                    if !victim {
-                        println!("[!!] GPU: the window PRESENT command buffer failed (this, not the rendering buffer, is the culprit):");
-                        report_gpu_error(&p, &[], &[]);
+                if let Some(p) = prev_present {
+                    if p.status() == MTLCommandBufferStatus::Error {
+                        let victim = p.error().map_or(false, |e| {
+                            e.localizedDescription().to_string().contains("victim")
+                        });
+                        if !victim {
+                            println!("[!!] GPU: the window PRESENT command buffer failed (this, not the rendering buffer, is the culprit):");
+                            report_gpu_error(&p, &[], &[]);
+                        }
                     }
                 }
             }
