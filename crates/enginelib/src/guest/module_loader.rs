@@ -797,6 +797,9 @@ pub fn lookup(name: &str) -> Option<usize> {
     SYMBOLS.get()?.get(name).copied()
 }
 
+/// ro's NotFound (module 22, description 5).
+const RO_RESULT_NOT_FOUND: u32 = (5 << 9) | 22;
+
 /// nn::ro::LookupSymbol(uintptr_t* out, const char* name) -> Result.
 pub unsafe extern "C" fn ro_lookup_symbol(out: *mut usize, name: *const libc::c_char) -> u32 {
     let n = std::ffi::CStr::from_ptr(name).to_string_lossy();
@@ -822,7 +825,7 @@ pub unsafe extern "C" fn ro_lookup_symbol(out: *mut usize, name: *const libc::c_
             }
             None => {
                 println!("[!] nn::ro::LookupSymbol('{}'): not found", n);
-                0x0000_4A0B // ro: ResultNotFound-like
+                RO_RESULT_NOT_FOUND
             }
         },
     }
