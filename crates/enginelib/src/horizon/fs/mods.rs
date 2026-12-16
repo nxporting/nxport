@@ -275,7 +275,25 @@ pub(crate) static ROM_MOUNTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The RomFS-relative part of "<rom mount>:/rest", if the path names a RomFS mount.
 pub(crate) fn rom_mount_rel(clean_path: &str) -> Option<&str> {
     let (name, rest) = clean_path.split_once(':')?;
-    (name == "rom" || name == "content" || ROM_MOUNTS.lock().unwrap().iter().any(|m| m == name)).then_some(rest)
+    if ROM_MOUNTS.lock().unwrap().iter().any(|m| m == name) {
+        return Some(rest);
+    }
+    if name == "rom" || name == "content" {
+        note_unmounted(name);
+        return Some(rest);
+    }
+    None
+}
+
+/// A path names a mount the game never made and is read from RomFS anyway: logged once per name (which games rely on
+/// that decides whether the fallback can go; the console fails such paths).
+pub(crate) fn note_unmounted(name: &str) {
+    static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap();
+    if !seen.iter().any(|n| n == name) {
+        seen.push(name.to_string());
+        println!("[!] nn::fs: a path on mount '{name}', which the game has not mounted, is read from RomFS");
+    }
 }
 
 /// Enabled mods, highest priority first: (name, mod directory). A mod directory has the Ryujinx / Atmosphere layout

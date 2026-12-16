@@ -129,6 +129,9 @@ pub(crate) fn romfs_rel(guest_path: &str) -> Option<&str> {
     {
         return None;
     }
+    if let Some((name, _)) = clean_path.split_once(':').filter(|(n, _)| !n.contains('/')) {
+        super::mods::note_unmounted(name);
+    }
     Some(clean_path)
 }
 
@@ -193,6 +196,9 @@ pub(crate) fn resolve_path(guest_path: &str) -> Option<PathBuf> {
                 .join(rel.trim_start_matches('/')),
         )
     } else {
+        if let Some((name, _)) = clean_path.split_once(':').filter(|(n, _)| !n.contains('/')) {
+            super::mods::note_unmounted(name);
+        }
         Some(romfs_path(clean_path))
     }
 }
