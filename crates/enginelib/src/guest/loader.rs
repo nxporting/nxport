@@ -363,8 +363,12 @@ impl GuestMemorySpace {
         )
     }
 
-    /// Number of dynamic symbols (.dynsym sits right before .dynstr, as in every NSO seen).
+    /// Number of dynamic symbols: DT_HASH's nchain; without a hash table, the entries between .dynsym and .dynstr (the
+    /// linker places them back to back).
     fn dynsym_count(&self) -> usize {
+        if self.dynamic.hash != 0 {
+            return unsafe { ptr::read(self.base_ptr.add(self.dynamic.hash + 4) as *const u32) } as usize;
+        }
         self.dynamic.strtab.saturating_sub(self.dynamic.symtab) / 24
     }
 

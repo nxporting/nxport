@@ -278,8 +278,13 @@ pub unsafe fn load_segments(
                 .into_owned();
             (n, shndx, value)
         };
+        // DT_HASH's nchain is the symbol count; without a hash table, the entries before .dynstr.
+        let count = match tags.get(&4) {
+            Some(&hash) if hash != 0 => ptr::read((base + hash + 4) as *const u32) as usize,
+            _ => strtab.saturating_sub(symtab) / 24,
+        };
         if symtab != 0 && strtab > symtab {
-            for idx in 1..(strtab - symtab) / 24 {
+            for idx in 1..count {
                 let (n, shndx, value) = sym_name(idx);
                 if shndx != 0 && value != 0 && !n.is_empty() {
                     exports.insert(n, base + value);

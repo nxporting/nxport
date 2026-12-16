@@ -25,6 +25,8 @@ pub struct Dynamic {
     pub symtab: usize,
     pub strtab: usize,
     pub strsz: usize,
+    /// DT_HASH: its second word (nchain) is the number of dynamic symbols.
+    pub hash: usize,
     pub init: usize,
     pub init_array: usize,
     pub init_arraysz: usize,
@@ -165,6 +167,7 @@ fn parse_dynamic<'a>(
         match tag {
             0 => break,
             2 => d.pltrelsz = val,
+            4 => d.hash = val,
             5 => d.strtab = val,
             6 => d.symtab = val,
             7 => d.rela = val,
