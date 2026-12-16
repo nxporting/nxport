@@ -505,7 +505,9 @@ impl Gfx {
         }
         let sparse = compressed.then(|| sparse_bytes_hash(&snap, &layout));
         if let Some(sp) = sparse {
-            if tc.tex_sparse.get(&key) == Some(&sp) {
+            // An unchanged sample decides only for pages write tracking cannot watch: where it can, a page was written
+            // (that is why we are here), and the write may lie between the sample points.
+            if !sparse_track && tc.tex_sparse.get(&key) == Some(&sp) {
                 tc.tex_checked.insert(key, frame);
                 return;
             }
