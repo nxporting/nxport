@@ -147,7 +147,8 @@ group! {
         system_data_dir: Option<PathBuf> = None,
         /// The system's shared fonts (FontStandard.ttf, FontKorean.ttf, ...), for games that use them
         shared_fonts: Option<PathBuf> = None,
-        /// Mods see a network; what they send is printed
+        /// Mods see a network; what they send is printed (nifm answers for the whole process, so the game sees a
+        /// network too)
         mod_log_socket: bool = false,
     }
 }
