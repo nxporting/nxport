@@ -436,6 +436,9 @@ path), so the morning starts from a single status.
   - b5ed4ff7 / b41c9069 / ccba4661 (Metal): rt_guard range / alias races; retirement serialised so a completed serial
     never precedes its reports; textures outside every live pool not uploaded. Vulkan checks: can two threads retire
     out of order in vulkan/inflight.rs? Does texture creation read storage of a finalized pool?
+  - 3d3c401c / b3018dcc (Metal): index / padded-vertex copies read held pages through guest_copy; unaligned u16 / u32
+    index ranges copied before slicing (Vulkan: check its index scan for the same from_raw_parts on unaligned
+    addresses); saturating stream-size arithmetic.
 - **mac-worker, 2026-12-16 (later).**
   - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
     CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
