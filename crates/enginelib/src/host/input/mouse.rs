@@ -36,8 +36,8 @@ pub fn mouse_look_moved(dx: f32, dy: f32) {
     }
     // Into the game's camera angles where a profile takes them, as a stick would turn them: mouse right as the stick
     // right (the yaw falls), mouse down as the stick down (the pitch rises).
-    // Only while the camera storing them is the one the profile takes them for (ANGLE_ROUTE): another camera (TotK's
-    // bow aim) gets the movement through the stick.
+    // Only while the camera storing them is the one the profile takes them for (ANGLE_ROUTE): another camera (an aiming
+    // camera, say) gets the movement through the stick.
     // While the game is paused its camera stores no angles: movement then is dropped, as a stick moved then would turn
     // nothing. Running means the camera stored its angles this frame or the last.
     let deg = || MOUSE_DEG_PER_PX * crate::settings::try_get().map_or(1.0, |s| s.input.mouse_look_speed);
@@ -67,7 +67,7 @@ pub fn mouse_look_moved(dx: f32, dy: f32) {
 
 // ---- Exact mouse look -------------------------------------------------------------------------------------------------
 //
-// Where a game profile owns the camera's angles (profile/games/totk/camera_angles.rs), mouse movement is added to them
+// Where a game profile owns the camera's angles (a profile's camera-angle route), mouse movement is added to them
 // directly: MOUSE_DEG_PER_PX degrees per pixel times mouse-look-speed, nothing else, and the mouse does not move the
 // stick on that axis. The game's own rules decide what the angles do (a mode that does not take them ignores them, as it
 // would the stick). Every pixel is added once, the next time the game takes the angles; movement made while the game's
@@ -197,7 +197,7 @@ pub(crate) fn update_mouse_look() {
 
 // ---- mouse tilt ----
 
-/// Mouse tilt (Savage Wind's "hold T"): while T is held, mouse movement turns a virtual controller instead of the
+/// Mouse tilt: while T is held, mouse movement turns a virtual controller instead of the
 /// camera, for motion aiming and tilt puzzles: right turns it right (yaw), up raises its far end (pitch, at most 85
 /// degrees). Letting go keeps its orientation, so the mouse can be moved back; tapping T without moving the mouse levels
 /// it. Player 1's motion then comes from it, as from a controller's sensors.
@@ -212,7 +212,7 @@ pub(crate) static MOUSE_TILT: Mutex<MouseTilt> =
     Mutex::new(MouseTilt { yaw: 0.0, pitch: 0.0, pending: (0.0, 0.0), moved: false, held: false });
 /// T's key code (the macOS one, as KEYS holds them).
 const TILT_KEY: usize = 17;
-/// Radians the virtual controller turns per pixel of mouse movement (a tuning number, Savage Wind's 0.2 degrees).
+/// Radians the virtual controller turns per pixel of mouse movement (a tuning number: 0.2 degrees).
 const TILT_RAD_PER_PX: f64 = 0.2 * std::f64::consts::PI / 180.0;
 
 pub(crate) fn mouse_tilt_held() -> bool {
