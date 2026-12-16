@@ -34,9 +34,10 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", root.join(p).display());
     }
-    // The Apple engines link against Apple SDKs, so only a macOS host builds them; elsewhere the paths are empty and
-    // packaging falls back to engines next to this tool (pack::locate_engine_binary, ipa::ios_artifact).
-    if !cfg!(target_os = "macos") {
+    // The Apple engines link against Apple SDKs, so only a macOS host builds them, and only with the `engines` feature;
+    // otherwise the paths are empty and packaging falls back to engines next to this tool (pack::locate_engine_binary,
+    // ipa::ios_artifact).
+    if !cfg!(target_os = "macos") || std::env::var_os("CARGO_FEATURE_ENGINES").is_none() {
         println!("cargo:rustc-env=NXPORT_ENGINE_MACOS=");
         println!("cargo:rustc-env=NXPORT_ENGINE_IOS=");
         return;

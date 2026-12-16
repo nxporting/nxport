@@ -7,6 +7,11 @@ edition = "2021"
 name = "nxport_builderlib"
 path = "src/lib.rs"
 
+[features]
+default = ["engines"]
+# Builds the macOS and iOS engines the packaged apps carry (macOS hosts only).
+engines = []
+
 [dependencies]
 nxport-enginelib = { path = "../enginelib" }
 nxport-metalshaderlib = { path = "../metalshaderlib" }
