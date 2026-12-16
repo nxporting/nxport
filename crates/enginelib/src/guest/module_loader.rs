@@ -742,17 +742,18 @@ pub unsafe extern "C" fn ro_load_module(
     if magic != b"NRO0" {
         return 0x816;
     }
-    if !rm.is_null() {
-        (*rm).module = image as *mut ();
-        (*rm).state = 1;
-        (*rm).image = image;
-        (*rm).buffer = buf;
-    }
     if RO_LOADER.get().is_none() {
-        return 0;
+        println!("[!] nn::ro::LoadModule: no module loader in this process; the NRO is not loaded");
+        return 0x816;
     }
     match ro_map(image) {
         Ok((_, m)) => {
+            if !rm.is_null() {
+                (*rm).module = image as *mut ();
+                (*rm).state = 1;
+                (*rm).image = image;
+                (*rm).buffer = buf;
+            }
             if let Some(init) = m.init {
                 crate::guest::call(init, &[]);
             }

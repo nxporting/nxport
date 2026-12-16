@@ -665,22 +665,6 @@ unsafe fn load(path: &str, regions: &[Region]) -> Result<(), String> {
             std::io::Error::last_os_error()
         ));
     }
-    // The image stays mapped read-only (file-backed) for image_bytes.
-    let view = libc::mmap(
-        std::ptr::null_mut(),
-        file.len(),
-        libc::PROT_READ,
-        libc::MAP_PRIVATE,
-        fd,
-        0,
-    );
-    if view == libc::MAP_FAILED {
-        return Err(format!(
-            "mapping {}: {}",
-            path,
-            std::io::Error::last_os_error()
-        ));
-    }
     *LOADED.lock().unwrap() = Some(Loaded {
         regions: regions
             .iter()
@@ -720,7 +704,7 @@ unsafe fn load(path: &str, regions: &[Region]) -> Result<(), String> {
     Ok(())
 }
 
-/// A loaded image: its read-only view and regions (name, start, len, image offset).
+/// A loaded image: its regions (name, start, len, image offset).
 struct Loaded {
     regions: Vec<(String, usize, usize, usize)>,
 }

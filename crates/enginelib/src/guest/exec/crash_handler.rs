@@ -485,7 +485,6 @@ unsafe extern "C" fn handle_signal(
                     trace_write_insn(tpc + 4, PENDING_NEXT_ORIG.load(Ordering::SeqCst) as u32);
                     trace_write_insn(tpc, BRK_TRACE);
                     PENDING_TRACE.store(0, Ordering::SeqCst);
-                    install_signal_handlers();
                     return;
                 }
             }
@@ -535,7 +534,6 @@ unsafe extern "C" fn handle_signal(
                 PENDING_NEXT_ORIG.store(*((pc + 4) as *const u32) as usize, Ordering::SeqCst);
                 trace_write_insn(pc + 4, BRK_TRACE);
                 PENDING_TRACE.store(i + 1, Ordering::SeqCst);
-                install_signal_handlers(); // SA_RESETHAND cleared them
                 return;
             }
         }
@@ -655,8 +653,6 @@ unsafe extern "C" fn handle_signal(
                         fault_page, hit
                     );
                 }
-                // Re-install handlers (SA_RESETHAND cleared them)
-                install_signal_handlers();
                 return; // faulting instruction will be retried
             }
         }
@@ -681,7 +677,6 @@ unsafe extern "C" fn handle_signal(
                     (*mc).__ss.__cpsr &= !(1u32 << 21);
                 }
             }
-            install_signal_handlers();
             return; // continue execution; page re-protected, watchpoint still live
         }
     }
@@ -697,7 +692,6 @@ unsafe extern "C" fn handle_signal(
             && LATE_RETRY.with(|r| r.replace(fault_addr)) != fault_addr
         {
             LATE_RETRIES.fetch_add(1, Ordering::Relaxed);
-            install_signal_handlers();
             return;
         }
     }

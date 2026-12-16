@@ -50,8 +50,6 @@ pub unsafe fn rewrite(
     }
     let lo = ranges.iter().map(|r| r.0).min().unwrap();
     let hi = ranges.iter().map(|r| r.0 + r.1).max().unwrap();
-    let sites_only: Vec<usize> = sites.iter().map(|s| s.0).collect();
-    let _ = &sites_only;
     let island_len = (sites.len() * 12 + 0x3fff) & !0x3fff;
     // Every 1 MiB-aligned address from which a branch reaches all of the guest text, nearest first, taken with a fixed
     // allocation that fails rather than moving or overwriting: the kernel places a hinted mapping elsewhere when the spot
@@ -117,9 +115,9 @@ pub unsafe fn rewrite(
     for (i, &(site, executable)) in sites.iter().enumerate() {
         let rt = *(site as *const u32) & 0x1f;
         let stub = island + i * 12;
-        let (Some(to_stub), Some(back)) = (encode_b(site, stub), encode_b(stub + 8, site + 4))
-        else {
-            continue;
+        // A site left unrewritten would read the host's TPIDR_EL0 (the CPU number) as its thread pointer.
+        let (Some(to_stub), Some(back)) = (encode_b(site, stub), encode_b(stub + 8, site + 4)) else {
+            return Err(format!("tpidr_el0 site {site:#x} is out of branch range of the code island at {island:#x}"));
         };
         let s = stub as *mut u32;
         *s = MRS_TPIDRRO | rt;
