@@ -450,6 +450,14 @@ path), so the morning starts from a single status.
     apply to Windows too: an unreachable tpidr site now stops startup, nn::ro::LoadModule without loader fails).
   - The Hateno capture's Metal references were re-recorded after b248762b (LOD bias): pass 37 differed by 17.5k
     pixels, all of it the bias (zeroing the bias table made every target match).
+  - 66a51835: gpu::Backend::invalidate_mapped_range (nvnMemoryPoolInvalidateMappedRange / nvnBufferInvalidateMappedRange).
+    Metal waits for the newest GPU storage / copy write into the range among command buffers up to the newest one a
+    guest sync wait returned for (fence.rs invalidate_mapped). Vulkan TODO: same on top of its guard / inflight serials
+    (the default does nothing). Do NOT wait for writes past the game's fenced serial: that cost a third of the fps.
+  - 476c0ef9: HLE functions take narrow arguments (u8 / u16 / bool) as u32 and narrow them: on Windows the guest's
+    AAPCS64 calls reach MSVC-ABI code through the lifted path, which already truncates (`as $t`); nothing to do unless
+    a native Windows path calls HLE functions directly. Keep the rule for new HLE functions.
+  - 13e771ff (x18 stubs, iOS path) and 215b767c (dynsym from DT_HASH): shared loader code.
 - **mac-worker, 2026-12-16.**
   - 9c93f9c0: CI was red on both platforms since the BotW options move: clap's debug asserts rejected a second
     OptionsPatch / EnhancementsPatch argument group (group id = struct name). Settings structs now skip clap groups.
