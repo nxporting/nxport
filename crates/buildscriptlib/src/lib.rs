@@ -65,7 +65,6 @@ END
 }
 
 /// rc.exe: the RC variable, else the newest Windows 10/11 SDK's for the host.
-#[allow(dead_code)]
 fn resource_compiler() -> Option<std::path::PathBuf> {
     if let Some(rc) = std::env::var_os("RC").map(std::path::PathBuf::from).filter(|p| p.is_file()) {
         return Some(rc);
