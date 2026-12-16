@@ -329,7 +329,14 @@ pub(crate) fn derive_layout(vs: &CachedStage, attr_bits: &[Option<u32>], vertex_
                 streams_used[a.stream] = true;
                 attr_descs.push((loc, fmt, VB_BASE - a.stream, a.offset as usize, kind));
             }
-            _ => {
+            other => {
+                // Metal's buffer table leaves room for MAX_STREAMS vertex streams; NVN allows 16.
+                if let Some((a, _)) = other {
+                    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        println!("[!] Gfx: vertex attribute {} reads stream {}; streams from {} on read as (0, 0, 0, 1)", loc, a.stream, MAX_STREAMS);
+                    }
+                }
                 needs_default_attr = true;
                 attr_descs.push((loc, MTLVertexFormat::Float4, DEFAULT_ATTR_BUFFER, 0, 0));
             }
