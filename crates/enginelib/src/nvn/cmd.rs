@@ -81,6 +81,9 @@ pub enum Cmd {
         colors: Vec<RtRef>,
         depth: Option<Box<RtRef>>,
     },
+    /// Clear of colour target `index`. `rgba` holds the four clear-colour words as the hardware registers do: float
+    /// values from nvnCommandBufferClearColor, the integers' bits (f32::from_bits) from ClearColori / ClearColorui; the
+    /// target's format decides how they are read (integer targets read the bits).
     ClearColor {
         index: i32,
         rgba: [f32; 4],
@@ -297,6 +300,63 @@ pub enum Cmd {
     SetTexturePool(u32),
     /// nvnCommandBufferSetSamplerPool: likewise.
     SetSamplerPool(u32),
+    /// nvnCommandBufferBind{UniformBuffers, StorageBuffers, Images, SeparateTextures, SeparateSamplers}Deferred: the array
+    /// (guest address) is read when the command executes (`deferred_binds`).
+    BindDeferred { kind: DeferredBind, stage: i32, first: i32, count: i32, array: u64 },
+    /// nvnCommandBufferSignalEvent: the event's u32 at `addr` takes `value` (mode WRITE 0) or adds it (ADD 1).
+    SignalEvent { addr: u64, mode: i32, value: u32 },
+    /// nvnCommandBufferWaitEvent: the queue waits until the u32 at `addr` passes the test against `value` (EQUAL 0,
+    /// GEQUAL_WRAP 1; nvn::api::event_wait).
+    WaitEvent { addr: u64, mode: i32, value: u32 },
+    /// nvnCommandBufferDrawTexture: `handle`'s texture, source rectangle `src` (x0, y0, x1, y1 in texels; mirrored when
+    /// x0 > x1 or y0 > y1) drawn over `dst` (window pixels) into color target 0.
+    DrawTexture { handle: u64, dst: [f32; 4], src: [f32; 4] },
+}
+
+/// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DeferredBind {
+    UniformBuffers,
+    StorageBuffers,
+    Images,
+    SeparateTextures,
+    SeparateSamplers,
+}
+
+impl DeferredBind {
+    /// Bytes per array element: an NVNbufferRange (address, size) or a 64-bit handle.
+    pub fn element_size(self) -> u64 {
+        match self {
+            DeferredBind::UniformBuffers | DeferredBind::StorageBuffers => 16,
+            _ => 8,
+        }
+    }
+}
+
+/// The binds of a Cmd::BindDeferred as the immediate commands record them, from its array as memory holds it now.
+pub unsafe fn deferred_binds(kind: DeferredBind, stage: i32, first: i32, count: i32, array: u64) -> Vec<Cmd> {
+    let a = crate::nvn::api::translate_virtual(array as usize);
+    let word = |i: usize| if a > 0x10000 { std::ptr::read_unaligned((a as *const u64).add(i)) } else { 0 };
+    (0..count.clamp(0, 32))
+        .map(|i| {
+            let n = i as usize;
+            match kind {
+                DeferredBind::UniformBuffers => {
+                    Cmd::BindUniformBuffer { stage, index: first + i, addr: word(2 * n), size: word(2 * n + 1) as usize }
+                }
+                DeferredBind::StorageBuffers => {
+                    Cmd::BindStorageBuffer { stage, index: first + i, addr: word(2 * n), size: word(2 * n + 1) as usize }
+                }
+                DeferredBind::Images => Cmd::BindImage { stage, index: first + i, handle: word(n) },
+                DeferredBind::SeparateTextures => {
+                    Cmd::BindTexture { stage, index: SEPARATE_TEXTURE_INDEX + first + i, handle: word(n) }
+                }
+                DeferredBind::SeparateSamplers => {
+                    Cmd::BindTexture { stage, index: SEPARATE_SAMPLER_INDEX + first + i, handle: word(n) }
+                }
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -765,6 +825,20 @@ pub unsafe extern "C" fn hle_nvnCommandBufferClearColor(
         cmd,
         Cmd::ClearColor { index, rgba, mask }
     );
+}
+/// nvnCommandBufferClearColori / ClearColorui: the integer words, carried bit for bit (Cmd::ClearColor).
+unsafe fn clear_color_words(name: &'static str, cmd: usize, index: c_int, color: *const u32, mask: c_int) {
+    let words = if color.is_null() { [0; 4] } else { [*color, *color.add(1), *color.add(2), *color.add(3)] };
+    note_cmd_caller(name);
+    record_typed(name, cmd, Cmd::ClearColor { index, rgba: words.map(f32::from_bits), mask });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnCommandBufferClearColori(cmd: usize, index: c_int, color: *const i32, mask: c_int) {
+    clear_color_words("nvnCommandBufferClearColori", cmd, index, color as *const u32, mask);
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnCommandBufferClearColorui(cmd: usize, index: c_int, color: *const u32, mask: c_int) {
+    clear_color_words("nvnCommandBufferClearColorui", cmd, index, color, mask);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferClearDepthStencil(
@@ -1266,6 +1340,37 @@ pub unsafe extern "C" fn hle_typed_cb_BindSeparateSamplers(cmd: usize, stage: c_
         let index = SEPARATE_SAMPLER_INDEX + first + i;
         rec!("nvnCommandBufferBindSeparateSamplers", cmd, Cmd::BindTexture { stage, index, handle });
     }
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SignalEvent(cmd: usize, event: *const crate::nvn::api::NvnEvent, mode: c_int, _location: c_int, _flags: c_int, value: u32) {
+    // Every signal location is reached in stream order on one queue, after earlier commands.
+    let addr = if event.is_null() { 0 } else { (*event).addr as u64 };
+    rec!("nvnCommandBufferSignalEvent", cmd, Cmd::SignalEvent { addr, mode, value });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_WaitEvent(cmd: usize, event: *const crate::nvn::api::NvnEvent, mode: c_int, value: u32) {
+    let addr = if event.is_null() { 0 } else { (*event).addr as u64 };
+    rec!("nvnCommandBufferWaitEvent", cmd, Cmd::WaitEvent { addr, mode, value });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DrawTexture(cmd: usize, handle: u64, dst: *const f32, src: *const f32) {
+    let region = |p: *const f32| if p.is_null() { [0.0; 4] } else { [*p, *p.add(1), *p.add(2), *p.add(3)] };
+    rec!("nvnCommandBufferDrawTexture", cmd, Cmd::DrawTexture { handle, dst: region(dst), src: region(src) });
+}
+macro_rules! deferred_bind_recorder {
+    ($($f:ident => $name:literal, $kind:ident;)+) => {$(
+        #[no_mangle]
+        pub unsafe extern "C" fn $f(cmd: usize, stage: c_int, first: c_int, count: c_int, array: u64) {
+            rec!($name, cmd, Cmd::BindDeferred { kind: DeferredBind::$kind, stage, first, count, array });
+        }
+    )+};
+}
+deferred_bind_recorder! {
+    hle_typed_cb_BindUniformBuffersDeferred => "nvnCommandBufferBindUniformBuffersDeferred", UniformBuffers;
+    hle_typed_cb_BindStorageBuffersDeferred => "nvnCommandBufferBindStorageBuffersDeferred", StorageBuffers;
+    hle_typed_cb_BindImagesDeferred => "nvnCommandBufferBindImagesDeferred", Images;
+    hle_typed_cb_BindSeparateTexturesDeferred => "nvnCommandBufferBindSeparateTexturesDeferred", SeparateTextures;
+    hle_typed_cb_BindSeparateSamplersDeferred => "nvnCommandBufferBindSeparateSamplersDeferred", SeparateSamplers;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_BindTexturesDeferred(
@@ -1807,6 +1912,35 @@ pub unsafe extern "C" fn hle_nvnCommandBufferCallCommands(
     rec!("nvnCommandBufferCallCommands", cmd, Cmd::CallCommands(v));
 }
 
+/// nvnCommandBufferCopyCommands: the command sets' commands are copied into the one being recorded, as they are now (a
+/// later reuse of their memory does not change the copy), each counted against this command buffer's memory.
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnCommandBufferCopyCommands(cmd: usize, n: c_int, handles: *const u64) {
+    crate::horizon::call_log::record_hle_call("nvnCommandBufferCopyCommands");
+    for i in 0..n.max(0) as usize {
+        let h = std::ptr::read_unaligned(handles.add(i));
+        let Some(list) = crate::nvn::api::command_list(h, true) else {
+            static WARNED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+            let mut w = WARNED.lock().unwrap();
+            if !w.contains(&h) {
+                w.push(h);
+                println!(
+                    "[!] NVN: nvnCommandBufferCopyCommands: command set {h:#x} is unknown ({}); nothing copied",
+                    crate::nvn::api::evicted_list_class(h)
+                );
+            }
+            continue;
+        };
+        for op in &list.ops {
+            match (&op.typed, &op.args) {
+                (Some(t), _) => record_typed(op.name, cmd, t.clone()),
+                (None, Some(a)) => crate::nvn::api::record_generic(op.name, cmd as *mut _, a[0], a[1], a[2], a[3], a[4]),
+                (None, None) => {}
+            }
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_DrawArraysInstanced(
     cmd: usize,
@@ -1898,6 +2032,12 @@ pub(crate) fn copy_strides(cmd: usize) -> (isize, isize) {
         .find(|e| e.0 == cmd)
         .map(|e| (e.1, e.2))
         .unwrap_or((0, 0))
+}
+
+/// nvnCommandBufferInitialize / Finalize: a command buffer starts with tightly packed copies (strides 0), also one that
+/// reuses the memory of an earlier command buffer.
+pub(crate) fn reset_copy_strides(cmd: usize) {
+    COPY_STRIDES.lock().unwrap().retain(|e| e.0 != cmd);
 }
 
 fn set_copy_stride(cmd: usize, row: Option<isize>, image: Option<isize>) {

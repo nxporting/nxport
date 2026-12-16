@@ -129,11 +129,20 @@ fn cmd_ranges(c: &Cmd, out: &mut Vec<(u64, u64)>) {
         Cmd::ReportCounter { addr, .. } | Cmd::ReportValue { addr, .. } => add(*addr, 16),
         Cmd::SetRenderEnableConditional { counters, .. } => add(*counters, 24),
         Cmd::BindTexturesDeferred { handles, count, .. } => add(*handles, *count as u64 * 8),
+        Cmd::BindDeferred { kind, stage, first, count, array } => {
+            add(*array, (*count).clamp(0, 32) as u64 * kind.element_size());
+            for b in unsafe { crate::nvn::cmd::deferred_binds(*kind, *stage, *first, *count, *array) } {
+                if let Cmd::BindUniformBuffer { addr, size, .. } | Cmd::BindStorageBuffer { addr, size, .. } = b {
+                    add(addr, size as u64);
+                }
+            }
+        }
         Cmd::CopyBufferToBuffer { src, dst, size } => {
             add(*src, *size as u64);
             add(*dst, *size as u64);
         }
         Cmd::ClearBuffer { dst, size, .. } => add(*dst, *size as u64),
+        Cmd::SignalEvent { addr, .. } | Cmd::WaitEvent { addr, .. } => add(*addr, 4),
         _ => {}
     }
 }

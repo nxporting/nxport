@@ -32,6 +32,7 @@ mod vertex;
 mod worker;
 mod enc_cache;
 mod diag;
+mod draw_texture;
 pub(crate) use binding::*;
 pub(crate) use tiny::*;
 pub(crate) use pipelines::*;
@@ -789,6 +790,17 @@ pub(super) fn pf_kind(pf: MTLPixelFormat) -> i32 {
         | P::RGBA32Sint => 2,
         _ => 0,
     }
+}
+
+/// The Metal clear colour for a target of format `pf` from NVN's four clear-colour words (Cmd::ClearColor): floats for
+/// float and normalized targets, the words' bits as integers for integer targets, as the hardware reads its registers.
+pub(super) fn mtl_clear_color(pf: MTLPixelFormat, words: [f32; 4]) -> MTLClearColor {
+    let v: [f64; 4] = match pf_kind(pf) {
+        1 => words.map(|w| w.to_bits() as f64),
+        2 => words.map(|w| w.to_bits() as i32 as f64),
+        _ => words.map(|w| w as f64),
+    };
+    MTLClearColor { red: v[0], green: v[1], blue: v[2], alpha: v[3] }
 }
 
 fn compare_func(nvn: u32) -> MTLCompareFunction {

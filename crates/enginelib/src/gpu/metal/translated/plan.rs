@@ -747,12 +747,7 @@ impl Gfx {
                 }
                 if let Some(super::ClearKind::Color(c)) = clear {
                     att.setLoadAction(MTLLoadAction::Clear);
-                    att.setClearColor(MTLClearColor {
-                        red: c[0] as f64,
-                        green: c[1] as f64,
-                        blue: c[2] as f64,
-                        alpha: c[3] as f64,
-                    });
+                    att.setClearColor(super::mtl_clear_color(t.pixelFormat(), *c));
                 } else {
                     att.setLoadAction(MTLLoadAction::Load);
                 }

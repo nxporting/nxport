@@ -11,4 +11,11 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnEventFinalize", func!(crate::nvn::api::hle_nvnEventFinalize(_))),
     Entry("nvnEventGetValue", func!(crate::nvn::api::hle_nvnEventGetValue(_))),
     Entry("nvnEventSignal", func!(crate::nvn::api::hle_nvnEventSignal(_, _, _))),
+    Entry("nvnEventGetMemoryPool", func!(crate::nvn::api::hle_nvnEventGetMemoryPool(_))),
+    Entry("nvnEventGetMemoryOffset", func!(crate::nvn::api::hle_nvnEventGetMemoryOffset(_))),
+    Entry("nvnEventBuilderSetDefaults", func!(crate::nvn::api::hle_nvnEventBuilderSetDefaults(_))),
+    Entry("nvnEventBuilderSetStorage", func!(crate::nvn::api::hle_nvnEventBuilderSetStorage(_, _, _))),
+    Entry("nvnEventBuilderGetStorage", func!(crate::nvn::api::hle_nvnEventBuilderGetStorage(_, _))),
+    Entry("nvnEventBuilderGetMemoryPool", func!(crate::nvn::api::hle_nvnEventBuilderGetMemoryPool(_))),
+    Entry("nvnEventBuilderGetMemoryOffset", func!(crate::nvn::api::hle_nvnEventBuilderGetMemoryOffset(_))),
 ];

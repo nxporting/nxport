@@ -467,22 +467,36 @@ impl Gfx {
                 Cmd::BindVertexBuffer { index, addr, size } => {
                     st.vertex_buffers.insert(*index, (*addr, *size));
                 }
-                Cmd::BindUniformBuffer {
-                    stage,
-                    index,
-                    addr,
-                    size,
-                } => {
-                    st.uniform_buffers.insert((*stage, *index), (*addr, *size));
+                c @ (Cmd::BindUniformBuffer { .. }
+                | Cmd::BindStorageBuffer { .. }
+                | Cmd::BindImage { .. }
+                | Cmd::BindTexture { .. }) => apply_bind(st, c),
+                Cmd::SignalEvent { addr, mode, value } => {
+                    if *addr >= 0x10000 {
+                        let a = crate::nvn::api::translate_virtual(*addr as usize);
+                        rt_guard::superseded(a, 4);
+                        // Written through a read-write alias while a guard holds the page, as reports are.
+                        let p = if fence_guard::enabled() { fence_guard::engine_write_ptr(a) } else { report_guard::engine_ptr(a) };
+                        crate::nvn::api::event_apply(p as *const u32, *mode, *value);
+                        st.plan_ubo.invalidate(*addr, *addr + 4);
+                        st.cx.ubo_copies.invalidate(*addr, *addr + 4);
+                        st.ubo_plan_epoch += 1;
+                        GUEST_WRITES.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
-                Cmd::BindStorageBuffer {
-                    stage,
-                    index,
-                    addr,
-                    size,
-                } => {
-                    if (0..6).contains(stage) && (0..16).contains(index) {
-                        st.storage_buffers[*stage as usize][*index as usize] = (*addr, *size);
+                Cmd::DrawTexture { handle, dst, src } => {
+                    if st.render_enabled {
+                        self.draw_texture(st, cb, *handle, *dst, *src);
+                    }
+                }
+                Cmd::WaitEvent { addr, mode, value } => {
+                    if *addr >= 0x10000 {
+                        crate::nvn::api::event_wait(*addr, *mode, *value);
+                    }
+                }
+                Cmd::BindDeferred { kind, stage, first, count, array } => {
+                    for c in crate::nvn::cmd::deferred_binds(*kind, *stage, *first, *count, *array) {
+                        apply_bind(st, &c);
                     }
                 }
                 Cmd::UpdateUniformBuffer { addr, offset, data } => update_uniform(st, *addr, *offset, data),
@@ -491,20 +505,6 @@ impl Gfx {
                 }
                 Cmd::BindVertexStreamState(streams) => {
                     st.vertex_streams.clone_from(streams);
-                }
-                Cmd::BindImage {
-                    stage,
-                    index,
-                    handle,
-                } => {
-                    st.images_bound.insert((*stage, *index), *handle);
-                }
-                Cmd::BindTexture {
-                    stage,
-                    index,
-                    handle,
-                } => {
-                    st.textures_bound.insert((*stage, *index), *handle);
                 }
                 Cmd::CopyBufferToTexture { .. }
                 | Cmd::CopyTextureToBuffer { .. }
@@ -1128,7 +1128,30 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     }
 }
 
+/// A uniform / storage buffer, image or texture bind (Cmd::BindUniformBuffer, BindStorageBuffer, BindImage,
+/// BindTexture; the others are ignored).
+pub(crate) fn apply_bind(st: &mut State, c: &Cmd) {
+    match *c {
+        Cmd::BindUniformBuffer { stage, index, addr, size } => {
+            st.uniform_buffers.insert((stage, index), (addr, size));
+        }
+        Cmd::BindStorageBuffer { stage, index, addr, size } => {
+            if (0..6).contains(&stage) && (0..16).contains(&index) {
+                st.storage_buffers[stage as usize][index as usize] = (addr, size);
+            }
+        }
+        Cmd::BindImage { stage, index, handle } => {
+            st.images_bound.insert((stage, index), handle);
+        }
+        Cmd::BindTexture { stage, index, handle } => {
+            st.textures_bound.insert((stage, index), handle);
+        }
+        _ => {}
+    }
+}
+
 pub(crate) unsafe fn apply_textures_deferred(st: &mut State, stage: i32, first: i32, count: i32, handles: u64) {
+    let handles = crate::nvn::api::translate_virtual(handles as usize) as u64;
     for i in 0..count.clamp(0, 32) {
         let h = if handles > 0x10000 { std::ptr::read_unaligned((handles as *const u64).add(i as usize)) } else { 0 };
         st.textures_bound.insert((stage, first + i), h);

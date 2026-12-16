@@ -161,19 +161,75 @@ pub unsafe extern "C" fn hle_nvnSyncWait(sync: *const NvnSync, timeout_ns: u64) 
     r
 }
 
+/// NVNeventBuilder (32 bytes): the memory pool and offset of the event's 32-bit value.
+#[repr(C)]
+pub struct NvnEventBuilder {
+    pub pool: usize,
+    pub offset: i64,
+    pub _pad: [u8; 16],
+}
+
+/// NVNevent (64 bytes). Its value is a u32 in the memory pool at `offset`; `addr` is that address (the pool's memory,
+/// which is also its GPU address here).
 #[repr(C)]
 pub struct NvnEvent {
-    pub storage: usize,
-    pub _pad: [u8; 56],
+    pub pool: usize,
+    pub offset: i64,
+    pub addr: usize,
+    pub _pad: [u8; 40],
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnEventInitialize(event: *mut NvnEvent, _builder: *const ()) -> u8 {
-    record_hle_call("hle_nvnEventInitialize");
-    if event.is_null() {
+pub unsafe extern "C" fn hle_nvnEventBuilderSetDefaults(b: *mut NvnEventBuilder) {
+    record_hle_call("hle_nvnEventBuilderSetDefaults");
+    if !b.is_null() {
+        std::ptr::write_bytes(b, 0, 1);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventBuilderSetStorage(b: *mut NvnEventBuilder, pool: usize, offset: i64) {
+    record_hle_call("hle_nvnEventBuilderSetStorage");
+    if !b.is_null() {
+        (*b).pool = pool;
+        (*b).offset = offset;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventBuilderGetStorage(b: *const NvnEventBuilder, offset: *mut i64) -> usize {
+    record_hle_call("hle_nvnEventBuilderGetStorage");
+    if b.is_null() {
         return 0;
     }
-    std::ptr::write_bytes(event, 0, 1);
+    if !offset.is_null() {
+        *offset = (*b).offset;
+    }
+    (*b).pool
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventBuilderGetMemoryPool(b: *const NvnEventBuilder) -> usize {
+    if b.is_null() { 0 } else { (*b).pool }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventBuilderGetMemoryOffset(b: *const NvnEventBuilder) -> i64 {
+    if b.is_null() { 0 } else { (*b).offset }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventInitialize(event: *mut NvnEvent, builder: *const NvnEventBuilder) -> u8 {
+    record_hle_call("hle_nvnEventInitialize");
+    if event.is_null() || builder.is_null() {
+        return 0;
+    }
+    let (pool, offset) = ((*builder).pool, (*builder).offset);
+    let memory = if pool == 0 { 0 } else { (*(pool as *const NvnMemoryPool)).memory };
+    if memory == 0 {
+        return 0;
+    }
+    std::ptr::write(event, NvnEvent { pool, offset, addr: (memory as i64 + offset) as usize, _pad: [0; 40] });
     1
 }
 
@@ -186,12 +242,74 @@ pub unsafe extern "C" fn hle_nvnEventFinalize(event: *mut NvnEvent) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnEventGetValue(_event: *const NvnEvent) -> u32 {
+pub unsafe extern "C" fn hle_nvnEventGetValue(event: *const NvnEvent) -> u32 {
     record_hle_call("hle_nvnEventGetValue");
-    0
+    if event.is_null() || (*event).addr == 0 {
+        return 0;
+    }
+    event_value((*event).addr as u64)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnEventSignal(_event: *mut NvnEvent, _mode: i32, _val: u32) {
+pub unsafe extern "C" fn hle_nvnEventSignal(event: *mut NvnEvent, mode: i32, value: u32) {
     record_hle_call("hle_nvnEventSignal");
+    if !event.is_null() && (*event).addr != 0 {
+        event_signal((*event).addr as u64, mode, value);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventGetMemoryPool(event: *const NvnEvent) -> usize {
+    if event.is_null() { 0 } else { (*event).pool }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnEventGetMemoryOffset(event: *const NvnEvent) -> i64 {
+    if event.is_null() { 0 } else { (*event).offset }
+}
+
+/// The value of the event whose u32 lives at `addr`.
+pub(crate) unsafe fn event_value(addr: u64) -> u32 {
+    let a = crate::gpu::report_guard::engine_ptr(crate::nvn::api::translate_virtual(addr as usize)) as *const u32;
+    (*(a as *const std::sync::atomic::AtomicU32)).load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// nvnEventSignal: a CPU write of the event's value (waits for GPU work reading the page, marks it written).
+pub(crate) unsafe fn event_signal(addr: u64, mode: i32, value: u32) {
+    let a = crate::nvn::api::translate_virtual(addr as usize);
+    crate::guest::dirty_track::before_host_write(a, 4);
+    event_apply(crate::gpu::report_guard::engine_ptr(a) as *const u32, mode, value);
+}
+
+/// Applies a signal to the event value at `p`: NVNeventSignalMode WRITE (0) stores `value`, ADD (1) adds it atomically.
+pub(crate) unsafe fn event_apply(p: *const u32, mode: i32, value: u32) {
+    let v = &*(p as *const std::sync::atomic::AtomicU32);
+    if mode == 1 {
+        v.fetch_add(value, std::sync::atomic::Ordering::AcqRel);
+    } else {
+        v.store(value, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Whether a wait for `value` passes: NVNeventWaitMode EQUAL (0), or GEQUAL_WRAP (1: memory - value < 0x80000000).
+pub(crate) unsafe fn event_passes(addr: u64, mode: i32, value: u32) -> bool {
+    let m = event_value(addr);
+    if mode == 1 { m.wrapping_sub(value) < 0x8000_0000 } else { m == value }
+}
+
+/// nvnCommandBufferWaitEvent as the queue reaches it: the GPU waits until the event passes. Commands earlier in the
+/// stream have signalled it already; a signal still to come must come from the CPU (nvnEventSignal), which this waits
+/// for. NVN calls a wait that never passes a GPU timeout; it gives up after 2 s with a log line.
+pub(crate) unsafe fn event_wait(addr: u64, mode: i32, value: u32) {
+    let start = std::time::Instant::now();
+    while !event_passes(addr, mode, value) {
+        if start.elapsed() > std::time::Duration::from_secs(2) {
+            println!(
+                "[!] NVN: WaitEvent on {addr:#x} (mode {mode}, value {value:#x}) never passed (value {:#x}): a GPU timeout on the console",
+                event_value(addr)
+            );
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_micros(100));
+    }
 }

@@ -1499,11 +1499,26 @@ impl Ctx {
                     self.fb_dirty = None;
                 }
             }
-            Cmd::BindTexture { stage, index, handle } => {
-                self.st.textures.set(*stage, *index, *handle);
+            c @ (Cmd::BindTexture { .. } | Cmd::BindImage { .. } | Cmd::BindUniformBuffer { .. } | Cmd::BindStorageBuffer { .. }) => {
+                self.bind(c)
             }
-            Cmd::BindImage { stage, index, handle } => {
-                self.st.images.set(*stage, *index, *handle);
+            Cmd::SignalEvent { addr, mode, value } => {
+                // Like reports: written when recorded, in stream order (submits complete before they return).
+                let a = crate::nvn::api::translate_virtual(*addr as usize);
+                if a >= 0x10000 {
+                    super::guard::note_write(a, 4);
+                    crate::nvn::api::event_apply(crate::gpu::report_guard::engine_ptr(a) as *const u32, *mode, *value);
+                }
+            }
+            Cmd::WaitEvent { addr, mode, value } => {
+                if *addr >= 0x10000 {
+                    crate::nvn::api::event_wait(*addr, *mode, *value);
+                }
+            }
+            Cmd::BindDeferred { kind, stage, first, count, array } => {
+                for c in crate::nvn::cmd::deferred_binds(*kind, *stage, *first, *count, *array) {
+                    self.bind(&c);
+                }
             }
             Cmd::BindTexturesDeferred { stage, first, count, handles } => {
                 let a = crate::nvn::api::translate_virtual(*handles as usize);
@@ -1530,14 +1545,6 @@ impl Ctx {
                 crate::gpu::history::journal(|| {
                     format!("  cond mode {mode} @{counters:#x} [{:#x}, {:#x}]{} -> {en}", values.0, values.1, if pending { " pending" } else { "" })
                 });
-            }
-            Cmd::BindUniformBuffer { stage, index, addr, size } => {
-                self.st.uniforms.set(*stage, *index, (*addr, *size));
-                self.uniform_gen += 1;
-            }
-            Cmd::BindStorageBuffer { stage, index, addr, size } => {
-                self.st.storage.set(*stage, *index, (*addr, *size));
-                self.storage_gen += 1;
             }
             Cmd::UpdateUniformBuffer { addr, offset, data } => {
                 // In stream order: draws recorded before it took their copies already.
@@ -2206,6 +2213,23 @@ impl Ctx {
         }
     }
 
+    /// A texture, image, uniform or storage buffer bind (the others are ignored).
+    fn bind(&mut self, c: &Cmd) {
+        match *c {
+            Cmd::BindTexture { stage, index, handle } => self.st.textures.set(stage, index, handle),
+            Cmd::BindImage { stage, index, handle } => self.st.images.set(stage, index, handle),
+            Cmd::BindUniformBuffer { stage, index, addr, size } => {
+                self.st.uniforms.set(stage, index, (addr, size));
+                self.uniform_gen += 1;
+            }
+            Cmd::BindStorageBuffer { stage, index, addr, size } => {
+                self.st.storage.set(stage, index, (addr, size));
+                self.storage_gen += 1;
+            }
+            _ => {}
+        }
+    }
+
     unsafe fn clear_color(&mut self, index: i32, rgba: [f32; 4], mask: i32) {
         if self.st.render_disabled || !self.begin_pass() {
             return;
@@ -2219,8 +2243,9 @@ impl Ctx {
         }
         let value = match format::kind(nvn_fmt) {
             format::Kind::Float => vk::ClearColorValue { float32: rgba },
-            format::Kind::Uint => vk::ClearColorValue { uint32: rgba.map(|v| v as u32) },
-            format::Kind::Sint => vk::ClearColorValue { int32: rgba.map(|v| v as i32) },
+            // The words' bits, as the hardware reads its clear registers for integer targets.
+            format::Kind::Uint => vk::ClearColorValue { uint32: rgba.map(f32::to_bits) },
+            format::Kind::Sint => vk::ClearColorValue { int32: rgba.map(|v| v.to_bits() as i32) },
         };
         let Some((rect, whole)) = self.clear_rect(w, h) else { return };
         let p = self.pass.as_mut().unwrap();

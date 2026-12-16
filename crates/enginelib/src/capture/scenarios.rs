@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -445,6 +445,30 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.clear(0, [0.0, 0.0, 0.0, 1.0]);
             cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
             e.draw(p, &uv_quad(-0.75, -0.75, 0.75, 0.75));
+            e.end();
+            (t, vec![])
+        }
+        // nvnCommandBufferDrawTexture: a texture drawn into window rectangles, once plainly, once mirrored on both axes,
+        // and once more with alpha blending over the first, then a scissor that cuts the last one.
+        "draw_texture" => {
+            let src = e.texture(8, 8, RGBA8, 0);
+            let texels: Vec<u8> = (0..64u32)
+                .flat_map(|i| [(i % 8 * 32) as u8, (i / 8 * 32) as u8, if (i % 8 + i / 8) % 2 == 0 { 255 } else { 0 }, 128])
+                .collect();
+            e.fill(src, &texels);
+            let handle = e.sampled(src);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.25, 1.0]);
+            let (dst, mirrored) = ([4.0f32, 4.0, 28.0, 28.0], [36.0f32, 4.0, 60.0, 28.0]);
+            cmd::hle_typed_cb_DrawTexture(e.cmd, handle, dst.as_ptr(), [0.0f32, 0.0, 8.0, 8.0].as_ptr());
+            cmd::hle_typed_cb_DrawTexture(e.cmd, handle, mirrored.as_ptr(), [8.0f32, 8.0, 0.0, 0.0].as_ptr());
+            e.blend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA);
+            cmd::hle_nvnCommandBufferSetScissor(e.cmd, 0, 0, size, 48);
+            cmd::hle_typed_cb_DrawTexture(e.cmd, handle, [16.0f32, 16.0, 48.0, 60.0].as_ptr(), [0.0f32, 0.0, 8.0, 8.0].as_ptr());
             e.end();
             (t, vec![])
         }

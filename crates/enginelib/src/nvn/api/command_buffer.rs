@@ -417,6 +417,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferInitialize(
     if cmd.is_null() {
         return 0;
     }
+    crate::nvn::cmd::reset_copy_strides(cmd as usize);
     std::ptr::write(
         cmd,
         NvnCommandBuffer {
@@ -439,6 +440,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferFinalize(cmd: *mut NvnCommandBuffer
     if cmd.is_null() {
         return;
     }
+    crate::nvn::cmd::reset_copy_strides(cmd as usize);
     if (*cmd).ops != 0 {
         drop(Box::from_raw((*cmd).ops as *mut Vec<RecordedNvnCommand>));
     }

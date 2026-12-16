@@ -220,12 +220,7 @@ impl Gfx {
                         }
                         att.setLoadAction(MTLLoadAction::Clear);
                         att.setStoreAction(MTLStoreAction::Store);
-                        att.setClearColor(MTLClearColor {
-                            red: rgba[0] as f64,
-                            green: rgba[1] as f64,
-                            blue: rgba[2] as f64,
-                            alpha: rgba[3] as f64,
-                        });
+                        att.setClearColor(translated::mtl_clear_color(c.tex.pixelFormat(), rgba));
                     }
                     ClearKind::DepthStencil { depth, stencil } => {
                         let pf = c.tex.pixelFormat();
