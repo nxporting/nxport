@@ -1338,9 +1338,19 @@ unsafe fn writeback_scaled(g: &Gfx, st: &mut State, real: &Tex, t: &NvnTexture, 
 
 pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
     for job in std::mem::take(&mut st.writeback_jobs) {
-        if job.cb.status() != objc2_metal::MTLCommandBufferStatus::Completed {
-            st.writeback_jobs.push(job);
-            continue;
+        match job.cb.status() {
+            objc2_metal::MTLCommandBufferStatus::Completed => {}
+            objc2_metal::MTLCommandBufferStatus::Error => {
+                println!(
+                    "[!] Gfx: render-target write-back of {}x{} at {:#x} failed on the GPU; guest memory keeps its old contents",
+                    job.t.width, job.t.height, job.t.storage
+                );
+                continue;
+            }
+            _ => {
+                st.writeback_jobs.push(job);
+                continue;
+            }
         }
         // Still inside a live memory pool (see below): the game may have freed it since the copy was made.
         if crate::nvn::api::containing_pool(job.t.storage, layout_of(&job.t).total as usize).is_none() {
