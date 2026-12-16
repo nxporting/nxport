@@ -275,7 +275,10 @@ pub fn containing_pool(addr: usize, len: usize) -> Option<(usize, usize)> {
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetDefaults(builder: *mut NvnMemoryPoolBuilder) {
     record_hle_call("hle_nvnMemoryPoolBuilderSetDefaults");
     if !builder.is_null() {
+        // SetDefaults keeps the device SetDevice set.
+        let device = (*builder).device;
         std::ptr::write_bytes(builder, 0, 1);
+        (*builder).device = device;
     }
 }
 
@@ -459,6 +462,13 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
     guest_memory_released(base, (*pool).size);
     POOL_OBJECTS.lock().unwrap().remove(&(pool as usize));
     MEMORY_POOLS.lock().unwrap().remove(&base);
+    // A virtual pool's mappings go with it: its address range may be handed out again.
+    if !VIRTUAL_MAPS_EMPTY.load(std::sync::atomic::Ordering::Acquire) {
+        let end = base + (*pool).size;
+        let mut maps = VIRTUAL_MAPS.lock().unwrap();
+        maps.retain(|&(v, s, _)| v + s <= base || v >= end);
+        VIRTUAL_MAPS_EMPTY.store(maps.is_empty(), std::sync::atomic::Ordering::Release);
+    }
     bump_pools_gen();
     if (*pool).owns_memory != 0 && (*pool).memory != 0 {
         crate::horizon::os::memory::release_address_region(

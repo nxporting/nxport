@@ -168,7 +168,10 @@ pub(crate) struct NvnWindow {
 pub unsafe extern "C" fn hle_nvnWindowBuilderSetDefaults(b: *mut NvnWindowBuilder) {
     record_hle_call("hle_nvnWindowBuilderSetDefaults");
     if !b.is_null() {
+        // SetDefaults keeps the device SetDevice set.
+        let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
+        (*b).device = device;
         (*b).present_interval = 1;
     }
 }

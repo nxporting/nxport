@@ -28,6 +28,9 @@ pub struct NvnTextureBuilder {
     /// 8 bytes) for packaged texture data, and whether one was set.
     pub packaged_layout: [u8; 8],
     pub has_packaged_layout: u8,
+    /// SetDefaults ran: an all-ZERO swizzle then is the game's (constant zero); a builder never given defaults holds
+    /// undefined state in NVN, and its zeros are read as the identity swizzle.
+    pub defaulted: u8,
 }
 
 #[repr(C)]
@@ -108,11 +111,15 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureLayout(
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetDefaults(b: *mut NvnTextureBuilder) {
     record_hle_call("hle_nvnTextureBuilderSetDefaults");
     if !b.is_null() {
+        // SetDefaults keeps the device SetDevice set.
+        let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
+        (*b).device = device;
         (*b).levels = 1;
         (*b).depth = 1;
         (*b).samples = 1;
         (*b).swizzle = [2, 3, 4, 5];
+        (*b).defaulted = 1;
     }
 }
 
@@ -332,7 +339,7 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
             pool_offset: (*builder).pool_offset,
             storage,
             size: texture_builder_storage_size(builder),
-            swizzle: if (*builder).swizzle == [0; 4] {
+            swizzle: if (*builder).swizzle == [0; 4] && (*builder).defaulted == 0 {
                 [2, 3, 4, 5]
             } else {
                 (*builder).swizzle
@@ -1741,7 +1748,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetSwizzle(
     }
     // A builder never given defaults holds zeros: it reports the identity swizzle (R, G, B, A = 2..5).
     let sw = (*b).swizzle;
-    let ident = sw == [0; 4];
+    let ident = sw == [0; 4] && (*b).defaulted == 0;
     for (i, out) in [r, g, bl, a].into_iter().enumerate() {
         if !out.is_null() {
             *out = if ident { 2 + i as i32 } else { sw[i] as i32 };

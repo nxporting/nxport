@@ -26,7 +26,10 @@ pub(crate) struct NvnBuffer {
 pub unsafe extern "C" fn hle_nvnBufferBuilderSetDefaults(b: *mut NvnBufferBuilder) {
     record_hle_call("hle_nvnBufferBuilderSetDefaults");
     if !b.is_null() {
+        // SetDefaults keeps the device SetDevice set.
+        let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
+        (*b).device = device;
     }
 }
 

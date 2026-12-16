@@ -43,8 +43,18 @@ pub struct NvnSampler {
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderSetDefaults(b: *mut NvnSamplerBuilder) {
     record_hle_call("hle_nvnSamplerBuilderSetDefaults");
+    // NVN's defaults: LINEAR filters, REPEAT wraps, LOD clamp 0..1000, bias 0, compare mode NONE with func LESS, border
+    // 0, anisotropy 1, AVERAGE reduction. The device stays as SetDevice set it.
     if !b.is_null() {
+        let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
+        (*b).device = device;
+        (*b).min_filter = 1;
+        (*b).mag_filter = 1;
+        (*b).wrap_s = 1;
+        (*b).wrap_t = 1;
+        (*b).wrap_r = 1;
+        (*b).compare_func = 2;
         (*b).max_anisotropy = 1.0;
         (*b).lod_max = 1000.0;
     }
