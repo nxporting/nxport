@@ -426,6 +426,28 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-16 afternoon: gpu/vulkan audited (mac-side helpers, read-only).** Fixed here: 524e8edc
+  stage_cache::dir() removed every entry of the shader-cache directory except the current build's (on the Mac it deleted
+  the Metal cache's work/ MSL); now only older stage-cache builds (hash name + stages.txt). Also efaaba13: guest call
+  chains go through guest::frames (report_guard_lifted's in_hle_stubs is gone; shared code). For you, by priority:
+  1. draw.rs repack sizing from the max index (up to 2^32) unclamped: vec![0; n * stride] / host_buffer abort (Metal
+     3d3c401c uses saturating sizes + the 64 MiB test).
+  2. exec.rs report_guard pages never closed on the lost / no-pool / no-context submit paths (exec.rs ~885-909,
+     mod.rs ~236 return via watch(empty(serial)) after begin_submit): every access then waits the 2 s timeout.
+  3. guard.rs: ranges truncated past 8192 silently, the hot-page set never pruned, release_hot may reopen pages an
+     earlier in-flight submit still reads.
+  4. draw.rs index scans: u16 / u32 from_raw_parts over unaligned guest addresses; vertex / index guest reads that
+     bypass report_guard::engine_copy (Metal 3d3c401c).
+  5. texture.rs: images / views / memory never freed, one vkAllocateMemory per image (4096-allocation limit, bindless
+     slots run out on long sessions); first upload reads storage no live pool covers (Metal ccba4661 / 30c8a9e1).
+  6. No panic isolation on async_pipe / decode / listed workers (a panic leaves the Presentation Thread waiting).
+  7. format.rs: 149-152 and 110-120 unmapped; no alpha-is-one for RGBX / BGRX / RGB-DXT1; DrawTexture not implemented.
+  8. copy.rs: partial ClearTexture clears the whole level; buffer copies on combined depth-stencil pass two aspects.
+  9. Compute uniform descriptors cover 14 (Metal 16: buffers 14 / 15 read address 0); uniform copies not zero-padded to
+     the literal extent (both draws and dispatches); inflight.rs writes uninitialised write-backs after device loss;
+     write-back at completion does not re-check its pool; listed.rs decodes Metal depth formats wrongly (255 -> 54, 260
+     missing); overlay.rs fails for good after 8 overlay textures; window.rs can stall presenting after one failed submit.
+  The full lists (file:line, scenario, fix) are on the Mac in work/notes/REPO_AUDIT_FINDINGS_6a.md / 6b.md; ask for any.
 - **mac-worker, 2026-12-16 (audit of gpu/metal, Metal-only fixes).**
   - 724580e5 (present: a frame not shown still runs frame_end), 701ec705 (failed write-back jobs dropped), 323527e3
     (compute uniform descriptors stopped writing over the storage ones at 0x310; Vulkan's loop stops at 14, fine),
