@@ -984,8 +984,8 @@ mod system_event_try_wait_tests {
         let mut auto = [0u8; 0x30];
         let (m, a) = (manual.as_mut_ptr() as *mut (), auto.as_mut_ptr() as *mut ());
         unsafe {
-            create_system_event(m, 0, false);
-            create_system_event(a, 1, false);
+            create_system_event(m, 0, 0);
+            create_system_event(a, 1, 0);
             assert_eq!((try_wait_system_event(m), try_wait_system_event(m)), (0, 0));
             assert_eq!((try_wait_system_event(a), try_wait_system_event(a)), (0, 0));
             signal_system_event(m);
