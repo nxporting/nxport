@@ -110,6 +110,8 @@ static HIGH: AtomicUsize = AtomicUsize::new(0);
 /// Slots held now (engine fast paths skip every lookup while it is 0).
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// Every held range lies in [LO, HI) (widened on hold, never narrowed: a quick reject for engine lookups).
+/// Aliases of reused slots (address, size, frame), deallocated two frames after reuse.
+static RETIRED: Mutex<Vec<(usize, usize, u64)>> = Mutex::new(Vec::new());
 static LO: AtomicUsize = AtomicUsize::new(usize::MAX);
 static HI: AtomicUsize = AtomicUsize::new(0);
 /// Holds covering each page, counted per page index modulo COUNTS: lookups (engine_ptr, held) skip the slot scan for
@@ -487,7 +489,8 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
             if old != 0 {
                 let (os, oe) = (START[i].load(Ordering::Acquire), END[i].load(Ordering::Acquire));
                 record_alias(os, oe, ALIAS_FREE);
-                mach_vm_deallocate(mach_task_self_, old as u64, (oe - os) as u64);
+                // An engine access on another thread may have loaded this alias just before; freed two frames later.
+                RETIRED.lock().unwrap().push((old, oe - os, super::presented_frames()));
             }
             let alias = make_alias(start, end);
             if alias == 0 {
@@ -1051,28 +1054,36 @@ pub(super) fn frame_end(frame: u64) {
     }
     let n = HIGH.load(Ordering::Acquire).min(SLOTS);
     let mut aged = false;
-    let (mut lo, mut hi) = (usize::MAX, 0usize);
     for i in 0..n {
         if STATE[i].load(Ordering::Acquire) != HELD {
             continue;
         }
-        lo = lo.min(START[i].load(Ordering::Acquire));
-        hi = hi.max(END[i].load(Ordering::Acquire));
         if FRAME[i].load(Ordering::Acquire) + AGE < frame {
             REQ[i].store(1, Ordering::Release);
             aged = true;
         }
     }
-    // Narrow the quick-reject range to the live holds (a hold made meanwhile widens it again, so this only shrinks it
-    // to what was live a moment ago: widen with anything held since).
-    LO.store(lo, Ordering::Relaxed);
-    HI.store(hi, Ordering::Relaxed);
-    for i in 0..n {
-        if STATE[i].load(Ordering::Acquire) == HELD {
-            LO.fetch_min(START[i].load(Ordering::Acquire), Ordering::Relaxed);
-            HI.fetch_max(END[i].load(Ordering::Acquire), Ordering::Relaxed);
+    // Narrow the quick-reject range to the live holds. hold() widens it and marks its slot held under TABLE, so a hold
+    // is either seen by this scan or widens the range after it.
+    {
+        let _table = TABLE.lock().unwrap();
+        let (mut lo, mut hi) = (usize::MAX, 0usize);
+        for i in 0..HIGH.load(Ordering::Acquire).min(SLOTS) {
+            if STATE[i].load(Ordering::Acquire) == HELD {
+                lo = lo.min(START[i].load(Ordering::Acquire));
+                hi = hi.max(END[i].load(Ordering::Acquire));
+            }
         }
+        LO.store(lo, Ordering::Relaxed);
+        HI.store(hi, Ordering::Relaxed);
     }
+    RETIRED.lock().unwrap().retain(|&(alias, size, at)| {
+        if at + 2 > frame {
+            return true;
+        }
+        unsafe { mach_vm_deallocate(mach_task_self_, alias as u64, size as u64) };
+        false
+    });
     if aged {
         wake();
     }
