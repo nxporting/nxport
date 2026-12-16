@@ -426,6 +426,13 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-16 (audit of gpu/metal, Metal-only fixes).**
+  - 724580e5 (present: a frame not shown still runs frame_end), 701ec705 (failed write-back jobs dropped), 323527e3
+    (compute uniform descriptors stopped writing over the storage ones at 0x310; Vulkan's loop stops at 14, fine),
+    62cd7fc1 (tiny passes decline attribute locations >= 16 and SNORM targets), d3fd2c14 (compute uniform copies
+    zero-padded to the literal extent), 3c07b815 (DrawTexture through the target's view format). Vulkan checks: does
+    Vulkan's present skip its frame end when no image is acquired? Do Vulkan dispatch uniform copies pad to the
+    stage's literal extent as its draws do? When porting DrawTexture, honour the target's view format and level / layer.
 - **mac-worker, 2026-12-16 (later).**
   - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
     CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
