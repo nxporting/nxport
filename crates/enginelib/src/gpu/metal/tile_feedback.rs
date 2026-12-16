@@ -61,10 +61,13 @@ fn single_defs(body: &str) -> HashMap<String, String> {
             defs.insert(c[1].to_string(), c[2].to_string());
         }
     }
-    defs.retain(|v, _| {
-        let assign = regex::Regex::new(&format!(r"\b{v}(\.[xyzw]+)? *(=[^=]|\+=|-=|\*=|/=)")).unwrap();
-        assign.find_iter(body).count() == 1
-    });
+    // Assignments per variable, in one pass.
+    let assign = regex::Regex::new(r"\b(t\d+)(\.[xyzw]+)? *(=[^=]|\+=|-=|\*=|/=)").unwrap();
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for c in assign.captures_iter(body) {
+        *count.entry(c.get(1).unwrap().as_str()).or_default() += 1;
+    }
+    defs.retain(|v, _| count.get(v.as_str()) == Some(&1));
     defs
 }
 
@@ -233,12 +236,11 @@ pub fn screen_varyings(msl: &str, entry: &str) -> u32 {
             || top_level(e, '-').is_some_and(|i| i > 0 && unparen(&e[..i]) == a && unparen(&e[i + 1..]) == b)
     };
     let mut mask = 0;
-    for ((reg, c), _) in last.iter().filter(|((r, c), _)| r.starts_with("loc") && c == "w") {
+    for ((reg, _), _) in last.iter().filter(|((r, c), _)| r.starts_with("loc") && c == "w") {
         let n: u32 = match reg[3..].parse() {
             Ok(n) => n,
             Err(_) => continue,
         };
-        let _ = c;
         if nested_set.contains(reg.as_str()) || n >= 32 {
             continue;
         }
@@ -373,7 +375,7 @@ enum Slot {
 }
 
 /// Variants by (vertex stage, fragment stage, binding -> attachment map).
-type Key = (usize, usize, Vec<(u32, u32)>);
+type Key = (String, usize, Vec<(u32, u32)>);
 
 fn variants() -> &'static Mutex<HashMap<Key, Slot>> {
     static V: OnceLock<Mutex<HashMap<Key, Slot>>> = OnceLock::new();
@@ -394,7 +396,8 @@ pub(super) unsafe fn variant(
     fs_code: (u64, u64),
     map: &[(u32, u32)],
 ) -> Option<&'static CachedStage> {
-    let key = (vs as *const _ as usize, fs as *const _ as usize, map.to_vec());
+    // By entry name: `vs` need not outlive the call.
+    let key = (vs.entry.clone(), fs as *const _ as usize, map.to_vec());
     let mut v = variants().lock().unwrap();
     match v.get(&key) {
         Some(Slot::Ready(s)) => return Some(s),
