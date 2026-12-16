@@ -1035,8 +1035,9 @@ impl Gfx {
                     };
                 }
             }
+            let lod_bias = stage_lod_biases(resolved_tex, nvn_stage);
             // Driver cbuf: draw parameters at the offsets Ryujinx documents for NVN titles, the storage buffer descriptors
-            // of this stage and the constant buffer sizes.
+            // of this stage, the constant buffer sizes and the samplers' LOD biases.
             let fill = |c0: &mut [u8]| {
                 c0.fill(0);
                 c0[0x640..0x644].copy_from_slice(&(base_vertex as i32).to_le_bytes());
@@ -1049,6 +1050,7 @@ impl Gfx {
                     c0[CBUF_LIMITS_OFFSET + b * 4..CBUF_LIMITS_OFFSET + b * 4 + 4]
                         .copy_from_slice(&l.to_le_bytes());
                 }
+                write_lod_biases(c0, &lod_bias);
                 if let Some(hc) = &heap_cb {
                     for (h, a) in hc.addresses.iter().enumerate() {
                         let o = super::tex_heap::ADDRESSES + h * 8;
@@ -1066,6 +1068,7 @@ impl Gfx {
                 base_instance: base_instance_value,
                 sb_descs: sb_descs.clone(),
                 limits,
+                lod_bias,
                 heap: heap_cb.clone(),
             };
             let driver_cb =

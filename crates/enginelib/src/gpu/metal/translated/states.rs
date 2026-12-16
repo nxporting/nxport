@@ -213,3 +213,20 @@ impl Gfx {
         cx.arena.alloc(&self.device, bytes)
     }
 }
+
+/// The LOD bias of pool sampler `id` (0 if none is registered), memoized per thread while no sampler was registered
+/// since (nvn::api::samplers_gen): the pool lookup takes a global lock, and every draw asks for each bound sampler.
+pub(super) fn sampler_lod_bias(id: i32) -> f32 {
+    thread_local! {
+        static MEMO: std::cell::RefCell<(u64, HashMap<i32, f32>)> = std::cell::RefCell::new((0, HashMap::default()));
+    }
+    let gen = crate::nvn::api::samplers_gen();
+    MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != gen || m.1.len() > 1 << 14 {
+            m.1.clear();
+            m.0 = gen;
+        }
+        *m.1.entry(id).or_insert_with(|| crate::nvn::api::lookup_pool_sampler(id).map_or(0.0, |d| d.lod_bias))
+    })
+}

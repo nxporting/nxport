@@ -605,9 +605,10 @@ pub fn bound_cbuf_reads(msl: &str) -> String {
     msl
 }
 
-/// The stage reads constant buffer sizes from the driver cbuf (the engine binds it even if the stage declares none).
+/// The stage reads the driver cbuf beyond what it declares: constant buffer sizes, or the samplers' LOD biases
+/// (sass2spv's nx_lod_bias). The engine binds it even if the stage declares none (index line `cl`).
 pub fn uses_cbuf_limits(msl: &str) -> bool {
-    msl.contains("// nx: cbuf limits")
+    msl.contains("// nx: cbuf limits") || msl.contains("nx_lod_bias")
 }
 
 /// A fragment shader that can discard writes its depth explicitly (gl_FragCoord.z, [[depth(greater)]]). On Apple GPUs

@@ -2,7 +2,7 @@
 // forms of SPIRV-Cross's CompilerMSL::to_function_name / to_function_args.
 
 use super::helpers::Helper;
-use super::{component, enclose, type_name, unsupported, Ctx, R};
+use super::{component, enclose, type_name, unsupported, Ctx, Global, R};
 use crate::ir::{Instruction as I, OperandType, TextureFlags};
 use crate::structured::{AstId, AstOperation, AstTexture};
 use crate::translation::definitions::AggregateType as A;
@@ -53,7 +53,7 @@ pub fn operation(c: &mut Ctx, o: &AstOperation) -> Res {
         I::LOD => lod(c, o, tex),
         I::TEXTURE_QUERY_SIZE => query_size(c, o, tex),
         I::TEXTURE_QUERY_SAMPLES => {
-            let (img, _) = sampled_image(c, tex, &mut Srcs { sources: &o.sources, index: 0 })?;
+            let (img, _, _) = sampled_image(c, tex, &mut Srcs { sources: &o.sources, index: 0 })?;
             Ok((A::S32, Some(format!("int({img}.get_num_samples())"))))
         }
         I::IMAGE_LOAD => image_load(c, o, tex),
@@ -64,10 +64,13 @@ pub fn operation(c: &mut Ctx, o: &AstOperation) -> Res {
 }
 
 /// The texture and sampler expressions (codegen sampled_image_load); reads the index sources of indexed ones.
-fn sampled_image(c: &mut Ctx, tex: AstTexture, srcs: &mut Srcs) -> R<(String, String)> {
+/// The texture and sampler expressions of `tex`, and the binding slot its sampler is bound at (the sampler's binding,
+/// which is the texture's unless the sampler is separate, plus the element of an indexed one).
+fn sampled_image(c: &mut Ctx, tex: AstTexture, srcs: &mut Srcs) -> R<(String, String, String)> {
     let key = tex.texture_set_and_binding();
     let t = c.texture(key)?;
     let (name, indexed) = (t.name.clone(), t.array_length != 1);
+    let binding = t.binding;
     // An indexed texture's first source is its element (codegen sampled_image_load), then a separate sampler's.
     let element = if indexed { Some(srcs.next(c, A::S32)?) } else { None };
     let at = |n: String, e: &Option<String>| match e {
@@ -77,13 +80,15 @@ fn sampled_image(c: &mut Ctx, tex: AstTexture, srcs: &mut Srcs) -> R<(String, St
     if tex.is_separate() {
         let sk = tex.sampler_set_and_binding();
         let s = c.texture(sk)?;
-        let (sname, s_indexed) = (s.name.clone(), s.array_length != 1);
+        let (sname, s_indexed, sb) = (s.name.clone(), s.array_length != 1, s.binding);
         let s_element = if s_indexed { Some(srcs.next(c, A::S32)?) } else { None };
         c.note_texture(key, Some(sk));
-        Ok((at(name, &element), at(sname, &s_element)))
+        let slot = s_element.as_ref().map_or(sb.to_string(), |e| format!("{sb} + {e}"));
+        Ok((at(name, &element), at(sname, &s_element), slot))
     } else {
         c.note_texture(key, None);
-        Ok((at(name.clone(), &element), at(format!("{name}Smplr"), &element)))
+        let slot = element.as_ref().map_or(binding.to_string(), |e| format!("{binding} + {e}"));
+        Ok((at(name.clone(), &element), at(format!("{name}Smplr"), &element), slot))
     }
 }
 
@@ -109,7 +114,7 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     }
 
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
-    let (img, smp) = sampled_image(c, tex, &mut srcs)?;
+    let (img, smp, slot) = sampled_image(c, tex, &mut srcs)?;
 
     let dims = tex.ty.dimensions();
     let coord_type = if int_coords { A::S32 } else { A::FP32 };
@@ -286,6 +291,31 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
         }
     }
     let one_d = base == SamplerType::TEXTURE_1D;
+    // The sampler's own LOD bias (NVN sampler state that Metal sampler states cannot carry; the engine writes it into the
+    // driver cbuf per binding slot): added to the shader's bias, to an explicit LOD, or as a 2^bias scale of explicit
+    // gradients, as the console's texture unit applies it. Fetches, gathers (base level) and multisample reads take no
+    // LOD; comparisons keep Metal's limited LOD options (their samplers carry no bias in the games measured).
+    if !dref && !int_coords && !is_ms && !is_gather && !one_d {
+        let n = crate::accessor::LOD_BIAS_SLOTS;
+        let sb = match slot.parse::<i32>() {
+            Ok(s) if s < n => Some(format!("nx_lod_bias[{s}]")),
+            Ok(_) => None,
+            Err(_) => Some(format!("(uint({slot}) < {n}u ? nx_lod_bias[{slot}] : 0.0)")),
+        };
+        if let Some(sb) = sb {
+            c.uses_global(Global::LodBias);
+            if let Some(l) = lod_out.take() {
+                lod_out = Some(format!("({l} + {sb})"));
+            } else if let Some((dx, dy, nodes)) = derivs.take() {
+                derivs = Some((format!("({dx} * exp2({sb}))"), format!("({dy} * exp2({sb}))"), nodes));
+            } else {
+                lod_bias = Some(match lod_bias.take() {
+                    Some(b) => format!("({b} + {sb})"),
+                    None => sb,
+                });
+            }
+        }
+    }
     if let Some(b) = lod_bias {
         if !one_d {
             args.push(format!("bias({b})"));
@@ -349,7 +379,7 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
 
 fn lod(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
-    let (img, smp) = sampled_image(c, tex, &mut srcs)?;
+    let (img, smp, _) = sampled_image(c, tex, &mut srcs)?;
     let dims = tex.ty.dimensions();
     let mut coords = Vec::new();
     for _ in 0..dims {
@@ -371,7 +401,7 @@ fn lod(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
 
 fn query_size(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
-    let (img, _) = sampled_image(c, tex, &mut srcs)?;
+    let (img, _, _) = sampled_image(c, tex, &mut srcs)?;
     if o.index == 3 {
         return Ok((A::S32, Some(format!("int({img}.get_num_mip_levels())"))));
     }

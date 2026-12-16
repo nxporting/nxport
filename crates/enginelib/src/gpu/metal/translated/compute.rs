@@ -204,6 +204,14 @@ impl Gfx {
                     .copy_from_slice(&l.to_le_bytes());
             }
         }
+        // The bound samplers' LOD biases by binding slot (see LOD_BIAS_OFFSET).
+        let mut biases = [0u32; LOD_BIAS_SLOTS];
+        for tb in &cached.textures {
+            if let (Some(h), Some(b)) = (super::binding::texture_handle(st, STAGE_COMPUTE, tb), biases.get_mut(tb.binding as usize)) {
+                *b = states::sampler_lod_bias((h >> 20) as i32).to_bits();
+            }
+        }
+        write_lod_biases(&mut c0, &biases);
         // Heap stages read the driver cbuf at binding 17 (sass2spv: a parameter of its own when the stage binds it elsewhere).
         if (cached.cbuf_limits && !cached.cbuffers.iter().any(|&(_, slot)| slot == 0))
             || (cached.texture_heap && !cached.cbuffers.iter().any(|&(b, _)| b == 17))

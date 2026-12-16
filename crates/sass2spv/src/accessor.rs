@@ -75,6 +75,10 @@ pub struct Host {
 pub const TEXTURE_HEAP_ADDRESSES: i32 = 0xd00;
 pub const TEXTURE_HEAP_SAMPLERS: u32 = 9;
 pub const TEXTURE_HEAP_HANDLES: i32 = 0xd60;
+/// Driver constant buffer bytes of the MSL backend: the LOD bias (f32) of the sampler at each texture binding
+/// 0..LOD_BIAS_SLOTS, which Metal sampler states cannot carry. Every sample adds its slot's value (msl/tex.rs).
+pub const LOD_BIAS_OFFSET: i32 = 0xf80;
+pub const LOD_BIAS_SLOTS: i32 = 32;
 
 impl Default for Host {
     fn default() -> Self {

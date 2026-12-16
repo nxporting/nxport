@@ -73,6 +73,31 @@ const DEFAULT_ATTR_BUFFER: usize = 19;
 /// (float4 count) per Metal binding 0..17 (must match CBUF_LIMITS_VEC4 in nxport_metalshaderlib::msl_specialize). The game never
 /// reads there. Computed-index reads beyond a buffer's bound size return zero, as on the GPU.
 const CBUF_LIMITS_OFFSET: usize = 0xF00;
+/// Byte offset in the driver cbuf of the per-binding sampler LOD biases the translated shaders add to every sample
+/// (Metal sampler states have no bias; the console's texture unit applies the sampler's).
+const LOD_BIAS_OFFSET: usize = sass2spv::accessor::LOD_BIAS_OFFSET as usize;
+const LOD_BIAS_SLOTS: usize = sass2spv::accessor::LOD_BIAS_SLOTS as usize;
+
+/// The biases of the samplers bound for one stage, by binding slot (f32 bits; 0 where none is bound).
+pub(super) fn stage_lod_biases(resolved: &ResolvedTex, nvn_stage: i32) -> [u32; LOD_BIAS_SLOTS] {
+    let mut b = [0u32; LOD_BIAS_SLOTS];
+    for r in resolved.iter().filter(|r| r.0 == nvn_stage) {
+        if let (Some(id), Some(slot)) = (r.3, b.get_mut(r.1 as usize)) {
+            *slot = states::sampler_lod_bias(id).to_bits();
+        }
+    }
+    b
+}
+
+/// Writes `biases` into a driver cbuf copy.
+pub(super) fn write_lod_biases(c0: &mut [u8], biases: &[u32; LOD_BIAS_SLOTS]) {
+    for (i, v) in biases.iter().enumerate() {
+        let o = LOD_BIAS_OFFSET + i * 4;
+        if let Some(d) = c0.get_mut(o..o + 4) {
+            d.copy_from_slice(&v.to_le_bytes());
+        }
+    }
+}
 
 /// Float4 count a shader may read from a constant buffer bound with `size` bytes.
 fn cbuf_limit(size: usize) -> u32 {
@@ -128,6 +153,8 @@ pub(crate) struct DriverCbKey {
     base_instance: i32,
     sb_descs: Vec<(usize, u64, u64)>,
     limits: [u32; 18],
+    /// The LOD bias (f32 bits) of the sampler at each binding slot (sass2spv LOD_BIAS_OFFSET).
+    lod_bias: [u32; LOD_BIAS_SLOTS],
     heap: Option<HeapCb>,
 }
 
