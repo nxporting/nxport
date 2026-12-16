@@ -65,6 +65,7 @@ crate::settings::group! {
     serde::Deserialize
 )))]
 #[patch(attribute(serde(default, rename_all = "kebab-case", deny_unknown_fields)))]
+#[patch(attribute(group(skip)))]
 pub struct Options {
     // [totk.enhancements]; settings files and presets from before it covered every version still load from
     // [totk."1.1.2"].

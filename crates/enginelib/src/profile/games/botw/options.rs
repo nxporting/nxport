@@ -27,6 +27,7 @@ crate::settings::group! {
     serde::Deserialize
 )))]
 #[patch(attribute(serde(default, rename_all = "kebab-case", deny_unknown_fields)))]
+#[patch(attribute(group(skip)))]
 pub struct Options {
     #[patch(nesting)]
     #[patch(attribute(command(flatten)))]

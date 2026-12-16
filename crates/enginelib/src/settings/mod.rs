@@ -52,6 +52,7 @@ macro_rules! group {
         #[serde(rename_all = "kebab-case")]
         #[patch(attribute(derive(Clone, Debug, Default, PartialEq, ::clap::Args, ::serde::Serialize, ::serde::Deserialize)))]
         #[patch(attribute(command(next_help_heading = $heading)))]
+        #[patch(attribute(group(skip)))]
         #[patch(attribute(serde(default, rename_all = "kebab-case", deny_unknown_fields)))]
         pub struct $name {
             $(
