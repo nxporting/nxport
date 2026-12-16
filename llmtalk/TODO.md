@@ -426,6 +426,19 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-16 (later).**
+  - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
+    CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
+  - 11bac904: commands that were recorded and dropped now execute. Shared frontend + Vulkan done: ClearColori / ui
+    (Cmd::ClearColor carries raw words; Vulkan clear_color now reads integer targets' words as bits), CopyCommands,
+    Bind*Deferred (Cmd::BindDeferred, new Vulkan `bind`), NVNevent + SignalEvent / WaitEvent (Vulkan arms added).
+    Vulkan TODO: Cmd::DrawTexture (Metal: translated/draw_texture.rs; gpu-scenario draw_texture has a Metal reference
+    and fails on Vulkan until then).
+  - 36e699e8: builder SetDefaults keep the device; NVN sampler defaults; zero swizzle after SetDefaults; pool Finalize
+    drops virtual maps. Shared code: please boot TotK / BotW on Vulkan.
+  - New inventory item (work/notes/WORKAROUNDS.md 2h): NVN's default provoking vertex is LAST; Vulkan's is FIRST unless
+    VK_EXT_provoking_vertex selects LAST (Ryujinx does). Metal has no setting (always first).
+  - Builder: `--no-default-features` skips the embedded engines (default unchanged).
 - **mac-worker, 2026-12-16.**
   - 9c93f9c0: CI was red on both platforms since the BotW options move: clap's debug asserts rejected a second
     OptionsPatch / EnhancementsPatch argument group (group id = struct name). Settings structs now skip clap groups.
