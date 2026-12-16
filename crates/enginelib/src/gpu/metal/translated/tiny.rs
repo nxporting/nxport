@@ -139,6 +139,10 @@ impl Gfx {
         if indexed && st.prim_restart.is_some() {
             decline!("primitive restart");
         }
+        // The kernel's parameter block has room for attribute locations 0..16.
+        if let Some(l) = vs.attrs.iter().find(|&&l| l >= 16) {
+            decline!("vertex attribute location {}", l);
+        }
         // Rasterizer state the kernel does not apply: culling, non-fill modes, depth / stencil.
         // Culling is applied by the kernel (facing from the triangle's window-space winding); culling both faces draws
         // nothing and non-fill modes rasterize lines / points.
@@ -177,6 +181,16 @@ impl Gfx {
                 || matches!(
                     pf,
                     MTLPixelFormat::RGBA8Unorm_sRGB | MTLPixelFormat::BGRA8Unorm_sRGB
+                )
+                // The kernel blends and stores normalized targets in 0..1.
+                || matches!(
+                    pf,
+                    MTLPixelFormat::R8Snorm
+                        | MTLPixelFormat::RG8Snorm
+                        | MTLPixelFormat::RGBA8Snorm
+                        | MTLPixelFormat::R16Snorm
+                        | MTLPixelFormat::RG16Snorm
+                        | MTLPixelFormat::RGBA16Snorm
                 )
             {
                 decline!(
