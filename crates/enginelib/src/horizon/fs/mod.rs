@@ -88,6 +88,8 @@ const RESULT_PATH_NOT_FOUND: i32 = 0x202; // 2002-0001
 const RESULT_PATH_ALREADY_EXISTS: i32 = 0x402; // 2002-0002
 const RESULT_DIRECTORY_NOT_EMPTY: i32 = 0x1002; // 2002-0008
 const RESULT_TARGET_NOT_FOUND: i32 = 2 | (1002 << 9); // 2002-1002
+const RESULT_USABLE_SPACE_NOT_ENOUGH: i32 = 2 | (30 << 9); // 2002-0030
+const RESULT_DATA_CORRUPTED: i32 = 2 | (4000 << 9); // 2002-4000
 
 /// Every mount name the game has mounted and not unmounted (nn::fs::IsMounted). The routing tables below are kept
 /// separately: a path under a name stays resolvable after an unmount.
@@ -181,6 +183,7 @@ fn errno_to_result(err: &std::io::Error) -> i32 {
     match err.kind() {
         std::io::ErrorKind::AlreadyExists => RESULT_PATH_ALREADY_EXISTS,
         std::io::ErrorKind::DirectoryNotEmpty => RESULT_DIRECTORY_NOT_EMPTY,
+        std::io::ErrorKind::StorageFull => RESULT_USABLE_SPACE_NOT_ENOUGH,
         _ => RESULT_PATH_NOT_FOUND,
     }
 }
@@ -371,7 +374,7 @@ pub unsafe extern "C" fn open_file(
                     "[-] HLE: nn::fs::OpenFile zstd decode failed for '{}': {e}",
                     chosen_path.display()
                 );
-                return RESULT_PATH_NOT_FOUND;
+                return RESULT_DATA_CORRUPTED;
             }
         }
     } else {
@@ -681,12 +684,13 @@ pub unsafe extern "C" fn write_file(
             FileData::Fd(f) => {
                 crate::platform::os::ensure_committed(buffer as usize, size);
                 let src = if size == 0 { &[][..] } else { std::slice::from_raw_parts(buffer, size) };
-                if write_at(f, src, offset as u64).ok() != Some(size) {
-                    eprintln!(
-                        "[-] HLE: nn::fs::WriteFile short/failed write on handle {}",
-                        handle
-                    );
-                    return RESULT_PATH_NOT_FOUND;
+                match write_at(f, src, offset as u64) {
+                    Ok(n) if n == size => {}
+                    r => {
+                        eprintln!("[-] HLE: nn::fs::WriteFile short/failed write on handle {handle}: {r:?}");
+                        // A short write leaves no space for the rest.
+                        return r.map_or_else(|e| errno_to_result(&e), |_| RESULT_USABLE_SPACE_NOT_ENOUGH);
+                    }
                 }
                 entry.size = entry.size.max(offset + size as i64);
                 0
@@ -720,8 +724,8 @@ pub unsafe extern "C" fn set_file_size(handle: u64, size: i64) -> i32 {
     match files.get_mut((handle.wrapping_sub(1)) as usize) {
         Some(Some(entry)) => match &entry.data {
             FileData::Fd(f) => {
-                if f.set_len(size as u64).is_err() {
-                    return RESULT_PATH_NOT_FOUND;
+                if let Err(e) = f.set_len(size as u64) {
+                    return errno_to_result(&e);
                 }
                 entry.size = size;
                 0
