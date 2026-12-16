@@ -350,8 +350,6 @@ group! {
         batch: bool = false,
         /// Draws bind their resources through one argument buffer per stage (the stages' ab_ variants)
         arg_buffers: bool = false,
-        /// TIMESTAMP reports carry the GPU's times (the game's dynamic resolution then sees GPU load)
-        gpu_timestamps: bool = false,
         /// Guest pages under textures that live in Metal
         tex_backing: TexBacking = TexBacking::Off,
         /// Free textures unused for 600 frames even if their memory is not shared

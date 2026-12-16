@@ -77,7 +77,7 @@ pub(crate) struct State {
     /// The main view's viewport, as the game names it (game coordinates).
     pub(super) main_viewport: Option<(i32, i32, i32, i32)>,
     /// TIMESTAMP reports recorded into the command buffer being built: (address, before any GPU work in it); see
-    /// gpu_timestamps.
+    /// resolve_timestamps.
     pub(crate) ts_pending: Vec<(u64, bool)>,
     /// nvnCommandBufferSetPointSize (used when the vertex shader does not write gl_PointSize).
     pub(super) point_size: f32,

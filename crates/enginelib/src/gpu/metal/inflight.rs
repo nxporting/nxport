@@ -16,21 +16,15 @@ pub(super) struct InFlight {
     /// Reports the fence watcher writes when the command buffer completes; whichever of it and `retire_oldest` comes
     /// first writes them (taken out of the Option), so the serial is never marked complete before they are in memory.
     pub(super) occl_watched: Option<std::sync::Arc<std::sync::Mutex<Option<Vec<(Vec<usize>, u64)>>>>>,
-    /// TIMESTAMP reports to rewrite with GPU times (see gpu_timestamps); taken by whichever of the watcher and
+    /// TIMESTAMP reports to rewrite with GPU times (see resolve_timestamps); taken by whichever of the watcher and
     /// retire_oldest comes first.
     pub(super) ts: std::sync::Arc<std::sync::Mutex<Option<Vec<(u64, bool)>>>>,
 }
 
-/// --gpu-timestamps: TIMESTAMP counter reports carry the time the GPU ran them, as on the Switch: the GPU start
-/// time of their command buffer if no GPU work precedes them in it, else its end time (written at completion; the CPU
-/// time at encode stays until then). With encode-time CPU times TotK's per-frame GPU span (a start / end pair per frame,
-/// read two frames later) is our encode span, whatever the GPU takes, and its dynamic resolution never sees a slow GPU.
-pub(super) fn gpu_timestamps() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::settings::get().graphics.gpu_timestamps)
-}
-
-/// Writes TIMESTAMP reports of a completed command buffer with its GPU start / end time (nanoseconds, host clock).
+/// Writes TIMESTAMP reports of a completed command buffer with the time the GPU ran them, as on the Switch: its GPU
+/// start time if no GPU work precedes them in it, else its end time (nanoseconds, host clock). Until then they hold the
+/// CPU time at encode. Games' dynamic resolution (TotK's per-frame start / end pair, read two frames later) measures the
+/// GPU through them.
 pub(super) fn resolve_timestamps(cb: &ProtocolObject<dyn MTLCommandBuffer>, reports: &[(u64, bool)]) {
     let (start, end) = (cb.GPUStartTime(), cb.GPUEndTime());
     if !(end > 0.0 && start > 0.0) {

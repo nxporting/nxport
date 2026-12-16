@@ -881,7 +881,7 @@ impl Gfx {
             self.occl_report(st, *addr);
         } else {
             write_counter(*counter, *addr, None);
-            if *counter == 0 && gpu_timestamps() && *addr >= 0x10000 {
+            if *counter == 0 && *addr >= 0x10000 {
                 // Rewritten with the GPU's time once the command buffer completes (the CPU time stays as a
                 // provisional value).
                 st.ts_pending.push((*addr, st.lb.enc_labels.is_empty()));
