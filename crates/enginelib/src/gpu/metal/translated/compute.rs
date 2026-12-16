@@ -309,6 +309,8 @@ impl Gfx {
                     None
                 }
             });
+            // Read-only bindings too: uniform bindings over memory kernels use then bind it in place rather than copying
+            // it per draw (in place is correct either way; marking only written buffers cost TotK Hateno ~30% fps).
             if let (Some((a, sz)), Some(_)) = (desc, &bound) {
                 super::mark_gpu_dirty(st, a, a + sz);
             }

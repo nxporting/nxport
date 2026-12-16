@@ -291,8 +291,7 @@ impl Gfx {
                         }
                         match self.texture(&mut st.tc, rt.texture) {
                             // GPU texture compression: the game renders compressed blocks through an integer view of a BCn texture.
-                            Some(t) if rt.view_format != 0 && self.bc_proxy(st, &t, rt).is_some() => {
-                                let p = self.bc_proxy(st, &t, rt).unwrap();
+                            Some(t) if let Some(p) = (rt.view_format != 0).then(|| self.bc_proxy(st, &t, rt)).flatten() => {
                                 // Registered for resolve_bc_proxies when the pass opens: the previous pass ends after this
                                 // point and would copy the proxy before anything was drawn into it.
                                 bc.push((p.clone(), t.clone(), rt.level as usize));

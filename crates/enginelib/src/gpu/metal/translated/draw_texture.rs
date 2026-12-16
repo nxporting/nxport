@@ -63,7 +63,10 @@ impl Gfx {
         let mask = st.channel_mask & 0xF;
         let key = (pf.0 as usize, blend, blending, mask);
         if !st.draw_texture_pipes.contains_key(&key) {
-            let Ok(lib) = self.device.newLibraryWithSource_options_error(&NSString::from_str(SRC), None) else { return };
+            if st.draw_texture_lib.is_none() {
+                st.draw_texture_lib = self.device.newLibraryWithSource_options_error(&NSString::from_str(SRC), None).ok();
+            }
+            let Some(lib) = st.draw_texture_lib.clone() else { return };
             let desc = MTLRenderPipelineDescriptor::new();
             desc.setVertexFunction(lib.newFunctionWithName(&NSString::from_str("draw_texture_vs")).as_deref());
             desc.setFragmentFunction(lib.newFunctionWithName(&NSString::from_str("draw_texture_fs")).as_deref());

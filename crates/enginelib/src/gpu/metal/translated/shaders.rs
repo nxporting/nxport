@@ -97,7 +97,11 @@ pub(crate) fn load_shader_lib(device: &Device) -> Option<ShaderLibs> {
     let mut by_entry = HashMap::default();
     for path in &paths {
         let path = path.canonicalize().unwrap_or_else(|_| path.clone());
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+        let Some(path_str) = path.to_str() else {
+            println!("[!] Shader cache: skipped {} (file name is not UTF-8)", path.display());
+            continue;
+        };
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
         match device.newLibraryWithURL_error(&url) {
             Ok(lib) => {
                 for name in lib.functionNames().iter() {

@@ -137,6 +137,8 @@ pub(crate) struct State {
     /// nvnCommandBufferDrawTexture pipelines by (pixel format, blend state, blending on, channel mask)
     /// (translated/draw_texture.rs).
     pub(crate) draw_texture_pipes: HashMap<(usize, u64, bool, u32), Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    /// The DrawTexture shaders, compiled once.
+    pub(crate) draw_texture_lib: Option<Retained<ProtocolObject<dyn MTLLibrary>>>,
     /// Render targets bound through a texture view of another format (e.g. RGBA8 drawn through an RGBA8_SRGB view).
     pub(crate) rt_format_views: HashMap<(usize, u64), Tex>,
     /// Proxies rendered in the current encoder, copied into their compressed targets when it ends: (proxy, target, level).
@@ -605,6 +607,7 @@ impl Default for State {
             clear_ds_states: HashMap::default(),
             copy_pipes: HashMap::default(),
             draw_texture_pipes: HashMap::default(),
+            draw_texture_lib: None,
             copy_samplers: None,
             ts_pending: Vec::new(),
             rt_format_views: HashMap::default(),

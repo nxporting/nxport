@@ -179,6 +179,13 @@ impl Gfx {
             }
             return None;
         }
+        if gpu_writes {
+            // The shader's writes land in the copy, never in guest memory.
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 8 {
+                println!("[!] Gfx: writable buffer 0x{:x}+0x{:x} is outside every memory pool: bound as a copy, GPU writes to it are lost", addr, len);
+            }
+        }
         cx.arena.alloc(
             &self.device,
             std::slice::from_raw_parts(addr as *const u8, len),
