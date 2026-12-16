@@ -41,7 +41,6 @@ macro_rules! func {
 }
 
 /// An extern "C" adapter defined in place: an SDK version's signature onto the engine's implementation.
-#[allow(unused_macros)]
 macro_rules! adapt {
     (fn($($a:ident: $t:ty),*) $(-> $r:ty)? $b:block) => {{
         unsafe extern "C" fn adapter($($a: $t),*) $(-> $r)? $b
@@ -229,13 +228,13 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     v.into_iter()
 }
 
-/// thread_tail_shift of this game's SDK (the newest layer that knows it; 0 for an unknown version).
 /// audio_handle_state of this game's SDK (the newest layer that knows it; one word for an unknown version).
 pub fn audio_handle_state() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
     *S.get_or_init(|| chain().layers.iter().find_map(|l| l.audio_handle_state).unwrap_or(false))
 }
 
+/// thread_tail_shift of this game's SDK (the newest layer that knows it; 0 for an unknown version).
 pub fn thread_tail_shift() -> usize {
     static S: OnceLock<usize> = OnceLock::new();
     *S.get_or_init(|| chain().layers.iter().find_map(|l| l.thread_tail_shift).unwrap_or(0))
