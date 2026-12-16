@@ -45,7 +45,7 @@ fn open(device: &Device, path: Option<&Path>) -> Result<Retained<ProtocolObject<
 static ARCHIVES: OnceLock<Option<Archives>> = OnceLock::new();
 
 /// The shader cache's archives, once loaded (draws never wait for them: until then pipelines compile as before).
-fn archives(_device: &Device) -> Option<&'static Archives> {
+fn archives() -> Option<&'static Archives> {
     ARCHIVES.get().and_then(|a| a.as_ref())
 }
 
@@ -163,7 +163,7 @@ pub(super) fn function(
     let d = objc2_metal::MTLFunctionDescriptor::new();
     d.setName(Some(&NSString::from_str(name)));
     d.setConstantValues(Some(constants));
-    if let Some(a) = archives(&lib.device()) {
+    if let Some(a) = archives() {
         d.setBinaryArchives(Some(&a.0));
     }
     lib.newFunctionWithDescriptor_error(&d)
@@ -171,7 +171,7 @@ pub(super) fn function(
 
 /// Creates a pipeline, from the archives when they have it.
 pub(super) fn create(device: &Device, desc: &MTLRenderPipelineDescriptor, vs: &str, fs: &str) -> Option<Pipeline> {
-    if let Some(a) = archives(device) {
+    if let Some(a) = archives() {
         desc.setBinaryArchives(Some(&a.0));
         if let Ok(p) = device.newRenderPipelineStateWithDescriptor_options_reflection_error(
             desc,
