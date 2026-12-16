@@ -33,7 +33,9 @@ impl Gfx {
         src: [f32; 4],
     ) {
         let Some(rt) = st.colors.first().copied() else { return };
-        let Some(target) = self.texture(&mut st.tc, rt.texture) else { return };
+        let Some(base) = self.texture(&mut st.tc, rt.texture) else { return };
+        // Drawn through the target's view format (an sRGB view encodes, as for draws).
+        let target = self.rt_format_view(st, &base, &rt).unwrap_or_else(|| base.clone());
         let pf = target.pixelFormat();
         if pf_kind(pf) != 0 || !target.usage().contains(MTLTextureUsage::RenderTarget) {
             warn_once(format!("draw-texture-{}", pf.0), format!("DrawTexture into {pf:?} is not drawable here (skipped)"));
@@ -96,7 +98,7 @@ impl Gfx {
         let (lw, lh) = ((target.width() >> level).max(1), (target.height() >> level).max(1));
         // Window pixels address the target's texels directly (both window origins store row 0 first); a scaled
         // target (gpu::scale) has k times as many.
-        let k = tex_scale(&target) as f32;
+        let k = tex_scale(&base) as f32;
         let params = Params {
             dst: dst.map(|v| v * k),
             src,
@@ -115,7 +117,7 @@ impl Gfx {
             return;
         }
         self.end_encoder(st);
-        st.tc.mark_gpu_written(storage_id(&target));
+        st.tc.mark_gpu_written(storage_id(&base));
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         let att = pass.colorAttachments().objectAtIndexedSubscript(0);
         att.setTexture(Some(&target));
