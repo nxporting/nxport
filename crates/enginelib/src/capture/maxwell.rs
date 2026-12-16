@@ -30,13 +30,11 @@ pub fn ipa(rd: u64, offset: u64) -> u64 {
 }
 
 /// MOV32I Rd, imm.
-#[cfg(test)]
 pub fn mov32i(rd: u64, imm: u32) -> u64 {
     (0x010 << 52) | ((imm as u64) << 20) | (0xF << 12) | PT | rd
 }
 
 /// MOV32I Rd, f: a float constant.
-#[cfg(test)]
 pub fn movf(rd: u64, f: f32) -> u64 {
     mov32i(rd, f.to_bits())
 }
@@ -46,6 +44,31 @@ pub fn movf(rd: u64, f: f32) -> u64 {
 pub fn texs_2d(rd: u64, rd2: u64, ra: u64, rb: u64, handle: u64) -> u64 {
     // Target 1 (2D), write mask 4 (RGBA with Rd2).
     (0b1101100 << 57) | (1 << 53) | (4 << 50) | (handle << 36) | (rd2 << 28) | (rb << 20) | PT | (ra << 8) | rd
+}
+
+/// Load / store sizes (LsSize): 32 and 64 bits.
+pub const B32: u64 = 4;
+pub const B64: u64 = 5;
+
+/// LDC Rd, c[slot][offset]: `size` bits of a constant buffer (B64 fills Rd, Rd+1).
+pub fn ldc(rd: u64, slot: u64, offset: u64, size: u64) -> u64 {
+    (0b1110111110010 << 51) | (size << 48) | (slot << 36) | (offset << 20) | PT | (RZ << 8) | rd
+}
+
+/// LDG.E Rd, [Ra + imm]: a global load through the 64-bit address in Ra, Ra+1.
+pub fn ldg(rd: u64, ra: u64, imm: u64, size: u64) -> u64 {
+    (0b1110111011010 << 51) | (size << 48) | (1 << 45) | (imm << 20) | PT | (ra << 8) | rd
+}
+
+/// STG.E [Ra + imm], Rs: a global store through the 64-bit address in Ra, Ra+1.
+pub fn stg(rs: u64, ra: u64, imm: u64, size: u64) -> u64 {
+    (0b1110111011011 << 51) | (size << 48) | (1 << 45) | (imm << 20) | PT | (ra << 8) | rs
+}
+
+/// The driver cbuf offset of storage buffer `i`'s descriptor for graphics stage `stage` (vertex 0, fragment 4): the
+/// address the shader loads to reach the buffer, as NVN's compiler emits it.
+pub const fn sb_desc(stage: u64, i: u64) -> u64 {
+    0x110 + 0x100 * stage + 0x10 * i
 }
 
 /// EXIT.
@@ -118,6 +141,19 @@ mod tests {
         println!("{m}");
         assert!(m.contains("fragment"), "{m}");
         assert!(m.contains("[[color(0)]]"), "{m}");
+    }
+
+    #[test]
+    fn storage_store_and_load() {
+        // Vertex: store 1.0 into storage buffer 0; fragment: read it back as red.
+        let v = vertex(&[ldc(2, 0, sb_desc(0, 0), B64), movf(0, 1.0), stg(0, 2, 0, B32), ast(POSITION, 4, 4), exit()]);
+        let m = msl(&v, 2);
+        println!("{m}");
+        assert!(m.contains("device"), "{m}");
+        let f = fragment(&[ldc(2, 0, sb_desc(4, 0), B64), ldg(0, 2, 0, B32), movf(1, 0.0), movf(2, 0.0), movf(3, 1.0), exit()], &[], 0xF);
+        let m = msl(&f, 1);
+        println!("{m}");
+        assert!(m.contains("device") || m.contains("_s0"), "{m}");
     }
 
     #[test]
