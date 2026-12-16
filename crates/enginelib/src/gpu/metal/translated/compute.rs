@@ -240,10 +240,19 @@ impl Gfx {
                         let mut g = shm.lock().unwrap();
                         self.guest_buffer_ro(&mut g, &mut st.cx, addr, size.min(CBUF_DECL_SIZE))
                     }
-                    Some((addr, size)) if addr > 0x10000 && size > 0 => st.cx.arena.alloc(
-                        &self.device,
-                        std::slice::from_raw_parts(addr as *const u8, size.min(CBUF_DECL_SIZE)),
-                    ),
+                    Some((addr, size)) if addr > 0x10000 && size > 0 => {
+                        let bytes = std::slice::from_raw_parts(addr as *const u8, size.min(CBUF_DECL_SIZE));
+                        // Literal reads past the bound size read zeros, as for draws (cbuf_zero_pad).
+                        let pad = super::cbuf_zero_pad(cached.cbuf_read_len(binding, CBUF_DECL_SIZE), size);
+                        if pad > 0 {
+                            st.cx.arena.alloc_with(&self.device, bytes.len() + pad, |b| {
+                                b[..bytes.len()].copy_from_slice(bytes);
+                                b[bytes.len()..].fill(0);
+                            })
+                        } else {
+                            st.cx.arena.alloc(&self.device, bytes)
+                        }
+                    }
                     _ => None,
                 },
                 _ => None,
