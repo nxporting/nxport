@@ -673,6 +673,13 @@ impl TrampolineIsland {
             }
         }
 
+        let sp_misses = SP_MISSES.with(|m| std::mem::take(&mut *m.borrow_mut()));
+        if !sp_misses.is_empty() {
+            for w in sp_misses.iter().take(10) {
+                eprintln!("[!!] x18 stub: SP-relative instruction {w:#010x} cannot be adjusted for the stub's push");
+            }
+            return Err(format!("{} SP-relative instructions the x18 stubs cannot adjust", sp_misses.len()).into());
+        }
         let misses = RENAME_MISSES.with(|m| std::mem::take(&mut *m.borrow_mut()));
         if !misses.is_empty() {
             for (fw, nw) in misses.iter().take(10) {
@@ -1171,7 +1178,16 @@ impl TrampolineIsland {
                 let mut base_scratch = (modified_insn & !(0x1F << 5)) | (scratch_idx << 5);
                 base_scratch &= !(0x7F << 15); // imm7 = 0
                 words.push(base_scratch);
+            } else if modified_insn & 0xBF80_0000 == 0x9100_0000 && modified_insn & 0x1F != 31 {
+                // add / sub (immediate, 64-bit, flags untouched) from SP into a register, shifted by 12 or a subtraction
+                // below 16: computed as written, then moved past the stub's push.
+                words.push(modified_insn);
+                let rd = modified_insn & 0x1F;
+                words.push(0x9100_4000 | (rd << 5) | rd); // add rd, rd, #16
             } else {
+                // The stub pushed 16 bytes: unadjusted, this addresses 16 bytes off (an immediate that overflows, a
+                // register offset). patch_text refuses the image.
+                SP_MISSES.with(|m| m.borrow_mut().push(original_word));
                 words.push(modified_insn);
             }
         } else {
@@ -1498,6 +1514,9 @@ fn get_arm64_gpr_offsets(fw: u32) -> ([usize; 4], usize) {
 thread_local! {
     /// Instructions whose rename left an x18 operand (a field the decoder does not know); patch_text fails on them.
     static RENAME_MISSES: std::cell::RefCell<Vec<(u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// SP-relative instructions in stubs whose offset could not be moved past the stub's 16-byte push; patch_text fails
+    /// on them.
+    static SP_MISSES: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 thread_local! {
