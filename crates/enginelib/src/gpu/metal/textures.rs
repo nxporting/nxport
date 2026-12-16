@@ -334,8 +334,21 @@ impl Gfx {
             && tc.tex_by_desc.iter().any(|(k, (old, _))| {
                 k.storage == desc_key.storage && tc.gpu_written.contains(&storage_id(old))
             });
+        // A descriptor whose memory no live pool covers any more (the pool was finalized after the texture was
+        // initialized): its bytes are not the texture's, and freed pages fault.
+        let len = layout_of(t).total as usize;
+        let unpooled = t.storage > 0x10000 && crate::nvn::api::containing_pool(t.storage, len).is_none();
+        if unpooled {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if N.fetch_add(1, Ordering::Relaxed) < 8 {
+                println!(
+                    "[!] Gfx: texture {:#x} ({}x{} fmt {}) at {:#x}+{:#x} lies outside every live memory pool: not uploaded",
+                    nvn_tex, t.width, t.height, t.format, t.storage, len
+                );
+            }
+        }
         let t0 = std::time::Instant::now();
-        if !stale_rt {
+        if !stale_rt && !unpooled {
             self.upload_texture(&tex, t);
         }
         // The upload carries the CPU writes made so far (nvnTextureWriteTexels marks the object dirty): a mark left
