@@ -433,6 +433,9 @@ path), so the morning starts from a single status.
     zero-padded to the literal extent), 3c07b815 (DrawTexture through the target's view format). Vulkan checks: does
     Vulkan's present skip its frame end when no image is acquired? Do Vulkan dispatch uniform copies pad to the
     stage's literal extent as its draws do? When porting DrawTexture, honour the target's view format and level / layer.
+  - b5ed4ff7 / b41c9069 / ccba4661 (Metal): rt_guard range / alias races; retirement serialised so a completed serial
+    never precedes its reports; textures outside every live pool not uploaded. Vulkan checks: can two threads retire
+    out of order in vulkan/inflight.rs? Does texture creation read storage of a finalized pool?
 - **mac-worker, 2026-12-16 (later).**
   - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
     CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
