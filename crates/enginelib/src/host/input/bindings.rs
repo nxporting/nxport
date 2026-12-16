@@ -395,12 +395,7 @@ pub fn config_path() -> std::path::PathBuf {
     if let Some(p) = &crate::settings::get().input.controls_file {
         return p.clone();
     }
-    #[cfg(windows)]
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return std::path::Path::new(&appdata).join("nxport").join("controls.cfg");
-    }
-    let home = std::env::var_os("HOME").unwrap_or_default();
-    std::path::Path::new(&home).join("Library/Application Support/nxport/controls.cfg")
+    crate::config::support_dir().unwrap_or_default().join("controls.cfg")
 }
 
 pub(crate) fn load() -> Bindings {

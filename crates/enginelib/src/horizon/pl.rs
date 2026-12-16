@@ -144,9 +144,11 @@ pub(crate) fn load_shared_font(ty: usize) -> Vec<u8> {
     if let Some(sys_font_dir) = crate::horizon::fs::system_data_dir(0x0100000000000811) {
         font_dirs.push(sys_font_dir);
     }
+    if let Some(d) = crate::config::support_dir() {
+        font_dirs.push(d.join("fonts"));
+    }
     if let Some(home) = std::env::var_os("HOME") {
         let p = std::path::PathBuf::from(home);
-        font_dirs.push(p.join("Library/Application Support/nxport/fonts"));
         font_dirs.push(p.join("Documents/fonts"));
         font_dirs.push(p.join("Documents/Game/fonts"));
     }

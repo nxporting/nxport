@@ -3,12 +3,20 @@
 use std::path::PathBuf;
 
 /// nxport's directory in the platform's application data, where the games' data directories (saves, caches) and the
-/// builder's files go: ~/Library/Application Support/nxport on Apple hosts, %APPDATA%\nxport on Windows.
+/// builder's files go: ~/Library/Application Support/nxport on Apple hosts, %APPDATA%\nxport on Windows,
+/// $XDG_DATA_HOME/nxport (else ~/.local/share/nxport) elsewhere.
 pub fn support_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     return Some(PathBuf::from(std::env::var_os("APPDATA")?).join("nxport"));
-    #[cfg(not(windows))]
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/nxport"))
+    #[cfg(target_vendor = "apple")]
+    return Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/nxport"));
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    {
+        if let Some(d) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+            return Some(PathBuf::from(d).join("nxport"));
+        }
+        Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/nxport"))
+    }
 }
 
 /// The game's own settings: what was changed while it ran (host/live.rs), in its data directory. A layer above the app's

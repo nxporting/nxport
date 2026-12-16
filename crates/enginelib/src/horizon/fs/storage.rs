@@ -62,9 +62,11 @@ pub(crate) fn system_data_dir(id: u64) -> Option<PathBuf> {
         }
     }
 
+    if let Some(d) = crate::config::support_dir() {
+        candidate_roots.push(d.join("system_data"));
+    }
     if let Some(home) = std::env::var_os("HOME") {
         let p = PathBuf::from(home);
-        candidate_roots.push(p.join("Library/Application Support/nxport/system_data"));
         candidate_roots.push(p.join("Documents/system_data"));
         candidate_roots.push(p.join("Documents/Game/system_data"));
     }
