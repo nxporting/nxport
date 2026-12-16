@@ -81,6 +81,19 @@ pub fn frames_in_flight() -> usize {
 /// Retires the oldest in-flight command buffer: waits for it (unless `only_if_done` and it is still running), then
 /// publishes its occlusion reports and GPU time and handles errors. Returns whether one was retired.
 pub(super) fn retire_oldest(g: &Gfx, only_if_done: bool) -> bool {
+    // One retirer at a time (the executor and fence waits both retire): COMPLETED_SERIAL must not pass a serial whose
+    // reports another thread has popped and not yet written.
+    static RETIRING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // Without waiting, another thread's retire in progress counts as nothing retired here (callers poll again).
+    let _retiring = if only_if_done {
+        match RETIRING.try_lock() {
+            Ok(l) => l,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        }
+    } else {
+        RETIRING.lock().unwrap_or_else(|e| e.into_inner())
+    };
     let entry = {
         let mut st = g.state.lock().unwrap();
         match st.inflight.front() {
