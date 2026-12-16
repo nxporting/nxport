@@ -209,7 +209,7 @@ impl Gfx {
     }
 
     /// cbuf 1: the stage's compiler-generated constants. Their offset (from the start of the stage data) and size
-    /// are in the GLSLC control section at +0x700 / +0x6fc (confirmed on every captured TotK stage); without a
+    /// are in the GLSLC control section at +0x700 / +0x6fc (confirmed on every captured stage); without a
     /// control section, fall back to the end of the decoded code aligned to 0x100, which is wrong whenever the
     /// decoder stops before the program's trailing instructions.
     pub(crate) unsafe fn const_bank(

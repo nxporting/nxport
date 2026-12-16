@@ -652,8 +652,8 @@ impl DrawPacket {
 }
 
 /// Size of a storage buffer whose descriptor a shader reads from one of the game's own uniform buffers. Only the
-/// driver's descriptors in cbuf 0 carry a size; there the word after the address is whatever the game keeps next to it
-/// (TotK's Depths terrain keeps a texture handle there).
+/// driver's descriptors in cbuf 0 carry a size; in the game's buffers the word after the address is whatever the game
+/// keeps next to it (a texture handle, for example).
 /// The mapped size from the address instead, at most 1 MiB, as Ryujinx does.
 fn user_sb_size(addr: u64) -> u64 {
     const MAX: usize = 0x100000;

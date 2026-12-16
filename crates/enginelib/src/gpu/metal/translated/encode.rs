@@ -524,8 +524,8 @@ impl Gfx {
                 };
             };
             // NVN bounds-checks vertex fetches against the bound size (out of range reads as zero); Metal reads past
-            // it. TotK draws with base vertices beyond the bound buffers (e.g. base vertex 2533 into 408-vertex
-            // streams while meshes stream in), where Metal would fetch other meshes' data. Such streams get a copy padded with zeros up to the highest vertex the draw fetches.
+            // it. Games draw with base vertices beyond the bound buffers (while meshes stream in), where Metal would
+            // fetch other meshes' data. Such streams get a copy padded with zeros up to the highest vertex the draw fetches.
             let bits = p.vertex_streams.get(s).copied().unwrap_or(0);
             let (stride, divisor) = ((bits & 0xFFFF_FFFF) as u64, bits >> 32);
             if let Some((_, new_stride, copies)) = repack.iter().find(|r| r.0 == s) {
@@ -537,7 +537,7 @@ impl Gfx {
                 let ns = *new_stride as usize;
                 let n = (last as usize).saturating_add(1);
                 if n.checked_mul(ns).is_some_and(|b| b <= (64 << 20)) {
-                    // Repacked streams are cached by source range and layout (TotK's are mostly static meshes). An entry covers the whole stream, so every draw from it
+                    // Repacked streams are cached by source range and layout (mostly static meshes). An entry covers the whole stream, so every draw from it
                     // shares one copy, and is validated by a hash of the source bytes once per frame. A changed
                     // stream gets a new buffer: one the GPU may still read is never rewritten.
                     let layout_sig = copies.iter().fold(ns as u64, |h, &(a, b, c)| {
@@ -815,8 +815,8 @@ impl Gfx {
             };
             let is_vs = nvn_stage == STAGE_VERTEX;
             // Storage buffers. The NVN driver keeps a 0x100-byte block of {u64 address, u32 size, pad} descriptors per
-            // hardware stage in cbuf 0, starting at 0x110 (vertex = block 0, fragment = block 4; inferred from TotK's
-            // shaders against the game's BindStorageBuffer calls). A shader may instead read a descriptor the game wrote
+            // hardware stage in cbuf 0, starting at 0x110 (vertex = block 0, fragment = block 4; inferred from shaders
+            // against the games' BindStorageBuffer calls). A shader may instead read a descriptor the game wrote
             // into one of its own uniform buffers.
             let sb_block = 0x110 + 0x100 * if is_vs { 0 } else { 4 };
             let mut sb_descs: Vec<(usize, u64, u64)> = Vec::new(); // (cbuf0 byte offset, address, size)
@@ -1811,7 +1811,7 @@ impl Gfx {
                             x
                         } else {
                             // Metal needs a 4-byte aligned index buffer offset; NVN allows any 2-byte aligned address for
-                            // 16-bit indices (TotK draws sub-ranges starting mid-buffer). Misaligned offsets would fetch garbage
+                            // 16-bit indices (sub-ranges may start mid-buffer). Misaligned offsets would fetch garbage
                             // indices. Copy those into the (aligned) arena instead.
                             match self.guest_buffer_ro(
                                 &mut *env.sh,

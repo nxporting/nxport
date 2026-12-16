@@ -2,9 +2,8 @@
 
 use super::*;
 
-/// What the open render encoder has bound, so draws skip Objective-C calls for state that did not change (TotK's
-/// consecutive draws share most of it). Reset when
-/// an encoder is created. Objects are compared by pointer: the encoder retains what it was given, so a pointer cannot
+/// What the open render encoder has bound, so draws skip Objective-C calls for state that did not change (consecutive
+/// draws share most of it). Reset when an encoder is created. Objects are compared by pointer: the encoder retains what it was given, so a pointer cannot
 /// be reused for another object while it is bound.
 pub(crate) struct EncCache {
     pub(crate) pipe: usize,

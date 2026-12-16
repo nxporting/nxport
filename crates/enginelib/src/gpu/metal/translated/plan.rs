@@ -343,7 +343,7 @@ impl Gfx {
                     }
                     break (color_texs, bc, depth_tex);
                 };
-                // No render target bound: TotK draws occlusion-query boxes this way (ResetCounter, draw, ReportCounter with
+                // No render target bound: games draw occlusion-query boxes this way (ResetCounter, draw, ReportCounter with
                 // SetRenderTargets(0 colors, no depth)); every rasterized sample counts. Metal does this with an attachment-less
                 // pass of explicit size; the viewport (or scissor) gives the size. Skipping these draws would report 0 samples,
                 // and the game would cull whatever the queries guard.
@@ -384,7 +384,7 @@ impl Gfx {
                 // Metal rejects (and aborts on) render targets that are compressed or lack the RenderTarget usage; skip such
                 // draws loudly rather than crash. Seen when the game's target list names a data texture. A level or layer the
                 // Metal texture does not have aborts the same way. Layers are render target slices: cube faces count (a cube
-                // has arrayLength 1 and six slices; TotK renders its environment cubemaps face by face).
+                // has arrayLength 1 and six slices; environment cubemaps are rendered face by face).
                 for (i, t, rt) in color_texs
                     .iter()
                     .map(|(i, t, rt)| (*i, t, rt))
@@ -715,8 +715,7 @@ impl Gfx {
                 .and_then(|(t, d)| take_clear(t, d.level as usize, d.layer as usize, false));
             // Clears still pending on memory this pass renders into run first: the pass's attachment may be another
             // view of the cleared texture (is_target compares the exact object), and a clear flushed after the pass
-            // would erase what it drew (Mario Kart 8 Deluxe's shadow mask is cleared through one object and drawn
-            // through another).
+            // would erase what it drew (a target cleared through one texture object and drawn through another).
             let attached: smallvec::SmallVec<[u64; 9]> = color_texs
                 .iter()
                 .map(|(_, t, _)| root_id(t))

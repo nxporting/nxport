@@ -343,8 +343,8 @@ pub(crate) fn derive_layout(vs: &CachedStage, attr_bits: &[Option<u32>], vertex_
         }
     }
 
-    // Metal needs 4-byte aligned vertex strides and attribute offsets; NVN does not (TotK's skinned shadow meshes use
-    // a 14-byte stride with attributes at offsets 6 and 10), which Metal would misfetch. Such per-vertex streams are repacked on the CPU
+    // Metal needs 4-byte aligned vertex strides and attribute offsets; NVN does not (a 14-byte stride with attributes at
+    // offsets 6 and 10, for example), which Metal would misfetch. Such per-vertex streams are repacked on the CPU
     // into an aligned layout (each attribute copied to its own aligned slot) for the vertices the draw fetches.
     let mut streams_eff: smallvec::SmallVec<[u64; 16]> = vertex_streams.iter().copied().collect();
     let mut repack: Vec<(usize, u64, Vec<(usize, usize, usize)>)> = Vec::new(); // (stream, new stride, [(src off, dst off, len)])

@@ -15,9 +15,8 @@ impl Gfx {
     /// nvnCommandBufferDispatchCompute: runs the bound compute program's translated kernel.
     ///
     /// The NVN driver cbuf (c0) of a compute stage holds {u64 address, u32 size} descriptors of the bound uniform
-    /// buffers at 0x210 + 0x10 * index and of the storage buffers at 0x310 + 0x10 * index (inferred from TotK's
-    /// kernels against the game's BindUniformBuffer / BindStorageBuffer calls: Maxwell compute has only 8 hardware
-    /// cbufs, so uniform buffers 5+ are read through these pointers). Uniform buffer N is also cbuf N + 3.
+    /// buffers at 0x210 + 0x10 * index and of the storage buffers at 0x310 + 0x10 * index (inferred from kernels
+    /// against the games' BindUniformBuffer / BindStorageBuffer calls: Maxwell compute has only 8 hardware cbufs, so uniform buffers 5+ are read through these pointers). Uniform buffer N is also cbuf N + 3.
     pub(crate) unsafe fn dispatch_compute(
         &self,
         st: &mut State,
@@ -86,7 +85,7 @@ impl Gfx {
             return;
         }
 
-        // Driver cbuf contents: the dispatch's thread group counts (TotK's depth-cell passes index cells by them), then the
+        // Driver cbuf contents: the dispatch's thread group counts (kernels may index their work by them), then the
         // uniform and storage buffers' descriptors.
         let mut c0 = vec![0u8; 0x1000];
         for (k, n) in [x, y, z].iter().enumerate() {
@@ -310,7 +309,7 @@ impl Gfx {
                 }
             });
             // Read-only bindings too: uniform bindings over memory kernels use then bind it in place rather than copying
-            // it per draw (in place is correct either way; marking only written buffers cost TotK Hateno ~30% fps).
+            // it per draw (in place is correct either way, and copying cost about 30% of the frame rate where measured).
             if let (Some((a, sz)), Some(_)) = (desc, &bound) {
                 super::mark_gpu_dirty(st, a, a + sz);
             }

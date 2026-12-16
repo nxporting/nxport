@@ -19,7 +19,7 @@ impl Gfx {
             self.end_encoder_keep_clears(st);
         }
         // Queued on the issuer thread after the encoder work before it (as copies are, copy.rs): waiting for that work
-        // here (issuer.sync) would stall BotW's Presentation Thread inside the game's render lock.
+        // here (issuer.sync) would stall the submitting thread, which may hold a game lock across the submit.
         let mut copies = Vec::new();
         for (src, twin, key) in pending {
             let bpp = match src.pixelFormat() {
@@ -548,7 +548,7 @@ impl Gfx {
         (!map.is_empty()).then_some(map)
     }
 
-    /// Render-target feedback. TotK's terrain decals (and other shaders) sample G-buffer targets of the pass they draw
+    /// Render-target feedback. Some shaders (terrain decals, deferred passes) sample G-buffer targets of the pass they draw
     /// into, at their own pixel, after an nvnCommandBufferBarrier(ORDER_FRAGMENTS | INVALIDATE_TEXTURE): on the Switch
     /// they read what was rendered before the barrier. A Metal render pass keeps its attachments in tile memory, so a
     /// pass open across the barrier would show such a draw memory from before the pass: once per barrier epoch the pass
@@ -595,8 +595,8 @@ impl Gfx {
 
     /// For a render target that is a block-compressed texture written through an uncompressed view whose texel is one
     /// block (e.g. RGBA16UI over BC4), an uncompressed texture with one texel per block to render into instead.
-    /// The target drawn through a view of another format (TotK renders the RGBA8 swapchain through an RGBA8_SRGB view,
-    /// so the hardware encodes linear output to sRGB). Views are cached so consecutive draws keep sharing an encoder.
+    /// The target drawn through a view of another format (an RGBA8 swapchain rendered through an RGBA8_SRGB view: the
+    /// hardware encodes linear output to sRGB). Views are cached so consecutive draws keep sharing an encoder.
     pub(crate) fn rt_format_view(&self, st: &mut State, t: &Tex, rt: &RtRef) -> Option<Tex> {
         if rt.view_format == 0 {
             return None;
@@ -715,8 +715,8 @@ pub(crate) unsafe fn texture_for_binding(
         }
     }
     // The texture's own swizzle (nvnTextureBuilderSetSwizzle, e.g. ONE, ONE, ONE, R for an R8 mask); a view's swizzle
-    // replaces it (NVN: view swizzles override the builder's). Composing them read Mario Kart 8 Deluxe's shadow mask
-    // (texture and view both G, B, A, R) as B, A, R, G: its race track came out black.
+    // replaces it (NVN: view swizzles override the builder's). Composing them would read a texture and view both
+    // swizzled G, B, A, R as B, A, R, G.
     let mut eff = if tex_swizzle == [0; 4] {
         [2, 3, 4, 5]
     } else {
@@ -869,9 +869,9 @@ pub(crate) fn view_cache_cap() -> usize {
     *CAP.get_or_init(|| crate::settings::get().graphics.view_cache_cap)
 }
 
-/// Frame end: drops binding views not used in this or the previous frame. TotK's textures are mostly stable from frame to
-/// frame (a bound texture needs the same swizzle / type view each frame: ~450 views per Hateno frame, re-created every
-/// frame when the cache was cleared at 512 entries, ~1.3 ms of encode), while transient ones disappear; keeping views of
+/// Frame end: drops binding views not used in this or the previous frame. Most textures are stable from frame to frame
+/// (a bound texture needs the same swizzle / type view each frame: hundreds of views per frame, which clearing the cache
+/// at a fixed size re-created every frame), while transient ones disappear; keeping views of
 /// those alive longer would keep their textures alive (a 4096-entry cache without aging doubled memory to ~9 GB).
 pub(crate) fn trim_view_cache(
     cache: &mut HashMap<(usize, usize, usize, [usize; 4], [isize; 4]), (Tex, u64)>,
