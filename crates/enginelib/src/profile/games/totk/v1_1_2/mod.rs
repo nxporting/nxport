@@ -6,6 +6,8 @@
 pub mod font_draw;
 #[cfg(nx_native)]
 pub mod model;
+#[cfg(nx_native)]
+mod occlusion_query;
 
 use crate::profile::VersionProfile;
 
@@ -602,14 +604,14 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
 #[cfg(nx_native)]
 unsafe fn install_native_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     // 3. --journal-occl-reads (diagnostic): journal every call of the occlusion query read (main+0x10c4d44, which
-    // takes its query object in x0) with the state it reads (metal::journal_occl_read). The entry instruction branches
+    // takes its query object in x0) with the state it reads (occlusion_query::journal_read). The entry instruction branches
     // to a wrapper in the spare words of an HLE trampoline: the displaced stp, the logger call (x0 saved), back.
     if crate::settings::get().totk.diagnostics.journal_occl_reads {
         const SITE: usize = 0x10c4d44;
         const STP_X29_X30_M40: u32 = 0xa9bc7bfd; // stp x29, x30, [sp, #-0x40]!
         let site = (base + SITE) as *mut u32;
         let tramp =
-            mem_space.make_hle_trampoline(crate::hle!(crate::gpu::metal::journal_occl_read(_))) as usize;
+            mem_space.make_hle_trampoline(crate::hle!(occlusion_query::journal_read(_))) as usize;
         let wrap = tramp + 12; // words 3..7 of the 8-word entry (make_hle_trampoline uses 0..2)
         let b = |from: usize, to: usize, link: bool| -> Option<u32> {
             let d = to as i64 - from as i64;
