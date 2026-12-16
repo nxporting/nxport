@@ -725,11 +725,12 @@ pub(crate) unsafe fn texture_for_binding(
             eff = v.swizzle;
         }
     }
-    if let Some(m) = packed_channels(t.pixelFormat()) {
+    // The format the texture is read as: the view's, else the texture's.
+    let fmt = view.map(|v| v.format as i32).filter(|&f| f != 0).unwrap_or(tex_format);
+    if let Some(m) = packed_channels(fmt) {
         eff = eff.map(|c| if (2..=5).contains(&c) { m[(c - 2) as usize] } else { c });
     }
-    // A format without alpha (the view's, else the texture's) reads alpha as one.
-    let fmt = view.map(|v| v.format as i32).filter(|&f| f != 0).unwrap_or(tex_format);
+    // A format without alpha reads alpha as one.
     if nvn_alpha_is_one(fmt) {
         eff = eff.map(|c| if c == 5 { 1 } else { c });
     }

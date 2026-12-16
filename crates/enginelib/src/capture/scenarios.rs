@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -469,6 +469,42 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.blend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA);
             cmd::hle_nvnCommandBufferSetScissor(e.cmd, 0, 0, size, 48);
             cmd::hle_typed_cb_DrawTexture(e.cmd, handle, [16.0f32, 16.0, 48.0, 60.0].as_ptr(), [0.0f32, 0.0, 8.0, 8.0].as_ptr());
+            e.end();
+            (t, vec![])
+        }
+        // The 16-bit packed formats sampled: one strip per format, four texels each written from NVN's layout (channels
+        // named from the low bits): red, green, blue, then white with alpha 0 (alpha 1 for the formats without alpha).
+        "packed_textures" => {
+            const FORMATS: [(i32, [u16; 4]); 8] = [
+                (57, [0xF00F, 0xF0F0, 0xFF00, 0x0FFF]),  // RGBA4
+                (58, [0x001F, 0x03E0, 0x7C00, 0x7FFF]),  // RGB5
+                (59, [0x801F, 0x83E0, 0xFC00, 0x7FFF]),  // RGB5A1
+                (60, [0x001F, 0x07E0, 0xF800, 0xFFFF]),  // RGB565
+                (149, [0xF800, 0x07E0, 0x001F, 0xFFFF]), // BGR565
+                (150, [0x7C00, 0x03E0, 0x001F, 0x7FFF]), // BGR5
+                (151, [0xFC00, 0x83E0, 0x801F, 0x7FFF]), // BGR5A1
+                (152, [0xF801, 0x07C1, 0x003F, 0xFFFE]), // A1BGR5
+            ];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            let handles: Vec<u64> = FORMATS
+                .iter()
+                .map(|&(format, words)| {
+                    let src = e.texture(4, 1, format, 0);
+                    e.fill(src, &words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>());
+                    e.sampled(src)
+                })
+                .collect();
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            for (i, &handle) in handles.iter().enumerate() {
+                let y0 = -1.0 + i as f32 * 0.25;
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &uv_quad(-1.0, y0, 1.0, y0 + 0.25));
+            }
             e.end();
             (t, vec![])
         }

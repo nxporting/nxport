@@ -215,12 +215,13 @@ unsafe fn control_const_bank(control: u64) -> Option<(usize, usize)> {
 
 /// Metal texture type a shader binding declares (manifest type strings from sass2spv).
 
-/// Where a 16-bit packed format's channels sit in the Metal format it is stored as, as swizzle codes for R, G, B, A
-/// (2..5 = Metal's red..alpha): NVN orders them from the low bits, Metal's layouts put blue there (metal_format).
-fn packed_channels(pf: MTLPixelFormat) -> Option<[u8; 4]> {
-    match pf {
-        MTLPixelFormat::B5G6R5Unorm | MTLPixelFormat::BGR5A1Unorm => Some([4, 3, 2, 5]),
-        MTLPixelFormat::ABGR4Unorm => Some([5, 4, 3, 2]),
+/// Where a 16-bit packed NVN format's channels sit in the Metal format it is stored as, as swizzle codes for R, G, B, A
+/// (2..5 = Metal's red..alpha): RGBA4, RGB5, RGB5A1 and RGB565 name their channels in the reverse of Metal's order
+/// (metal_format); their BGR variants (149..152) need no reordering.
+fn packed_channels(nvn_format: i32) -> Option<[u8; 4]> {
+    match nvn_format {
+        58..=60 => Some([4, 3, 2, 5]),
+        57 => Some([5, 4, 3, 2]),
         _ => None,
     }
 }

@@ -50,7 +50,7 @@ pub(crate) fn nvn_blend_factor(code: u32) -> MTLBlendFactor {
 /// Whether sampling NVN format `fmt` reads alpha as one whatever is stored: the formats without an alpha component (the
 /// RGBX family, BGRX8 and RGB DXT1), whose texture descriptors the driver writes with a constant-one alpha.
 pub(crate) fn nvn_alpha_is_one(fmt: i32) -> bool {
-    matches!(fmt, 55 | 65 | 69 | 109..=120 | 153 | 155)
+    matches!(fmt, 55 | 58 | 65 | 69 | 109..=120 | 150 | 153 | 155)
 }
 
 /// NVNformat -> Metal pixel format for render targets / sampled textures.
@@ -128,6 +128,10 @@ pub(crate) fn metal_format(fmt: i32) -> (MTLPixelFormat, Option<MTLPixelFormat>)
         57 => (MTLPixelFormat::ABGR4Unorm, None),       // RGBA4
         58 | 59 => (MTLPixelFormat::BGR5A1Unorm, None), // RGB5, RGB5A1
         60 => (MTLPixelFormat::B5G6R5Unorm, None),      // RGB565
+        // The BGR variants name their channels in Metal's order: the same layouts, no reordering.
+        149 => (MTLPixelFormat::B5G6R5Unorm, None),          // BGR565
+        150 | 151 => (MTLPixelFormat::BGR5A1Unorm, None),    // BGR5, BGR5A1
+        152 => (MTLPixelFormat::A1BGR5Unorm, None),          // A1BGR5
         61 => (MTLPixelFormat::RGB10A2Unorm, None),
         63 => (MTLPixelFormat::RG11B10Float, None),
         65 | 66 => (MTLPixelFormat::BC1_RGBA, None),
