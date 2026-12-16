@@ -12,7 +12,7 @@ pub const POLL_HZ: u64 = if cfg!(target_os = "ios") { 120 } else { 250 };
 /// Takes each connected controller's element values (`PAD_ELEMS` order), controller i for player i (player 0 also has the
 /// keyboard and stays connected without one), and refreshes the Npad state if anything changed.
 #[cfg(windows)]
-pub fn set_players(pads: &[[f32; 25]]) {
+pub fn set_players(pads: &[[f32; crate::host::input::PAD_ELEM_COUNT]]) {
     let mut changed = false;
     for p in 0..MAX_PLAYERS {
         let v = pads.get(p).copied().unwrap_or([0.0; 25]);
@@ -50,13 +50,13 @@ extern "C" {}
 
 #[cfg(target_vendor = "apple")]
 /// Reads all elements from one controller (either physical or virtual).
-pub(crate) unsafe fn read_controller_elements(c: *mut objc2::runtime::AnyObject, physical: bool) -> [f32; 25] {
+pub(crate) unsafe fn read_controller_elements(c: *mut objc2::runtime::AnyObject, physical: bool) -> [f32; crate::host::input::PAD_ELEM_COUNT] {
     use objc2::msg_send;
     use objc2::runtime::AnyObject;
     use objc2::sel;
     use PadElem as P;
 
-    let mut v = [0f32; 25];
+    let mut v = [0f32; crate::host::input::PAD_ELEM_COUNT];
     let gp: *mut AnyObject = msg_send![c, extendedGamepad];
     if gp.is_null() {
         return v;
@@ -168,16 +168,16 @@ pub fn poll_controllers(_mtm: objc2::MainThreadMarker) {
         let mut changed = false;
 
         // Player 0: virtual gamepad (if present) combined with first physical controller (if present)
-        let mut p0 = [0f32; 25];
+        let mut p0 = [0f32; crate::host::input::PAD_ELEM_COUNT];
         if !virtual_pad.is_null() {
             let v = read_controller_elements(virtual_pad, false);
-            for i in 0..25 {
+            for i in 0..crate::host::input::PAD_ELEM_COUNT {
                 p0[i] = p0[i].max(v[i]);
             }
         }
         if let Some(&c0) = physical.first() {
             let v = read_controller_elements(c0, true);
-            for i in 0..25 {
+            for i in 0..crate::host::input::PAD_ELEM_COUNT {
                 p0[i] = p0[i].max(v[i]);
             }
         }
@@ -189,7 +189,7 @@ pub fn poll_controllers(_mtm: objc2::MainThreadMarker) {
 
         // Players 1..7: physical controllers 1..7
         for p in 1..MAX_PLAYERS {
-            let mut pv = [0f32; 25];
+            let mut pv = [0f32; crate::host::input::PAD_ELEM_COUNT];
             let is_connected = p < physical.len();
             if is_connected {
                 pv = read_controller_elements(physical[p], true);

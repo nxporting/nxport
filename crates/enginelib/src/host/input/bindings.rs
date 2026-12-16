@@ -31,7 +31,10 @@ pub enum SwitchInput {
     RRight,
 }
 
-pub const SWITCH_INPUTS: [SwitchInput; 24] = {
+/// Number of Switch inputs a binding can name (SWITCH_INPUTS).
+pub const SWITCH_INPUT_COUNT: usize = 24;
+
+pub const SWITCH_INPUTS: [SwitchInput; SWITCH_INPUT_COUNT] = {
     use SwitchInput::*;
     [
         A, B, X, Y, L, R, ZL, ZR, Plus, Minus, StickL, StickR, DUp, DDown, DLeft, DRight, LUp,
@@ -159,7 +162,10 @@ pub enum PadElem {
     RightStickRight,
 }
 
-pub const PAD_ELEMS: [PadElem; 25] = {
+/// Number of controller elements read per controller (PAD_ELEMS).
+pub const PAD_ELEM_COUNT: usize = 25;
+
+pub const PAD_ELEMS: [PadElem; PAD_ELEM_COUNT] = {
     use PadElem::*;
     [
         South,
@@ -270,7 +276,7 @@ pub struct Binding {
     pub pad: Option<PadElem>,
 }
 
-pub type Bindings = [Binding; 24];
+pub type Bindings = [Binding; SWITCH_INPUT_COUNT];
 
 /// Defaults: the keyboard layout follows Ryujinx's (sticks on WASD / IJKL, face buttons on Z X C V); controller face
 /// buttons are positional (Switch A is the right button, B the bottom one), as on a Switch Pro Controller.
@@ -280,7 +286,7 @@ pub fn default_bindings() -> Bindings {
     let mut b = [Binding {
         key: None,
         pad: None,
-    }; 24];
+    }; SWITCH_INPUT_COUNT];
     let mut set = |s: SwitchInput, key: u16, pad: PadElem| {
         b[s.index()] = Binding {
             key: Some(key),

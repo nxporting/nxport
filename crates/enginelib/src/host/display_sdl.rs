@@ -56,7 +56,7 @@ struct Host {
     mouse_held: bool,
     /// While Input > Controls waits for a binding: player 1's controller elements when it started, so only a newly
     /// pressed button or stick direction counts.
-    capture_base: Option<[f32; 25]>,
+    capture_base: Option<[f32; crate::host::input::PAD_ELEM_COUNT]>,
     /// Typed text for the workspace (on while it has focus).
     text: sdl3::keyboard::TextInputUtil,
     /// While the workspace steers its view with a mouse drag (the mouse hidden, relative movement).
@@ -461,9 +461,9 @@ impl Host {
     /// is player 1 (with the keyboard), the next player 2 and so on. Sends each the game's rumble.
     fn poll_controllers(&mut self) {
         use PadElem as P;
-        let mut players: Vec<[f32; 25]> = Vec::with_capacity(self.pads.len());
+        let mut players: Vec<[f32; crate::host::input::PAD_ELEM_COUNT]> = Vec::with_capacity(self.pads.len());
         for (pad, rumble) in self.pads.iter_mut().take(input::MAX_PLAYERS) {
-            let mut v = [0f32; 25];
+            let mut v = [0f32; crate::host::input::PAD_ELEM_COUNT];
             let mut put = |e: PadElem, val: f32| v[e.index()] = v[e.index()].max(val);
             let button = |b: Button| if pad.button(b) { 1.0 } else { 0.0 };
             // SDL names the face buttons by position; macOS reads them by label (input::face_elems). Each position's

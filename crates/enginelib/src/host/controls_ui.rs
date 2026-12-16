@@ -556,7 +556,7 @@ struct Ui {
     /// (input row, column 0 keyboard / 1 controller) waiting for a press.
     capture: Option<(usize, usize)>,
     /// Controller values when the capture started (lowered as elements are released): only a new press binds.
-    baseline: [f32; 25],
+    baseline: [f32; crate::host::input::PAD_ELEM_COUNT],
     /// Mouse look holds the mouse (F8 toggles); while the window is not key the cursor is given back meanwhile.
     mouse_held: bool,
     /// The cursor is detached and hidden now.
