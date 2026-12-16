@@ -48,7 +48,7 @@ pub(crate) unsafe fn max_index(index_type: i32, addr: u64, n: usize, restart: Op
             )
         }
         1 => {
-            let held = super::rt_guard::guest_copy::<u16>(addr as usize, n);
+            let held = super::rt_guard::guest_copy::<u16>(addr as usize, n).or_else(|| unaligned_copy::<u16>(addr as usize, n));
             let v = held.as_deref().unwrap_or_else(|| std::slice::from_raw_parts(addr as *const u16, n));
             let r = restart.filter(|&r| r <= 0xFFFF).map(|r| r as u16);
             let m = lanes::<u16, 16>(v, r);
@@ -58,7 +58,7 @@ pub(crate) unsafe fn max_index(index_type: i32, addr: u64, n: usize, restart: Op
             )
         }
         _ => {
-            let held = super::rt_guard::guest_copy::<u32>(addr as usize, n);
+            let held = super::rt_guard::guest_copy::<u32>(addr as usize, n).or_else(|| unaligned_copy::<u32>(addr as usize, n));
             let v = held.as_deref().unwrap_or_else(|| std::slice::from_raw_parts(addr as *const u32, n));
             let m = lanes::<u32, 8>(v, restart);
             (
@@ -461,4 +461,15 @@ mod index_scan_tests {
             }
         }
     }
+}
+
+/// Indices at an address not aligned for their type (NVN needs only 2-byte alignment): a copy, since a slice over them
+/// would be misaligned. None when aligned (read in place).
+unsafe fn unaligned_copy<T: Copy + Default>(addr: usize, n: usize) -> Option<Vec<T>> {
+    if addr % std::mem::align_of::<T>() == 0 {
+        return None;
+    }
+    let mut v = vec![T::default(); n];
+    std::ptr::copy_nonoverlapping(addr as *const u8, v.as_mut_ptr() as *mut u8, n * std::mem::size_of::<T>());
+    Some(v)
 }

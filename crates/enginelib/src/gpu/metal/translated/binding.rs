@@ -89,9 +89,11 @@ impl Gfx {
             // GPU-written: guest memory does not hold it, so the twin is a GPU copy of it (refresh_depth_twins), made
             // again before a draw that samples it after newer writes.
             let seq = tc.gpu_write_seq.get(&key).copied().unwrap_or(0);
+            let shape = |x: &Tex| (x.width(), x.height(), x.depth(), x.arrayLength(), x.mipmapLevelCount(), x.textureType());
             let tw = match tc.gpu_twins.get(&key) {
-                Some((tw, _)) => tw.clone(),
-                None => {
+                // The key is the root texture's identity: a new texture at a freed one's address gets its own twin.
+                Some((tw, _)) if shape(tw) == shape(t) => tw.clone(),
+                _ => {
                     let desc = MTLTextureDescriptor::new();
                     desc.setTextureType(t.textureType());
                     desc.setPixelFormat(pf);

@@ -534,9 +534,9 @@ impl Gfx {
                         cached_max_vertex(&mut env.cx.max_index_memo, &call, p.prim_restart)
                     })
                     .unwrap_or(0);
-                let n = (last + 1) as usize;
                 let ns = *new_stride as usize;
-                if n * ns <= (64 << 20) {
+                let n = (last as usize).saturating_add(1);
+                if n.checked_mul(ns).is_some_and(|b| b <= (64 << 20)) {
                     // Repacked streams are cached by source range and layout (TotK's are mostly static meshes). An entry covers the whole stream, so every draw from it
                     // shares one copy, and is validated by a hash of the source bytes once per frame. A changed
                     // stream gets a new buffer: one the GPU may still read is never rewritten.
@@ -669,15 +669,15 @@ impl Gfx {
                     })
                 });
                 if let Some(mv) = mv {
-                    let need = (mv + 1) * stride;
+                    let need = mv.saturating_add(1).saturating_mul(stride);
                     if need > size as u64 && need <= (64 << 20) {
                         let mut bytes = vec![0u8; need as usize];
                         if addr > 0x10000 {
-                            std::ptr::copy_nonoverlapping(
-                                addr as *const u8,
-                                bytes.as_mut_ptr(),
-                                size.min(need as usize),
-                            );
+                            let len = size.min(need as usize);
+                            match super::rt_guard::guest_copy::<u8>(addr as usize, len) {
+                                Some(held) => bytes[..len].copy_from_slice(&held),
+                                None => std::ptr::copy_nonoverlapping(addr as *const u8, bytes.as_mut_ptr(), len),
+                            }
                         }
                         if let Some((buf, off)) = env.cx.arena.alloc(&self.device, &bytes) {
                             if super::tracing_frame() {
@@ -1820,12 +1820,13 @@ impl Gfx {
                                 count as usize * bytes,
                             ) {
                                 Some((_, off)) if off % 4 != 0 => {
+                                    let len = count as usize * bytes;
+                                    let held = super::rt_guard::guest_copy::<u8>(index_addr as usize, len);
                                     let x = env.cx.arena.alloc(
                                         &self.device,
-                                        std::slice::from_raw_parts(
-                                            index_addr as *const u8,
-                                            count as usize * bytes,
-                                        ),
+                                        held.as_deref().unwrap_or_else(|| {
+                                            std::slice::from_raw_parts(index_addr as *const u8, len)
+                                        }),
                                     );
                                     if let Some((b, o)) = &x {
                                         env.cx.index_memo =

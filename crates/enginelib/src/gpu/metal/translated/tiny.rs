@@ -366,8 +366,8 @@ impl Gfx {
         let sc = st.scissor.unwrap_or((0, 0, w as i32, h as i32));
         let x0 = vp.0.max(sc.0).max(0) as u32;
         let y0 = vp.1.max(sc.1).max(0) as u32;
-        let x1 = ((vp.0 + vp.2).min(sc.0 + sc.2).max(0) as u32).min(w);
-        let y1 = ((vp.1 + vp.3).min(sc.1 + sc.3).max(0) as u32).min(h);
+        let x1 = (vp.0.saturating_add(vp.2).min(sc.0.saturating_add(sc.2)).max(0) as u32).min(w);
+        let y1 = (vp.1.saturating_add(vp.3).min(sc.1.saturating_add(sc.3)).max(0) as u32).min(h);
         if x1 <= x0 || y1 <= y0 {
             decline!("empty rectangle");
         }
