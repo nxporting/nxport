@@ -30,18 +30,8 @@ pub(crate) unsafe extern "C" fn get_service_handle(
     // its request is written to the thread's Horizon IPC buffer, which on this host is Darwin's TLS (thread-specific
     // data; the MIG reply port in slot 2 gets overwritten and later Mach calls fail). The fix is HLE of the nn:: API
     // that led here (symbolize the caller below).
-    let fp = crate::guest_reg!(x29);
-    // Our frame's return address is the HLE trampoline; the guest's frames follow through the frame-pointer chain.
-    let mut chain = Vec::new();
-    let mut f = fp;
-    for _ in 0..4 {
-        if f <= 0x10000 || f & 7 != 0 {
-            break;
-        }
-        chain.push(*((f + 8) as *const usize));
-        f = *(f as *const usize);
-    }
-    eprintln!("[!] SDK opens service '{}' itself (return addresses {:x?}): its IPC is not emulated and would corrupt this thread's TLS", name_str, chain);
+    let chain = crate::guest::frames::chain_text(crate::guest_reg!(x29), 4);
+    eprintln!("[!] SDK opens service '{}' itself (callers {}): its IPC is not emulated and would corrupt this thread's TLS", name_str, chain);
     if !handle_out.is_null() {
         *handle_out = 0x5001;
     }

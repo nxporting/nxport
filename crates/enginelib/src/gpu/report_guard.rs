@@ -59,13 +59,11 @@ pub(crate) fn set_guest_code_range(start: usize, end: usize) {
     CODE_END.store(end, Ordering::Release);
 }
 
-/// HLE call stubs, and the engine binary's code.
-static STUBS: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+/// The engine binary's code.
 static ENGINE_TEXT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
 pub(crate) fn set_hle_stub_range(start: usize, end: usize) {
-    STUBS[0].store(start, Ordering::Release);
-    STUBS[1].store(end, Ordering::Release);
+    crate::guest::frames::set_hle_stubs(start, end);
     unsafe {
         let mut info: libc::Dl_info = std::mem::zeroed();
         if libc::dladdr(may_wait as *const libc::c_void, &mut info) != 0 {
@@ -86,11 +84,6 @@ fn within(r: &[AtomicUsize; 2], a: usize) -> bool {
     a >= r[0].load(Ordering::Acquire) && a < r[1].load(Ordering::Acquire)
 }
 
-/// Whether `addr` lies in the HLE trampoline pool (a return address there is the HLE entry stub's).
-pub(crate) fn in_hle_stubs(addr: usize) -> bool {
-    within(&STUBS, addr)
-}
-
 /// Guest code waits, and so does a library function the guest called straight through an HLE stub (its return address
 /// is the stub, its code is not ours: memcpy, which TotK copies its freshly rendered terrain normal maps with; reading
 /// them before the write-back would give the copies zeros). Our own code never waits: a game thread inside it may hold a lock
@@ -99,7 +92,7 @@ pub(crate) fn may_wait(pc: usize, lr: usize) -> bool {
     crate::guest::exec::tls::is_guest_thread()
         && !IN_ENGINE.with(|e| e.get())
         && ((pc >= CODE_START.load(Ordering::Acquire) && pc < CODE_END.load(Ordering::Acquire))
-            || (within(&STUBS, lr) && !within(&ENGINE_TEXT, pc)))
+            || (crate::guest::frames::in_hle_stubs(lr) && !within(&ENGINE_TEXT, pc)))
 }
 
 /// 1 on (default), 0 off (--report-guard=0), 2 log only (--report-guard=log).

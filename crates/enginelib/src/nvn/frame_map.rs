@@ -27,28 +27,10 @@ fn pass_level(name: &str) -> bool {
 }
 static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The game's call chain at an HLE entry (frame-pointer walk over the guest stack; HLE entry stubs skipped).
+/// The game's call chain at an HLE entry (main offsets, innermost first; zero past its end).
 pub(crate) unsafe fn guest_chain<const N: usize>() -> [u32; N] {
-    let base = crate::guest::loader::main_base();
-    let mut fp = crate::guest_reg!(x29);
     let mut key = [0u32; N];
-    let mut n = 0;
-    for _ in 0..64 {
-        if fp < 0x1000 || fp & 7 != 0 || n == N {
-            break;
-        }
-        let next = *(fp as *const usize);
-        let ret = *((fp + 8) as *const usize);
-        let stub = crate::gpu::report_guard::in_hle_stubs(ret);
-        if !stub && ret >= base && ret < base + (256 << 20) {
-            key[n] = (ret - base) as u32;
-            n += 1;
-        }
-        if next <= fp && !stub {
-            break;
-        }
-        fp = next;
-    }
+    crate::guest::frames::main_callers(crate::guest_reg!(x29), &mut key);
     key
 }
 

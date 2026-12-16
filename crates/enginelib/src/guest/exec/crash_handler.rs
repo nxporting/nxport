@@ -249,22 +249,10 @@ unsafe fn page_accessible(addr: usize, write: bool) -> bool {
     }
 }
 
-static MAIN_SIZE: AtomicUsize = AtomicUsize::new(0);
-
-/// The size of main's image (text through bss) once it is loaded, for crash reports.
-pub fn set_main_size(size: usize) {
-    MAIN_SIZE.store(size, Ordering::SeqCst);
-}
-
-/// The size of main's image (text through bss), or 0 before it is loaded.
-pub fn main_size() -> usize {
-    MAIN_SIZE.load(Ordering::Relaxed)
-}
-
 /// Whether `addr` lies in main's image.
 fn in_main(addr: usize) -> bool {
     let base = crate::guest::loader::main_base();
-    base != 0 && addr >= base && addr - base < MAIN_SIZE.load(Ordering::Relaxed)
+    base != 0 && addr >= base && addr - base < crate::guest::loader::main_size()
 }
 
 pub fn get_guest_base() -> usize {

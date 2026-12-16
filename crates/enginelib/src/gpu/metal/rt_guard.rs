@@ -1095,7 +1095,7 @@ pub(super) fn frame_end(frame: u64) {
     }
     let slide = unsafe { _dyld_get_image_vmaddr_slide(0) } as usize;
     let base = crate::guest::exec::crash_handler::get_guest_base();
-    let main_size = crate::guest::exec::crash_handler::main_size();
+    let main_size = crate::guest::loader::main_size();
     let n = (HOST_RELEASES.load(Ordering::Relaxed) as usize).min(RELEASE_LOG);
     for k in 0..n {
         let mut name = [0u8; 16];

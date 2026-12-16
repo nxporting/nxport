@@ -371,7 +371,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
     builder: *const NvnMemoryPoolBuilder,
 ) -> u8 {
     let lr = crate::guest_reg!(x30);
-    let mut fp = crate::guest_reg!(x29);
+    let fp = crate::guest_reg!(x29);
     record_hle_call("hle_nvnMemoryPoolInitialize");
     if pool.is_null() || builder.is_null() {
         return 0; // NVN_FALSE
@@ -426,23 +426,9 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
     if size >= 64 << 20 {
         // Big pools (render targets, streaming): who sizes them (mods such as UltraCam enlarge some).
         let base = crate::guest::loader::main_base();
-        let mut chain = vec![format!("{:#x}", lr.wrapping_sub(base))];
-        for _ in 0..10 {
-            if fp < 0x1000 || fp & 7 != 0 {
-                break;
-            }
-            let next = *(fp as *const usize);
-            chain.push(format!(
-                "{:#x}",
-                (*((fp + 8) as *const usize)).wrapping_sub(base)
-            ));
-            if next <= fp {
-                break;
-            }
-            fp = next;
-        }
+        let chain = [format!("main+{:#x}", lr.wrapping_sub(base)), crate::guest::frames::chain_text(fp, 10)];
         println!(
-            "[+] NVN:   pool of {} MB created from base+ {}",
+            "[+] NVN:   pool of {} MB created from {}",
             size >> 20,
             chain.join(" <- ")
         );

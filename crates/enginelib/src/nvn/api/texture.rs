@@ -297,22 +297,8 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
         let base = crate::guest::loader::main_base();
         let rel_lr = if lr >= base && base != 0 { lr - base } else { lr };
         let b = &*builder;
-        // Up to eight more callers through the guest frame pointers (main-relative where they are in main).
-        let mut chain = String::new();
-        let mut f = fp;
-        for _ in 0..8 {
-            if f == 0 || !crate::profile::readable(f, 16) {
-                break;
-            }
-            let ret = *((f + 8) as *const usize);
-            chain += &format!(" {:#x}", if ret >= base && base != 0 { ret - base } else { ret });
-            let next = *(f as *const usize);
-            // Up the stack, except from an HLE entry stub's frame to the game's (another stack).
-            if next <= f && !crate::gpu::report_guard::in_hle_stubs(ret) {
-                break;
-            }
-            f = next;
-        }
+        // Up to eight more callers through the guest frame pointers.
+        let chain = format!(" {}", crate::guest::frames::chain_text(fp, 8));
         println!("[tex-init] tex={:p} {}x{}x{} lv{} fmt {} flags {:#x} target {} pool {:#x}+{:#x} size {:#x} layout {} caller=base+{:#x}{} thread {}", tex, b.width, b.height, b.depth, b.levels, b.format, b.flags, b.target, b.pool, b.pool_offset, texture_builder_storage_size(builder),
             if b.has_packaged_layout != 0 { format!("{:02x?}", b.packaged_layout) } else { "-".into() }, rel_lr, chain, std::thread::current().name().unwrap_or("?"));
     }

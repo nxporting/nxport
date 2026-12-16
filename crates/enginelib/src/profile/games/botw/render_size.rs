@@ -56,40 +56,30 @@ pub fn install(base: usize, scene: Scene) {
 ///
 /// # Safety
 /// `fp` is the frame pointer at the initialization (a frame-record chain over the guest's stack, possibly starting in
-/// host frames and an HLE entry stub's, as nvn::frame_map::guest_chain walks it).
+/// host frames and an HLE entry stub's, as guest::frames::walk walks it).
 pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
     let site = SITE.load(Ordering::Relaxed);
     if site == 0 {
         return;
     }
     let helper = HELPER.load(Ordering::Relaxed);
-    let base = crate::guest::loader::main_base();
-    // No system call per frame: this runs for every texture the game initializes, thousands a second.
-    let (mut fp, mut game, mut below) = (fp, 0, 0);
-    for _ in 0..FRAMES {
-        if fp < 0x1000 || fp & 7 != 0 || game == GAME_FRAMES {
-            return;
+    let (mut game, mut below) = (0, 0);
+    // No system call per texture: this runs for every texture the game initializes, thousands a second.
+    crate::guest::frames::walk(fp, FRAMES, |ret| {
+        if crate::guest::frames::main_offset(ret).is_none() {
+            return true;
         }
-        let next = *(fp as *const usize);
-        let ret = *((fp + 8) as *const usize);
-        let stub = crate::gpu::report_guard::in_hle_stubs(ret);
-        if !stub && ret >= base && ret < base + (256 << 20) {
-            if ret == site && below == helper {
-                let size = (width as u64) << 32 | height as u64;
-                if SIZE.swap(size, Ordering::Relaxed) != size {
-                    println!("[+] Scene: rendered at {width}x{height}");
-                }
-                return;
+        if ret == site && below == helper {
+            let size = (width as u64) << 32 | height as u64;
+            if SIZE.swap(size, Ordering::Relaxed) != size {
+                println!("[+] Scene: rendered at {width}x{height}");
             }
-            below = ret;
-            game += 1;
+            return false;
         }
-        // Up the stack, except from an HLE entry stub's frame to the game's (another stack natively).
-        if next <= fp && !stub {
-            return;
-        }
-        fp = next;
-    }
+        below = ret;
+        game += 1;
+        game < GAME_FRAMES
+    });
 }
 
 /// The scene's render size (width, height), once its targets were made.
@@ -102,32 +92,35 @@ pub fn scene_size() -> Option<(u32, u32)> {
 mod tests {
     use super::*;
 
-    /// Frame records on a fake stack: each [next fp, return address], the first at the initialization's fp.
-    fn stack(rets: &[usize]) -> Vec<usize> {
-        let mut s = vec![0usize; rets.len() * 2 + 2];
+    /// Frame records in `s` (on the test's stack, where frame walks accept them): each [next fp, return address], the
+    /// first at the initialization's fp.
+    fn stack(s: &mut [usize; 16], rets: &[usize]) -> usize {
+        *s = [0; 16];
         let base = s.as_ptr() as usize;
         for (i, &r) in rets.iter().enumerate() {
             s[2 * i] = base + 16 * (i + 1); // the caller's record, higher up
             s[2 * i + 1] = r;
         }
-        s
+        base
     }
 
     #[test]
     fn the_size_is_taken_only_under_the_site_and_helper_pair() {
-        // main_base() is 0 in tests: any small return address counts as the game's.
+        // main_base() is 0 in tests: with main's size set, small return addresses are the game's.
+        crate::guest::loader::set_main_size(0x200_0000);
         install(0, Scene { site: 0x1063cb4, helper: 0xed6428 });
         SIZE.store(0, Ordering::Relaxed);
+        let mut s = [0usize; 16];
         // The site above some other frame (a deeper creation inside another one): not the scene's.
-        let s = stack(&[0xecad34, 0xed71c8, 0x1063cb4, 0x100]);
-        unsafe { texture_initialized(16, 16, s.as_ptr() as usize) };
+        let fp = stack(&mut s, &[0xecad34, 0xed71c8, 0x1063cb4, 0x100]);
+        unsafe { texture_initialized(16, 16, fp) };
         assert_eq!(scene_size(), None);
         // The helper's return right below the site, whatever the depth under it.
-        let s = stack(&[0xecad34, 0xed71c8, 0xed66b4, 0xed6428, 0x1063cb4, 0x100]);
-        unsafe { texture_initialized(1600, 900, s.as_ptr() as usize) };
+        let fp = stack(&mut s, &[0xecad34, 0xed71c8, 0xed66b4, 0xed6428, 0x1063cb4, 0x100]);
+        unsafe { texture_initialized(1600, 900, fp) };
         assert_eq!(scene_size(), Some((1600, 900)));
-        let s = stack(&[0xed7144, 0xed66b4, 0xed6428, 0x1063cb4]);
-        unsafe { texture_initialized(1440, 810, s.as_ptr() as usize) };
+        let fp = stack(&mut s, &[0xed7144, 0xed66b4, 0xed6428, 0x1063cb4]);
+        unsafe { texture_initialized(1440, 810, fp) };
         assert_eq!(scene_size(), Some((1440, 810)));
         install(0, Scene { site: 0, helper: 0 });
     }

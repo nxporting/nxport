@@ -106,11 +106,6 @@ pub(crate) fn mode() -> crate::settings::ReportGuard {
     }
 }
 
-/// Lifted code calls its HLE functions directly: there is no trampoline pool to return into.
-pub(crate) fn in_hle_stubs(_addr: usize) -> bool {
-    false
-}
-
 fn find(page: usize) -> Option<usize> {
     if page == 0 {
         return None;

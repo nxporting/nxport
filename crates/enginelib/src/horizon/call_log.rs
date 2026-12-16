@@ -127,60 +127,18 @@ pub(crate) fn blocked_table() -> &'static StdMutex<rustc_hash::FxHashMap<u64, Bl
     BLOCKED.get_or_init(|| StdMutex::new(rustc_hash::FxHashMap::default()))
 }
 
-/// The guest frame pointer of the function that called an HLE function, from `fp` = x29 as the HLE function sees it:
-/// natively its own frame record, which saved the guest's; lifted, the guest's x29 itself (HLE functions are host
-/// calls that leave the guest registers as they were).
-pub(crate) unsafe fn first_guest_fp(fp: usize) -> usize {
-    if cfg!(nx_native) {
-        if frame_ok(fp) {
-            *(fp as *const usize)
-        } else {
-            0
-        }
-    } else {
-        fp
-    }
-}
-
-/// Whether `a` can be a frame record of the calling thread: on its guest stack, or on its host stack above the current
-/// stack pointer. x29 is not always a frame pointer (code built without frame pointers keeps data in it), so the frame
-/// walks below check every record before reading it.
-pub(crate) fn frame_ok(a: usize) -> bool {
-    if a & 7 != 0 || a < 0x1_0000_0000 {
-        return false;
-    }
-    if let Some((lo, hi)) = crate::horizon::thread_stack::current_bounds() {
-        if a >= lo && a + 16 <= hi {
-            return true;
-        }
-    }
-    let sp: usize;
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        std::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags))
-    };
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        let x = 0u8;
-        sp = &x as *const u8 as usize;
-    }
-    a >= sp && a < sp + (16 << 20)
-}
-
 pub(crate) struct BlockGuard(u64);
 
 impl BlockGuard {
     /// `fp` is x29 inside the HLE function (see report_long_wait); records the guest return-address chain.
     pub unsafe fn new(kind: &'static str, obj: usize, fp: usize) -> Self {
         let mut chain = [0usize; 4];
-        let mut gfp = first_guest_fp(fp);
-        for slot in chain.iter_mut() {
-            if !frame_ok(gfp) {
-                break;
-            }
-            *slot = *((gfp + 8) as *const usize);
-            gfp = *(gfp as *const usize);
-        }
+        let mut n = 0;
+        crate::guest::frames::walk(fp, 64, |ret| {
+            chain[n] = ret;
+            n += 1;
+            n < chain.len()
+        });
         let key = crate::platform::os::current_thread_id();
         blocked_table()
             .lock()
@@ -273,28 +231,9 @@ pub(crate) fn dump_hle_call_history() {
     }
 }
 
-/// The guest call chain from frame pointer `fp` (up to six return addresses, main's as guest+offset).
+/// The guest call chain from frame pointer `fp` (up to six return addresses, main's as main+offset).
 pub(crate) fn guest_chain(fp: usize) -> String {
-    let base = crate::guest::loader::main_base();
-    let fmt = |a: usize| {
-        if base != 0 && a >= base && a < base + 0x5000000 {
-            format!("guest+{:#x}", a - base)
-        } else {
-            format!("{:#x}", a)
-        }
-    };
-    let mut chain = Vec::new();
-    unsafe {
-        let mut gfp = first_guest_fp(fp);
-        for _ in 0..6 {
-            if !frame_ok(gfp) {
-                break;
-            }
-            chain.push(fmt(*((gfp + 8) as *const usize)));
-            gfp = *(gfp as *const usize);
-        }
-    }
-    chain.join(" <- ")
+    unsafe { crate::guest::frames::chain_text(fp, 6) }
 }
 
 /// When the game last presented a frame (platform clock ns; 0: never), for report_long_wait.
@@ -324,28 +263,8 @@ pub(crate) fn report_long_wait(what: &str, obj: usize, fp: usize, waited: std::t
     // shows a frame is seen as such (no present at all).
     let frames_meanwhile = last > began || last == 0;
     let tag = if frames_meanwhile { "[wait]" } else { "[STALL]" };
-    // `fp` is x29 inside the HLE function: its frame record's saved x29 is the guest's FP (the
-    // trampoline doesn't change it), so [guest_fp + 8] is the return address of the guest function
-    // that called the wait, followed up the guest FP chain.
-    let base = crate::guest::loader::main_base();
-    let fmt = |a: usize| {
-        if base != 0 && a >= base && a < base + 0x5000000 {
-            format!("guest+{:#x}", a - base)
-        } else {
-            format!("{:#x}", a)
-        }
-    };
-    let mut chain = Vec::new();
-    unsafe {
-        let mut gfp = first_guest_fp(fp);
-        for _ in 0..6 {
-            if !frame_ok(gfp) {
-                break;
-            }
-            chain.push(fmt(*((gfp + 8) as *const usize)));
-            gfp = *(gfp as *const usize);
-        }
-    }
+    // `fp` is x29 inside the HLE function: the chain from it is the guest code that called the wait.
+    let chain = guest_chain(fp);
     eprintln!(
         "{} {} on {:#x} blocked {}s{} (guest callers: {})",
         tag,
@@ -353,7 +272,7 @@ pub(crate) fn report_long_wait(what: &str, obj: usize, fp: usize, waited: std::t
         obj,
         waited.as_secs(),
         if last == 0 { ", before the first frame" } else if frames_meanwhile { ", frames kept coming" } else { ", no frame presented meanwhile" },
-        chain.join(" <- ")
+        chain
     );
 }
 // ── Guest-main sampler (--sample-main=<seconds>) ──────────────────────────────────────────────

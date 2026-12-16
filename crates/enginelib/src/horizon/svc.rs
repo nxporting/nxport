@@ -634,16 +634,7 @@ unsafe fn map_process_memory(r: &mut [u64; 8]) -> u64 {
                     };
                     println!("[!] svcMapProcessMemory: source {:#x}+{:#x} is not guest memory (first unknown byte {:#x}: {})", src, size, a, what);
                     // Who asked: return addresses up the frame-pointer chain (guest frames sit above the trampoline's).
-                    let mut fp = crate::guest_reg!(x29);
-                    let mut chain = Vec::new();
-                    for _ in 0..16 {
-                        if fp < 0x1_0000_0000 || fp & 7 != 0 {
-                            break;
-                        }
-                        chain.push(format!("{:#x}", *((fp + 8) as *const usize)));
-                        fp = *(fp as *const usize);
-                    }
-                    println!("[!]   call chain: {}", chain.join(" <- "));
+                    println!("[!]   call chain: {}", crate::guest::frames::chain_text(crate::guest_reg!(x29), 16));
                     return 0xD401;
                 }
             }

@@ -699,8 +699,7 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
     unsafe { guest::exec::crash_handler::install_signal_handlers() };
 
     mem_space.load_sections()?;
-    #[cfg(nx_native)]
-    guest::exec::crash_handler::set_main_size(mem_space.bss_off + mem_space.bss_size);
+    guest::loader::set_main_size(mem_space.bss_off + mem_space.bss_size);
 
     // 2a. Guest x18 starts at 0: guest code uses it as an ordinary register (guest::exec::trampoline), macOS preserves
     // it, and the HLE trampolines reload this value after each call.

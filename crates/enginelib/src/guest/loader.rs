@@ -30,6 +30,15 @@ static MAIN_BASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 pub fn main_base() -> usize {
     MAIN_BASE.load(std::sync::atomic::Ordering::Relaxed)
 }
+static MAIN_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The size of main's image (text through bss) once it is loaded.
+pub fn set_main_size(size: usize) {
+    MAIN_SIZE.store(size, std::sync::atomic::Ordering::Release);
+}
+/// The size of main's image (text through bss), or 0 before it is loaded.
+pub fn main_size() -> usize {
+    MAIN_SIZE.load(std::sync::atomic::Ordering::Acquire)
+}
 static GUEST_END: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// The end of the guest's reservation (rtld slot, main, its gaps, the SDK slot), or 0 before it is allocated.
 pub fn guest_end() -> usize {

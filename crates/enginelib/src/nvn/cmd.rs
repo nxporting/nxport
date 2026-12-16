@@ -601,40 +601,9 @@ macro_rules! rec {
     }};
 }
 
-/// The guest return addresses into main (main+ offsets, innermost first) of the NVN call being recorded, up to `out.len()`:
-/// the frame records from this HLE function's frame through the entry stub into the guest stack. Past the stub only
-/// frame pointers inside the thread's guest stack are followed (guest code may use x29 as an ordinary register, and a
-/// read of a page a GPU guard holds would wait for the GPU).
+/// The guest return addresses into main (main+ offsets, innermost first) of the NVN call being recorded, up to `out.len()`.
 unsafe fn guest_callers(out: &mut [u32]) -> usize {
-    let base = crate::guest::loader::main_base();
-    let bounds = crate::horizon::thread_stack::current_bounds();
-    let mut fp = crate::guest_reg!(x29);
-    let mut guest = false;
-    let mut n = 0;
-    for _ in 0..32 {
-        if fp < 0x1000 || fp & 7 != 0 || n == out.len() {
-            break;
-        }
-        if guest && !bounds.is_some_and(|(lo, hi)| fp >= lo && fp + 16 <= hi) {
-            break;
-        }
-        let next = *(fp as *const usize);
-        let ret = *((fp + 8) as *const usize);
-        // The HLE function's frame returns into the entry stub, which ran it on the host stack: its saved frame pointer
-        // is the guest's, on the guest stack (not above this one), and the stub itself is not a caller.
-        let stub = crate::gpu::report_guard::in_hle_stubs(ret);
-        if !stub && ret >= base && ret < base + (256 << 20) {
-            out[n] = (ret - base) as u32;
-            n += 1;
-        }
-        if stub {
-            guest = true;
-        } else if next <= fp {
-            break;
-        }
-        fp = next;
-    }
-    n
+    crate::guest::frames::main_callers(crate::guest_reg!(x29), out)
 }
 
 /// --log-draw-callers=N also counts every command the game records through the NVN entry points by its first two guest

@@ -82,24 +82,11 @@ pub(crate) unsafe extern "C" fn put_impl(_meta: *const u8, msg: *const u8, len: 
 pub(crate) unsafe extern "C" fn abort_impl_noargs() {
     // The HLE trampoline leaves the guest's return address in x17; x29 still holds the guest frame chain.
     let (lr, fp) = (crate::guest_reg!(x17), crate::guest_reg!(x29));
-    let base = crate::guest::loader::main_base();
-    let rel = |a: usize| {
-        if a >= base && a < base + (256 << 20) {
-            format!("main+{:#x}", a - base)
-        } else {
-            format!("{:#x}", a)
-        }
+    let at = match crate::guest::frames::main_offset(lr) {
+        Some(off) => format!("main+{off:#x}"),
+        None => format!("{lr:#x}"),
     };
-    let mut chain = vec![rel(lr)];
-    let mut f = fp;
-    for _ in 0..12 {
-        if f < 0x10000 || f & 7 != 0 {
-            break;
-        }
-        let ret = *((f + 8) as *const usize);
-        chain.push(rel(ret));
-        f = *(f as *const usize);
-    }
+    let chain = [at, crate::guest::frames::chain_text(fp, 12)];
     eprintln!(
         "[!] CRITICAL ABORT: nn::diag::detail::AbortImpl() called from {}",
         chain.join(" <- ")
