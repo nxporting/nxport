@@ -126,6 +126,9 @@ pub trait Backend: Send + Sync {
     fn before_host_write(&self, _addr: usize, _len: usize) {}
     /// GPU work will write this range: guards that hold it must let go.
     fn release_for_gpu(&self, _addr: usize, _len: usize) {}
+    /// The game invalidated a CPU-cached mapping (nvnMemoryPoolInvalidateMappedRange / nvnBufferInvalidateMappedRange)
+    /// to read GPU results from it: GPU work still writing the range must finish first.
+    fn invalidate_mapped_range(&self, _addr: usize, _len: usize) {}
 
     /// Level `level`, layer `layer` of the texture a recorded reference names (`texture` with its snapshot generation
     /// `gen`, as RtRef / TexRef hold them), after all submitted work has completed. None when the backend cannot read

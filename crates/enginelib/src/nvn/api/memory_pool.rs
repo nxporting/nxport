@@ -648,11 +648,14 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFlushMappedRange(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolInvalidateMappedRange(
-    _pool: *const NvnMemoryPool,
-    _offset: i64,
-    _size: i64,
+    pool: *const NvnMemoryPool,
+    offset: i64,
+    size: i64,
 ) -> u8 {
     record_hle_call("hle_nvnMemoryPoolInvalidateMappedRange");
+    if !pool.is_null() && offset >= 0 && size > 0 {
+        crate::gpu::backend().invalidate_mapped_range((*pool).memory + offset as usize, size as usize);
+    }
     1
 }
 

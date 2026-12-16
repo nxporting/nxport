@@ -30,6 +30,10 @@ impl Backend for Metal {
         super::wait_serial(serial, timeout_ns)
     }
 
+    fn invalidate_mapped_range(&self, addr: usize, len: usize) {
+        super::invalidate_mapped(addr, len);
+    }
+
     fn wait_fence(&self, serial: u64, timeout_ns: u64) -> bool {
         // --replay: the frame is being re-executed; the game's thread must not move on until it is done.
         while super::replay_hold() {

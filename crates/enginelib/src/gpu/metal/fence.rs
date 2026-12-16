@@ -27,7 +27,9 @@ pub(super) enum GuestWrite {
 pub(super) fn note_gpu_guest_write(kind: GuestWrite, addr: u64, len: usize) {
     if !matches!(kind, GuestWrite::Occlusion) {
         // (Reports end holds where they are recorded, Cmd::ReportCounter / ReportValue.)
-        rt_guard::superseded(crate::nvn::api::translate_virtual(addr as usize), len);
+        let start = crate::nvn::api::translate_virtual(addr as usize);
+        rt_guard::superseded(start, len);
+        note_written(start, len);
     }
     if !early_fence() {
         return;
@@ -342,14 +344,23 @@ pub(super) fn on_guest_main() -> bool {
 
 /// The game's fence wait: GPU completion of `serial`, or with --early-fence its commit.
 pub fn wait_fence(serial: u64, timeout_ns: u64) -> bool {
-    if journal_on() && on_guest_main() {
+    let ok = if journal_on() && on_guest_main() {
         let t0 = host_secs() * 1e3;
         let ok = wait_fence_inner(serial, timeout_ns);
         journal(|| format!("fence-wait {} t {:.3}-{:.3}", serial, t0, host_secs() * 1e3));
-        return ok;
+        ok
+    } else {
+        wait_fence_inner(serial, timeout_ns)
+    };
+    if ok {
+        GAME_FENCED_SERIAL.fetch_max(serial, Ordering::AcqRel);
     }
-    wait_fence_inner(serial, timeout_ns)
+    ok
 }
+
+/// The newest command buffer a guest sync wait has returned for: work the game considers complete (with --early-fence
+/// it may still be running).
+static GAME_FENCED_SERIAL: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn wait_fence_inner(serial: u64, timeout_ns: u64) -> bool {
     // Only the frame loop's wait (guest-main): other threads wait for GPU work whose results they read back (loading
@@ -377,8 +388,10 @@ pub(super) fn wait_fence_inner(serial: u64, timeout_ns: u64) -> bool {
             .iter()
             .map(|k| k.load(Ordering::Relaxed))
             .collect();
-        println!("[early-fence] waits returned early {} / full {} (f{}); forcing writes: storage {} copy {} occlusion {}", early, fulls,
-            presented_frames(), k[0], k[1], k[2]);
+        println!("[early-fence] waits returned early {} / full {} (f{}); forcing writes: storage {} copy {} occlusion {}; \
+            mapped-range invalidations waited {} ({} us)", early, fulls,
+            presented_frames(), k[0], k[1], k[2], INVALIDATE_WAITS[0].load(Ordering::Relaxed),
+            INVALIDATE_WAITS[1].load(Ordering::Relaxed));
     }
     if full {
         let ok = wait_serial(serial, timeout_ns);
@@ -406,6 +419,57 @@ pub(super) fn wait_fence_inner(serial: u64, timeout_ns: u64) -> bool {
     fence_guard::protect(serial);
     true
 }
+
+/// Guest ranges (host start, end) that GPU work writes, storage buffers and copy destinations, with the command buffer
+/// writing them, kept until it completes: what an invalidation of a CPU-cached mapping waits for (invalidate_mapped).
+static GPU_WRITTEN: std::sync::Mutex<Vec<(usize, usize, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_written(start: usize, len: usize) {
+    if len == 0 {
+        return;
+    }
+    let mut w = GPU_WRITTEN.lock().unwrap();
+    if w.len() >= 256 {
+        let done = COMPLETED_SERIAL.load(Ordering::Acquire);
+        w.retain(|e| e.2 > done);
+    }
+    w.push((start, start + len, submitted_serial() + 1));
+}
+
+/// nvnMemoryPoolInvalidateMappedRange / nvnBufferInvalidateMappedRange: the CPU is about to read [addr, addr + len)
+/// of a CPU-cached mapping, which NVN makes coherent with GPU writes only from that call on, once the work writing them
+/// is done. The game has waited for that work with a sync object first (under --early-fence that wait returned at
+/// commit): waits for the newest command buffer up to the last one a sync wait returned for that writes into the range.
+/// Writes of later work (the next frame, already submitted) are not waited for: the game has not asked for them, and on
+/// the console they could be running while it reads.
+pub fn invalidate_mapped(addr: usize, len: usize) {
+    let done = COMPLETED_SERIAL.load(Ordering::Acquire);
+    let fenced = GAME_FENCED_SERIAL.load(Ordering::Acquire);
+    if fenced <= done {
+        return;
+    }
+    let end = addr.saturating_add(len);
+    // (Encoding may record a later serial than the command buffer that holds the write: such a write is not waited for.)
+    let Some(serial) = GPU_WRITTEN
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|w| w.2 > done && w.2 <= fenced && w.0 < end && w.1 > addr)
+        .map(|w| w.2)
+        .max()
+    else {
+        return;
+    };
+    let t0 = std::time::Instant::now();
+    if !wait_serial(serial, 2_000_000_000) {
+        crate::gpu::note_guard_timeout(b"mapped-range invalidation", addr, serial);
+    }
+    INVALIDATE_WAITS[0].fetch_add(1, Ordering::Relaxed);
+    INVALIDATE_WAITS[1].fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+}
+
+/// Mapped-range invalidations that waited for GPU work, and the microseconds they waited (--log-early-fence).
+static INVALIDATE_WAITS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
 /// Blocks until command buffer `serial` has completed, or `timeout_ns` passed (false).
 pub fn wait_serial(serial: u64, timeout_ns: u64) -> bool {

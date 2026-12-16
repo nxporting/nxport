@@ -169,11 +169,14 @@ pub unsafe extern "C" fn hle_nvnBufferFlushMappedRange(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBufferInvalidateMappedRange(
-    _buf: *const NvnBuffer,
-    _offset: i64,
-    _size: i64,
+    buf: *const NvnBuffer,
+    offset: i64,
+    size: i64,
 ) {
     record_hle_call("hle_nvnBufferInvalidateMappedRange");
+    if !buf.is_null() && (*buf).map_ptr != 0 && offset >= 0 && size > 0 {
+        crate::gpu::backend().invalidate_mapped_range((*buf).map_ptr + offset as usize, size as usize);
+    }
 }
 
 #[no_mangle]
