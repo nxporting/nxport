@@ -314,10 +314,16 @@ pub fn compute_layout(p: &TextureParams) -> std::rc::Rc<TextureLayout> {
 }
 
 fn compute_layout_uncached(p: &TextureParams) -> TextureLayout {
-    let info = format_info(p.format).unwrap_or(FormatInfo {
-        block_w: 1,
-        block_h: 1,
-        bytes: 4,
+    // Every NVNformat has an entry: anything else (NONE, a garbage value) is a texture NVN would not create. Its size is
+    // still asked for, so it is laid out as 4-byte texels, and said so; texel copies refuse it.
+    let info = format_info(p.format).unwrap_or_else(|| {
+        static SEEN: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+        let mut seen = SEEN.lock().unwrap();
+        if !seen.contains(&p.format) {
+            seen.push(p.format);
+            println!("[!] NVN: texture layout of {} (not an NVNformat): sized as 4-byte texels", p.format);
+        }
+        FormatInfo { block_w: 1, block_h: 1, bytes: 4 }
     });
     let (sx, sy) = sample_dims(p.samples);
     let w = (p.width.max(1) as u64) * sx as u64;
@@ -554,11 +560,9 @@ pub unsafe fn write_texels_2d(
     h: i32,
     data: *const u8,
 ) -> bool {
-    let info = format_info(p.format).unwrap_or(FormatInfo {
-        block_w: 1,
-        block_h: 1,
-        bytes: 4,
-    });
+    let Some(info) = format_info(p.format) else {
+        return false;
+    };
     let layout = compute_layout(p);
     if level >= layout.level_offsets.len() {
         return false;
@@ -639,11 +643,9 @@ pub unsafe fn read_texels_3d(
     level: usize,
     out: *mut u8,
 ) -> bool {
-    let info = format_info(p.format).unwrap_or(FormatInfo {
-        block_w: 1,
-        block_h: 1,
-        bytes: 4,
-    });
+    let Some(info) = format_info(p.format) else {
+        return false;
+    };
     let layout = compute_layout(p);
     if level >= layout.level_offsets.len() {
         return false;
@@ -697,11 +699,9 @@ pub unsafe fn write_texels_3d_slice(
     z: usize,
     data: *const u8,
 ) -> bool {
-    let info = format_info(p.format).unwrap_or(FormatInfo {
-        block_w: 1,
-        block_h: 1,
-        bytes: 4,
-    });
+    let Some(info) = format_info(p.format) else {
+        return false;
+    };
     let layout = compute_layout(p);
     if level >= layout.level_offsets.len() || z >= ((p.depth.max(1) as usize) >> level).max(1) {
         return false;
@@ -741,11 +741,9 @@ pub unsafe fn read_texels_2d(
     h: i32,
     out_data: *mut u8,
 ) -> bool {
-    let info = format_info(p.format).unwrap_or(FormatInfo {
-        block_w: 1,
-        block_h: 1,
-        bytes: 4,
-    });
+    let Some(info) = format_info(p.format) else {
+        return false;
+    };
     let layout = compute_layout(p);
     if level >= layout.level_offsets.len() {
         return false;
