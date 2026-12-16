@@ -29,8 +29,8 @@ pub(crate) unsafe extern "C" fn get_user_id(
 ) -> i32 {
     println!("[+] HLE: nn::account::GetUserId called");
     if !out_uid.is_null() {
-        (*out_uid).high = 0x0123456789ABCDEF;
-        (*out_uid).low = 0xFEDCBA9876543210;
+        (*out_uid).high = USER_UID[0];
+        (*out_uid).low = USER_UID[1];
     }
     0
 }
@@ -38,8 +38,8 @@ pub(crate) unsafe extern "C" fn get_user_id(
 pub(crate) unsafe extern "C" fn get_last_opened_user(out_uid: *mut NnAccountUid) -> i32 {
     println!("[+] HLE: nn::account::GetLastOpenedUser called");
     if !out_uid.is_null() {
-        (*out_uid).high = 0x0123456789ABCDEF;
-        (*out_uid).low = 0xFEDCBA9876543210;
+        (*out_uid).high = USER_UID[0];
+        (*out_uid).low = USER_UID[1];
     }
     0
 }
@@ -295,7 +295,7 @@ pub(crate) struct NnAccountUid {
     pub high: u64,
     pub low: u64,
 }
-// ── nn::account: one local user (the uid TryOpenPreselectedUser / GetUserId report, horizon/hle.rs), no network account ──────
+/// The one local user's uid (what TryOpenPreselectedUser / GetUserId / ListAllUsers report); no network account.
 pub(crate) const USER_UID: [u64; 2] = [0x0123456789ABCDEF, 0xFEDCBA9876543210];
 
 // nn::account network service account: the user has none linked / no network,

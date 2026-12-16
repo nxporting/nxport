@@ -3,6 +3,10 @@
 use crate::horizon::os::objects::*;
 use super::nn::*;
 
+/// nn::nfp's DeviceNotFound (module 115, description 64): no reader is listed, so any handle names no device. Device
+/// state 0 is None.
+pub(crate) const NFP_RESULT_NOT_AVAILABLE: u32 = (64 << 9) | 115;
+
 pub(crate) unsafe extern "C" fn initialize() -> u32 {
     RESULT_SUCCESS
 }
@@ -48,5 +52,4 @@ pub(crate) unsafe extern "C" fn fail2(_a: *mut u8, _b: *const u8) -> u32 {
 pub(crate) unsafe extern "C" fn mount(_h: *const u8, _m: i32, _t: i32) -> u32 {
     NFP_RESULT_NOT_AVAILABLE
 }
-// nfp: no NFC hardware. State 0 = None.
-pub(crate) const NFP_RESULT_NOT_AVAILABLE: u32 = 0x1;
+

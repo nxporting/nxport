@@ -762,8 +762,10 @@ pub unsafe extern "C" fn fcntl(fd: i32, cmd: i32, arg: i32) -> i32 {
             0
         }
         _ => {
-            log!("fcntl(fd={fd}, cmd={cmd}) unsupported -> 0");
-            0
+            // Only F_GETFL / F_SETFL exist for nn::socket::Fcntl.
+            log!("fcntl(fd={fd}, cmd={cmd}) -> EINVAL");
+            set_socket_errno(22);
+            -1
         }
     }
 }
@@ -810,8 +812,14 @@ pub unsafe extern "C" fn poll(fds_ptr: *mut u8, nfds: usize, timeout: i32) -> i3
     if host.is_empty() {
         // Nothing to wait on: wait out the timeout unless an entry is already invalid, as a host poll would.
         if invalid == 0 && timeout != 0 {
-            let ms = if timeout < 0 { 1000 } else { timeout as u64 };
-            std::thread::sleep(std::time::Duration::from_millis(ms));
+            if timeout < 0 {
+                // An infinite wait on no sockets never returns.
+                log!("poll(n={n}, no sockets, infinite timeout): blocks for good");
+                loop {
+                    std::thread::park();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(timeout as u64));
         }
         log!("poll(n={n}, no sockets, timeout={timeout}) -> {invalid}");
         return invalid;

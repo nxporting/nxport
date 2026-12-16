@@ -3,7 +3,7 @@
 //
 // On a Switch nn::os::SetMemoryHeapSize grows the process heap (svcSetHeapSize, which always places it at the start of
 // the heap region), and nn::os::AllocateMemoryBlock carves blocks out of it, so a block's address is the heap region's
-// start plus where the heap manager put it. Here both are HLE'd (horizon/hle.rs) and every block is its own host
+// start plus where the heap manager put it. Here both are HLE'd (horizon/os/memory.rs) and every block is its own host
 // allocation, so "heap + offset" is translated through the layout the heap manager would have made: the same calls,
 // replayed on a model of its free list. The model follows nn::os::detail::MemoryHeapManager as Atmosphère's
 // libstratosphere implements it (os_memory_heap_manager.cpp): growing the heap adds its new end to the free list; an
