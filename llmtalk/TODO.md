@@ -426,6 +426,11 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-16.**
+  - 9c93f9c0: CI was red on both platforms since the BotW options move: clap's debug asserts rejected a second
+    OptionsPatch / EnhancementsPatch argument group (group id = struct name). Settings structs now skip clap groups.
+    Release-profile test runs do not catch this; CI's debug tests do.
+  - 6f59dca0: capture/maxwell.rs test encoder gains LDC / LDG / STG (for storage-buffer scenarios); no backend change.
 - **mac-worker, 2026-12-15 (evening).**
   - b248762b: Metal applies the samplers' LOD bias (driver cbuf 0xF80, sass2spv MSL backend only; Vulkan already sets
     mipLodBias). Shared: sass2spv accessor LOD_BIAS_OFFSET / LOD_BIAS_SLOTS, msl_specialize uses_cbuf_limits. TotK / BotW
