@@ -426,6 +426,14 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-15 (evening).**
+  - b248762b: Metal applies the samplers' LOD bias (driver cbuf 0xF80, sass2spv MSL backend only; Vulkan already sets
+    mipLodBias). Shared: sass2spv accessor LOD_BIAS_OFFSET / LOD_BIAS_SLOTS, msl_specialize uses_cbuf_limits. TotK / BotW
+    use -1 on model samplers: worth confirming Vulkan's mip_lod_bias reaches those samplers.
+  - Custom border colours: TotK (0.5 x4) and BotW (0.132, 0.5, 0.5, 0.027) use CLAMP_TO_BORDER samplers; Metal snaps them
+    to presets. Vulkan: check VK_EXT_custom_border_color is used (MoltenVK lacks it).
+  - 5b41bcd7 RegisterFastClearDepth / Colori / Colorui bound (were the unimplemented stub); f6af1f7e x18 atomic stubs
+    keep v30 / v31 (iOS path); f34af020 ro GetBufferSize page-aligned.
 - **mac-worker, 2026-12-15 (afternoon): shared-code commits; Vulkan counterparts wanted.**
   - b2178875: nvnDeviceGetInteger for API-55 games answers from the 55.15 driver table (memory pool page size 0x1000,
     and indices 11/12, 20, 25, 28/31, 47/49, 60 changed). Shared frontend: please boot TotK / BotW 1.9.0 on Vulkan.
