@@ -235,3 +235,48 @@ pub fn sampler_anisotropy(d: &crate::nvn::api::SamplerDesc, plain: bool) -> f32 
     }
     game.max(anisotropy() as f32)
 }
+
+/// A page guard gave up waiting (2 s) for the GPU work it holds a page for, and the access goes on without it: a stuck
+/// GPU or a completion that never arrived, so it is logged. Signal-safe (a stack buffer and write(2)): guards wait in
+/// the fault handler.
+/// `serial`: the command buffer waited for, 0 when the guard does not know it.
+pub(crate) fn note_guard_timeout(guard: &[u8], addr: usize, serial: u64) {
+    struct Buf {
+        b: [u8; 192],
+        n: usize,
+    }
+    impl Buf {
+        fn put(&mut self, s: &[u8]) {
+            for &c in s {
+                if self.n < self.b.len() {
+                    self.b[self.n] = c;
+                    self.n += 1;
+                }
+            }
+        }
+        fn hex(&mut self, v: u64) {
+            self.put(b"0x");
+            let mut started = false;
+            for i in (0..16).rev() {
+                let d = ((v >> (i * 4)) & 0xF) as u8;
+                if d != 0 || started || i == 0 {
+                    started = true;
+                    self.put(&[if d < 10 { b'0' + d } else { b'a' + d - 10 }]);
+                }
+            }
+        }
+    }
+    let mut b = Buf { b: [0; 192], n: 0 };
+    b.put(b"[!] ");
+    b.put(guard);
+    b.put(b": waited 2 s for GPU work");
+    if serial != 0 {
+        b.put(b" (command buffer ");
+        b.hex(serial);
+        b.put(b")");
+    }
+    b.put(b" on ");
+    b.hex(addr as u64);
+    b.put(b"; the access goes on without it\n");
+    unsafe { libc::write(2, b.b.as_ptr() as *const libc::c_void, b.n as _) };
+}

@@ -62,8 +62,8 @@ const FACE_FRONT: i32 = 1;
 const FACE_BACK: i32 = 2;
 const FRONT_FACE_CCW: u64 = 1;
 const POLYGON_MODE_FILL: u64 = 2;
-const LOGIC_OP_COPY: u64 = 3;
-const ALPHA_FUNC_ALWAYS: u64 = 8;
+pub(crate) const LOGIC_OP_COPY: u64 = 3;
+pub(crate) const ALPHA_FUNC_ALWAYS: u64 = 8;
 
 // ── NVNblendState (8 bytes) ───────────────────────────────────────────────────────────────────
 // target[0..4) srcRGB[4..10) dstRGB[10..16) srcA[16..22) dstA[22..28) eqRGB[28..32) eqA[32..36)

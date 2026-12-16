@@ -550,6 +550,7 @@ pub(crate) unsafe fn fault(addr: usize, pc: usize, lr: usize, write: bool) -> bo
             // Something will never write them: open the page (close() frees the slot later, or the next submit
             // reuses it) rather than stall every access.
             TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            crate::gpu::note_guard_timeout(b"report guard", page, 0);
             PENDING[i].store(0, Ordering::Release); // not re-protected by the next submit for these
             open_page(i, page);
             break;

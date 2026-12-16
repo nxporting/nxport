@@ -1,5 +1,5 @@
 // The NVN graphics API as the guest sees it: object state, texture layouts, recorded command buffers and shader
-// programs. Execution belongs to the GPU backend (crate::gpu::metal).
+// programs. Execution belongs to the GPU backends (crate::gpu::metal, crate::gpu::vulkan).
 
 pub mod api;
 pub mod cmd;

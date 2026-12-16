@@ -1500,6 +1500,10 @@ pub(crate) unsafe fn texture_read_texels(
     if tex.is_null() || region.is_null() || data.is_null() || (*tex).storage == 0 {
         return false;
     }
+    // A read the game asked for: pages a GPU guard holds (a render target whose newest contents are still on the GPU)
+    // wait for that work and its write-back, as the game's own read would.
+    #[cfg(nx_native)]
+    let _copy = crate::gpu::metal::rt_guard::guest_copy_scope();
     let t = &*tex;
     let r = &*region;
     let params = texture_layout_params(t);

@@ -111,7 +111,7 @@ fn done() -> u64 {
 
 /// Blocks (signal-safe: atomics and nanosleep only) until `serial` completed; false after 2 s (then the caller goes
 /// on anyway rather than hang the game).
-fn wait_done(serial: u64) -> bool {
+fn wait_done(serial: u64, addr: usize) -> bool {
     if done() >= serial {
         return true;
     }
@@ -130,6 +130,7 @@ fn wait_done(serial: u64) -> bool {
         unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
         if t0.elapsed().as_secs() >= 2 {
             TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            crate::gpu::note_guard_timeout(b"write guard", addr, serial);
             return false;
         }
     }
@@ -309,7 +310,7 @@ unsafe fn release_slot(gen: usize, i: usize) {
         t.end[i].load(Ordering::Acquire),
         t.serial[i].load(Ordering::Acquire),
     );
-    wait_done(serial);
+    wait_done(serial, s);
     if ACTIVE.load(Ordering::Acquire) != gen {
         return; // rebuilt meanwhile: that unprotected this generation's ranges
     }

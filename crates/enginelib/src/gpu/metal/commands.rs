@@ -445,6 +445,7 @@ impl Gfx {
                 }
                 Cmd::BindColorState(s) => {
                     st.color_state = *s;
+                    note_unapplied_color_state(*s);
                 }
                 Cmd::BindChannelMaskState(s) => {
                     st.channel_mask = *s;
@@ -1126,6 +1127,28 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     if stages & 0x2 != 0 || stages == 0 {
         st.fragment_program = Some(program);
     }
+}
+
+/// NVNcolorState parts the Metal pipeline does not apply yet, logged once per value: an alpha test other than ALWAYS
+/// (bits 13..17; Ryujinx specializes fragment shaders by it) and a logic op other than COPY (bits 8..13; Metal has no
+/// logic ops).
+fn note_unapplied_color_state(bits: u32) {
+    static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    let (logic, alpha) = ((bits >> 8) & 0x1F, (bits >> 13) & 0xF);
+    let key = logic | alpha << 8;
+    // No NVN alpha function is 0, so a zero field is a state built without SetDefaults. Logic op 0 is CLEAR, or the
+    // same unset state: logged either way.
+    let alpha_set = alpha != 0 && alpha != crate::nvn::state::ALPHA_FUNC_ALWAYS as u32;
+    let logic_set = logic != crate::nvn::state::LOGIC_OP_COPY as u32;
+    if !alpha_set && !logic_set {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap();
+    if seen.contains(&key) {
+        return;
+    }
+    seen.push(key);
+    println!("[!] Gfx: colour state with alpha test {alpha} / logic op {logic:#x} bound: not applied on Metal yet");
 }
 
 /// A uniform / storage buffer, image or texture bind (Cmd::BindUniformBuffer, BindStorageBuffer, BindImage,

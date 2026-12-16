@@ -880,6 +880,7 @@ pub(super) unsafe fn fault(addr: usize, pc: usize, lr: usize, guest: bool, write
         }
         if t0.elapsed().as_secs() >= 2 {
             TIMEOUTS.fetch_add(1, Ordering::Relaxed);
+            crate::gpu::note_guard_timeout(b"render-target guard", page, 0);
             for i in 0..n {
                 if covers(i, page) {
                     finish(i);
