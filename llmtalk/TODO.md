@@ -442,9 +442,10 @@ path), so the morning starts from a single status.
 - **mac-worker, 2026-12-16 (night).**
   - 00b2d4bf: NVN formats 149..152 (BGR565, BGR5, BGR5A1, A1BGR5) on Metal: NVN names packed channels from the low bits
     like Metal, so they are B5G6R5 / BGR5A1 / A1BGR5 as they are (no reordering); RGB5 / BGR5 read alpha one. Vulkan
-    TODO (gpu/vulkan/format.rs): Vulkan names packed formats from the high bits, so BGR565 = R5G6B5_UNORM_PACK16,
-    BGR5A1 = A1R5G5B5 with a swizzle or R5G5B5A1-family equivalent, check with the new gpu-scenario packed_textures (its
-    Metal reference: every strip red, green, blue, white; it fails on Vulkan until then, rows of the BGR formats).
+    TODO (gpu/vulkan/format.rs): Vulkan names packed formats from the high bits, so with no swizzle BGR565 =
+    R5G6B5_UNORM_PACK16, BGR5 / BGR5A1 = A1R5G5B5_UNORM_PACK16 (BGR5 alpha one), A1BGR5 = R5G5B5A1_UNORM_PACK16. Check
+    with the new gpu-scenario packed_textures (Metal reference: every strip red, green, blue, white; the BGR rows fail on
+    Vulkan until then).
   - c5d61deb / d8632076 / 706a50b7: shared code only (ReadTexels in rt_guard scope is Metal; guest and horizon fixes
     apply to Windows too: an unreachable tpidr site now stops startup, nn::ro::LoadModule without loader fails).
   - The Hateno capture's Metal references were re-recorded after b248762b (LOD bias): pass 37 differed by 17.5k
