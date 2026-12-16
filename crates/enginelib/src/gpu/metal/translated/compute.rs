@@ -92,7 +92,8 @@ impl Gfx {
         for (k, n) in [x, y, z].iter().enumerate() {
             c0[0x200 + 4 * k..0x204 + 4 * k].copy_from_slice(&n.to_le_bytes());
         }
-        for i in 0..18 {
+        // 16 uniform descriptors (0x210..0x310), then the storage ones.
+        for i in 0..16 {
             if let Some(&(a, sz)) = st.uniform_buffers.get(&(STAGE_COMPUTE, i)) {
                 let o = 0x210 + 0x10 * i as usize;
                 c0[o..o + 8].copy_from_slice(&a.to_le_bytes());
