@@ -70,7 +70,7 @@ impl Gfx {
             }
             tc.textures.insert(nvn_tex, v.clone());
             tc.tex_gens.insert(nvn_tex, gen);
-            // The same memory with the same layout must resolve to this view later too: TotK re-initializes texture
+            // The same memory with the same layout must resolve to this view later too: games re-initialize texture
             // objects for transient memory within a frame, so by the time a texture is sampled the root this view was
             // made from may describe other data and the alias search finds nothing. Falling back to a separate Metal
             // texture for the same memory then samples what was never rendered (e.g. empty shadow cascades).
@@ -323,11 +323,11 @@ impl Gfx {
             );
         }
         // Uploaded even for GPU-only (CPU_NO_ACCESS) memory: games keep textures in such pools that depend on these
-        // contents (TotK's HUD) (the pool's initial bytes). Except for a COMPRESSIBLE texture
+        // contents (HUD textures; the pool's initial bytes). Except for a COMPRESSIBLE texture
         // (render targets) where a texture we rendered into had the same storage: NVN requires such textures to be
         // cleared before the GPU reads or writes them when they reuse memory, so their old bytes are never used, and the
-        // CPU cannot have written them since (CPU_NO_ACCESS). Dynamic resolution (Kirby) re-creates its full-screen
-        // targets at their old storage every few seconds; uploading and hashing them would stutter at every resize.
+        // CPU cannot have written them since (CPU_NO_ACCESS). Dynamic resolution can re-create full-screen targets at
+        // their old storage every few seconds; uploading and hashing them would stutter at every resize.
         let stale_rt = !is_compressed
             && t.flags & 0x8 != 0
             && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
@@ -457,13 +457,13 @@ impl Gfx {
                 println!("[refresh] f{} 0x{:x}: {}", presented_frames(), nvn_tex, r)
             }
         };
-        // Only CPU-writable pools: textures in CPU_NO_ACCESS pools are filled by the GPU (e.g. TotK's text rasters),
+        // Only CPU-writable pools: textures in CPU_NO_ACCESS pools are filled by the GPU (e.g. text rasters),
         // and that content lives only in the Metal texture, so re-uploading their stale guest memory would erase it.
         if snap.storage <= 0x10000 || !crate::nvn::api::memory_pool_cpu_writable(snap.storage) {
             why("pool not CPU-writable");
             return;
         }
-        // Compressed textures are mostly streamed assets: TotK's streamer decodes texels into the storage after
+        // Compressed textures are mostly streamed assets: a streamer may decode texels into the storage after
         // nvnTextureInitialize, possibly after the first draw (and reuses storage that held another texture), so they
         // need re-checking too, but full hashes of every one each frame cost too much. They are checked by a sparse
         // sample of each mip level instead and fully re-hashed only when that changes.
@@ -817,7 +817,7 @@ impl Gfx {
                 }
                 (base, level, slice)
             };
-        // The same view of the same root is asked for every frame (TotK re-initializes its transient texture objects):
+        // The same view of the same root is asked for every frame (transient texture objects are re-initialized):
         // reuse it. The cache holds the root, so its pointer cannot be reused for another texture while cached.
         // A root without room for the view (its level / slice offsets plus this texture's levels and layers) does not
         // contain this texture: no alias.
@@ -1069,8 +1069,8 @@ impl Gfx {
 }
 /// Frees Metal textures for memory that has since been reused for other textures: entries of `tex_by_desc` whose storage
 /// address also backs another description, unused for SWEEP_AGE frames and not resolved by any live texture object.
-/// Dynamic resolution (Kirby) re-creates its render targets at the same storage in new sizes every few seconds; without
-/// this the old sizes stay allocated (memory on iOS). Not done at creation: TotK places several transient targets at one
+/// Dynamic resolution can re-create render targets at the same storage in new sizes every few seconds; without this the
+/// old sizes stay allocated (memory on iOS). Not done at creation: a game may place several transient targets at one
 /// storage address within every frame, and evicting the others there would re-create dozens of textures per frame,
 /// uploads and hashes included. Copies of guest data alone at their storage are freed too once unused for UNSHARED_AGE
 /// frames (areas, characters, cutscenes left behind): a later use makes them again from the guest's. So are, on iOS (or
@@ -1276,8 +1276,8 @@ pub(crate) fn storage_id(t: &Tex) -> u64 {
 }
 
 /// GPU-rendered textures in guest memory. On the Switch the GPU writes render targets into memory the CPU shares, and
-/// TotK's texture heap compaction moves textures with CPU copies (aglTextureDataMgr / tera::ImageResourceMgr): the
-/// terrain normal maps it renders once at load would move as zeros, and the grass that fades by them would vanish.
+/// texture heap compaction moves textures with CPU copies: maps rendered once at load (terrain normals) would move as
+/// zeros, and what is drawn from them would vanish.
 /// Exact emulation would
 /// trap CPU reads of GPU-written pages (as Ryujinx does); this approximation copies a render target back into guest
 /// memory one frame after it was drawn, but only targets not drawn in the 4 frames before (rendered once or rarely), so
@@ -1302,8 +1302,8 @@ pub(crate) struct WritebackJob {
 /// Copies last frame's write-back candidates into buffers on the GPU, after the frame's rendering (present synced the
 /// issuer, so their command buffers are committed ahead), and writes the copies an earlier present made into guest
 /// memory once they ran. Reading the textures back on the CPU instead (getBytes) would first wait for the frame's GPU
-/// work and then decompress Apple's lossless framebuffer compression on the CPU, under the game's render-thread lock in
-/// Breath of the Wild.
+/// work and then decompress Apple's lossless framebuffer compression on the CPU, under the game's render-thread lock
+/// where the game holds one across submits.
 /// A scaled render target's write-back: averaged down into a game-size texture and copied into buffers, in a command
 /// buffer of its own (queued after the frame's). False: not possible for its format.
 unsafe fn writeback_scaled(g: &Gfx, st: &mut State, real: &Tex, t: &NvnTexture, bpp: usize) -> bool {
@@ -1391,8 +1391,8 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
         };
         // Drawn again since (the game rendered it in the frame just submitted too): present waited for that rendering
         // to finish, so the write-back copies the newest contents now. Postponing it until the game stops drawing the
-        // target would write textures back after the game moved them (TotK's tera::ImageResourceMgr compacts its
-        // terrain textures with CPU copies) into memory it reused; skipping it would lose targets rendered over a few
+        // target would write textures back after the game moved them (heap compaction with CPU copies) into memory it
+        // reused; skipping it would lose targets rendered over a few
         // consecutive frames and then kept.
         let Some(info) = crate::nvn::layout::format_info(t.format) else {
             continue;
@@ -1422,7 +1422,7 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
         }
         // Guest memory holds the game's size: a scaled target (gpu::scale) is averaged down into a copy at that size,
         // which is what goes back; the target keeps its scale (Ryujinx flushes scaled textures through a scaled-down
-        // copy). Demoting it instead would bring most of BotW's frame back to 1x within seconds.
+        // copy). Demoting it instead would bring most of a frame's targets back to 1x within seconds.
         if tex_scale(&tex) > 1 {
             if real.sampleCount() > 1
                 || crate::gpu::metal::copy::is_depth_stencil(real.pixelFormat())

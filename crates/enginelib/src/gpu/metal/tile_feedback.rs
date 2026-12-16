@@ -1,6 +1,6 @@
 // Same-pass feedback read from the tile (MSL side).
 //
-// TotK's G-buffer decals sample targets of the pass they draw into, at their own pixel, after a barrier that makes the
+// Some draws (G-buffer decals) sample targets of the pass they draw into, at their own pixel, after a barrier that makes the
 // pass's earlier rendering visible to texture reads (translated::feedback_snapshots). Metal keeps a pass's writes in
 // tile memory, so the engine ends the pass before such a draw (often a dozen times a frame; each end stores every
 // attachment and the next pass loads them again, which costs most on the phone's GPU). Apple GPUs can
@@ -14,8 +14,6 @@
 // - the fragment stage samples the texture only at that varying's xy / w (`rewrite`), which then reads the tile.
 // The engine checks the rest per draw (viewport over the whole target, no y flip, the sampled view is the attachment's
 // own level, layer, format and swizzle).
-//
-// The same idea in nxnative (dm/gfx/tools/dmsh_fetch.py, its rendering.md "Same-pass feedback read from the tile").
 
 use std::collections::HashMap;
 
@@ -500,7 +498,7 @@ pub(super) fn same_pixels(t: &Tex, a: &Tex, level: usize, layer: usize) -> bool 
 mod tests {
     use super::*;
 
-    // Cut down from TotK 1.1.2's decal pair s_289733a05368a463 / s_89183acd4f64b6c3.
+    // Cut down from a translated G-buffer decal vertex / fragment pair.
     const VS: &str = "vertex s_v_out s_v(s_v_in in [[stage_in]])
 {
     s_v_out out = {};

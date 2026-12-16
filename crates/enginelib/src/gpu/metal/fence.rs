@@ -19,9 +19,9 @@ pub(super) enum GuestWrite {
 }
 
 /// Records GPU work that writes guest memory (results the game can read after the frame's fence) into the command
-/// buffer being encoded. --early-fence does not wait for it: TotK reads such results right after each frame fence
-/// (occlusion report slots; small compute storage buffers, e.g. s_e7935105553f7e48's 0x160-byte outputs, read by
-/// TotK 1.1.2 main+0x10c4xxx), so it gets them one frame late, as emulators' asynchronous GPU modes do. --early-fence-strict
+/// buffer being encoded. --early-fence does not wait for it: a game that reads such results right after each frame fence
+/// (occlusion report slots, small compute storage buffers) gets them one frame late, as emulators' asynchronous GPU
+/// modes do. --early-fence-strict
 /// falls back to a full wait while any is pending: correct, but in play nearly every frame has some (buffer copies,
 /// occlusion reports, compute storage), so it gains nothing there. --early-fence-trap traps their pages.
 pub(super) fn note_gpu_guest_write(kind: GuestWrite, addr: u64, len: usize) {
@@ -326,7 +326,7 @@ pub(super) fn note_committed(serial: u64) {
 
 /// --early-fence (on by default, =0 disables; changes behaviour): guest-main's nvnSyncWait returns once the frame's
 /// work is committed instead of when the GPU has finished it, so the game's next frame overlaps the GPU's work on this
-/// one (TotK waits on each frame's fence before starting the next); at most one frame overlaps. The game then reads GPU
+/// one (games that wait on each frame's fence before starting the next); at most one frame overlaps. The game then reads GPU
 /// results a frame late (occlusion reports, compute outputs: see note_gpu_guest_write) and may write data the GPU is
 /// still reading. The engine's own readers wait or keep GPU order: render-target write-back
 /// waits for its targets, uniform buffers in memory GPU work of earlier submits writes stay zero-copy until it

@@ -23,8 +23,8 @@ pub(super) struct InFlight {
 
 /// Writes TIMESTAMP reports of a completed command buffer with the time the GPU ran them, as on the Switch: its GPU
 /// start time if no GPU work precedes them in it, else its end time (nanoseconds, host clock). Until then they hold the
-/// CPU time at encode. Games' dynamic resolution (TotK's per-frame start / end pair, read two frames later) measures the
-/// GPU through them.
+/// CPU time at encode. Games' dynamic resolution (a start / end pair per frame, read frames later) measures the GPU
+/// through them.
 pub(super) fn resolve_timestamps(cb: &ProtocolObject<dyn MTLCommandBuffer>, reports: &[(u64, bool)]) {
     let (start, end) = (cb.GPUStartTime(), cb.GPUEndTime());
     if !(end > 0.0 && start > 0.0) {
@@ -187,10 +187,10 @@ pub(super) fn retire_oldest(g: &Gfx, only_if_done: bool) -> bool {
 /// Encoders per Metal command buffer before `maybe_split` commits it (--split-encoders, default 24; 0 = one
 /// command buffer per submit).
 /// --split-draws=N (default 600, 0 = off): end a render encoder after N draws and commit, continuing in a new encoder
-/// that loads the targets. The GPU cannot start an encoder before it ends and its command buffer is committed: TotK's
-/// G-buffer pass (~1000 draws) would otherwise run entirely after it was encoded, in the GPU tail the game waits for.
+/// that loads the targets. The GPU cannot start an encoder before it ends and its command buffer is committed: a
+/// G-buffer pass of ~1000 draws would otherwise run entirely after it was encoded, in the GPU tail the game waits for.
 /// Each cut stores and reloads every attachment, so smaller values cost GPU time (which GPU-bound scenes pay) and
-/// larger ones lengthen the tail; 600 balances the two in TotK.
+/// larger ones lengthen the tail; 600 was measured as the balance on a scene of ~3000 draws.
 pub(super) fn split_draws() -> u32 {
     let s = crate::settings::get();
     // Profiling: --split-draws-from=F gives every draw its own encoder from presented frame F on, so a GPU trace times

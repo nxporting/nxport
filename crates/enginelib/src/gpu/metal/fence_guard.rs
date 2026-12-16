@@ -2,7 +2,7 @@
 //
 // With --early-fence guest-main's frame fence returns once the frame's command buffers are committed, so the game
 // records its next frame while the GPU still runs this one. Draws read vertex, index, storage and some uniform data
-// straight from guest memory (zero-copy pool buffers), and TotK writes the next frame's per-instance data into memory
+// straight from guest memory (zero-copy pool buffers), and a game may write the next frame's per-instance data into memory
 // the running frame still reads (on the Switch the fence would have held it back): single-frame black objects.
 //
 // At encode time every zero-copy binding records its range: GPU reads (vertex / index / uniform buffers, copy sources)

@@ -1,8 +1,8 @@
 // Render targets in CPU-visible memory reach guest memory when the CPU touches them (--rt-guard).
 //
-// On the Switch the GPU renders into memory the CPU shares. Games read some render targets on the CPU (Breath of the
-// Wild's terrain and water height maps around the player, rendered every frame) and move others with CPU copies (TotK's
-// texture heap compaction), so those bytes must be the GPU's. Here render targets live in Metal textures.
+// On the Switch the GPU renders into memory the CPU shares. Games read some render targets on the CPU (height maps
+// rendered every frame and sampled by game logic) and move others with CPU copies (texture heap compaction), so those
+// bytes must be the GPU's. Here render targets live in Metal textures.
 //
 // Only pools created with CPU access (CPU_CACHED / CPU_UNCACHED) can be read by the CPU at all. When a pass renders
 // into a target in such a pool, the target's subresource pages are made inaccessible ("held") and the hold is tagged
@@ -1095,6 +1095,7 @@ pub(super) fn frame_end(frame: u64) {
     }
     let slide = unsafe { _dyld_get_image_vmaddr_slide(0) } as usize;
     let base = crate::guest::exec::crash_handler::get_guest_base();
+    let main_size = crate::guest::exec::crash_handler::main_size();
     let n = (HOST_RELEASES.load(Ordering::Relaxed) as usize).min(RELEASE_LOG);
     for k in 0..n {
         let mut name = [0u8; 16];
@@ -1103,7 +1104,7 @@ pub(super) fn frame_end(frame: u64) {
         let name = String::from_utf8_lossy(&name[..name.iter().position(|&c| c == 0).unwrap_or(16)]).to_string();
         let pc = RELEASE_PC[k].load(Ordering::Relaxed);
         let lr = RELEASE_LR[k].load(Ordering::Relaxed);
-        let at = |a: usize| if a >= base && a < base + (256 << 20) { format!("main+{:#x}", a - base) } else { format!("engine+{:#x}", a.wrapping_sub(slide)) };
+        let at = |a: usize| if a >= base && a - base < main_size { format!("main+{:#x}", a - base) } else { format!("engine+{:#x}", a.wrapping_sub(slide)) };
         println!("[rt-guard]   host release: {} pc {} lr {} addr {:#x}", name, at(pc), at(lr), RELEASE_ADDR[k].load(Ordering::Relaxed));
     }
     {

@@ -342,13 +342,13 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     unsafe { enc.setFragmentTexture_atIndex(Some(&src), 0) };
                     let is_lower_left = crate::nvn::api::window_origin_mode() == 0;
                     let crop_uv: [f32; 4] = if is_lower_left {
-                        // NVN LOWER_LEFT window origin (Kirby; TotK uses UPPER_LEFT): rendering keeps the Switch's memory row order
+                        // NVN LOWER_LEFT window origin: rendering keeps the Switch's memory row order
                         // (clip y is negated, see translated::y_negate), where the first row is the bottom of the screen.
                         // Display rectangle starts at y = cy (bottom) and ends at y = cy + ch (top).
                         // Screen top (in.uv.y = 0) maps to (cy + ch) / th; screen bottom (in.uv.y = 1) maps to cy / th.
                         [cx / tw, (cy + ch) / th, cw / tw, -ch / th]
                     } else {
-                        // UPPER_LEFT (TotK): row 0 is the top of the screen.
+                        // UPPER_LEFT: row 0 is the top of the screen.
                         // Screen top (in.uv.y = 0) maps to cy / th; screen bottom (in.uv.y = 1) maps to (cy + ch) / th.
                         [cx / tw, cy / th, cw / tw, ch / th]
                     };
