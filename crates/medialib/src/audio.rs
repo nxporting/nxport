@@ -119,6 +119,9 @@ pub(crate) struct Opus {
     /// OpusHead's pre-skip: samples (at 48 kHz) at the start that are not part of the stream.
     pre_skip: usize,
     skip: usize,
+    /// After a reset: the next frame says whether decoding starts at the stream's start again (pre-skip applies only
+    /// there; after a seek elsewhere nothing is dropped).
+    after_reset: bool,
     pcm: Vec<i16>,
 }
 
@@ -131,12 +134,15 @@ impl Opus {
         }
         let pre_skip = if head.len() >= 12 { u16::from_le_bytes([head[10], head[11]]) as usize } else { 0 };
         let dec = opus_decoder::OpusDecoder::new(48_000, channels).map_err(|e| format!("opus: {e:?}"))?;
-        Ok(Opus { dec, channels, pre_skip, skip: pre_skip, pcm: vec![0; 5760 * channels] })
+        Ok(Opus { dec, channels, pre_skip, skip: pre_skip, after_reset: false, pcm: vec![0; 5760 * channels] })
     }
 }
 
 impl Decode for Opus {
     fn decode(&mut self, data: &[u8], pts_us: i64, out: &mut VecDeque<Decoded>) -> Result<(), String> {
+        if std::mem::take(&mut self.after_reset) && pts_us <= 0 {
+            self.skip = self.pre_skip;
+        }
         let n = match self.dec.decode(data, &mut self.pcm, false) {
             Ok(n) => n,
             Err(_) => return Ok(()),
@@ -156,6 +162,7 @@ impl Decode for Opus {
         if let Ok(d) = opus_decoder::OpusDecoder::new(48_000, self.channels) {
             self.dec = d;
         }
-        self.skip = self.pre_skip;
+        self.skip = 0;
+        self.after_reset = true;
     }
 }
