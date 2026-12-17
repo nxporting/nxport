@@ -660,6 +660,21 @@ pub struct StageRecord {
 
 /// Compiles the .metal files of `tags` in one Metal compiler launch: {tag: None | (phase, message)}; each AIR is renamed
 /// after its entry point in its sharded directory.
+/// Flags of every stage compile (part of the fingerprint).
+const COMPILE_FLAGS: [&str; 2] = ["-fpreserve-invariance", "-fwrapv"];
+
+/// The Metal compiler's version line, when there is one (part of the fingerprint: another compiler makes other AIR).
+fn compiler_version() -> String {
+    static V: OnceLock<String> = OnceLock::new();
+    V.get_or_init(|| {
+        let Ok(bin) = metal_bin() else { return String::new() };
+        let mut c = Command::new(bin);
+        c.arg("--version");
+        run(c, MAX_RSS_MB).map(|o| o.stdout.lines().next().unwrap_or("").to_string()).unwrap_or_default()
+    })
+    .clone()
+}
+
 /// Compiles a batch of stages. Err when the compiler itself did not run to the end (not found, killed, timed out):
 /// that says nothing about the stages, so it must not be recorded as their failure.
 fn compile_batch(items: &[(String, String)], work: &Path) -> Result<HashMap<String, Option<(String, String)>>, String> {
@@ -667,7 +682,7 @@ fn compile_batch(items: &[(String, String)], work: &Path) -> Result<HashMap<Stri
     // -fpreserve-invariance: [[invariant]] positions (msl_specialize) compute identically in every vertex shader.
     // -fwrapv: signed integer overflow wraps (two's complement) instead of being undefined, matching Maxwell; without
     // it the Metal compiler miscompiled signed index arithmetic that overflows (e.g. a wrong ambient-probe index).
-    cmd.arg("-fpreserve-invariance").arg("-fwrapv").arg("-c").current_dir(work);
+    cmd.args(COMPILE_FLAGS).arg("-c").current_dir(work);
     for (tag, _) in items {
         cmd.arg(stage_metal_path(work, tag));
     }
@@ -695,7 +710,8 @@ fn compile_batch(items: &[(String, String)], work: &Path) -> Result<HashMap<Stri
         .collect())
 }
 
-/// Hash of everything that changes what a stage translates to: the decompiler, the MSL passes, the tool flags.
+/// Hash of everything that changes what a stage translates to: the decompiler, the MSL passes, the tool flags, the
+/// compiler.
 fn fingerprint() -> String {
     let mut bytes = Vec::new();
     bytes.extend(sass2spv::SOURCE_HASH.as_bytes());
@@ -704,6 +720,9 @@ fn fingerprint() -> String {
     bytes.extend(code(include_str!("../../../metalshaderlib/src/msl_specialize.rs")));
     bytes.extend(code(include_str!("../../../metalshaderlib/src/tiny_kernels.rs")));
     bytes.extend(code(include_str!("batch_kernels.rs")));
+    bytes.extend(code(include_str!("arg_kernels.rs")));
+    bytes.extend(COMPILE_FLAGS.join(" ").as_bytes());
+    bytes.extend(compiler_version().as_bytes());
     bytes.extend(crate::translation::fingerprint().as_bytes());
     bytes.extend(b"spirv-cross --msl-version 30000 --msl-decoration-binding");
     // Which control section a stage is translated with (stage_ctrl): per-stage sections, no borrowing between variants.
