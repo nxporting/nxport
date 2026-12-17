@@ -40,8 +40,13 @@ impl Gfx {
         if let Some(t) = tc.textures.get(&nvn_tex) {
             if tc.tex_gens.get(&nvn_tex) == Some(&gen) {
                 let t = t.clone();
-                if crate::nvn::api::take_texture_dirty(nvn_tex) {
-                    self.upload_texture(&t, &snap);
+                if let Some(regions) = crate::nvn::api::take_texture_dirty_regions(nvn_tex) {
+                    // Guest memory is the whole texture only where the GPU has not rendered into it: there the texels
+                    // the guest wrote are uploaded, the rest stays what the GPU rendered.
+                    match regions {
+                        Some(r) if tc.gpu_written.contains(&storage_id(&t)) && self.upload_regions(&t, &snap, &r) => {}
+                        _ => self.upload_texture(&t, &snap),
+                    }
                 }
                 {
                     if tc.tex_memo.len() > 1 << 16 {
@@ -931,6 +936,52 @@ impl Gfx {
     }
 
     /// Fills every level / layer of `tex` from the guest's block-linear (or pitch-linear) storage.
+    /// Uploads the texel regions the guest wrote into a block-linear 2D / array / cube texture's guest memory. False
+    /// (nothing uploaded) for textures this does not cover: linear, 3D, multisample, depth / stencil.
+    pub(super) unsafe fn upload_regions(&self, tex: &Tex, t: &NvnTexture, regions: &[crate::nvn::api::DirtyRegion]) -> bool {
+        let tt = tex.textureType();
+        if !matches!(tt, MTLTextureType::Type2D | MTLTextureType::Type2DArray | MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray)
+            || (t.flags & 0x10 != 0)
+            || (t.flags & 0x40 != 0)
+            || t.storage <= 0x10000
+            || matches!(tex.pixelFormat(), MTLPixelFormat::Depth32Float_Stencil8 | MTLPixelFormat::Stencil8)
+        {
+            return false;
+        }
+        let Some(info) = crate::nvn::layout::format_info(t.format) else {
+            return false;
+        };
+        let p = texture_params(t);
+        let layout = crate::nvn::layout::compute_layout(&p);
+        let (bw, bh) = (info.block_w as usize, info.block_h as usize);
+        let mut buf: Vec<u8> = Vec::new();
+        for r in regions {
+            let (lw, lh) = (((t.width as usize) >> r.level).max(1), ((t.height as usize) >> r.level).max(1));
+            let (x, y) = (r.x.max(0) as usize, r.y.max(0) as usize);
+            let (w, h) = ((r.w.max(0) as usize).min(lw.saturating_sub(x)), (r.h.max(0) as usize).min(lh.saturating_sub(y)));
+            if w == 0 || h == 0 || r.level >= tex.mipmapLevelCount() || r.layer as usize >= layout.layers.max(1) as usize {
+                continue;
+            }
+            let bpr = w.div_ceil(bw) * info.bytes as usize;
+            buf.resize(bpr * h.div_ceil(bh), 0);
+            let slice_off = r.layer as usize * layout.layer_stride as usize;
+            if !crate::nvn::layout::read_texels_2d(t.storage as *const u8, slice_off, &p, r.level, x as i32, y as i32, w as i32, h as i32, buf.as_mut_ptr()) {
+                return false;
+            }
+            let slice = if tt == MTLTextureType::Type2D { 0 } else { r.layer as usize };
+            tex.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+                MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } },
+                r.level,
+                slice,
+                std::ptr::NonNull::new(buf.as_mut_ptr() as *mut libc::c_void).unwrap(),
+                bpr,
+                0,
+            );
+        }
+        TEXSTAT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
     pub(super) unsafe fn upload_texture(&self, tex: &Tex, t: &NvnTexture) {
         TEXSTAT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         journal(|| {

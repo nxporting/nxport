@@ -1319,10 +1319,41 @@ pub fn texture_dirty_gen() -> u64 {
     DIRTY_GEN.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// A region of one level and layer the guest wrote texels into (texels; nvnTextureWriteTexels).
+#[derive(Clone, Copy, Debug)]
+pub struct DirtyRegion {
+    pub level: usize,
+    pub layer: u32,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// Per snapshot generation marked dirty: the regions written, or None when the whole texture may have changed. A
+/// generation missing here counts as whole.
+static DIRTY_REGIONS: std::sync::LazyLock<std::sync::Mutex<rustc_hash::FxHashMap<u64, Option<Vec<DirtyRegion>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
 pub fn mark_texture_dirty(tex: usize) {
+    mark_dirty(tex, None);
+}
+
+/// `regions`: what was written, or None for the whole texture.
+fn mark_dirty(tex: usize, regions: Option<&[DirtyRegion]>) {
     // Insert first: a reader that sees the new generation must also find the entry (memos record the generation and
     // skip take_texture_dirty while it is unchanged).
     if let Some((g, _)) = texture_snapshot(tex) {
+        {
+            let mut m = DIRTY_REGIONS.lock().unwrap();
+            if m.len() > 4096 {
+                m.clear();
+            }
+            match (m.entry(g).or_insert_with(|| Some(Vec::new())), regions) {
+                (Some(v), Some(r)) => v.extend_from_slice(r),
+                (e, _) => *e = None,
+            }
+        }
         DIRTY_GENS.lock().unwrap().insert(g);
     }
     DIRTY_TEXTURES.lock().unwrap().insert(tex);
@@ -1337,10 +1368,17 @@ pub fn texture_dirty_pending(tex: usize) -> bool {
 
 /// True (once) if the guest wrote into `tex` since the executor last looked.
 pub fn take_texture_dirty(tex: usize) -> bool {
+    take_texture_dirty_regions(tex).is_some()
+}
+
+/// Once, if the guest wrote into `tex` since the executor last looked: the regions it wrote (Some(None): the whole
+/// texture may have changed).
+pub fn take_texture_dirty_regions(tex: usize) -> Option<Option<Vec<DirtyRegion>>> {
     let source = COPY_SOURCE.lock().unwrap().get(&tex).copied();
     let gen = source.or_else(|| texture_snapshot(tex).map(|(g, _)| g));
     let by_gen = gen.is_some_and(|g| DIRTY_GENS.lock().unwrap().remove(&g));
-    DIRTY_TEXTURES.lock().unwrap().remove(&tex) || by_gen
+    let regions = gen.and_then(|g| DIRTY_REGIONS.lock().unwrap().remove(&g)).flatten();
+    (DIRTY_TEXTURES.lock().unwrap().remove(&tex) || by_gen).then_some(regions)
 }
 
 /// Writes one full mip level (layer 0) of tightly packed texels into the texture's guest memory (render-target
@@ -1376,11 +1414,16 @@ pub(crate) unsafe fn texture_write_texels(
     if tex.is_null() || region.is_null() || data.is_null() || (*tex).storage == 0 {
         return;
     }
-    if mark {
-        mark_texture_dirty(tex as usize);
-    }
     let t = &*tex;
     let r = &*region;
+    if mark {
+        let (level, layer) = if view.is_null() { (0usize, 0u32) } else { ((*view).min_level as usize, (*view).min_layer as u32) };
+        let regions: Vec<DirtyRegion> = (0..r.d.max(1))
+            .map(|z| DirtyRegion { level, layer: layer + (r.z.max(0) + z) as u32, x: r.x, y: r.y, w: r.w, h: r.h })
+            .collect();
+        // 3D textures: depth slices share blocks, the whole texture is uploaded.
+        mark_dirty(tex as usize, (t.target != crate::nvn::layout::NVN_TARGET_3D).then_some(&regions[..]));
+    }
     let params = texture_layout_params(t);
     let layout = crate::nvn::layout::compute_layout(&params);
     let (level, layer) = if view.is_null() {
