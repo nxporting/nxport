@@ -435,6 +435,9 @@ path), so the morning starts from a single status.
   equivalents): pipeline caches keyed with the sample count and the depth-compare flag; a binding past its pool is
   the wrapped pool from its address on (not a copy); draws without a fragment stage still rasterize (depth, occlusion);
   an empty scissor draws nothing.
+  a94b6901 (shared): nvnMultisampleStateSet* flags take a u32 and narrow it. 42dfb390 (Metal): nvnTextureWriteTexels
+  marks carry their regions (nvn::api::take_texture_dirty_regions); a GPU-written texture uploads only those. If Vulkan
+  re-uploads whole textures on a WriteTexels mark, the same applies there.
 
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
