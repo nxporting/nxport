@@ -1021,7 +1021,8 @@ pub(crate) fn engine_ptr(a: usize) -> Option<usize> {
         .map(|i| ALIAS[i].load(Ordering::Acquire) + (a - START[i].load(Ordering::Acquire)))
 }
 
-/// Guest memory [addr, addr+len) was released (pool finalized, region freed): its holds end without a write-back.
+/// Guest memory [addr, addr+len) was released (pool finalized, region freed): the holds on its bytes end without a
+/// write-back. Bytes, not pages: a hold on the other bytes of a page shared with the released memory keeps its data.
 pub(crate) fn released(addr: usize, len: usize) {
     if HIGH.load(Ordering::Acquire) == 0 {
         return;
@@ -1029,8 +1030,8 @@ pub(crate) fn released(addr: usize, len: usize) {
     let n = HIGH.load(Ordering::Acquire).min(SLOTS);
     for i in 0..n {
         if STATE[i].load(Ordering::Acquire) == HELD
-            && START[i].load(Ordering::Acquire) < addr + len
-            && END[i].load(Ordering::Acquire) > addr
+            && BSTART[i].load(Ordering::Acquire) < addr + len
+            && BEND[i].load(Ordering::Acquire) > addr
         {
             super::watch_log(BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire), || format!("rt-guard hold {:#x}..{:#x} ended: memory released", BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire)));
             unsafe { finish(i) };
