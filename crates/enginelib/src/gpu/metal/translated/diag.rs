@@ -834,11 +834,12 @@ pub(crate) static ROOT_STATS: [std::sync::atomic::AtomicU64; 2] = [
     std::sync::atomic::AtomicU64::new(0),
 ];
 
-/// Frame journal: render targets drawn this frame by (guest storage, width, height) -> Metal root id, and the stale
+/// Frame journal: render targets drawn this frame by (guest storage, width, height, Metal pixel format) -> Metal root
+/// id (memory the game reuses for another format is another texture), and the stale
 /// samples already reported this frame. Cleared when the journal rotates.
 pub(crate) static FRAME_RT_ROOTS: std::sync::Mutex<
     Option<(
-        rustc_hash::FxHashMap<(usize, usize, usize), u64>,
+        rustc_hash::FxHashMap<(usize, usize, usize, u64), u64>,
         rustc_hash::FxHashSet<(usize, u64)>,
     )>,
 > = std::sync::Mutex::new(None);
@@ -846,7 +847,7 @@ pub(crate) static FRAME_RT_ROOTS: std::sync::Mutex<
 /// The previous frame's render targets (same key): a sample before this frame renders that memory reads last frame's
 /// contents (temporal effects), which live in the Metal texture last frame rendered into.
 pub(crate) static PREV_RT_ROOTS: std::sync::Mutex<
-    Option<rustc_hash::FxHashMap<(usize, usize, usize), u64>>,
+    Option<rustc_hash::FxHashMap<(usize, usize, usize, u64), u64>>,
 > = std::sync::Mutex::new(None);
 
 /// --history-targets=WxH: render targets of that size drawn this frame (guest storage, texture), copied into the
@@ -882,7 +883,7 @@ pub(crate) fn note_frame_rt(storage: usize, t: &Tex) {
     let mut g = FRAME_RT_ROOTS.lock().unwrap();
     g.get_or_insert_with(Default::default)
         .0
-        .insert((storage, t.width(), t.height()), id);
+        .insert((storage, t.width(), t.height(), t.pixelFormat().0 as u64), id);
 }
 
 /// A sampled texture whose guest memory (same size) was rendered this frame into a different Metal texture: the draw
@@ -897,7 +898,7 @@ pub(crate) unsafe fn journal_stale_sample(handle: u64, t: &Tex) {
     let id = root_id(t);
     let mut g = FRAME_RT_ROOTS.lock().unwrap();
     let (rts, seen) = g.get_or_insert_with(Default::default);
-    let key = (info.storage, t.width(), t.height());
+    let key = (info.storage, t.width(), t.height(), t.pixelFormat().0 as u64);
     if let Some(&rt) = rts.get(&key) {
         if rt != id && seen.insert((info.storage, id)) {
             super::journal(|| {
