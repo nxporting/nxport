@@ -64,7 +64,9 @@ impl Pack {
         let mut p = dict.end;
         let n = u32_at(p)?;
         p += 4;
-        let mut stages = HashMap::with_capacity(n);
+        // A damaged pack is refused, never trusted for sizes: each entry takes at least 18 bytes, and a stage's source
+        // is far below 64 MiB (it sizes the decompression buffer).
+        let mut stages = HashMap::with_capacity(n.min(data.len().saturating_sub(p) / 18));
         for _ in 0..n {
             let len = u16::from_le_bytes(data.get(p..p + 2)?.try_into().ok()?) as usize;
             let name = std::str::from_utf8(data.get(p + 2..p + 2 + len)?).ok()?.to_string();
@@ -72,7 +74,10 @@ impl Pack {
             let off = u64::from_le_bytes(data.get(p..p + 8)?.try_into().ok()?) as usize;
             let (clen, slen) = (u32_at(p + 8)?, u32_at(p + 12)?);
             p += 16;
-            data.get(off..off + clen)?;
+            data.get(off..off.checked_add(clen)?)?;
+            if slen > 64 << 20 {
+                return None;
+            }
             stages.insert(name, (off, clen, slen));
         }
         Some(Pack { data, dict, stages })
@@ -97,6 +102,18 @@ impl Pack {
 
 #[cfg(test)]
 mod tests {
+    /// A pack claiming four billion stages is refused without allocating for them.
+    #[test]
+    fn damaged_count() {
+        let mut data = super::MAGIC.to_vec();
+        data.extend(0u32.to_le_bytes()); // no dictionary
+        data.extend(u32::MAX.to_le_bytes());
+        let path = std::env::temp_dir().join(format!("nxport_source_pack_bad_{}", std::process::id()));
+        std::fs::write(&path, &data).unwrap();
+        assert!(super::Pack::open(&path).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn round_trip() {
         let dir = std::env::temp_dir().join(format!("nxport_source_pack_{}", std::process::id()));
