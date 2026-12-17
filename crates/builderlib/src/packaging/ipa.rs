@@ -342,7 +342,8 @@ fn ios_artifact(name: &str) -> Option<PathBuf> {
             candidates.push(parent.join(name));
         }
     }
-    candidates.into_iter().find(|p| p.is_file())
+    // Built for iOS (or its simulator): the macOS engine of the same name sits beside the builder too.
+    candidates.into_iter().find(|p| p.is_file() && matches!(crate::macho::build_platform(p), Some(2 | 7)))
 }
 
 /// The .ipa `build` writes for game `name` in `out_dir`.

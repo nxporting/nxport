@@ -51,6 +51,30 @@ fn dylib_cmd(cmd: u32, name: &str, current: u32, compat: u32) -> Vec<u8> {
 }
 
 /// Writes the dylib (install name `install_name`) holding `image` and signs it ad hoc.
+/// The platform a 64-bit Mach-O file says it is built for (its LC_BUILD_VERSION: 1 macOS, 2 iOS, 7 iOS simulator).
+pub fn build_platform(path: &Path) -> Option<u32> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = vec![0u8; 0x8000];
+    let n = std::io::Read::read(&mut f, &mut head).ok()?;
+    let b = &head[..n];
+    let u32_at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
+    if u32_at(0)? != 0xfeed_facf {
+        return None;
+    }
+    let (count, mut at) = (u32_at(16)?, 32usize);
+    for _ in 0..count {
+        let (cmd, size) = (u32_at(at)?, u32_at(at + 4)? as usize);
+        if cmd == 0x32 {
+            return u32_at(at + 8);
+        }
+        if size == 0 {
+            return None;
+        }
+        at += size;
+    }
+    None
+}
+
 pub fn write_guest_dylib(image: &[u8], out: &Path, platform: Platform, install_name: &str) -> Result<(), String> {
     let img_len = image.len().next_multiple_of(PAGE);
     let text_size = PAGE + img_len;
@@ -218,4 +242,25 @@ pub fn sign(path: &Path, entitlements: Option<&Path>) -> Result<(), String> {
         return Err(format!("codesign {}: {}", path.display(), String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod platform_tests {
+    /// This test program is a macOS Mach-O.
+    #[test]
+    fn reads_this_programs_platform() {
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(super::build_platform(&exe), Some(1));
+        assert_eq!(super::build_platform(std::path::Path::new("Cargo.toml")), None);
+    }
+
+    /// A dylib written for iOS reads as iOS.
+    #[test]
+    fn reads_an_ios_dylib() {
+        let out = std::env::temp_dir().join(format!("nxport_platform_test_{}.dylib", std::process::id()));
+        super::write_guest_dylib(&[0u8; 16], &out, super::Platform::IOS, "@rpath/T.framework/T").unwrap();
+        let p = super::build_platform(&out);
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(p, Some(2));
+    }
 }
