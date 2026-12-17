@@ -16,6 +16,8 @@ struct Mkv {
     scale_ns: u64,
     /// The track whose keyframes seeks land on (the first video track), and its keyframe times, read on the first seek.
     video: Option<u64>,
+    /// Its codec and, for AVC, the NAL length size (avcC): frames in BlockGroups carry no keyframe flag.
+    video_codec: (Codec, usize),
     keyframes: Option<Vec<u64>>,
     frame: Frame,
 }
@@ -32,6 +34,7 @@ pub(crate) fn open(path: &Path) -> Result<(Vec<Track>, Box<dyn Demux>), String> 
     let mut tracks = Vec::new();
     let mut index = Vec::new();
     let mut video = None;
+    let mut video_codec = (Codec::Unknown, 4);
     for t in file.tracks() {
         let id = t.codec_id();
         let codec = match id {
@@ -65,6 +68,7 @@ pub(crate) fn open(path: &Path) -> Result<(Vec<Track>, Box<dyn Demux>), String> 
             track.fps = t.default_duration().map_or(0.0, |d| 1e9 / d.get() as f64);
             if video.is_none() {
                 video = Some(t.track_number().get());
+                video_codec = (codec, track.private.get(4).map_or(4, |b| (b & 3) as usize + 1));
             }
         }
         if let Some(a) = t.audio() {
@@ -82,7 +86,7 @@ pub(crate) fn open(path: &Path) -> Result<(Vec<Track>, Box<dyn Demux>), String> 
             }
         }
     }
-    let demux = Mkv { path: path.to_path_buf(), file, index, scale_ns, video, keyframes: None, frame: Frame::default() };
+    let demux = Mkv { path: path.to_path_buf(), file, index, scale_ns, video, video_codec, keyframes: None, frame: Frame::default() };
     Ok((tracks, Box::new(demux)))
 }
 
@@ -100,6 +104,41 @@ fn frame_interval_ns(path: &Path, number: u64, scale_ns: u64) -> Option<u64> {
     times.windows(2).map(|w| w[1] - w[0]).filter(|&d| d > 0).min().map(|d| d * scale_ns)
 }
 
+/// A SimpleBlock says whether it is a keyframe; a frame in a BlockGroup does not (it is one when the group has no
+/// ReferenceBlock, which the demuxer does not report), so its own bitstream says.
+fn is_keyframe(frame: &Frame, (codec, nal_len): (Codec, usize)) -> bool {
+    if let Some(k) = frame.is_keyframe {
+        return k;
+    }
+    let d = &frame.data;
+    match codec {
+        // Uncompressed header: frame_marker(2) profile_low profile_high [reserved_zero if profile 3]
+        // show_existing_frame frame_type (0 = KEY_FRAME).
+        Codec::Vp9 => {
+            let Some(&b) = d.first() else { return false };
+            let profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
+            let at = if profile == 3 { 2 } else { 3 };
+            let show_existing = (b >> at) & 1 == 1;
+            !show_existing && (b >> (at - 1)) & 1 == 0
+        }
+        // Frame tag bit 0: 0 = key frame.
+        Codec::Vp8 => d.first().is_some_and(|b| b & 1 == 0),
+        // Length-prefixed NAL units: an IDR slice (type 5).
+        Codec::Avc => {
+            let mut i = 0;
+            while i + nal_len < d.len() {
+                let len = d[i..i + nal_len].iter().fold(0usize, |a, &b| a << 8 | b as usize);
+                if d[i + nal_len] & 0x1f == 5 {
+                    return true;
+                }
+                i += nal_len + len;
+            }
+            false
+        }
+        _ => true,
+    }
+}
+
 impl Mkv {
     fn keyframes(&mut self) -> &[u64] {
         if self.keyframes.is_none() {
@@ -107,7 +146,7 @@ impl Mkv {
             if let (Some(v), Ok(mut f)) = (self.video, open_file(&self.path)) {
                 let mut frame = Frame::default();
                 while let Ok(true) = f.next_frame(&mut frame) {
-                    if frame.track == v && frame.is_keyframe != Some(false) {
+                    if frame.track == v && is_keyframe(&frame, self.video_codec) {
                         k.push(frame.timestamp);
                     }
                 }
@@ -130,7 +169,11 @@ impl Demux for Mkv {
             return Some(Sample {
                 track,
                 pts_us: (self.frame.timestamp * self.scale_ns / 1000) as i64,
-                key: self.frame.is_keyframe.unwrap_or(true),
+                key: if Some(self.frame.track) == self.video {
+                    is_keyframe(&self.frame, self.video_codec)
+                } else {
+                    self.frame.is_keyframe.unwrap_or(true)
+                },
                 data: std::mem::take(&mut self.frame.data),
             });
         }
