@@ -211,6 +211,28 @@ unsafe fn store(a: u64, size: u32, v: u64) {
     }
 }
 
+/// LDAR: an acquire load of 1 << `size` bytes (aligned, as the instruction requires).
+unsafe fn load_acquire(a: u64, size: u32) -> u64 {
+    use std::sync::atomic::*;
+    match size {
+        0 => AtomicU8::from_ptr(a as *mut u8).load(Ordering::Acquire) as u64,
+        1 => AtomicU16::from_ptr(a as *mut u16).load(Ordering::Acquire) as u64,
+        2 => AtomicU32::from_ptr(a as *mut u32).load(Ordering::Acquire) as u64,
+        _ => AtomicU64::from_ptr(a as *mut u64).load(Ordering::Acquire),
+    }
+}
+
+/// STLR: a sequentially consistent store (not reordered with a later LDAR).
+unsafe fn store_release(a: u64, size: u32, v: u64) {
+    use std::sync::atomic::*;
+    match size {
+        0 => AtomicU8::from_ptr(a as *mut u8).store(v as u8, Ordering::SeqCst),
+        1 => AtomicU16::from_ptr(a as *mut u16).store(v as u16, Ordering::SeqCst),
+        2 => AtomicU32::from_ptr(a as *mut u32).store(v as u32, Ordering::SeqCst),
+        _ => AtomicU64::from_ptr(a as *mut u64).store(v, Ordering::SeqCst),
+    }
+}
+
 /// An integer or vector register load or store of one register at `a`. `opc` as encoded. False: not supported.
 unsafe fn load_store(c: &mut Cpu, rt: u32, a: u64, size: u32, opc: u32, vector: bool) -> bool {
     if vector {
@@ -658,16 +680,15 @@ unsafe fn step(c: &mut Cpu, w: u32, pc: u64) -> Option<u64> {
         }
         return Some(next);
     }
-    // Load-acquire, store-release: stronger than the host needs for its own loads, so a fence each.
+    // Load-acquire, store-release, as lifted code does them (runtime/cpu.h lda / stl): an STLR is not reordered with
+    // a later LDAR, which fences around plain accesses do not give.
     if w & 0x3FFF_FC00 == 0x08DF_FC00 {
-        let v = load(rsp(c, rn), bits(w, 31, 30));
-        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+        let v = load_acquire(rsp(c, rn), bits(w, 31, 30));
         wz(c, rd, v, true);
         return Some(next);
     }
     if w & 0x3FFF_FC00 == 0x089F_FC00 {
-        std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
-        store(rsp(c, rn), bits(w, 31, 30), rz(c, rd));
+        store_release(rsp(c, rn), bits(w, 31, 30), rz(c, rd));
         return Some(next);
     }
     // Load / store pair.
