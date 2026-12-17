@@ -51,6 +51,8 @@ impl Gfx {
         memo_key.extend(p.attr_bits.iter().map(|b| b.map_or(u64::MAX, |b| b as u64)));
         memo_key.extend(p.vertex_streams.iter().copied());
         memo_key.push(use_ab as u64);
+        // The memo holds the pipeline, which is built for the targets' sample count.
+        memo_key.push(p.nvn_targets.2 as u64);
         // Consecutive draws mostly repeat the previous draw's inputs: compare with those before hashing.
         let last_hit = env
             .cx
@@ -324,6 +326,29 @@ impl Gfx {
             &layout.repack,
             &layout.pipe,
         );
+        // The vertex stage's storage buffers share Metal's buffer indices with the vertex streams (VB_BASE - s), the
+        // default attribute and the extra sampler table: a storage buffer on one of those would be bound over or under
+        // the other one. Refused instead of drawn with the wrong buffer.
+        {
+            let taken = |i: u32| {
+                let i = i as usize;
+                (i <= VB_BASE && i > VB_BASE - MAX_STREAMS && streams_used[VB_BASE - i])
+                    || (i == DEFAULT_ATTR_BUFFER && needs_default_attr)
+                    || (i == EXTRA_SAMPLER_BUFFER && vs.textures.len() > EXTRA_SAMPLER_BASE)
+            };
+            let table_on_stream =
+                vs.textures.len() > EXTRA_SAMPLER_BASE && streams_used[VB_BASE - EXTRA_SAMPLER_BUFFER];
+            let clash = vs.sbuffers.iter().map(|b| b.0).find(|&i| taken(i)).or(table_on_stream.then_some(EXTRA_SAMPLER_BUFFER as u32));
+            if let Some(i) = clash {
+                static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+                let mut w = WARNED.lock().unwrap_or_else(|e| e.into_inner());
+                if !w.contains(&vs.entry) {
+                    w.push(vs.entry.clone());
+                    println!("[!] Gfx: vertex stage {} needs Metal buffer {} for two things (storage buffer or sampler table, and vertex input); draw skipped", vs.entry, i);
+                }
+                return false;
+            }
+        }
 
         let _ph_t1 = if super::phases_on() {
             Some(std::time::Instant::now())
@@ -389,16 +414,20 @@ impl Gfx {
             {
                 (sx, sy, sw, sh) = (0, 0, 1, 1);
             }
-            let x = (sx.max(0) as usize).min(mw.saturating_sub(1));
-            let y = (sy.max(0) as usize).min(mh.saturating_sub(1));
+            // The scissor within the target; an empty one passes no fragment, so the draw has nothing to do (its vertex
+            // stage's storage writes, which NVN would still run, are the one difference).
+            let (x0, y0) = (sx.max(0) as i64, sy.max(0) as i64);
+            let x1 = (sx as i64 + sw.max(0) as i64).min(mw as i64);
+            let y1 = (sy as i64 + sh.max(0) as i64).min(mh as i64);
+            if x1 <= x0 || y1 <= y0 {
+                if super::tracing_frame() {
+                    println!("[ftrace] draw has an empty scissor: nothing drawn");
+                }
+                return true;
+            }
             env.cx.ec.scissor(
                 &enc,
-                MTLScissorRect {
-                    x,
-                    y,
-                    width: (sw.max(1) as usize).min(mw - x),
-                    height: (sh.max(1) as usize).min(mh - y),
-                },
+                MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize },
             );
         }
 

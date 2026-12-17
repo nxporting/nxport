@@ -78,6 +78,8 @@ impl Gfx {
         }
         let wrap_base = base & !(VM_PAGE - 1);
         let wrap_end = (base + size + VM_PAGE - 1) & !(VM_PAGE - 1);
+        // The binding is the wrapped pool from `addr` on (see above).
+        let len = len.min(wrap_end.saturating_sub(addr));
         // Keyed by the exact wrapped range: pools come and go, and several small pools can share a page, so a buffer
         // made for an earlier pool at the same page is not valid for this one.
         if let Some(b) = pool_buffers.get(&(wrap_base, wrap_end)) {

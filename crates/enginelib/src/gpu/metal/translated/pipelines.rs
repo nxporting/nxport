@@ -928,9 +928,8 @@ pub(crate) fn pipeline_descriptor(
             desc.setStencilAttachmentPixelFormat(depth_pf);
         }
     }
-    if fs.is_none() {
-        desc.setRasterizationEnabled(false);
-    }
+    // Without a fragment stage the draw still rasterizes (depth, stencil and occlusion counts), as on NVN; no target
+    // is written (write masks above).
 
     Some(desc)
 }

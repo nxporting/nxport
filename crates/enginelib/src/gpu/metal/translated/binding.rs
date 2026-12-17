@@ -330,7 +330,8 @@ impl Gfx {
         let want = MTLTextureType(tb.declared as _);
         // Bindings repeat thousands of times per submit: reuse this submit's resolution of the same pool texture while
         // nothing it depends on changed (see BindMemo). --no-bind-memo disables.
-        let memo_key = (tex_id, tb.declared);
+        // A depth-compare binding resolves differently (the depth twin) from a plain one of the same texture type.
+        let memo_key = (tex_id, tb.declared | (tb.shadow as usize) << 63);
         // No texture object or pool slot changed since the memo was made: its lookups would find the same objects.
         let table_epoch = crate::nvn::api::tex_table_epoch();
         {
@@ -632,9 +633,6 @@ impl Gfx {
         }
         let pf = metal_format(rt.view_format as i32).0;
         let key = (Retained::as_ptr(t) as usize, rt.level as usize, pf.0 as u64);
-        if let Some(p) = st.bc_proxies.get(&key) {
-            return Some(p.clone());
-        }
         let level = rt.level as usize;
         let (w, h) = ((t.width() >> level).max(1), (t.height() >> level).max(1));
         // One proxy slice per render-target layer: cube faces count (a cube has arrayLength 1 and six faces; a cube
@@ -644,6 +642,18 @@ impl Gfx {
             MTLTextureType::TypeCubeArray => 6 * t.arrayLength(),
             _ => t.arrayLength().max(1),
         };
+        // Keyed by the target's address, which a later texture can reuse: the proxy must have that texture's shape.
+        if let Some(p) = st.bc_proxies.get(&key) {
+            let depth = if t.textureType() == MTLTextureType::Type3D { (t.depth() >> level).max(1) } else { 1 };
+            let layers = if t.textureType() == MTLTextureType::Type3D { 1 } else { slices };
+            if p.width() == w.div_ceil(info.block_w as usize)
+                && p.height() == h.div_ceil(info.block_h as usize)
+                && p.depth().max(1) == depth
+                && p.arrayLength().max(1) == layers
+            {
+                return Some(p.clone());
+            }
+        }
         let desc = MTLTextureDescriptor::new();
         desc.setTextureType(if t.textureType() == MTLTextureType::Type3D {
             MTLTextureType::Type3D
