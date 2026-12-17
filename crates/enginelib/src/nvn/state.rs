@@ -621,7 +621,9 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateSetDefaults(s: *mut MultisampleS
 macro_rules! ms_flag {
     ($set:ident, $get:ident, $shift:expr) => {
         #[no_mangle]
-        pub unsafe extern "C" fn $set(s: *mut MultisampleState, v: u8) {
+        pub unsafe extern "C" fn $set(s: *mut MultisampleState, v_raw: u32) {
+            // Narrow argument: only its low byte is defined (AAPCS64 callers do not extend it).
+            let v = v_raw as u8;
             setbits!(*s, $shift, 1, (v != 0) as u64);
         }
         #[no_mangle]
