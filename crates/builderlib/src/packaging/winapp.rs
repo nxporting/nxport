@@ -98,6 +98,12 @@ pub fn pack(o: &Options) -> Result<Option<PathBuf>, String> {
     std::fs::write(&sdl, SDL3_DLL).map_err(|e| format!("{}: {e}", sdl.display()))?;
 
     let mods = o.app.join("Mods");
+    // The app's Mods folder is rebuilt from the mods source: a source inside it would be deleted first.
+    if let (Some(src), Ok(dst)) = (o.mods.and_then(|m| m.canonicalize().ok()), mods.canonicalize()) {
+        if src.starts_with(&dst) {
+            return Err(format!("the mods folder {} is inside the app's own Mods folder", src.display()).into());
+        }
+    }
     let _ = std::fs::remove_dir_all(&mods);
     let mut any_mods = false;
     if let Some(m) = o.mods.filter(|m| m.is_dir()) {
