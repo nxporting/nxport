@@ -333,8 +333,6 @@ fn ios_artifact(name: &str) -> Option<PathBuf> {
         PathBuf::from("target/engines/aarch64-apple-ios/release").join(name),
         PathBuf::from("target/aarch64-apple-ios/release").join(name),
         PathBuf::from("target/ios").join(name),
-        PathBuf::from("target/ios/work/Payload/Kirby.app/Frameworks").join(name),
-        PathBuf::from("target/work/Payload/TotK.app/Frameworks").join(name),
     ];
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
