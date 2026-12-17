@@ -24,7 +24,7 @@ use objc2_metal::{
     MTLTextureType,
 };
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU16, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::Tex;
@@ -44,8 +44,9 @@ pub(crate) fn enabled() -> bool {
 }
 
 thread_local! {
-    /// Inside our memcpy / memmove / memset replacements called by guest code: such faults wait like guest code.
-    static GUEST_COPY: Cell<bool> = const { Cell::new(false) };
+    /// Inside our memcpy / memmove / memset replacements called by guest code: such faults wait like guest code. Atomic:
+    /// only the signal handler reads it, and a plain store before a libc call that cannot see it may be optimized away.
+    static GUEST_COPY: AtomicBool = const { AtomicBool::new(false) };
 }
 
 /// Marks the current thread as running a guest-requested memory copy until the guard is dropped.
@@ -53,10 +54,13 @@ pub(crate) fn guest_copy_scope() -> impl Drop {
     struct Scope(bool);
     impl Drop for Scope {
         fn drop(&mut self) {
-            GUEST_COPY.with(|e| e.set(self.0));
+            std::sync::atomic::compiler_fence(Ordering::SeqCst);
+            GUEST_COPY.with(|e| e.store(self.0, Ordering::Relaxed));
         }
     }
-    Scope(GUEST_COPY.with(|e| e.replace(true)))
+    let old = GUEST_COPY.with(|e| e.swap(true, Ordering::Relaxed));
+    std::sync::atomic::compiler_fence(Ordering::SeqCst);
+    Scope(old)
 }
 
 // Slot table. The signal handler reads the atomics only.
@@ -863,7 +867,7 @@ pub(super) unsafe fn fault(addr: usize, pc: usize, lr: usize, guest: bool, write
         return false;
     }
     LAST_RETRY.with(|r| r.set(0));
-    if !(guest || GUEST_COPY.with(|g| g.get())) {
+    if !(guest || GUEST_COPY.with(|g| g.load(Ordering::Relaxed))) {
         let k = HOST_RELEASES.fetch_add(1, Ordering::Relaxed) as usize;
         if k < RELEASE_LOG {
             RELEASE_PC[k].store(pc, Ordering::Relaxed);

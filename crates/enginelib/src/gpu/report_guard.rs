@@ -25,7 +25,7 @@
 // first fault per page with thread, PC, caller and whether it hit a pending report slot (to see what shares report pages).
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 const PAGE: usize = 0x4000;
@@ -35,7 +35,8 @@ const REPORTS: usize = 4096;
 
 thread_local! {
     /// Inside engine work on a game thread (the Presentation Thread's submit encodes the very reports it would wait for).
-    static IN_ENGINE: Cell<bool> = const { Cell::new(false) };
+    /// Atomic: only the signal handler reads it, and plain stores around code that never reads it may be optimized away.
+    static IN_ENGINE: AtomicBool = const { AtomicBool::new(false) };
     /// The last fault answered with a plain retry and when (see `repeated`).
     static LAST_RETRY: Cell<(usize, Option<std::time::Instant>)> = const { Cell::new((0, None)) };
 }
@@ -45,10 +46,13 @@ pub(crate) fn engine_scope() -> impl Drop {
     struct Scope(bool);
     impl Drop for Scope {
         fn drop(&mut self) {
-            IN_ENGINE.with(|e| e.set(self.0));
+            std::sync::atomic::compiler_fence(Ordering::SeqCst);
+            IN_ENGINE.with(|e| e.store(self.0, Ordering::Relaxed));
         }
     }
-    Scope(IN_ENGINE.with(|e| e.replace(true)))
+    let old = IN_ENGINE.with(|e| e.swap(true, Ordering::Relaxed));
+    std::sync::atomic::compiler_fence(Ordering::SeqCst);
+    Scope(old)
 }
 
 static CODE_START: AtomicUsize = AtomicUsize::new(0);
@@ -90,7 +94,7 @@ fn within(r: &[AtomicUsize; 2], a: usize) -> bool {
 /// the submit producing the reports needs (the gfx state lock), and would deadlock.
 pub(crate) fn may_wait(pc: usize, lr: usize) -> bool {
     crate::guest::exec::tls::is_guest_thread()
-        && !IN_ENGINE.with(|e| e.get())
+        && !IN_ENGINE.with(|e| e.load(Ordering::Relaxed))
         && ((pc >= CODE_START.load(Ordering::Acquire) && pc < CODE_END.load(Ordering::Acquire))
             || (crate::guest::frames::in_hle_stubs(lr) && !within(&ENGINE_TEXT, pc)))
 }
