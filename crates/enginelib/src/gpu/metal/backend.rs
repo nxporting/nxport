@@ -135,7 +135,8 @@ impl Backend for Metal {
 
     fn release_for_gpu(&self, addr: usize, len: usize) {
         unsafe { super::tex_backing::open_overlapping(addr, len) };
-        super::rt_guard::superseded(addr, len);
+        // No newer data reaches the memory here (the GPU may access it): holds on it stay. GPU writes end the holds
+        // on their own bytes where they are encoded (note_gpu_guest_write, reports).
     }
 
     fn read_texture(&self, texture: usize, gen: u32, level: u32, layer: u32) -> Option<crate::gpu::Texels> {
