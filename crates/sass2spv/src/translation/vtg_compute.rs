@@ -1,10 +1,8 @@
 // Vertex / geometry stages run as Metal compute (Metal has no geometry or tessellation stage). Ported from Ryujinx's
-// ResourceReservations + the VertexToCompute / GeometryToCompute transforms, with nxnative's host execution (a VS-capture
-// pass writes each vertex's outputs to a storage buffer; the geometry stage then runs as a compute kernel reading those
-// records and writing an output vertex buffer + index buffer; a reader vertex shader rasterizes the result). This module
-// is the binding layout + the per-vertex I/O offset map both sides agree on.
-//
-// See work/notes/geometry_replay_plan.md for the full design and the nxnative/Ryujinx sources.
+// ResourceReservations + the VertexToCompute / GeometryToCompute transforms. A VS-capture pass writes each vertex's
+// outputs to a storage buffer; the geometry stage then runs as a compute kernel reading those records and writing an
+// output vertex buffer + index buffer; a reader vertex shader rasterizes the result. This module is the binding layout
+// + the per-vertex I/O offset map both sides agree on.
 
 use crate::ir::{IoVariable, StorageKind};
 use crate::translation::definitions::IoUsage;

@@ -48,7 +48,7 @@ impl Actor {
     // Added methods.
 
     /// Puts it in other pause groups. The game sets them only when it makes the actor; nothing in it changes them later
-    /// (work/re: its own per-actor pause mask only pauses parts of one actor).
+    /// (its own per-actor pause mask only pauses parts of one actor).
     pub fn set_pause_groups(&self, groups: [u32; 2]) {
         let Some(at) = AT.get() else { return };
         for (o, g) in at.pause_groups.into_iter().zip(groups) {

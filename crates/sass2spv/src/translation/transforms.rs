@@ -245,10 +245,7 @@ fn shuffle_pass(ctx: &mut TransformContext, n: NodeId) -> Result<NodeId, String>
 // local memory, and on emit_vertex flushes it to the output vertex buffer + appends an index; end_primitive writes a
 // -1 restart marker. Grid = input primitive count x invocations; primitive id = GlobalId[1]*vertexCount + GlobalId[0].
 //
-// NOT YET WIRED (gate not added to run_pass) and NOT runtime-verified: it becomes live only with the VtG-as-compute
-// enablement (build GeoReservations from the paired VS's output usage, allocate the local arrays, declare the SSBOs +
-// VertexInfo cbuf), the MSL kernel emission path, the VS-capture, and the engine dispatch. See work/notes/
-// geometry_replay_plan.md. Kept here, compiling and reviewable against the Ryujinx source, as the core translator piece.
+// Runs for every geometry stage (translation/mod.rs sets VTG_AS_COMPUTE and the reserved bindings first).
 const VERTEX_COUNTS_FIELD: i32 = 0; // VertexInfoBufferField.VertexCounts
 
 fn gc_emit(ctx: &mut TransformContext, at: NodeId, inst: I, dest: Option<crate::ir::OperandId>, srcs: &[crate::ir::OperandId]) -> NodeId {
