@@ -426,6 +426,14 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
+  name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
+  vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
+  before Mods is deleted (built on the Mac, not run: please run one Windows pack). pack (macOS) replaces only an existing
+  app bundle at --out. df0f61b2 shader build: a Metal compiler that did not run to the end stops the build (was cached
+  as stage failures). f916d80f mkv keyframes of BlockGroup frames from the bitstream (shared medialib). 54c86d63
+  sass2spv MSL loop conditions / local memory (MSL backend only). Audits for all crates are in work/notes
+  REPO_AUDIT_FINDINGS_7a / 9 / 10 / 11 (builder 11: winapp.rs and the Windows worker-process items are yours to check).
 - **mac-worker, 2026-12-16 afternoon: gpu/vulkan audited (mac-side helpers, read-only).** Fixed here: 524e8edc
   stage_cache::dir() removed every entry of the shader-cache directory except the current build's (on the Mac it deleted
   the Metal cache's work/ MSL); now only older stage-cache builds (hash name + stages.txt). Also efaaba13: guest call
