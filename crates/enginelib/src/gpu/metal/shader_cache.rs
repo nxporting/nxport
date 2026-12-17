@@ -433,7 +433,8 @@ fn index() -> Option<&'static Index> {
 /// index.txt (records in the cache index format) and <entry>.metal (the specialized source, compiled again when the game
 /// first uses the stage). <program> is the executable's path (an installed app and development builds keep their own),
 /// <build> the engine's size and time and the translator's source hash: a rebuilt engine or translator starts over, and
-/// removes the folders of its earlier builds.
+/// removes the folders of its earlier builds. Each <program> folder names its executable in program.txt; folders whose
+/// executable is gone (or that name none) are removed.
 fn runtime_dir() -> Option<&'static std::path::Path> {
     static D: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     D.get_or_init(|| {
@@ -441,9 +442,18 @@ fn runtime_dir() -> Option<&'static std::path::Path> {
             return None;
         }
         let exe = std::env::current_exe().ok()?;
-        let base = crate::profile::data_dir()?
-            .join("translated_shaders")
-            .join(format!("{:016x}", fnv1a64(exe.as_os_str().as_encoded_bytes())));
+        let root = crate::profile::data_dir()?.join("translated_shaders");
+        let program = format!("{:016x}", fnv1a64(exe.as_os_str().as_encoded_bytes()));
+        for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            if e.file_name() == program.as_str() || !e.path().is_dir() {
+                continue;
+            }
+            let owner = std::fs::read_to_string(e.path().join("program.txt")).ok();
+            if !owner.is_some_and(|p| std::path::Path::new(p.trim_end()).exists()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+        let base = root.join(program);
         let mut id = Vec::new();
         let m = std::fs::metadata(&exe).ok()?;
         let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -458,6 +468,7 @@ fn runtime_dir() -> Option<&'static std::path::Path> {
         }
         let d = base.join(name);
         std::fs::create_dir_all(&d).ok()?;
+        let _ = std::fs::write(base.join("program.txt"), exe.as_os_str().as_encoded_bytes());
         Some(d)
     })
     .as_deref()
