@@ -48,7 +48,11 @@ impl Record {
     /// Where the file is placed: a 3x4 matrix, by rows.
     fn placed(&self) -> Option<[f32; 12]> {
         let at = self.0 + AT.get()?.record_transform;
-        // SAFETY: the record's matrix.
+        // The record may go with its map file meanwhile (another thread unloads it).
+        if !crate::profile::readable(at as usize, 48) {
+            return None;
+        }
+        // SAFETY: readable just now.
         Some(unsafe { (at as *const [f32; 12]).read_unaligned() })
     }
 

@@ -40,7 +40,7 @@ impl PlacementMgr {
 
     /// Goes through the PreActors of the loaded map files that are in use, until `stop`. On the game's thread.
     pub fn each(&self, mut stop: impl FnMut(PreActor, u64) -> bool) {
-        let Some(size) = PRE_ACTOR.get().map(|p| p.size) else { return };
+        let Some(size) = PRE_ACTOR.get().map(|p| p.size).filter(|&s| s > 0) else { return };
         for (first, room) in self.groups() {
             for p in (first..first + room * size).step_by(size as usize).map(PreActor) {
                 if let Some(hash) = p.hash() {
@@ -85,7 +85,7 @@ impl PlacementMgr {
 
     /// Whether `p` is one of its groups' PreActors.
     pub fn contains(&self, p: PreActor) -> bool {
-        let Some(size) = PRE_ACTOR.get().map(|p| p.size) else { return false };
+        let Some(size) = PRE_ACTOR.get().map(|p| p.size).filter(|&s| s > 0) else { return false };
         self.groups().into_iter().any(|(first, room)| p.0 >= first && p.0 < first + room * size && (p.0 - first) % size == 0)
     }
 

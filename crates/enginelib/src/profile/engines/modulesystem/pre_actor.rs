@@ -247,7 +247,11 @@ fn is_pointer(actor: u64) -> bool {
 }
 
 fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
-    // SAFETY: a member of a live PreActor or actor.
+    // A PreActor or actor may be freed meanwhile (its map file unloaded on another thread).
+    if !crate::profile::readable(addr as usize, N * 4) {
+        return None;
+    }
+    // SAFETY: readable just now.
     Some(unsafe { (addr as *const [f32; N]).read_unaligned() })
 }
 
