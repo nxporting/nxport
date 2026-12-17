@@ -476,12 +476,17 @@ impl Gfx {
         if tc.gpu_written.contains(&storage_id(&t)) {
             // Rendered targets rt_guard holds reach guest memory: once all of the texture's bytes hold what was rendered
             // there (written back, or newer data) and no hold waits, guest memory is the texture again, as after
-            // writeback_pass. The game may then write it on the CPU (TotK moves terrain maps between textures with CPU
-            // copies): check it like any CPU-written texture, against its hash from before the GPU wrote it. Targets
-            // rt_guard does not hold, and bytes it knows the rendering missed, stay Metal's.
+            // writeback_pass. The game may then write it on the CPU (games move rendered textures with CPU copies): check
+            // it like any CPU-written texture, against its hash from before the GPU wrote it. Targets rt_guard does not
+            // hold, and bytes it knows the rendering missed, stay Metal's.
             let id = storage_id(&t);
             let total = layout_of(&snap).total as usize;
-            let reproduced = rt_guard::enabled()
+            // The mark is the root texture's: only a description of the whole root (not a view of some of its levels or
+            // layers, whose other bytes may be rendered only in Metal) can clear it.
+            let whole_root = id == Retained::as_ptr(&t) as *const () as u64
+                && snap.levels.max(1) as usize >= t.mipmapLevelCount();
+            let reproduced = whole_root
+                && rt_guard::enabled()
                 && rt_guard::holdable(&t, snap.storage, snap.format, snap.samples, snap.storage, total)
                 && rt_guard::reproduced(snap.storage, total);
             if !reproduced {

@@ -44,13 +44,14 @@ pub(crate) fn enabled() -> bool {
 }
 
 thread_local! {
-    /// Inside our memcpy / memmove / memset replacements called by guest code: such faults wait like guest code. Atomic:
+    /// Inside an access of guest memory made for guest code (our memcpy / memmove / memset replacements) that holds no
+    /// engine lock: its faults wait like guest code. Atomic:
     /// only the signal handler reads it, and a plain store before a libc call that cannot see it may be optimized away.
     static GUEST_COPY: AtomicBool = const { AtomicBool::new(false) };
 }
 
-/// Marks the current thread as running a guest-requested memory copy until the guard is dropped.
-pub(crate) fn guest_copy_scope() -> impl Drop {
+/// Marks the current thread as accessing guest memory for guest code, holding no engine lock, until the guard is dropped.
+pub(crate) fn guest_access_scope() -> impl Drop {
     struct Scope(bool);
     impl Drop for Scope {
         fn drop(&mut self) {
@@ -76,6 +77,9 @@ static ALIAS: [AtomicUsize; SLOTS] = [const { AtomicUsize::new(0) }; SLOTS];
 static SERIAL: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
 /// A guest access waits for this slot's write-back.
 static REQ: [AtomicU8; SLOTS] = [const { AtomicU8::new(0) }; SLOTS];
+/// Set while write_back copies the slot's rendering into guest memory: a supersede that ends the hold waits for it, so
+/// the older rendering never lands after the newer data.
+static WRITING: [AtomicU8; SLOTS] = [const { AtomicU8::new(0) }; SLOTS];
 /// Presented frame the slot was last held in.
 static FRAME: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
 /// Holds not touched for this many frames are written back in the background and end (render-once targets would
@@ -417,10 +421,27 @@ unsafe fn finish(i: usize) {
     }
 }
 
+/// Ends hold `i` after its write-back unless it was held again since its serial was `s` (a newer rendering, whose own
+/// command buffer decides). Whether it ended.
+unsafe fn finish_unless_reheld(i: usize, s: u64) -> bool {
+    let _table = TABLE.lock().unwrap();
+    if SERIAL[i].load(Ordering::Acquire) != s {
+        return false;
+    }
+    finish(i);
+    true
+}
+
 /// Ends the holds whose bytes overlap [start, end) without a write-back, except one of exactly those bytes when
 /// `keep` (signal-safe). Newer data reached that memory (or is about to): writing the older rendering back later would
 /// overwrite it. Bytes, not pages: mip levels and layers share pages without sharing texels.
 unsafe fn supersede(start: usize, end: usize, keep: bool, why: Option<&str>) {
+    supersede_with(start, end, keep, false, why)
+}
+
+/// supersede; `rendering`: the newer data is another rendering (its own hold covers [start, end)), so an older hold
+/// that keeps bytes outside it keeps holding those (written back by bytes) instead of ending.
+unsafe fn supersede_with(start: usize, end: usize, keep: bool, rendering: bool, why: Option<&str>) {
     if LIVE.load(Ordering::Acquire) == 0 || start >= HI.load(Ordering::Relaxed) || end <= LO.load(Ordering::Relaxed) {
         return;
     }
@@ -436,11 +457,26 @@ unsafe fn supersede(start: usize, end: usize, keep: bool, why: Option<&str>) {
         }
         let (s, e) = (BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
         if s < end && e > start && !(keep && (s, e) == (start, end)) {
+            // The newer data covers [start, end) only: the rest of the hold's bytes are the older rendering's.
+            let (low, high) = ((s, s.max(start.min(e))), (e.min(end.max(s)), e));
+            let (low_len, high_len) = (low.1 - low.0, high.1 - high.0);
+            if rendering && low_len + high_len > 0 {
+                // Keep holding the larger rest; the other one (both: newer data inside the hold) is not written back.
+                let (kept, lost) = if low_len >= high_len { (low, high) } else { (high, low) };
+                BSTART[i].store(kept.0, Ordering::Release);
+                BEND[i].store(kept.1, Ordering::Release);
+                mark_unwritten(lost.0, lost.1);
+                continue;
+            }
             DROPS.fetch_add(1, Ordering::Relaxed);
-            // The newer data covers [start, end) only: the rest of the hold's bytes are rendered and not written back.
-            mark_unwritten(s, s.max(start.min(e)));
-            mark_unwritten(e.min(end.max(s)), e);
+            mark_unwritten(low.0, low.1);
+            mark_unwritten(high.0, high.1);
             finish(i);
+            // A write-back already copying (it saw the hold before it ended) finishes before the newer data goes in.
+            std::sync::atomic::fence(Ordering::SeqCst);
+            while WRITING[i].load(Ordering::SeqCst) != 0 {
+                std::hint::spin_loop();
+            }
             if let Some(w) = why {
                 super::journal(|| format!("  rt-guard end {:#x}..{:#x} without write-back: {} {:#x}..{:#x}", s, e, w, start, end));
             }
@@ -494,7 +530,7 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
     };
     let a = t.storage + layer * layout.layer_stride as usize + off as usize;
     let (start, end) = (a & !(PAGE - 1), (a + size as usize + PAGE - 1) & !(PAGE - 1));
-    supersede(a, a + size as usize, true, Some("render target"));
+    supersede_with(a, a + size as usize, true, true, Some("render target"));
     // Rendered, but not reproducible: memory under it keeps no hold either (done above).
     if !holdable(tex, t.storage, t.format, t.samples, a, size as usize) {
         return;
@@ -525,10 +561,11 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
                     match oldest {
                         Some(i) => {
                             drop(table);
+                            let s = SERIAL[i].load(Ordering::Acquire);
                             let done = rendered(i);
                             if done {
                                 write_back(i);
-                                finish(i);
+                                finish_unless_reheld(i, s);
                             }
                             table = TABLE.lock().unwrap();
                             (done && STATE[i].load(Ordering::Acquire) == FREE).then_some(i)
@@ -684,6 +721,13 @@ fn params(t: &NvnTexture) -> crate::nvn::layout::TextureParams {
 }
 
 /// Writes slot `i`'s texels into guest memory through its alias (write-back thread, after its command buffer completed).
+struct WritingEnd(usize);
+impl Drop for WritingEnd {
+    fn drop(&mut self) {
+        WRITING[self.0].store(0, Ordering::SeqCst);
+    }
+}
+
 unsafe fn write_back(i: usize) {
     let table = TABLE.lock().unwrap();
     let Some(pl) = table.get(i).and_then(|p| p.as_ref()) else {
@@ -715,20 +759,37 @@ unsafe fn write_back(i: usize) {
         pl.level,
         slice,
     );
+    // Either supersede sees WRITING and waits for the copy, or the copy sees the hold ended and is skipped.
+    WRITING[i].store(1, Ordering::SeqCst);
+    if STATE[i].load(Ordering::SeqCst) != HELD {
+        WRITING[i].store(0, Ordering::SeqCst);
+        return;
+    }
+    let _writing = WritingEnd(i);
     let (start, alias) = (START[i].load(Ordering::Acquire), ALIAS[i].load(Ordering::Acquire));
     // The texture's storage as seen through the alias (it may begin before the held range: layers and levels).
     let storage = alias.wrapping_add(pl.t.storage.wrapping_sub(start));
-    crate::nvn::layout::write_texels_2d(
-        storage as *mut u8,
-        pl.layer * layout.layer_stride as usize,
-        &p,
-        pl.level,
-        0,
-        0,
-        w as i32,
-        h as i32,
-        buf.as_ptr(),
-    );
+    let slice_off = pl.layer * layout.layer_stride as usize;
+    let (Some(&level_off), Some(&level_size)) = (layout.level_offsets.get(pl.level), layout.level_sizes.get(pl.level)) else {
+        return;
+    };
+    let (off, size) = (slice_off + level_off as usize, level_size as usize);
+    let level_at = pl.t.storage + off;
+    let (bs, be) = (BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
+    if (bs, be) == (level_at, level_at + size) {
+        crate::nvn::layout::write_texels_2d(storage as *mut u8, slice_off, &p, pl.level, 0, 0, w as i32, h as i32, buf.as_ptr());
+    } else {
+        // The hold owns part of the level now (newer renderings took the rest, supersede): lay the level out over a
+        // copy of what guest memory holds and write back only the hold's bytes.
+        let level = (storage as *mut u8).wrapping_add(off);
+        let mut scratch = std::slice::from_raw_parts(level, size).to_vec();
+        let base = scratch.as_mut_ptr().wrapping_sub(off);
+        crate::nvn::layout::write_texels_2d(base, slice_off, &p, pl.level, 0, 0, w as i32, h as i32, buf.as_ptr());
+        let (from, to) = (bs.max(level_at) - level_at, be.min(level_at + size).saturating_sub(level_at));
+        if from < to {
+            std::ptr::copy_nonoverlapping(scratch.as_ptr().add(from), level.add(from), to - from);
+        }
+    }
     clear_unwritten(BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
     WRITEBACKS.fetch_add(1, Ordering::Relaxed);
 }
@@ -780,10 +841,9 @@ fn start_thread() {
                         objc2::rc::autoreleasepool(|_| unsafe { write_back(i) });
                         super::journal(|| format!("  rt-guard write-back {:#x}..{:#x} (held since frame {})", START[i].load(Ordering::Acquire), END[i].load(Ordering::Acquire), FRAME[i].load(Ordering::Acquire)));
                         super::watch_log(BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire), || format!("rt-guard write-back {:#x}..{:#x} (held since frame {})", BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire), FRAME[i].load(Ordering::Acquire)));
-                        // A newer rendering held it meanwhile: its own command buffer decides.
-                        if SERIAL[i].load(Ordering::Acquire) == s {
-                            unsafe { finish(i) };
-                        } else {
+                        // A newer rendering held it meanwhile: its own command buffer decides. Checked under the table
+                        // lock hold() re-holds a slot under, so the check and the end cannot straddle a re-hold.
+                        if !unsafe { finish_unless_reheld(i, s) } {
                             pending = true;
                         }
                     }
@@ -811,9 +871,20 @@ fn start_thread() {
 /// Reads `buf.len()` bytes at `a` through a hold's second mapping when they lie on one held page and outside every
 /// hold's bytes there.
 unsafe fn read_unheld(a: usize, buf: &mut [u8]) -> bool {
-    let page = a & !(PAGE - 1);
-    if buf.is_empty() || (a + buf.len() - 1) & !(PAGE - 1) != page {
+    let Some(src) = unheld_alias(a, buf.len()) else {
         return false;
+    };
+    let mut got = 0u64;
+    mach_vm_read_overwrite(mach_task_self_, src as u64, buf.len() as u64, buf.as_mut_ptr() as u64, &mut got) == 0
+        && got == buf.len() as u64
+}
+
+/// The address of [a, a+len) in a hold's second mapping when the bytes lie on one held page and outside every hold's
+/// bytes there (signal-safe). Valid while a hold covers the page: aliases are freed two frames after their hold ends.
+unsafe fn unheld_alias(a: usize, len: usize) -> Option<usize> {
+    let page = a & !(PAGE - 1);
+    if len == 0 || (a + len - 1) & !(PAGE - 1) != page {
+        return None;
     }
     let n = HIGH.load(Ordering::Acquire).min(SLOTS);
     let mut src = 0;
@@ -821,18 +892,15 @@ unsafe fn read_unheld(a: usize, buf: &mut [u8]) -> bool {
         if !covers(i, page) {
             continue;
         }
-        if a < BEND[i].load(Ordering::Acquire) && a + buf.len() > BSTART[i].load(Ordering::Acquire) {
-            return false;
+        if a < BEND[i].load(Ordering::Acquire) && a + len > BSTART[i].load(Ordering::Acquire) {
+            return None;
         }
         let alias = ALIAS[i].load(Ordering::Acquire);
         if src == 0 && alias != 0 {
             src = alias + (a - START[i].load(Ordering::Acquire));
         }
     }
-    let mut got = 0u64;
-    src != 0
-        && mach_vm_read_overwrite(mach_task_self_, src as u64, buf.len() as u64, buf.as_mut_ptr() as u64, &mut got) == 0
-        && got == buf.len() as u64
+    (src != 0).then_some(src)
 }
 
 /// Signal-handler hook: true if `addr` is on a held page (the access is then retried).
