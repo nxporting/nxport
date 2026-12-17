@@ -2,7 +2,7 @@
 // place is kept as the last extra one, so both are loaded. The player's update would set the first one back every frame;
 // it does not while a cutscene keeps it, and now while the editor has it either.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::reference_position::ReferencePositions;
@@ -50,17 +50,20 @@ fn update() {
 }
 
 // Hooks: the player's update, where it looks at how many cutscenes keep the first position and skips setting it
-// (a count at x27 + 0x88), now also skips it while the editor has it.
+// (a count in the reference position manager), now also skips it while the editor has it.
+
+/// Where the manager keeps that count (from the version's own load of it).
+static COUNT_AT: AtomicUsize = AtomicUsize::new(0);
 
 /// Sets this up for the game, before its code runs.
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, at: At) {
     let (site, was) = (at.kept, at.kept_code);
-    const MOV_X0_X27: u32 = 0xaa1b_03e0;
-    const BL: u32 = 0x9400_0000;
-    const CBNZ_W0_68: u32 = 0x3500_0340;
-    let [_, adrp, ldr_x19, _, ldr_x23, _] = was;
-    let code = vec![MOV_X0_X27, BL, adrp, ldr_x19, ldr_x23, CBNZ_W0_68];
+    let Some((code, count_at)) = replacement(was) else {
+        println!("[!] Reference position: main+{site:#x}: not the expected count check");
+        return;
+    };
+    COUNT_AT.store(count_at, Ordering::Relaxed);
     if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &was, code, 1, crate::hle!(kept(_))) {
         println!("[!] Reference position: main+{site:#x}: {e}");
         return;
@@ -68,10 +71,26 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     crate::profile::game_thread::each_frame(update);
 }
 
+/// The check's new code (the manager to x0, a call to `kept`, the two loads it moved past, and a cbnz in the b.gt's
+/// place: the same distance to the same target) and the count's offset in the manager, from the version's own code:
+/// `ldr w8, [xN, #off]` (32-bit, unsigned offset) ... `b.gt`.
+fn replacement(was: [u32; 6]) -> Option<(Vec<u32>, usize)> {
+    let [ldr_count, adrp, ldr_x19, _, ldr_x23, b_gt] = was;
+    if ldr_count & 0xffc0_0000 != 0xb940_0000 || b_gt & 0xff00_001f != 0x5400_000c {
+        return None;
+    }
+    const MOV_X0: u32 = 0xaa00_03e0; // orr x0, xzr, xN
+    const BL: u32 = 0x9400_0000;
+    const CBNZ_W0: u32 = 0x3500_0000;
+    let manager = (ldr_count >> 5) & 31;
+    let code = vec![MOV_X0 | manager << 16, BL, adrp, ldr_x19, ldr_x23, CBNZ_W0 | (b_gt & 0x00ff_ffe0)];
+    Some((code, (((ldr_count >> 10) & 0xfff) * 4) as usize))
+}
+
 /// Whether something other than the player places the first one.
 #[cfg(nx_runtime)]
 unsafe extern "C" fn kept(manager: u64) -> u32 {
-    (TAKEN.load(Ordering::Relaxed) || *((manager + 0x88) as *const i32) > 0) as u32
+    (TAKEN.load(Ordering::Relaxed) || *((manager as usize + COUNT_AT.load(Ordering::Relaxed)) as *const i32) > 0) as u32
 }
 
 /// Where a version keeps it (main + offset) and its members.
@@ -80,4 +99,16 @@ pub struct At {
     /// ldr x23, [x23, #..]; b.gt #0x68`, as the version has it.
     pub kept: usize,
     pub kept_code: [u32; 6],
+}
+
+#[cfg(test)]
+mod tests {
+    /// TotK 1.1.2's check gives the code that was written out by hand before (mov x0, x27; cbnz w0, +0x68; +0x88).
+    #[test]
+    fn totk_1_1_2() {
+        let was = [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c];
+        let (code, at) = super::replacement(was).unwrap();
+        assert_eq!(code, vec![0xaa1b_03e0, 0x9400_0000, 0xf001_d797, 0xf940_0b73, 0xf941_62f7, 0x3500_0340]);
+        assert_eq!(at, 0x88);
+    }
 }
