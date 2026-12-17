@@ -426,6 +426,16 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-17.** cc60f672 (shared, all platforms): report_guard's engine_scope flag and rt_guard's
+  guest-copy flag are atomics with signal fences: as plain thread-local Cells the compiler dropped the stores around
+  calls (hle_memset never set it), so the fault handler never saw them. If Vulkan's guard (gpu/vulkan/guard.rs) or
+  anything else keeps a thread-local flag only a signal handler reads, it has the same bug. ceacdbfd, 9be7b87f,
+  950c785a: Metal rt_guard (ordered write-backs, byte-precise write-backs, gpu_written only cleared by the whole root;
+  not Vulkan code, but the same rules apply to Vulkan's settle model). 2b1747ec (Metal draws; check the Vulkan
+  equivalents): pipeline caches keyed with the sample count and the depth-compare flag; a binding past its pool is
+  the wrapped pool from its address on (not a copy); draws without a fragment stage still rasterize (depth, occlusion);
+  an empty scissor draws nothing.
+
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
   vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
