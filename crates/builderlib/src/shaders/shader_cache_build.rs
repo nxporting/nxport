@@ -1189,8 +1189,11 @@ pub fn build(o: &Options) -> Result<(), String> {
         println!("[+] {} stages failed with their tiny-pass kernels; {} compile without them", n, fixed);
     }
     for (code, weak, mut rec, tag) in prepared {
+        // Compiled from the text before the tiny kernels: the variants appended after them are gone too.
         if no_tiny.contains(&tag) {
             rec.tk = false;
+            rec.tb = None;
+            rec.ab = None;
         }
         match compiled.get(&tag).cloned().flatten() {
             None => add_record(&mut records, rec, weak), // identical stages dumped at different addresses
