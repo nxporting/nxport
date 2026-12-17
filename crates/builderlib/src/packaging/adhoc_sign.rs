@@ -16,6 +16,14 @@ fn sha256(d: &[u8]) -> [u8; 32] {
     Sha256::digest(d).into()
 }
 
+/// A file's SHA-256, read in pieces (bundles carry game files of gigabytes).
+fn sha256_file(p: &Path) -> Result<[u8; 32], String> {
+    let mut f = fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let mut h = Sha256::new();
+    std::io::copy(&mut f, &mut h).map_err(|e| format!("{}: {e}", p.display()))?;
+    Ok(h.finalize().into())
+}
+
 fn u32_at(d: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(d[o..o + 4].try_into().unwrap())
 }
@@ -276,7 +284,7 @@ fn code_resources(bundle: &Path, executable: &str) -> Result<String, String> {
     rel.sort();
     let mut entries = String::new();
     for (r, p) in &rel {
-        let hash = sha256(&fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?);
+        let hash = sha256_file(p)?;
         entries += &format!("<key>{}</key><dict><key>hash2</key><data>{}</data></dict>\n", super::xml_escape(r), base64(&hash));
     }
     let rules = "<dict><key>^.*</key><true/></dict>";
@@ -452,5 +460,19 @@ mod tests {
     #[test]
     fn refuses_values_it_cannot_encode() {
         assert!(entitlement_keys("<key>a</key><string>x</string>").is_err());
+    }
+}
+
+#[cfg(test)]
+mod file_hash_tests {
+    /// Hashing a file in pieces gives the hash of its whole contents.
+    #[test]
+    fn same_as_whole() {
+        let p = std::env::temp_dir().join(format!("nxport_sha_{}", std::process::id()));
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 13) as u8).collect();
+        std::fs::write(&p, &data).unwrap();
+        let streamed = super::sha256_file(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(streamed, super::sha256(&data));
     }
 }
