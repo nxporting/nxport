@@ -25,8 +25,9 @@ pub fn write(root: &Path, out: &Path, stored: &dyn Fn(&str) -> bool) -> Result<(
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", out.display());
-    let _ = fs::remove_file(out);
-    let file = fs::File::create(out).map_err(|e| err(&e))?;
+    // Written beside it and moved into place when complete: a failed zip keeps the previous one.
+    let part = out.with_extension("partial");
+    let file = fs::File::create(&part).map_err(|e| err(&e))?;
     let mut z = zip::ZipWriter::new(std::io::BufWriter::new(file));
     let base = root.parent().ok_or_else(|| format!("{}: no parent folder", root.display()))?;
     let mut stack = vec![root.to_path_buf()];
@@ -54,7 +55,7 @@ pub fn write(root: &Path, out: &Path, stored: &dyn Fn(&str) -> bool) -> Result<(
         }
     }
     z.finish().map_err(|e| err(&e))?.flush().map_err(|e| err(&e))?;
-    Ok(())
+    fs::rename(&part, out).map_err(|e| err(&e))
 }
 
 #[cfg(test)]

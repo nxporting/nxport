@@ -415,10 +415,6 @@ fn icons(dump: &Path, title_id: u64, app: &Path) -> Result<String, String> {
 <key>CFBundleIcons~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array></dict></dict>".into())
 }
 
-fn xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 const PLIST_HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -436,7 +432,7 @@ fn framework_plist(bundle_id: &str) -> String {
 <key>MinimumOSVersion</key><string>16.0</string>
 </dict></plist>
 ",
-        xml(bundle_id)
+        super::xml_escape(bundle_id)
     )
 }
 
@@ -500,8 +496,8 @@ fn app_plist(name: &str, bundle_id: &str, icons: String) -> String {
 <key>GCSupportedGameControllers</key><array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
 </dict></plist>
 ",
-        id = xml(bundle_id),
-        name = xml(name),
+        id = super::xml_escape(bundle_id),
+        name = super::xml_escape(name),
     )
 }
 

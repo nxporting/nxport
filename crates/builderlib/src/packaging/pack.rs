@@ -218,7 +218,11 @@ r#"<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 "#,
-        bundle_id, game_name, game_name, version_str, icon
+        super::xml_escape(&bundle_id),
+        super::xml_escape(&game_name),
+        super::xml_escape(&game_name),
+        super::xml_escape(&version_str),
+        icon
     );
     write_file_robust(&contents.join("Info.plist"), plist_content)?;
 

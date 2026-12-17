@@ -18,3 +18,8 @@ pub mod apple_engine;
 // The Windows app (an app folder with the lifted guest library) and the C compiler it is built with, on any host.
 pub mod winapp;
 pub mod zig;
+
+/// Text for an XML (property list) value or key.
+pub(crate) fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}

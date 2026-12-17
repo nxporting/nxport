@@ -111,13 +111,11 @@ pub fn write_guest_dylib(image: &[u8], out: &Path, platform: Platform, install_n
         Platform::MacOS => (1u32, 12 << 16),
         Platform::IOS => (2u32, 16 << 16),
     };
+    // From the contents only (FNV-1a), the same for the same image with any toolchain.
     let uuid = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        image.hash(&mut h);
-        let a = h.finish();
-        install_name.hash(&mut h);
-        let b = h.finish();
+        let fnv = |seed: u64, bytes: &[u8]| bytes.iter().fold(seed, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let a = fnv(0xcbf2_9ce4_8422_2325, image);
+        let b = fnv(a, install_name.as_bytes());
         let mut u = [0u8; 16];
         u[..8].copy_from_slice(&a.to_le_bytes());
         u[8..].copy_from_slice(&b.to_le_bytes());

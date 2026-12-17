@@ -252,10 +252,6 @@ fn base64(d: &[u8]) -> String {
     s
 }
 
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
         let p = e.path();
@@ -281,7 +277,7 @@ fn code_resources(bundle: &Path, executable: &str) -> Result<String, String> {
     let mut entries = String::new();
     for (r, p) in &rel {
         let hash = sha256(&fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?);
-        entries += &format!("<key>{}</key><dict><key>hash2</key><data>{}</data></dict>\n", xml_escape(r), base64(&hash));
+        entries += &format!("<key>{}</key><dict><key>hash2</key><data>{}</data></dict>\n", super::xml_escape(r), base64(&hash));
     }
     let rules = "<dict><key>^.*</key><true/></dict>";
     Ok(format!(

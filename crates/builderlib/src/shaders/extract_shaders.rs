@@ -47,7 +47,8 @@ pub fn decompress_yaz0(data: &[u8]) -> Result<Vec<u8>, std::io::Error> {
         ));
     }
     let uncompressed_size = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
-    let mut out = Vec::with_capacity(uncompressed_size);
+    // The header's size is trusted for the output's length, not for an allocation up front (a damaged file claims 4 GiB).
+    let mut out = Vec::with_capacity(uncompressed_size.min(64 << 20));
     let mut src = 16;
     while src < data.len() && out.len() < uncompressed_size {
         let code = data[src];
