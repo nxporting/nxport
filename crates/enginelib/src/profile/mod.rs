@@ -478,7 +478,9 @@ pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
 pub fn renders_screen_shape() -> bool {
     match active().kind {
         // BotW follows TotK's setting (profile/games/botw/aspect.rs), as its game time follows TotK's variable frame rate.
-        GameKind::TotK | GameKind::BotW => crate::settings::get().totk.enhancements.dynamic_aspect_ratio,
+        // Only where the hook is in: a version without one (BotW 1.6.0) or a failed install keeps rendering 16:9.
+        GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::aspect::installed(),
+        GameKind::BotW => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && botw::aspect::installed(),
         _ => false,
     }
 }

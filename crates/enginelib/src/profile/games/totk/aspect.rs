@@ -70,6 +70,11 @@ static ASPECT: AtomicU32 = AtomicU32::new(0);
 static LAUNCH: AtomicU32 = AtomicU32::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 
+/// Whether the hook is in (installed with the version's hooks, before the window opens).
+pub fn installed() -> bool {
+    INSTALLED.load(Ordering::Relaxed)
+}
+
 /// Projections the hooks saw, and their vtables then (64 entries, by address bits 6..11): set_aspect updates those the
 /// game stopped updating.
 const PROJECTION_SLOTS: usize = 64;

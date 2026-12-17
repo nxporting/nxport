@@ -100,6 +100,11 @@ static IN_EVENT: AtomicBool = AtomicBool::new(false);
 /// The aspect the game renders at (f32 bits); 0 until one is set: the hook then keeps the game's own views.
 static ASPECT: AtomicU32 = AtomicU32::new(0);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the hook is in (installed with the version's hooks, before the window opens).
+pub fn installed() -> bool {
+    INSTALLED.load(Ordering::Relaxed)
+}
 /// The two vtables (absolute), once installed.
 static PERSPECTIVE_VT: AtomicUsize = AtomicUsize::new(0);
 static FRUSTUM_VT: AtomicUsize = AtomicUsize::new(0);
