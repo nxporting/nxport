@@ -52,6 +52,8 @@ struct State {
     document: Document,
     /// What the game is doing for the Map file window (it loads and saves the map files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
+    /// What the save being made took: the files to write and the map file, if it was changed.
+    saving: Option<(ModBuilder, Option<Byml>)>,
     journal: Journal,
     gizmo: Gizmo,
     camera: Camera,
@@ -86,6 +88,7 @@ impl Default for State {
             insp_split: 0.6,
             document: Document::default(),
             pending: None,
+            saving: None,
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             camera: Camera::NEW,
@@ -867,6 +870,7 @@ impl State {
     /// first, as it is still to be saved.
     fn read_map(&mut self, path: String) {
         if self.pending.is_some() {
+            self.status = "Busy: the game has not answered the last request yet".to_string();
             return;
         }
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
@@ -914,19 +918,24 @@ impl State {
             }
             Done::Opened(_, Err(e)) => self.status = e,
             Done::Saved(Ok((written, missing))) => {
-                self.out.clear();
-                self.doc_changed = false;
+                // Changes made while the game was saving stay to be saved.
+                let (taken, doc) = self.saving.take().unwrap_or_default();
+                self.out.remove_saved(&taken);
+                self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
                 self.status = if missing.is_empty() {
                     "Saved.".to_string()
                 } else {
                     format!("Saved, but the running game was not given {}.", missing.join(", "))
                 };
-                if self.doc.is_some() {
+                if self.doc.is_some() && !self.doc_changed {
                     self.read_map(self.doc_path.clone());
                 }
             }
-            Done::Saved(Err(e)) => self.status = format!("Not saved: {e}"),
+            Done::Saved(Err(e)) => {
+                self.saving = None;
+                self.status = format!("Not saved: {e}");
+            }
         }
     }
 
@@ -994,9 +1003,11 @@ impl State {
             return;
         }
         if self.pending.is_some() {
+            self.status = "Busy: the game has not answered the last request yet".to_string();
             return;
         }
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
+        self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
         crate::profile::game_thread::post(move || {

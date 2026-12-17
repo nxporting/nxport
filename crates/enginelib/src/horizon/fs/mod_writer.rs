@@ -34,6 +34,12 @@ impl ModBuilder {
         self.sources.clear();
     }
 
+    /// Drops what `saved` holds unchanged: what was set again after that copy was taken stays to be saved.
+    pub fn remove_saved(&mut self, saved: &ModBuilder) {
+        self.files.retain(|k, v| saved.files.get(k) != Some(v));
+        self.sources.retain(|k, v| saved.sources.get(k) != Some(v));
+    }
+
     /// A file accumulated so far.
     pub fn get(&self, rel: &str) -> Option<&[u8]> {
         self.files.get(rel).map(Vec::as_slice)
@@ -278,5 +284,21 @@ mod tests {
         assert_eq!(sanitize("a/b:c"), "a_b_c");
         assert_eq!(sanitize("   "), "nxport-editor");
         assert_eq!(sanitize("My Mod-1.0"), "My Mod-1.0");
+    }
+
+    #[test]
+    fn remove_saved_keeps_what_changed_since() {
+        let mut live = ModBuilder::default();
+        live.set("romfs/a", vec![1]);
+        live.set("romfs/b", vec![2]);
+        live.set_source("c", vec![3]);
+        let taken = live.clone();
+        live.set("romfs/b", vec![9]); // edited while saving
+        live.set("romfs/d", vec![4]); // added while saving
+        live.remove_saved(&taken);
+        assert_eq!(live.get("romfs/a"), None);
+        assert_eq!(live.get("romfs/b"), Some(&[9][..]));
+        assert_eq!(live.get("romfs/d"), Some(&[4][..]));
+        assert_eq!(live.source("c"), None);
     }
 }
