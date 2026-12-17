@@ -31,8 +31,11 @@ pub fn pack_app(opts: &PackOptions) -> Result<(), Box<dyn std::error::Error>> {
     let out_app = opts.out_app.unwrap_or(&default_out);
     println!("[+] Packaging {} {} into {}", game_name, version_str, out_app.display());
 
-    // Clean existing app bundle if present so stale files, symlinks, or read-only files
-    // do not cause permission or packaging conflicts.
+    // An existing app bundle is replaced (stale files, symlinks or read-only files would conflict); anything else at
+    // that path is not ours to delete.
+    if out_app.exists() && !out_app.is_symlink() && !out_app.join("Contents/Info.plist").is_file() {
+        return Err(format!("{} exists and is not an app bundle: not replacing it", out_app.display()).into());
+    }
     if out_app.exists() || out_app.is_symlink() {
         clean_path(out_app)?;
     }
