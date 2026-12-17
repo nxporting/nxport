@@ -298,7 +298,11 @@ pub fn operation(c: &mut Ctx, node: AstId) -> Res {
             vi(c, A::BOOL, format!("!{}", enclose(v.clone())), &[&v])
         }
         I::LOOP_BREAK => stmt("break".into()),
-        I::LOOP_CONTINUE => stmt("continue".into()),
+        I::LOOP_CONTINUE => match c.loops.last() {
+            // Without its semicolon: the statement writer appends one.
+            Some(&id) => stmt(super::loop_continue_marker(id).trim_end_matches(';').to_string()),
+            None => stmt("continue".into()),
+        },
         I::MULTIPLY_HIGH_S32 => {
             let a = c.expr(A::S32, s(0)?)?;
             let b = c.expr(A::S32, s(1)?)?;

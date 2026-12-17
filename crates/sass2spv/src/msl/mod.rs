@@ -77,6 +77,15 @@ pub struct Ctx<'a> {
     /// Expression dependencies (SPIRV-Cross expression_dependencies): for each expression text, how many expression
     /// results it inlines. Absent: a constant or literal, not an expression.
     pub deps: HashMap<String, usize>,
+    /// The do-while loops being emitted, innermost last: `continue` statements carry the innermost one's marker
+    /// (loop_continue_marker) until its condition is known.
+    pub loops: Vec<usize>,
+    pub loop_count: usize,
+}
+
+/// The text a `continue` of loop `id` is written as until the loop's end replaces it.
+pub fn loop_continue_marker(id: usize) -> String {
+    format!("continue /*nx_loop{id}*/;")
 }
 
 pub fn type_name(t: A) -> R<String> {
@@ -450,6 +459,8 @@ pub fn generate(
         decl_at: HashMap::new(),
         mem_at: HashMap::new(),
         deps: HashMap::new(),
+        loops: Vec::new(),
+        loop_count: 0,
     };
     scan(&mut c)?;
     let io = io_declarations(&mut c)?;
@@ -1136,15 +1147,23 @@ fn local_refs(c: &Ctx, node: AstId) -> std::collections::HashSet<AstId> {
     nodes_of(c.info, node).into_iter().filter(|n| c.locals.contains_key(n)).collect()
 }
 
-/// The local memory arrays an AST subtree accesses.
+/// The local memory arrays `node` uses, directly or through the functions it calls (which take them as arguments).
 fn memory_refs(c: &Ctx, node: AstId) -> std::collections::HashSet<i32> {
     let ast = &c.info.ast;
-    nodes_of(c.info, node)
-        .into_iter()
-        .filter_map(|n| ast.as_operation(n))
-        .filter(|o| o.storage_kind == StorageKind::LocalMemory)
-        .filter_map(|o| o.sources.first().copied().flatten().and_then(|s| ast.as_operand(s)).map(|x| x.value))
-        .collect()
+    let mut refs = std::collections::HashSet::new();
+    for o in nodes_of(c.info, node).into_iter().filter_map(|n| ast.as_operation(n)) {
+        let first = o.sources.first().copied().flatten().and_then(|s| ast.as_operand(s)).map(|x| x.value);
+        if o.storage_kind == StorageKind::LocalMemory {
+            refs.extend(first);
+        } else if o.inst.base() == I::CALL {
+            let callee_uses = first.and_then(|f| c.uses.get(f as usize));
+            refs.extend(callee_uses.into_iter().flatten().filter_map(|g| match g {
+                Global::LocalMemory(id) => Some(*id),
+                _ => None,
+            }));
+        }
+    }
+    refs
 }
 
 /// Where the entry point declares its local memory arrays: SPIRV-Cross declares them in the first basic block,
@@ -1296,17 +1315,40 @@ fn emit_block_contents(c: &mut Ctx, block: AstId) -> R<()> {
                         c.end();
                     }
                     AstBlockType::DoWhile => {
+                        let id = c.loop_count;
+                        c.loop_count += 1;
+                        let start = c.body.len();
                         c.line("do");
                         c.begin();
+                        c.loops.push(id);
                         emit_block_contents(c, n)?;
+                        c.loops.pop();
                         // The condition is evaluated in the loop's own scope (its continue target).
                         let saved_inner = c.current_block;
                         c.current_block = n;
                         let e = c.expr(A::BOOL, cond)?;
                         c.current_block = saved_inner;
-                        c.flush_pre();
-                        c.end();
-                        c.line(&format!("while ({e});"));
+                        let marker = loop_continue_marker(id);
+                        if c.pre.is_empty() {
+                            let tail = c.body.split_off(start).replace(&marker, "continue;");
+                            c.body.push_str(&tail);
+                            c.end();
+                            c.line(&format!("while ({e});"));
+                        } else {
+                            // The condition needs statements before it, which `while (...)` cannot hold: test it at
+                            // the end of the body and before every continue of this loop.
+                            let pre = std::mem::take(&mut c.pre);
+                            let check = format!("if (!({e})) break;");
+                            let at_continue = format!("{{ {} {check} continue; }}", pre.join(" "));
+                            let tail = c.body.split_off(start).replace(&marker, &at_continue);
+                            c.body.push_str(&tail);
+                            for l in &pre {
+                                c.line(l);
+                            }
+                            c.line(&check);
+                            c.end();
+                            c.line("while (true);");
+                        }
                     }
                     t => unsupported!("block type {t:?}"),
                 }
