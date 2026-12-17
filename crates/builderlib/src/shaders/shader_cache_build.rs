@@ -410,13 +410,19 @@ fn translate_batch(paths: &[PathBuf], spv_dir: &Path, o: &Options) -> HashMap<St
     out
 }
 
-fn metal_bin() -> &'static str {
-    static B: OnceLock<String> = OnceLock::new();
+/// The Metal compiler (Xcode's): without it no stage compiles, which is not a fact about any stage.
+fn metal_bin() -> Result<&'static str, String> {
+    static B: OnceLock<Result<String, String>> = OnceLock::new();
     B.get_or_init(|| {
         let mut c = Command::new("xcrun");
         c.args(["-sdk", "macosx", "-f", "metal"]);
-        run(c, MAX_RSS_MB).map(|o| o.stdout.trim().to_string()).unwrap_or_else(|_| "metal".into())
+        match run(c, MAX_RSS_MB) {
+            Ok(o) if o.status == Some(0) && !o.stdout.trim().is_empty() => Ok(o.stdout.trim().to_string()),
+            _ => Err("the Metal compiler was not found (xcrun -sdk macosx -f metal): install Xcode".into()),
+        }
     })
+    .as_deref()
+    .map_err(|e| e.clone())
 }
 
 fn entry_line_re() -> &'static Regex {
@@ -654,8 +660,10 @@ pub struct StageRecord {
 
 /// Compiles the .metal files of `tags` in one Metal compiler launch: {tag: None | (phase, message)}; each AIR is renamed
 /// after its entry point in its sharded directory.
-fn compile_batch(items: &[(String, String)], work: &Path) -> HashMap<String, Option<(String, String)>> {
-    let mut cmd = Command::new(metal_bin());
+/// Compiles a batch of stages. Err when the compiler itself did not run to the end (not found, killed, timed out):
+/// that says nothing about the stages, so it must not be recorded as their failure.
+fn compile_batch(items: &[(String, String)], work: &Path) -> Result<HashMap<String, Option<(String, String)>>, String> {
+    let mut cmd = Command::new(metal_bin()?);
     // -fpreserve-invariance: [[invariant]] positions (msl_specialize) compute identically in every vertex shader.
     // -fwrapv: signed integer overflow wraps (two's complement) instead of being undefined, matching Maxwell; without
     // it the Metal compiler miscompiled signed index arithmetic that overflows (e.g. a wrong ambient-probe index).
@@ -663,11 +671,7 @@ fn compile_batch(items: &[(String, String)], work: &Path) -> HashMap<String, Opt
     for (tag, _) in items {
         cmd.arg(stage_metal_path(work, tag));
     }
-    let r = run(cmd, MAX_RSS_MB);
-    let stderr = match &r {
-        Ok(o) => o.stderr.clone(),
-        Err(e) => e.clone(),
-    };
+    let stderr = run(cmd, MAX_RSS_MB).map_err(|e| format!("Metal compiler: {e}"))?.stderr;
     let mut errors: HashMap<String, String> = HashMap::new();
     for line in stderr.lines() {
         if line.contains("error:") {
@@ -676,7 +680,7 @@ fn compile_batch(items: &[(String, String)], work: &Path) -> HashMap<String, Opt
         }
     }
     let first = stderr.trim().lines().next().unwrap_or("compiler produced no output").chars().take(120).collect::<String>();
-    items
+    Ok(items
         .iter()
         .map(|(tag, entry)| {
             let air = work.join(format!("{tag}.air"));
@@ -688,7 +692,7 @@ fn compile_batch(items: &[(String, String)], work: &Path) -> HashMap<String, Opt
             };
             (tag.clone(), res)
         })
-        .collect()
+        .collect())
 }
 
 /// Hash of everything that changes what a stage translates to: the decompiler, the MSL passes, the tool flags.
@@ -1137,7 +1141,7 @@ pub fn build(o: &Options) -> Result<(), String> {
         }
     });
     for r in parallel_progress(&groups, o.jobs, p_cb3.as_ref().map(|f| f as &(dyn Fn(usize, usize) + Sync)), |g| compile_batch(g, &work)) {
-        compiled.extend(r);
+        compiled.extend(r?);
     }
     // A stage whose appended tiny-pass kernels (tiny_kernels.rs) do not compile is compiled again without them: the
     // kernels must never cost the stage itself.
@@ -1155,7 +1159,7 @@ pub fn build(o: &Options) -> Result<(), String> {
         let groups: Vec<Vec<(String, String)>> = retry.chunks(COMPILE_BATCH).map(|g| g.to_vec()).collect();
         let mut fixed = 0;
         for r in parallel(&groups, o.jobs, |g| compile_batch(g, &work)) {
-            for (tag, res) in r {
+            for (tag, res) in r? {
                 if res.is_none() {
                     fixed += 1;
                     no_tiny.insert(tag.clone());
