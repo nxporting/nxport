@@ -469,13 +469,31 @@ impl Gfx {
         // sample of each mip level instead and fully re-hashed only when that changes.
         let compressed =
             crate::nvn::layout::format_info(snap.format).map_or(true, |i| i.block_w > 1);
-        let Some((t, old_hash)) = tc.tex_by_desc.get(&key).cloned() else {
+        let Some((t, mut old_hash)) = tc.tex_by_desc.get(&key).cloned() else {
             why("no cached texture for this description");
             return;
         };
         if tc.gpu_written.contains(&storage_id(&t)) {
-            why("GPU-written");
-            return;
+            // Rendered targets rt_guard holds reach guest memory: once all of the texture's bytes hold what was rendered
+            // there (written back, or newer data) and no hold waits, guest memory is the texture again, as after
+            // writeback_pass. The game may then write it on the CPU (TotK moves terrain maps between textures with CPU
+            // copies): check it like any CPU-written texture, against its hash from before the GPU wrote it. Targets
+            // rt_guard does not hold, and bytes it knows the rendering missed, stay Metal's.
+            let id = storage_id(&t);
+            let total = layout_of(&snap).total as usize;
+            let reproduced = rt_guard::enabled()
+                && rt_guard::holdable(&t, snap.storage, snap.format, snap.samples, snap.storage, total)
+                && rt_guard::reproduced(snap.storage, total);
+            if !reproduced {
+                why("GPU-written");
+                return;
+            }
+            tc.gpu_written.remove(&id);
+            tc.tex_track_gen.remove(&key);
+            // A baseline-only entry would take the CPU's new data as its baseline: compare once instead.
+            if old_hash == HASH_UNKNOWN {
+                old_hash = 0;
+            }
         }
         let layout = layout_of(&snap);
         let len = layout.total as usize;

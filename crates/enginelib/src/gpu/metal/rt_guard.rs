@@ -161,6 +161,55 @@ static IN_PASS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static CLOSED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 static HOLDS: AtomicU64 = AtomicU64::new(0);
+
+/// Guest bytes [start, end) a rendering reached only in Metal: no hold was made for it (no free slot, no alias), or its
+/// hold ended without a write-back while other data did not replace those bytes (the guest's wait timed out, a newer
+/// write covered only part of the hold). Guest memory there is not the texture's; a later write-back of the same bytes
+/// clears the entry. Slots are claimed by compare-and-swap (the fault handler adds entries); when none is free,
+/// UNWRITTEN_LOST says that some such bytes are not listed, and no memory counts as reproduced any more.
+const UNWRITTEN: usize = 256;
+static UNWRITTEN_START: [AtomicUsize; UNWRITTEN] = [const { AtomicUsize::new(0) }; UNWRITTEN];
+static UNWRITTEN_END: [AtomicUsize; UNWRITTEN] = [const { AtomicUsize::new(0) }; UNWRITTEN];
+static UNWRITTEN_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Records [start, end) as rendered but not in guest memory (signal-safe).
+fn mark_unwritten(start: usize, end: usize) {
+    if start >= end {
+        return;
+    }
+    for i in 0..UNWRITTEN {
+        if UNWRITTEN_START[i].compare_exchange(0, start, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            UNWRITTEN_END[i].store(end, Ordering::Release);
+            return;
+        }
+    }
+    if !UNWRITTEN_LOST.swap(true, Ordering::AcqRel) {
+        println!("[!] rt-guard: more renderings missing from guest memory than can be listed; GPU-written textures stay Metal's");
+    }
+}
+
+/// [start, end) now holds what was rendered there (a write-back) or newer data: entries inside it end.
+fn clear_unwritten(start: usize, end: usize) {
+    for i in 0..UNWRITTEN {
+        let (s, e) = (UNWRITTEN_START[i].load(Ordering::Acquire), UNWRITTEN_END[i].load(Ordering::Acquire));
+        if s != 0 && e != 0 && s >= start && e <= end {
+            UNWRITTEN_END[i].store(0, Ordering::Release);
+            UNWRITTEN_START[i].store(0, Ordering::Release);
+        }
+    }
+}
+
+/// Whether guest memory [addr, addr+len) holds everything the GPU rendered into it: no hold is waiting for its
+/// write-back there and no rendering is known to have missed it.
+pub(crate) fn reproduced(addr: usize, len: usize) -> bool {
+    if UNWRITTEN_LOST.load(Ordering::Acquire) || overlaps_held(addr, len) {
+        return false;
+    }
+    !(0..UNWRITTEN).any(|i| {
+        let (s, e) = (UNWRITTEN_START[i].load(Ordering::Acquire), UNWRITTEN_END[i].load(Ordering::Acquire));
+        s != 0 && s < addr + len && e > addr
+    })
+}
 /// Game-thread waits of the current frame for the journal (page, pc, microseconds), written in the signal handler.
 const WAIT_LOG: usize = 64;
 static WAIT_LOG_N: AtomicU64 = AtomicU64::new(0);
@@ -384,6 +433,9 @@ unsafe fn supersede(start: usize, end: usize, keep: bool, why: Option<&str>) {
         let (s, e) = (BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
         if s < end && e > start && !(keep && (s, e) == (start, end)) {
             DROPS.fetch_add(1, Ordering::Relaxed);
+            // The newer data covers [start, end) only: the rest of the hold's bytes are rendered and not written back.
+            mark_unwritten(s, s.max(start.min(e)));
+            mark_unwritten(e.min(end.max(s)), e);
             finish(i);
             if let Some(w) = why {
                 super::journal(|| format!("  rt-guard end {:#x}..{:#x} without write-back: {} {:#x}..{:#x}", s, e, w, start, end));
@@ -483,6 +535,7 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
             };
             let Some(i) = free else {
                 OVERFLOW.fetch_add(1, Ordering::Relaxed);
+                mark_unwritten(bs, be);
                 return;
             };
             let old = ALIAS[i].swap(0, Ordering::AcqRel);
@@ -494,6 +547,7 @@ pub(super) unsafe fn hold(tex: &Tex, t: &NvnTexture, level: usize, layer: usize)
             }
             let alias = make_alias(start, end);
             if alias == 0 {
+                mark_unwritten(bs, be);
                 return;
             }
             record_alias(start, end, ALIAS_MAKE);
@@ -671,6 +725,7 @@ unsafe fn write_back(i: usize) {
         h as i32,
         buf.as_ptr(),
     );
+    clear_unwritten(BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
     WRITEBACKS.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -886,6 +941,7 @@ pub(super) unsafe fn fault(addr: usize, pc: usize, lr: usize, guest: bool, write
             crate::gpu::note_guard_timeout(b"render-target guard", page, 0);
             for i in 0..n {
                 if covers(i, page) {
+                    mark_unwritten(BSTART[i].load(Ordering::Acquire), BEND[i].load(Ordering::Acquire));
                     finish(i);
                 }
             }
@@ -1024,6 +1080,7 @@ pub(crate) fn engine_ptr(a: usize) -> Option<usize> {
 /// Guest memory [addr, addr+len) was released (pool finalized, region freed): the holds on its bytes end without a
 /// write-back. Bytes, not pages: a hold on the other bytes of a page shared with the released memory keeps its data.
 pub(crate) fn released(addr: usize, len: usize) {
+    clear_unwritten(addr, addr + len);
     if HIGH.load(Ordering::Acquire) == 0 {
         return;
     }
