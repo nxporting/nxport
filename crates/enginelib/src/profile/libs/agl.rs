@@ -220,16 +220,17 @@ impl EnvObjMgr {
 
 /// agl parameter names are CRC32 of the name string, and the game keeps those strings as literals in its own rodata.
 /// Build a hash -> name map once by scanning main's rodata for identifier tokens and hashing them (standard CRC32, the
-/// same as RESTBL paths), so a parameter shows as "DiffuseColor" rather than its hash.
+/// same as RESTBL paths), so a parameter shows as "DiffuseColor" rather than its hash. A hash two different tokens
+/// give is left out (shown as the hash): which of them the parameter is cannot be told.
 fn name_dict() -> &'static std::collections::HashMap<u32, String> {
     use std::sync::OnceLock;
     static DICT: OnceLock<std::collections::HashMap<u32, String>> = OnceLock::new();
     DICT.get_or_init(|| {
-        let mut m = std::collections::HashMap::new();
+        let mut m: std::collections::HashMap<u32, Option<String>> = std::collections::HashMap::new();
         let base = crate::guest::loader::main_base() as u64;
         let (off, size) = crate::guest::loader::main_rodata();
         if base == 0 || size == 0 {
-            return m;
+            return Default::default();
         }
         // rodata is a mapped, readable segment of the loaded image for its whole life.
         let bytes = unsafe { std::slice::from_raw_parts((base + off as u64) as *const u8, size) };
@@ -243,14 +244,23 @@ fn name_dict() -> &'static std::collections::HashMap<u32, String> {
                 }
                 let tok = &bytes[start..i];
                 if (2..=63).contains(&tok.len()) {
-                    m.entry(crate::profile::libs::sead_hash_crc32::calc_hash(tok))
-                        .or_insert_with(|| String::from_utf8_lossy(tok).into_owned());
+                    let name = String::from_utf8_lossy(tok);
+                    match m.entry(crate::profile::libs::sead_hash_crc32::calc_hash(tok)) {
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            e.insert(Some(name.into_owned()));
+                        }
+                        std::collections::hash_map::Entry::Occupied(mut e) => {
+                            if e.get().as_deref() != Some(&*name) {
+                                e.insert(None);
+                            }
+                        }
+                    }
                 }
             } else {
                 i += 1;
             }
         }
-        m
+        m.into_iter().filter_map(|(h, n)| Some((h, n?))).collect()
     })
 }
 
