@@ -1471,21 +1471,9 @@ fn module_symbols(
             None => {}
         }
     }
-    for name in [
-        "_ZN2nn2ro6detail15g_pAutoLoadListE",
-        "_ZN2nn2ro6detail35g_LookupGlobalManualFunctionPointerE",
-    ] {
-        syms.entry(name.to_string())
-            .or_insert(guest::module_loader::RO_DATA_ZERO.as_ptr() as usize);
+    for (name, a) in profile::libs::sead_math::data_symbols() {
+        syms.entry(name.to_string()).or_insert(a);
     }
-    syms.insert(
-        "_ZN4sead4QuatIfE4unitE".to_string(),
-        guest::module_loader::SEAD_QUAT_UNIT.as_ptr() as usize,
-    );
-    syms.insert(
-        "_ZN4sead7Vector3IfE4zeroE".to_string(),
-        guest::module_loader::SEAD_VEC3_ZERO.as_ptr() as usize,
-    );
     syms
 }
 

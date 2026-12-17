@@ -1,7 +1,7 @@
 // Libraries games link whatever their engine: Nintendo's agl graphics library (parameters, environment objects, the
 // labels its editor gave parameters, its developer drawing, its debug camera), its gsys scene library (environment
-// sets), nn::ui2d layouts, sead's archives and its hash, the BYML iterator and writer, Havok's compound shapes and
-// Phive's static compound sets.
+// sets), nn::ui2d layouts, sead's archives, hash and math constants, the BYML iterator and writer, Havok's compound
+// shapes and Phive's static compound sets.
 #[cfg(nx_runtime)]
 pub mod agl;
 #[cfg(nx_runtime)]
@@ -21,5 +21,6 @@ pub mod phive_static_compound;
 #[cfg(nx_runtime)]
 pub mod sead_archive_res;
 pub mod sead_hash_crc32;
+pub mod sead_math;
 pub mod sead_projection;
 pub mod ui2d;

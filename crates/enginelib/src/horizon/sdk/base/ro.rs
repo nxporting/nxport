@@ -1,6 +1,6 @@
 // nn::ro.
 
-use super::super::Entry;
+use super::super::{Bind, Entry};
 
 pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn2ro10InitializeEv", func!(crate::guest::module_loader::ro_initialize())),
@@ -18,4 +18,7 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", func!(crate::guest::module_loader::ro_load_module(_, _, _, _, _))),
     Entry("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmib", func!(crate::guest::module_loader::ro_load_module_sdk19(_, _, _, _, _, _))),
     Entry("_ZN2nn2ro12UnloadModuleEPNS0_6ModuleE", func!(crate::guest::module_loader::ro_unload_module(_))),
+    // Its data: no auto-load list, no manual lookup hook.
+    Entry("_ZN2nn2ro6detail15g_pAutoLoadListE", Bind::Data(|| crate::guest::module_loader::RO_DATA_ZERO.as_ptr() as usize)),
+    Entry("_ZN2nn2ro6detail35g_LookupGlobalManualFunctionPointerE", Bind::Data(|| crate::guest::module_loader::RO_DATA_ZERO.as_ptr() as usize)),
 ];

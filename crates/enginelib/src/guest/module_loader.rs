@@ -1171,10 +1171,6 @@ pub unsafe extern "C" fn sys_tls_set(key: i32, val: *mut libc::c_void) -> i32 {
     tls_key(key).map_or(-1, |k| crate::platform::os::tls_set(k, val).map_or(-1, |()| 0))
 }
 
-pub static SEAD_QUAT_UNIT: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-pub static SEAD_VEC3_ZERO: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
-
-
 #[cfg(test)]
 mod newlib_tests {
     use super::*;
