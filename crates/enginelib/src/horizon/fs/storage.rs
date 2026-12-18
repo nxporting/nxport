@@ -518,3 +518,15 @@ mod mount_root_tests {
         }
     }
 }
+
+/// nn::fs::MountSdCard / MountSdCardForDebug: a writable mount (default name "sd").
+pub(crate) unsafe extern "C" fn mount_sd_card(name: *const libc::c_char) -> u32 {
+    let default_name = b"sd\0";
+    let name_ptr = if name.is_null() {
+        default_name.as_ptr() as *const libc::c_char
+    } else {
+        name
+    };
+    crate::horizon::fs::register_writable_mount("MountSdCard", name_ptr);
+    0
+}

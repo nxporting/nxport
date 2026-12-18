@@ -42,3 +42,22 @@ pub(crate) unsafe extern "C" fn get_host_by_name() -> *mut u8 {
 pub(crate) unsafe extern "C" fn set_last_errno(e: i32) {
     set_socket_errno(e);
 }
+
+/// nn::socket::Initialize(const Config&): host sockets need no setup.
+pub(crate) unsafe extern "C" fn initialize(_cfg: *const ()) -> u32 {
+    0
+}
+
+/// nn::socket::Initialize(void* pool, size_t, size_t, int): the pool is the game's; host sockets do not use it.
+pub(crate) unsafe extern "C" fn initialize_pool(
+    _pool: *mut libc::c_void,
+    _pool_size: usize,
+    _alloc_pool_size: usize,
+    _concurrency: i32,
+) -> u32 {
+    0
+}
+
+pub(crate) unsafe extern "C" fn finalize() -> u32 {
+    0
+}

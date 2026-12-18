@@ -262,3 +262,45 @@ pub(crate) unsafe extern "C" fn set_screenshot_permission() {}
 
 /// nn::oe::EnableCrashReport / DisableCrashReport: Horizon's crash-report service switch; no such service on the host.
 pub(crate) unsafe extern "C" fn set_crash_report() {}
+
+/// nn::oe::EnableGamePlayRecording(void*, size_t): memory for the system's video capture, which there is none of here. The game
+/// keeps the memory.
+pub(crate) unsafe extern "C" fn enable_game_play_recording(_memory: *mut u8, _size: usize) {}
+
+/// nn::oe::GetDisplayVersion(DisplayVersion*): the game's version string (char[16], always terminated), from its
+/// control data, else the version its main build id matched. Plugin mods choose their addresses by this.
+pub unsafe extern "C" fn oe_get_display_version(out: *mut u8) {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let version = VERSION.get_or_init(|| {
+        crate::game::control_of(crate::game::dir())
+            .and_then(|c| c.version)
+            .or_else(|| {
+                let build_id = crate::profile::main_build_id()?;
+                Some(crate::profile::active().match_version(build_id)?.version_string.to_string())
+            })
+            .unwrap_or_default()
+    });
+    if !out.is_null() {
+        std::ptr::write_bytes(out, 0, 16);
+        std::ptr::copy_nonoverlapping(version.as_ptr(), out, version.len().min(15));
+    }
+}
+
+/// nn::oe::GetDisplayVersion(DisplayVersion*): the game's version string (char[16], always terminated), from its
+/// control data, else the version its main build id matched. Plugin mods choose their addresses by this.
+pub(crate) unsafe extern "C" fn get_display_version(out: *mut u8) {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let version = VERSION.get_or_init(|| {
+        crate::game::control_of(crate::game::dir())
+            .and_then(|c| c.version)
+            .or_else(|| {
+                let build_id = crate::profile::main_build_id()?;
+                Some(crate::profile::active().match_version(build_id)?.version_string.to_string())
+            })
+            .unwrap_or_default()
+    });
+    if !out.is_null() {
+        std::ptr::write_bytes(out, 0, 16);
+        std::ptr::copy_nonoverlapping(version.as_ptr(), out, version.len().min(15));
+    }
+}

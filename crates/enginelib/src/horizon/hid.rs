@@ -165,6 +165,12 @@ pub(crate) unsafe extern "C" fn get_npad_controller_color_pair(_left: *mut [u8; 
     RESULT_NPAD_COLOR_NOT_AVAILABLE
 }
 
+/// GetNpadState(State*, const NpadIdType&): the single-state form of GetNpadStates (the SDK's own version needs hid
+/// state the engine does not create).
+pub(crate) unsafe extern "C" fn get_npad_state(out: *mut NpadFullKeyState, id: *const u32) {
+    get_npad_states(out, 1, id);
+}
+
 pub(crate) unsafe extern "C" fn get_npad_states(
     states: *mut NpadFullKeyState,
     count: i32,

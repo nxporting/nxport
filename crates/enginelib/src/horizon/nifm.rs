@@ -101,3 +101,16 @@ fn host_ipv4() -> Option<[u8; 4]> {
 
 /// nn::nifm::SetLocalNetworkMode(bool): local (LDN-style) play rather than internet; the host's sockets serve both.
 pub(crate) unsafe extern "C" fn set_local_network_mode(_on: u32) {}
+
+/// nn::nifm::Initialize: nothing to set up (the connection queries above report the state).
+pub(crate) unsafe extern "C" fn initialize() -> u32 {
+    0
+}
+
+/// nn::nifm::SubmitNetworkRequest: the request's outcome is what the queries report; nothing to start.
+pub(crate) unsafe extern "C" fn submit_network_request() {}
+
+/// nn::nifm::IsNetworkRequestOnHold: requests are never held.
+pub(crate) unsafe extern "C" fn is_network_request_on_hold() -> bool {
+    false
+}

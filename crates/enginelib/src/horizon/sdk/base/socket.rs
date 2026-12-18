@@ -5,9 +5,9 @@ use super::super::Entry;
 
 pub(super) static TABLE: &[Entry] = &[
     // Setup (no host state needed) and byte-order helpers.
-    Entry("_ZN2nn6socket10InitializeEPvmmi", func!(crate::guest::module_loader::socket_initialize_pool(_, _, _, _))),
-    Entry("_ZN2nn6socket10InitializeERKNS0_6ConfigE", func!(crate::guest::module_loader::socket_initialize(_))),
-    Entry("_ZN2nn6socket8FinalizeEv", func!(crate::guest::module_loader::socket_finalize())),
+    Entry("_ZN2nn6socket10InitializeEPvmmi", func!(crate::horizon::socket::initialize_pool(_, _, _, _))),
+    Entry("_ZN2nn6socket10InitializeERKNS0_6ConfigE", func!(crate::horizon::socket::initialize(_))),
+    Entry("_ZN2nn6socket8FinalizeEv", func!(crate::horizon::socket::finalize())),
     Entry("_ZN2nn6socket12GetLastErrnoEv", func!(crate::horizon::socket::get_last_errno())),
     Entry("_ZN2nn6socket12GetLastErrorEv", func!(crate::horizon::socket::get_last_errno())),
     // Real networking (BSD-style entry points).
@@ -42,8 +42,8 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("nnsocketGetSockOpt", func!(crate::horizon::net::getsockopt(_, _, _, _, _))),
     Entry("nnsocketPoll", func!(crate::horizon::net::poll(_, _, _))),
     Entry("nnsocketRecv", func!(crate::horizon::net::recv(_, _, _, _))),
-    Entry("nnsocketResolverGetOption", func!(crate::guest::module_loader::socket_fail())),
-    Entry("nnsocketResolverSetOption", func!(crate::guest::module_loader::socket_fail())),
+    Entry("nnsocketResolverGetOption", func!(crate::horizon::socket::fail())),
+    Entry("nnsocketResolverSetOption", func!(crate::horizon::socket::fail())),
     Entry("nnsocketSend", func!(crate::horizon::net::send(_, _, _, _))),
     Entry("nnsocketSetLastErrno", func!(crate::horizon::socket::set_last_errno(_))),
     Entry("nnsocketSetSockOpt", func!(crate::horizon::net::setsockopt(_, _, _, _, _))),
@@ -79,5 +79,4 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn6socket11EventFdReadEiPm", func!(crate::horizon::net::event_fd_read(_, _))),
     Entry("_ZN2nn6socket12EventFdWriteEim", func!(crate::horizon::net::event_fd_write(_, _))),
     Entry("_ZN2nn6socket7RecvMsgEiP6msghdri", func!(crate::horizon::socket::fail_size())),
-    // Pure byte-order / address string helpers.
 ];
