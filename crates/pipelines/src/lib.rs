@@ -341,8 +341,9 @@ impl Merged {
 }
 
 /// Merges `keep` (lists taken as they are, e.g. the published list) and `sources` (e.g. submissions) into one list
-/// without duplicates or invalid entries. All lists must be of one game: the first header decides, sources of another
-/// game are skipped.
+/// without duplicates or invalid entries. Entries are normalized, so lists written before an entry kind was normalized
+/// merge with newer ones. All lists must be of one game: the first header decides; lists of another game, and lists
+/// without a header (no game to check), are skipped.
 pub fn merge(keep: &[&str], sources: &[&str], o: &MergeOptions) -> Merged {
     let mut m = Merged::default();
     let mut builds = BTreeSet::new();
@@ -350,26 +351,29 @@ pub fn merge(keep: &[&str], sources: &[&str], o: &MergeOptions) -> Merged {
     let kind: Option<&dyn Fn(&str) -> Option<StageKind>> = kind_fn.as_ref().map(|f| f as _);
     let mut read = |text: &str, m: &mut Merged| -> Option<BTreeSet<Entry>> {
         let mut out = BTreeSet::new();
+        let mut headed = false;
         for line in text.lines() {
             if let Some((title, build)) = parse_header(line) {
                 if *m.title.get_or_insert(title) != title {
                     return None;
                 }
                 builds.insert(build);
+                headed = true;
                 continue;
             }
             if line.trim().is_empty() || line.starts_with('#') {
                 continue;
             }
             m.read += 1;
-            match Entry::parse(line).filter(|e| e.valid(kind)) {
+            match Entry::parse(line).map(Entry::normalized).filter(|e| e.valid(kind)) {
                 Some(e) => {
                     out.insert(e);
                 }
                 None => m.rejected += 1,
             }
         }
-        Some(out)
+        // Blank lists add nothing and say nothing about the game.
+        (headed || out.is_empty()).then_some(out)
     };
     for text in keep {
         match read(text, &mut m) {
@@ -461,7 +465,7 @@ mod tests {
         let a = format!("{h}\n{}\n", entry().line());
         let b = format!("{h}\n{}\n", e.line());
         let m = merge(&[&a], &[&b], &MergeOptions::default());
-        assert_eq!(m.entries.into_iter().collect::<Vec<_>>(), vec![e]);
+        assert_eq!(m.entries.into_iter().collect::<Vec<_>>(), vec![e.normalized()]);
     }
 
     #[test]
@@ -469,7 +473,7 @@ mod tests {
         let h = header(0x0100f2c0115b6000, "ab");
         let a = format!("{h}\n{}\n", entry().line());
         let mut e2 = entry();
-        e2.color_state = 3;
+        e2.y_negate = true;
         let b = format!("{h}\n{}\n{}\ngarbage\n", entry().line(), e2.line());
         let m = merge(&[], &[&a, &b], &MergeOptions { min_sources: 2, ..Default::default() });
         assert_eq!(m.entries.len(), 1);
@@ -478,5 +482,27 @@ mod tests {
         let m = merge(&[&a], &[&b, &other], &MergeOptions::default());
         assert_eq!((m.entries.len(), m.skipped_sources), (2, 1));
         assert_eq!(merge(&[&m.text()], &[], &MergeOptions::default()).text(), m.text());
+    }
+
+    #[test]
+    fn merge_normalizes() {
+        let h = header(0x0100f2c0115b6000, "ab");
+        let mut raw = entry();
+        raw.color_state = 3;
+        let a = format!("{h}\n{}\n{}\n", raw.line(), entry().normalized().line());
+        let m = merge(&[&a], &[], &MergeOptions::default());
+        assert_eq!(m.entries.into_iter().collect::<Vec<_>>(), vec![entry().normalized()]);
+    }
+
+    #[test]
+    fn merge_skips_lists_without_header() {
+        let h = header(0x0100f2c0115b6000, "ab");
+        let a = format!("{h}\n{}\n", entry().line());
+        let bare = format!("{}\n", entry().line());
+        let m = merge(&[&a], &[&bare], &MergeOptions::default());
+        assert_eq!((m.entries.len(), m.skipped_sources), (1, 1));
+        let m = merge(&[&bare], &[], &MergeOptions::default());
+        assert_eq!((m.entries.len(), m.skipped_sources), (0, 1));
+        assert_eq!(merge(&[""], &[], &MergeOptions::default()).skipped_sources, 0);
     }
 }
