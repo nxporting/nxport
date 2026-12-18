@@ -62,7 +62,7 @@ fn list_state() -> &'static Mutex<List> {
 
 /// Adds a pipeline the game drew with to the list (once).
 pub fn record(e: Entry) {
-    if !crate::settings::get().graphics.record_pipelines {
+    if !crate::settings::get().graphics.record_pipelines || !e.names_cache_stages() {
         return;
     }
     let mut l = list_state().lock().unwrap();

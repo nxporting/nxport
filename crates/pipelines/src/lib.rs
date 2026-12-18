@@ -128,6 +128,12 @@ impl Entry {
         self
     }
 
+    /// Whether the entry names its shaders by shader cache entry, the only names a list can hold (stages the engine makes
+    /// itself, or variants of a cache stage it derives at run time, are no entries).
+    pub fn names_cache_stages(&self) -> bool {
+        is_entry_name(&self.vs) && self.fs.as_deref().is_none_or(is_entry_name)
+    }
+
     pub fn line(&self) -> String {
         let mut l = self.line_without_mark();
         if self.tiny {
@@ -482,6 +488,16 @@ mod tests {
         let m = merge(&[&a], &[&b, &other], &MergeOptions::default());
         assert_eq!((m.entries.len(), m.skipped_sources), (2, 1));
         assert_eq!(merge(&[&m.text()], &[], &MergeOptions::default()).text(), m.text());
+    }
+
+    #[test]
+    fn cache_stage_names() {
+        let mut e = entry();
+        assert!(e.names_cache_stages());
+        e.fs = Some("s_7f50dd75dc86dbc7_fb215e".into());
+        assert!(!e.names_cache_stages());
+        e.fs = Some("nx_pick".into());
+        assert!(!e.names_cache_stages());
     }
 
     #[test]
