@@ -5,6 +5,9 @@
 // frame's commands read, the CPU's writes for this frame and the GPU's results alike. Replaying from there reproduces
 // the frame (--replay re-runs frames from the same point). Inline uniform updates are the exception: memory has the
 // last update, so a draw that read a range before the frame updated it reads the newer data in a replay.
+// Textures only the GPU holds are read at the frame's first submit instead, before its work runs: a frame reads them
+// before re-rendering them (blending into them, sampling their previous contents), and their state at the end would
+// start the replay from what the frame itself produced.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,6 +17,8 @@ use super::format::{self, Frame, GpuTexture, MemoryWriter, SeqWriter, PAGE};
 use crate::nvn::cmd::Cmd;
 
 static SUBMITS: Mutex<Vec<Vec<u64>>> = Mutex::new(Vec::new());
+/// The GPU-only textures as the captured frame found them (read at its first submit), and how many could not be read.
+static START_TEXTURES: Mutex<Option<(Vec<crate::gpu::GpuOnlyTexture>, usize)>> = Mutex::new(None);
 /// Set from the frame's first submit until its capture is written: fence waits for its work are held.
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 /// Fence serials above this belong to the captured frame.
@@ -42,6 +47,9 @@ pub(crate) fn on_submit(handles: &[u64]) {
     }
     let mut s = SUBMITS.lock().unwrap();
     if s.is_empty() {
+        let mut start = Vec::new();
+        let skipped = gpu.gpu_only_textures(&mut |t| start.push(t));
+        *START_TEXTURES.lock().unwrap() = Some((start, skipped));
         HOLD_ABOVE.store(gpu.submitted_serial(), Ordering::Release);
         *SUBMITTER.lock().unwrap() = Some(std::thread::current().id());
         CAPTURING.store(true, Ordering::Release);
@@ -206,7 +214,7 @@ pub(crate) fn write_capture(
     let mut tw = SeqWriter::create(&dir.join("textures.bin"))?;
     let (mut n_tex, mut tex_bytes, mut outside_tex) = (0usize, 0usize, 0usize);
     let mut err = Ok(());
-    let skipped = gpu.gpu_only_textures(&mut |t| {
+    let mut add = |t: crate::gpu::GpuOnlyTexture| {
         let len = crate::nvn::layout::compute_layout(&t.params).total;
         if !covered(t.storage as u64, len) {
             outside_tex += 1;
@@ -224,7 +232,14 @@ pub(crate) fn write_capture(
                 texels: t.texels,
             });
         }
-    });
+    };
+    let skipped = match START_TEXTURES.lock().unwrap().take() {
+        Some((start, skipped)) => {
+            start.into_iter().for_each(&mut add);
+            skipped
+        }
+        None => gpu.gpu_only_textures(&mut add),
+    };
     err?;
     tw.finish()?;
 
