@@ -23,7 +23,8 @@ pub(super) const ADDRESSES: usize = sass2spv::accessor::TEXTURE_HEAP_ADDRESSES a
 pub(super) const HANDLES: usize = sass2spv::accessor::TEXTURE_HEAP_HANDLES as usize;
 /// Slots a handle can address: 20 bits of texture, 12 of sampler.
 const LIMIT: [u32; 2] = [1 << 20, 1 << 12];
-/// Frames after its last use before a slot (or a replaced heap buffer) is released: well past any GPU work using it.
+/// Frames after its last use before a slot (or a replaced heap buffer) is released (cache policy; the GPU's use is
+/// checked by command-buffer serial).
 const IDLE_FRAMES: u64 = 16;
 
 enum Obj {
@@ -39,6 +40,9 @@ struct Heap {
     /// What each slot names (None: free), the frame it was last used in.
     objs: Vec<Option<Obj>>,
     used: Vec<u64>,
+    /// The command buffer of each slot's last use (submitted serial + 1 when used): the GPU may read the slot until
+    /// that one completes.
+    used_serial: Vec<u64>,
     free: Vec<u32>,
     by_ptr: FxHashMap<usize, u32>,
 }
@@ -46,8 +50,8 @@ struct Heap {
 #[derive(Default)]
 pub(crate) struct TexHeaps {
     heaps: [Heap; HEAPS],
-    /// Replaced heap buffers, with the frame they were replaced in.
-    retired: Vec<(u64, Retained<ProtocolObject<dyn MTLBuffer>>)>,
+    /// Replaced heap buffers, with the frame they were replaced in and the last command buffer that may read them.
+    retired: Vec<(u64, u64, Retained<ProtocolObject<dyn MTLBuffer>>)>,
     swept: u64,
 }
 
@@ -96,8 +100,10 @@ impl TexHeaps {
         make: impl FnOnce() -> (u64, Obj),
     ) -> Option<u32> {
         let heap = &mut self.heaps[h];
+        let serial = super::submitted_serial() + 1;
         if let Some(&s) = heap.by_ptr.get(&ptr) {
             heap.used[s as usize] = frame;
+            heap.used_serial[s as usize] = serial;
             return Some(s);
         }
         let s = match heap.free.pop() {
@@ -109,6 +115,7 @@ impl TexHeaps {
                 }
                 heap.objs.push(None);
                 heap.used.push(0);
+                heap.used_serial.push(0);
                 s
             }
         };
@@ -122,7 +129,7 @@ impl TexHeaps {
                     nb.contents().as_ptr() as *mut u8,
                     cap * 8,
                 );
-                self.retired.push((frame, old));
+                self.retired.push((frame, serial, old));
             }
             heap.buf = Some(nb);
         }
@@ -131,6 +138,7 @@ impl TexHeaps {
         *(buf.contents().as_ptr() as *mut u64).add(s as usize) = id;
         heap.objs[s as usize] = Some(obj);
         heap.used[s as usize] = frame;
+        heap.used_serial[s as usize] = serial;
         heap.by_ptr.insert(ptr, s);
         Some(s)
     }
@@ -144,19 +152,22 @@ impl TexHeaps {
         self.heaps[h].buf.as_ref()
     }
 
-    /// Releases slots and replaced buffers unused for IDLE_FRAMES (checked every IDLE_FRAMES frames).
+    /// Releases slots and replaced buffers unused for IDLE_FRAMES (checked every IDLE_FRAMES frames; a cache policy:
+    /// slots of textures drawn every frame are not re-written every frame), once the GPU has completed the last command
+    /// buffer that used them.
     pub(super) fn sweep(&mut self, frame: u64) {
         if frame < self.swept + IDLE_FRAMES {
             return;
         }
         self.swept = frame;
         let old = frame.saturating_sub(IDLE_FRAMES);
-        self.retired.retain(|(f, _)| *f >= old);
+        let done = super::completed_serial();
+        self.retired.retain(|(f, serial, _)| *f >= old || *serial > done);
         for heap in &mut self.heaps {
-            let Heap { objs, used, free, by_ptr, .. } = heap;
+            let Heap { objs, used, used_serial, free, by_ptr, .. } = heap;
             by_ptr.retain(|_, s| {
                 let s = *s as usize;
-                if used[s] < old {
+                if used[s] < old && used_serial[s] <= done {
                     objs[s] = None;
                     free.push(s as u32);
                     false
