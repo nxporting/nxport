@@ -1196,12 +1196,16 @@ pub(super) fn frame_end(frame: u64) {
     // Narrow the quick-reject range to the live holds. hold() widens it and marks its slot held under TABLE, so a hold
     // is either seen by this scan or widens the range after it.
     {
-        let _table = TABLE.lock().unwrap();
+        let mut table = TABLE.lock().unwrap();
         let (mut lo, mut hi) = (usize::MAX, 0usize);
         for i in 0..HIGH.load(Ordering::Acquire).min(SLOTS) {
             if STATE[i].load(Ordering::Acquire) == HELD {
                 lo = lo.min(START[i].load(Ordering::Acquire));
                 hi = hi.max(END[i].load(Ordering::Acquire));
+            } else if let Some(p) = table.get_mut(i) {
+                // An ended hold's texture and command buffer: kept, they would pin every render target that ever held
+                // a slot (and what its command buffer still references) until the slot is reused.
+                *p = None;
             }
         }
         LO.store(lo, Ordering::Relaxed);

@@ -329,16 +329,20 @@ impl Gfx {
         }
         // Uploaded even for GPU-only (CPU_NO_ACCESS) memory: games keep textures in such pools that depend on these
         // contents (HUD textures; the pool's initial bytes). Except for a COMPRESSIBLE texture
-        // (render targets) where a texture we rendered into had the same storage: NVN requires such textures to be
-        // cleared before the GPU reads or writes them when they reuse memory, so their old bytes are never used, and the
-        // CPU cannot have written them since (CPU_NO_ACCESS). Dynamic resolution can re-create full-screen targets at
-        // their old storage every few seconds; uploading and hashing them would stutter at every resize.
+        // (render targets) over bytes of any earlier texture: NVN requires such textures to be cleared before the GPU
+        // reads or writes them when they reuse memory, so their old bytes are never used, and the CPU cannot have written
+        // them since (CPU_NO_ACCESS). Dynamic resolution can re-create full-screen targets over their old memory every
+        // few seconds; uploading and hashing them would stutter at every resize.
         let stale_rt = !is_compressed
             && t.flags & 0x8 != 0
             && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
-            && tc.tex_by_desc.iter().any(|(k, (old, _))| {
-                k.storage == desc_key.storage && tc.gpu_written.contains(&storage_id(old))
-            });
+            && {
+                let lens = &mut tc.lens;
+                let (start, end) = (desc_key.storage, desc_key.storage + desc_len(&desc_key));
+                tc.tex_by_desc
+                    .keys()
+                    .any(|k| k.storage < end && k.storage + *lens.entry(*k).or_insert_with(|| desc_len(k)) > start)
+            };
         // A descriptor whose memory no live pool covers any more (the pool was finalized after the texture was
         // initialized): its bytes are not the texture's, and freed pages fault.
         let len = layout_of(t).total as usize;
@@ -422,6 +426,9 @@ impl Gfx {
         HITCH_HASH_NS.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         tc.tex_by_desc.insert(desc_key, (tex.clone(), h));
         tc.desc_used.insert(desc_key, presented_frames());
+        if t.flags & 0x8 != 0 && !is_compressed {
+            tc.overtake_pending = true;
+        }
         Some(tex)
     }
 
@@ -1180,6 +1187,151 @@ pub(crate) fn demote_scaled(tc: &mut TexCache, tex: &Tex, guest_storage: usize, 
     bump_tex_epoch();
 }
 
+/// Bytes of guest memory the texture description covers.
+fn desc_len(k: &TexDesc) -> usize {
+    let p = crate::nvn::layout::TextureParams {
+        target: k.target,
+        width: k.width,
+        height: k.height,
+        depth: k.depth,
+        levels: k.levels,
+        format: k.format,
+        flags: k.flags,
+        samples: k.samples,
+        stride: k.stride,
+    };
+    crate::nvn::layout::compute_layout(&p).total as usize
+}
+
+/// Textures a compressible texture took the memory of are gone: nvn leaves a compressible texture's reused memory
+/// undefined until it is cleared, and what that memory holds now is the new texture's. Checked at the present after a
+/// compressible texture was made: a texture goes when a compressible texture on its bytes was used (bound or drawn
+/// into) after the texture's own last use. Targets a game places on one memory within a frame are used in the same
+/// frame and stay; such pairs are decided at a later present.
+fn release_overtaken(tc: &mut TexCache, active: &rustc_hash::FxHashSet<usize>) {
+    let pending = std::mem::take(&mut tc.overtake_pending);
+    if !pending && tc.overtake_watch.is_empty() {
+        return;
+    }
+    let compressible = |k: &TexDesc| {
+        k.flags & 0x8 != 0 && !crate::nvn::layout::format_info(k.format).is_some_and(|i| i.block_w > 1)
+    };
+    let last_use = |tc: &TexCache, k: &TexDesc| {
+        tc.tex_by_desc.get(k).map(|(t, _)| {
+            let id = storage_id(t);
+            (id, tc.desc_used.get(k).copied().max(tc.bound_at.get(&id).copied()).unwrap_or(0))
+        })
+    };
+    // Which of an overlapping pair is gone: Some(true) the first, Some(false) the second, None undecided.
+    let decide = |a: &TexDesc, ua: u64, b: &TexDesc, ub: u64| {
+        if compressible(b) && ub > ua {
+            Some(true)
+        } else if compressible(a) && ua > ub {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let mut gone: rustc_hash::FxHashSet<TexDesc> = Default::default();
+    let mut watch = std::mem::take(&mut tc.overtake_watch);
+    watch.retain(|(a, b)| {
+        let (Some((ia, ua)), Some((ib, ub))) = (last_use(tc, a), last_use(tc, b)) else { return false };
+        if ia == ib {
+            return false;
+        }
+        match decide(a, ua, b, ub) {
+            Some(first) => {
+                gone.insert(if first { *a } else { *b });
+                false
+            }
+            None => true,
+        }
+    });
+    if pending {
+        // The length memo is rebuilt here for exactly the cached descriptions.
+        let mut lens: HashMap<TexDesc, usize> = HashMap::default();
+        // (start, end, description, root, last use)
+        let mut spans: Vec<(usize, usize, TexDesc, u64, u64)> = tc
+            .tex_by_desc
+            .iter()
+            .map(|(k, (t, _))| {
+                let len = tc.lens.get(k).copied().unwrap_or_else(|| desc_len(k));
+                lens.insert(*k, len);
+                let id = storage_id(t);
+                let used = tc.desc_used.get(k).copied().max(tc.bound_at.get(&id).copied()).unwrap_or(0);
+                (k.storage, k.storage + len, *k, id, used)
+            })
+            .collect();
+        tc.lens = lens;
+        spans.sort_unstable_by_key(|s| s.0);
+        let mut open: Vec<usize> = Vec::new();
+        for i in 0..spans.len() {
+            let (start, _, k, id, used) = spans[i];
+            open.retain(|&j| spans[j].1 > start);
+            for &j in &open {
+                let (_, _, jk, jid, jused) = spans[j];
+                if jid == id || !(compressible(&k) || compressible(&jk)) {
+                    continue;
+                }
+                match decide(&jk, jused, &k, used) {
+                    Some(true) => {
+                        gone.insert(jk);
+                    }
+                    Some(false) => {
+                        gone.insert(k);
+                    }
+                    None => {
+                        watch.insert((jk, k));
+                    }
+                }
+            }
+            open.push(i);
+        }
+    }
+    tc.overtake_watch = watch;
+    gone.retain(|k| !active.contains(&k.storage));
+    let mut freed: rustc_hash::FxHashSet<u64> = Default::default();
+    for k in gone {
+        let Some((tex, _)) = tc.tex_by_desc.remove(&k) else { continue };
+        let id = storage_id(&tex);
+        let len = tc.lens.remove(&k).unwrap_or_else(|| desc_len(&k));
+        watch_log(k.storage, k.storage + 1, || {
+            format!("overtaken: released metal {:x} storage {:#x} ({}x{} fmt {})", id, k.storage, k.width, k.height, k.format)
+        });
+        tc.desc_used.remove(&k);
+        tc.tex_checked.remove(&k);
+        tc.tex_sparse.remove(&k);
+        tc.tex_track_gen.remove(&k);
+        // Its renderings are not written back any more: the memory is the new texture's.
+        rt_guard::superseded(k.storage, len);
+        freed.insert(id);
+    }
+    // A root another description still names stays.
+    for (t, _) in tc.tex_by_desc.values() {
+        freed.remove(&storage_id(t));
+    }
+    if freed.is_empty() {
+        return;
+    }
+    for id in &freed {
+        tc.gpu_written.remove(id);
+        tc.bound_at.remove(id);
+    }
+    let objects: Vec<usize> = tc.textures.iter().filter(|(_, t)| freed.contains(&storage_id(t))).map(|(&a, _)| a).collect();
+    for a in objects {
+        tc.textures.remove(&a);
+        tc.tex_gens.remove(&a);
+        tc.tex_memo.remove(&a);
+        tc.refresh_memo.remove(&a);
+        tc.alias_of.remove(&a);
+    }
+    bump_tex_epoch();
+    static LOG: OnceLock<bool> = OnceLock::new();
+    if *LOG.get_or_init(|| crate::settings::get().log.log_sizes) {
+        println!("[overtaken] f{} released {} textures, {} pairs watched", presented_frames(), freed.len(), tc.overtake_watch.len());
+    }
+}
+
 /// Whether what the GPU wrote into the texture `k` / `tex` is in guest memory, as on the Switch: render-target guard
 /// holds cover it (rt_guard.rs) and none is left over its memory. A hold ends written back, or because newer data
 /// reached that memory (then the Metal contents are out of date too).
@@ -1210,17 +1362,17 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
     const SWEEP_AGE: u64 = 300;
     const UNSHARED_AGE: u64 = 1200;
     let frame = presented_frames();
-    if frame % SWEEP_EVERY != 0 {
-        return;
-    }
-    let sweep_unshared = crate::settings::get().graphics.tex_sweep_unshared;
-
     // Active render targets in the current frame must never be evicted.
     let active_storages: rustc_hash::FxHashSet<usize> = colors
         .iter()
         .chain(depth)
         .filter_map(|r| unsafe { tex_info(r.texture) }.map(|(_, t)| t.storage))
         .collect();
+    release_overtaken(tc, &active_storages);
+    if frame % SWEEP_EVERY != 0 {
+        return;
+    }
+    let sweep_unshared = crate::settings::get().graphics.tex_sweep_unshared;
 
     let mut per_storage: HashMap<usize, u32> = HashMap::default();
     for k in tc.tex_by_desc.keys() {

@@ -281,6 +281,14 @@ pub(crate) struct TexCache {
     pub(super) twin_pending: Vec<(Tex, Tex, u64)>,
     /// Scaled textures (gpu::scale) demoted, by guest storage address, until the texture at the game's size is made.
     pub(super) demoted: HashMap<usize, Tex>,
+    /// Bytes of guest memory each description covers (textures.rs desc_len), kept with tex_by_desc.
+    pub(super) lens: HashMap<TexDesc, usize>,
+    /// A compressible texture was made since the last present: textures on its memory may be gone
+    /// (textures.rs release_overtaken).
+    pub(super) overtake_pending: bool,
+    /// Overlapping pairs (a compressible one among them) last used in the same frame: decided at a later present, once
+    /// one of them is used after the other.
+    pub(super) overtake_watch: rustc_hash::FxHashSet<(TexDesc, TexDesc)>,
     /// (scaled texture, its replacement at the game's size): contents to bring down before the next draw or copy.
     pub(super) downscale_pending: Vec<(Tex, Tex)>,
     /// Resolutions that returned such a twin: they are neither memoized nor reused (the twin may need a copy first).
@@ -321,6 +329,9 @@ impl Default for TexCache {
             gpu_twins: Default::default(),
             twin_pending: Vec::new(),
             demoted: HashMap::default(),
+            lens: HashMap::default(),
+            overtake_pending: false,
+            overtake_watch: Default::default(),
             downscale_pending: Vec::new(),
             twin_uses: 0,
         }
@@ -356,6 +367,8 @@ pub(crate) struct EncodeCtx {
     pub(super) translated_hist: HashMap<(usize, usize, u64, u64), u64>,
     /// This thread's texture binding memos (validated by global epochs; a miss resolves through the texture cache).
     pub(super) bind_memo: HashMap<(i32, usize), BindMemo>,
+    /// The texture-cache epoch bind_memo was last pruned at (present.rs: entries of an older epoch never match).
+    pub(super) bind_memo_epoch: u64,
     /// encode_draw's vertex layout + pipeline by their inputs (translated::LayoutMemo).
     pub(super) layout_memo: HashMap<Vec<u64>, std::sync::Arc<translated::LayoutMemo>>,
     /// The last draw's layout memo inputs and result (checked before the map).
@@ -387,6 +400,7 @@ impl Default for EncodeCtx {
     fn default() -> Self {
         EncodeCtx {
             bind_memo: HashMap::default(),
+            bind_memo_epoch: 0,
             layout_memo: HashMap::default(),
             layout_last: None,
             max_index_memo: HashMap::default(),

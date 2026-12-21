@@ -171,15 +171,17 @@ const _: () = {
 
 /// Sizes of HLE tables that could grow over a session (--log-sizes).
 pub fn debug_table_sizes() -> String {
-    format!("snapshots {} by_storage {} pool_textures {} command_lists {} location_handles {} cmd_memory_lists {} dirty_textures {} evicted_class {}",
-        TEX_SNAPSHOTS.read().unwrap().as_ref().map_or(0, |m| m.len()),
-        TEX_BY_STORAGE.lock().unwrap().as_ref().map_or(0, |m| m.len()),
-        POOL_TEXTURES.lock().unwrap().as_ref().map_or(0, |m| m.len()),
-        COMMAND_LISTS.read().unwrap().len(),
-        LOCATION_HANDLES.lock().unwrap().len(),
-        COMMAND_MEMORY.lock().unwrap().lists.len(),
-        DIRTY_TEXTURES.lock().unwrap().len(),
-        EVICTED_CLASS.lock().unwrap().len())
+    // One lock at a time: the frontend takes these in other orders (register_pool_slot: POOL_TEXTURES, then
+    // TEX_SNAPSHOTS), and a format! argument's guard lives until the whole statement ends.
+    let snapshots = TEX_SNAPSHOTS.read().unwrap().as_ref().map_or(0, |m| m.len());
+    let by_storage = TEX_BY_STORAGE.lock().unwrap().as_ref().map_or(0, |m| m.len());
+    let pool_textures = POOL_TEXTURES.lock().unwrap().as_ref().map_or(0, |m| m.len());
+    let command_lists = COMMAND_LISTS.read().unwrap().len();
+    let location_handles = LOCATION_HANDLES.lock().unwrap().len();
+    let cmd_memory_lists = COMMAND_MEMORY.lock().unwrap().lists.len();
+    let dirty_textures = DIRTY_TEXTURES.lock().unwrap().len();
+    let evicted_class = EVICTED_CLASS.lock().unwrap().len();
+    format!("snapshots {snapshots} by_storage {by_storage} pool_textures {pool_textures} command_lists {command_lists} location_handles {location_handles} cmd_memory_lists {cmd_memory_lists} dirty_textures {dirty_textures} evicted_class {evicted_class}")
 }
 
 /// The frontend state the backend consults while it runs recorded commands (frame captures, capture/format.rs).

@@ -936,14 +936,24 @@ impl Gfx {
                         println!("[rt-log] f{} c{} storage {:#x} {}x{}x{} fmt {} levels {} level {} layer {} view_format {}", f, i, t.storage, t.width, t.height, t.depth, t.format, t.levels, c.level, c.layer, c.view_format);
                     }
                 }
+                if let Some((_, t)) = depth.as_ref().and_then(|d| tex_info(d.texture)) {
+                    let d = depth.as_ref().unwrap();
+                    println!(
+                        "[rt-log] f{} depth texture {:#x} storage {:#x} {}x{}x{} fmt {} flags {:#x} samples {} levels {} level {} layer {} view_format {}",
+                        f, d.texture, t.storage, t.width, t.height, t.depth, t.format, t.flags, t.samples, t.levels, d.level, d.layer, d.view_format
+                    );
+                }
             }
         }
         // Render targets in CPU-visible memory reach guest memory when the CPU touches them (metal/rt_guard.rs).
-        // Every target (depth too) ends older holds on its memory.
-        if rt_guard::enabled() {
-            for c in colors.iter().chain(depth.iter()) {
-                let Some((_, t)) = tex_info(c.texture) else { continue };
-                if let Some(tex) = self.texture(&mut st.tc, c.texture) {
+        // Every target (depth too) ends older holds on its memory. The use is recorded for textures a newer compressible
+        // texture overlaps (textures.rs release_overtaken).
+        let frame = presented_frames();
+        for c in colors.iter().chain(depth.iter()) {
+            let Some((_, t)) = tex_info(c.texture) else { continue };
+            if let Some(tex) = self.texture(&mut st.tc, c.texture) {
+                st.tc.bound_at.insert(storage_id(&tex), frame);
+                if rt_guard::enabled() {
                     rt_guard::hold(&tex, &t, c.level as usize, c.layer as usize);
                 }
             }

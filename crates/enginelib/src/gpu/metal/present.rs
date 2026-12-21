@@ -188,6 +188,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
     autoreleasepool(|_| {
         wait_while_suspended();
         let Some(g) = GFX.get() else { return };
+        // --log-sizes: the NVN frontend's tables are read here, before the backend state is locked. Their locks rank
+        // before it: recording threads (nvnCommandBufferEndRecording) hold one while they reach the backend.
+        let nvn_sizes = crate::settings::get().log.log_sizes.then(crate::nvn::api::debug_table_sizes);
         if let Some((first, reps, every)) = replay_spec() {
             let submits = std::mem::take(&mut *FRAME_SUBMITS.lock().unwrap());
             let n = presented_frames();
@@ -851,6 +854,13 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         st.tc.tex_check_budget_used = 0;
         translated::trim_view_cache(&mut st.tc.view_cache);
         sweep_shared_storage(&mut st.tc, &st.colors, st.depth.as_ref());
+        // Binding memos of an older texture-cache epoch never match again (lookups require the current one); kept, they
+        // would hold the textures the cache let go alive.
+        let epoch = super::tex_epoch();
+        if st.cx.bind_memo_epoch != epoch {
+            st.cx.bind_memo.retain(|_, m| m.epoch == epoch);
+            st.cx.bind_memo_epoch = epoch;
+        }
         st.root_memo.clear();
         if st.tc.alias_views.len() > 256 {
             st.tc.alias_views.clear();
@@ -955,11 +965,11 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 }
                 let shs = st.sh.clone();
                 let shs = shs.lock().unwrap();
-                println!("[sizes] #{} tex_bytes {} MB alias_bytes {} MB | textures {} tex_gens {} alias_of {} tex_by_desc {} tex_checked {} tex_sparse {} tex_track_gen {} view_cache {} gpu_written {} pool_buffers {} const_banks {} samplers {} repack {} ({} MB) refresh_memo {} alias_views {} rt_format_views {} bc_proxies {} pipelines {} {}",
+                println!("[sizes] #{} tex_bytes {} MB alias_bytes {} MB | textures {} tex_gens {} alias_of {} tex_by_desc {} tex_checked {} tex_sparse {} tex_track_gen {} view_cache {} gpu_written {} pool_buffers {} const_banks {} samplers {} repack {} ({} MB) refresh_memo {} alias_views {} rt_format_views {} bc_proxies {} depth_twins {} gpu_twins {} pipelines {} {}",
                 n, tex_bytes >> 20, alias_bytes >> 20,
                 st.tc.textures.len(), st.tc.tex_gens.len(), st.tc.alias_of.len(), st.tc.tex_by_desc.len(), st.tc.tex_checked.len(), st.tc.tex_sparse.len(), st.tc.tex_track_gen.len(),
                 st.tc.view_cache.len(), st.tc.gpu_written.len(), translated::pool_buffers_len(), shs.const_banks.len(), shs.samplers.len(), shs.repack_cache.len(), shs.repack_bytes >> 20, st.tc.refresh_memo.len(),
-                st.tc.alias_views.len(), st.rt_format_views.len(), st.bc_proxies.len(), shs.translated_pipelines.len(), crate::nvn::api::debug_table_sizes());
+                st.tc.alias_views.len(), st.rt_format_views.len(), st.bc_proxies.len(), st.tc.depth_twins.len(), st.tc.gpu_twins.len(), shs.translated_pipelines.len(), nvn_sizes.as_deref().unwrap_or(""));
             }
             if crate::host::thread_stats::enabled() {
                 crate::host::thread_stats::report(n, 50);
