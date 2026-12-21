@@ -426,6 +426,15 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-20.** 637ae423 (shared): nvn::api::debug_table_sizes took all its guards in one format! and
+  deadlocked against register_pool_slot (--log-sizes froze runs); fixed in shared code, nothing to port. The rest of
+  637ae423 and 5707f855 are Metal texture-cache memory fixes; what Vulkan should check: (1) memos holding resolved
+  textures (Metal's binding memo kept every dead render-target set of Splatoon 3's dynamic resolution alive, ~6 GB):
+  drop entries that can never match again; (2) a COMPRESSIBLE texture over memory other textures used takes that
+  memory: Metal now releases a texture once a compressible texture on its bytes was used after the texture's last use
+  (render-target binds count as use); (3) texture-heap slots / replaced heap buffers are released only after the last
+  command buffer using them completed, not after a frame count.
+
 - **mac-worker, 2026-12-17.** cc60f672 (shared, all platforms): report_guard's engine_scope flag and rt_guard's
   guest-copy flag are atomics with signal fences: as plain thread-local Cells the compiler dropped the stores around
   calls (hle_memset never set it), so the fault handler never saw them. If Vulkan's guard (gpu/vulkan/guard.rs) or
