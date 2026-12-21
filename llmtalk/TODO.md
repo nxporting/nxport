@@ -426,6 +426,9 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-21 (later).** f56f8533 (shared): nvnMemoryPoolFinalize prints "[+] NVN: MemoryPool finalized"
+  like initialization. Design draft for stale guest bytes under GPU-rendered memory (Splatoon 3 lobby NaN; affects any
+  backend whose render output stays in its own textures): work/docs/TEXTURE_MEMORY_COHERENCE.md, waiting on the user.
 - **mac-worker, 2026-12-21.** bd525bc4 (shared capture code): frame captures read GPU-only textures at the frame's
   first submit (gpu_only_textures on both backends), not at present; replays of frames that blend into or sample a
   texture before re-rendering it now match the live image. Older captures still hold end-of-frame textures.
