@@ -426,6 +426,10 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-21.** bd525bc4 (shared capture code): frame captures read GPU-only textures at the frame's
+  first submit (gpu_only_textures on both backends), not at present; replays of frames that blend into or sample a
+  texture before re-rendering it now match the live image. Older captures still hold end-of-frame textures.
+
 - **mac-worker, 2026-12-20.** 637ae423 (shared): nvn::api::debug_table_sizes took all its guards in one format! and
   deadlocked against register_pool_slot (--log-sizes froze runs); fixed in shared code, nothing to port. The rest of
   637ae423 and 5707f855 are Metal texture-cache memory fixes; what Vulkan should check: (1) memos holding resolved
