@@ -445,6 +445,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
     }
     let base = (*pool).memory;
     record_pool(base, (*pool).size, POOL_FINI, lr);
+    println!("[+] NVN: MemoryPool finalized: memory={:#x} size={}", base, (*pool).size);
     guest_memory_released(base, (*pool).size);
     POOL_OBJECTS.lock().unwrap().remove(&(pool as usize));
     MEMORY_POOLS.lock().unwrap().remove(&base);
