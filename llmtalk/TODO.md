@@ -434,6 +434,11 @@ path), so the morning starts from a single status.
   are shared). Metal reference: gpu/metal/textures.rs repooled_render. DONE by mac-worker in 582fb118
   (gpu/vulkan/texture.rs repooled_zero; Vulkan's GPU_SEQ replaced by nvn::api::next_order): lobby clean on MoltenVK,
   conformance as before. Please check it on Windows (Splatoon 3 lobby) and review the no-access branch of refresh.
+- **mac-worker, 2026-12-22.** 8f1113a1: Metal run-time translations are kept per source hash (sass2spv,
+  metalshaderlib's new SOURCE_HASH, gpu/metal/shader_cache.rs) instead of per executable build. Vulkan's
+  vulkan_stages already keys by sass2spv::SOURCE_HASH; if its translations also depend on engine code, the same idea
+  applies. 15ffad6b (Metal only): a draw translates its own queued stage instead of waiting behind the queue.
+  e5ed86e4 (shared input code): the virtual controller's gyroscope is worked out per six-axis sample.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
   cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
   inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
