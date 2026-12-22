@@ -6,6 +6,20 @@ use crate::profile::given::{in_main, Given};
 
 use super::pre_actor::{PreActor, Spawned, AT as PRE_ACTOR};
 
+/// Where a PlacementMgr's groups' PreActors are: their arrays (first PreActor, room) and a PreActor's size.
+pub struct Slots {
+    groups: Vec<(u64, u64)>,
+    size: u64,
+}
+
+impl Slots {
+    /// Whether `p` is one of them.
+    pub fn holds(&self, p: u64) -> bool {
+        self.size > 0
+            && self.groups.iter().any(|&(first, room)| p >= first && p < first + room * self.size && (p - first) % self.size == 0)
+    }
+}
+
 /// The game's PlacementMgr.
 #[derive(Clone, Copy)]
 pub struct PlacementMgr(pub u64);
@@ -85,8 +99,12 @@ impl PlacementMgr {
 
     /// Whether `p` is one of its groups' PreActors.
     pub fn contains(&self, p: PreActor) -> bool {
-        let Some(size) = PRE_ACTOR.get().map(|p| p.size).filter(|&s| s > 0) else { return false };
-        self.groups().into_iter().any(|(first, room)| p.0 >= first && p.0 < first + room * size && (p.0 - first) % size == 0)
+        self.slots().holds(p.0)
+    }
+
+    /// Where its groups' PreActors are now.
+    pub fn slots(&self) -> Slots {
+        Slots { groups: self.groups(), size: PRE_ACTOR.get().map_or(0, |p| p.size) }
     }
 
     // Methods.

@@ -2,7 +2,6 @@
 // game's picture is seen, and what flies the free camera. ModuleSystemEditor (mod.rs) reads them from the game.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 /// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
 pub struct EditorObject {
@@ -188,29 +187,28 @@ pub enum CameraDrag {
     Dolly,
 }
 
-/// How often the live objects are listed while something shows them.
-const LIST_EVERY: Duration = Duration::from_secs(1);
-
 struct Listed {
     objects: Arc<Vec<EditorObject>>,
-    at: Option<Instant>,
+    /// The registry's change count they were listed at.
+    at: Option<u64>,
     /// The game has been asked for them.
     asked: bool,
 }
 
 static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
 
-/// The live objects as listed within the last second or so, while this keeps being called. The game lists them, as it is
-/// what changes them.
+/// The live objects, listed again when the game has made or freed an actor since. The game lists them, on its thread.
 pub fn live_objects() -> Arc<Vec<EditorObject>> {
+    use crate::profile::engines::modulesystem::engine::actor::actor_mgr;
     let Ok(mut listed) = LISTED.lock() else { return Arc::default() };
     let l = listed.get_or_insert_with(|| Listed { objects: Arc::default(), at: None, asked: false });
-    if !l.asked && l.at.is_none_or(|t| t.elapsed() >= LIST_EVERY) {
+    let now = actor_mgr::changes();
+    if !l.asked && l.at != Some(now) {
         l.asked = true;
-        crate::profile::game_thread::post(|| {
+        crate::profile::game_thread::post(move || {
             let objects = Arc::new(super::with(|e| e.objects()).unwrap_or_default());
             if let Ok(mut listed) = LISTED.lock() {
-                *listed = Some(Listed { objects, at: Some(Instant::now()), asked: false });
+                *listed = Some(Listed { objects, at: Some(now), asked: false });
             }
         });
     }

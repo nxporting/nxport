@@ -214,7 +214,26 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         request_delete: 0x8126f0,
     });
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At { instance: 0x462ab30, lists: [0x3c0, 0x3d8, 0x3f0], list_node: 0x14 });
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At {
+        instance: 0x462ab30,
+        lists: [0x3c0, 0x3d8, 0x3f0],
+        list_node: 0x14,
+        register_call: 0xc0f408,
+        register: 0xc0f4c4,
+        unregister_call: 0xf590dc,
+        unregister: 0x10ca8ac,
+        registry_lock: 0x2b15370,
+        registry_unlock: 0x2b15380,
+        registry_count: 0x28,
+        registry_root: 0x38,
+        node_left: 0,
+        node_right: 8,
+        actor_type_node: 0x140,
+        actor_chain: 0x138,
+        chain_next: 0x38,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(base, mem_space);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::framework::sp_step_rate::AT.give(crate::profile::engines::modulesystem::engine::framework::sp_step_rate::At {
         instance: 0x4631410,
@@ -390,7 +409,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 camera_matrix: 0x8,
                 camera_position: 0x38,
                 projection_matrix: 0xc,
-                placement_mgr: 0x471f4a8,
             },
         );
     }

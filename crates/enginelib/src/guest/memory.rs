@@ -21,6 +21,14 @@ fn readable_len(addr: u64, max: u64) -> u64 {
     }
 }
 
+/// The value at `addr`, read as the game's own code reads it: for its objects reached through its own live indexes (an
+/// actor its registry holds, that actor's PreActor), which it keeps mapped while they hold them.
+/// # Safety
+/// `addr` lies in such an object.
+pub(crate) unsafe fn load<T: Copy>(addr: u64) -> T {
+    (addr as *const T).read_unaligned()
+}
+
 /// Whether [addr, addr+len) is mapped and writable (prot bit 1 = write).
 fn writable(addr: u64, len: u64) -> bool {
     #[cfg(nx_native)]

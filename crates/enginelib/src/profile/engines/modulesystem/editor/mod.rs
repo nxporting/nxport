@@ -46,8 +46,6 @@ pub struct Addrs {
     pub known_as: fn(&str) -> Option<String>,
 }
 
-/// How far from the camera objects without an actor are listed.
-const LIST_DISTANCE: f32 = 200.0;
 /// How many times as fast the free camera flies in a hurry.
 const FAST: f32 = 4.0;
 
@@ -112,10 +110,9 @@ impl ModuleSystemEditor {
             }
         }
         let actors = Folder { name: "actors".to_string(), icon: None, known_as: None };
-        let near = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye().map(|eye| (eye, LIST_DISTANCE));
-        let mut placed: Vec<_> = self
-            .placement_mgr()
-            .map(|m| m.listed(near))
+        // SAFETY: the editor lists objects on the game's main thread.
+        let live = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance().map(|m| unsafe { m.placed() });
+        let mut placed: Vec<_> = live
             .unwrap_or_default()
             .into_iter()
             .chain(live_edits::all().into_iter().filter_map(|p| p.spawned()))

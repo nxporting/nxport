@@ -6,9 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
-use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
-use crate::guest::memory::read_u64;
 use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
 
 /// The world's layer (others: the inventory's 3D models, ...).
@@ -57,12 +55,16 @@ pub fn shown() -> bool {
 /// Shows or hides the primitive models.
 pub fn show(on: bool) {
     if on && !SHOW.swap(true, Ordering::Relaxed) {
+        LISTED_AT.store(u64::MAX, Ordering::Relaxed);
         start_refresh();
     }
     SHOW.store(on, Ordering::Relaxed);
 }
 
-/// Has the game list the spawned actors with a primitive model twice a second while they are shown, as part of its frame.
+/// The actor registry's change count the shown list was made at.
+static LISTED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// Has the game list the spawned actors with a primitive model while they are shown, as part of its frame, again when it has made or freed one.
 fn start_refresh() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
@@ -71,27 +73,23 @@ fn start_refresh() {
 }
 
 fn refresh() {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    use crate::profile::engines::modulesystem::engine::actor::actor_mgr::{self, ActorMgr};
     if !SHOW.load(Ordering::Relaxed) {
         return;
     }
-    let mut last = LAST.lock().unwrap();
-    if last.is_some_and(|t| t.elapsed() < REFRESH_EVERY) {
+    let now = actor_mgr::changes();
+    if LISTED_AT.swap(now, Ordering::Relaxed) == now {
         return;
     }
-    *last = Some(std::time::Instant::now());
-    let base = crate::guest::loader::main_base() as u64;
-    let off = AT.get().map_or(0, |a| a.placement_mgr) as u64;
-    let Some(mgr) = (base != 0 && off != 0).then(|| read_u64(base + off)).flatten().filter(|&m| m != 0) else { return };
-    let list: Vec<(u64, u64, Arc<Primitive>)> = PlacementMgr(mgr).listed(None)
+    let Some(mgr) = ActorMgr::instance() else { return };
+    // SAFETY: as part of the game's frame, on its thread.
+    let list: Vec<(u64, u64, Arc<Primitive>)> = unsafe { mgr.placed() }
         .into_iter()
         .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
         .collect();
     // Swapped, so the old list is freed after the lock: drawing waits on it.
     let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
 }
-
-const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
@@ -254,8 +252,6 @@ pub struct At {
     pub camera_position: u64,
     /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
     pub projection_matrix: u64,
-    /// Static pointer to PlacementMgr.
-    pub placement_mgr: usize,
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();

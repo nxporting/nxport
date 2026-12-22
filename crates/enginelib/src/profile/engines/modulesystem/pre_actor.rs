@@ -31,6 +31,31 @@ pub struct Spawned {
 const NO_HASH: u64 = u64::MAX;
 
 impl PreActor {
+    /// The PreActor a live actor was made for (one of PlacementMgr's, `slots`, that points back at it) and what the editor
+    /// lists of the two, read as the game's own code reads them. Actors of other kinds keep other things at that place.
+    /// # Safety
+    /// `actor` is held by the game's actor registry.
+    pub unsafe fn of_live_actor(actor: u64, slots: &crate::profile::engines::modulesystem::placement_mgr::Slots) -> Option<Spawned> {
+        use crate::guest::memory::load;
+        let at = AT.get()?;
+        let p = load::<u64>(actor + at.actor_pre_actor);
+        if !slots.holds(p) || load::<u64>(p + at.actor) != actor {
+            return None;
+        }
+        let hash = load::<u64>(p + at.hash);
+        let actor_type = load::<u64>(p + at.actor_type);
+        if hash == NO_HASH || actor_type == 0 {
+            return None;
+        }
+        let name = std::ffi::CStr::from_ptr((actor_type + at.type_name) as *const std::ffi::c_char);
+        Some(Spawned {
+            pre_actor: p,
+            hash,
+            type_name: name.to_string_lossy().into_owned(),
+            position: load::<[f32; 3]>(actor + at.actor_position),
+        })
+    }
+
     // Members.
 
     /// Its entry's hash; None while it is unused.
