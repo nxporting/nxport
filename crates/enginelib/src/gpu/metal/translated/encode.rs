@@ -197,7 +197,11 @@ impl Gfx {
                     // so its draw waits.
                     // The pixel an object is looked for at waits too: it is drawn on one frame only (metal/pick.rs).
                     let once = fs.is_some_and(|f| f.entry == super::pick::ENTRY);
-                    if matches!(r, AsyncPipe::Pending) && (!p.targets_recur || once) {
+                    // A frame encoded on this thread only to be traced (or with draw details) has this thread's pipeline
+                    // table, not the encode worker's, which holds the pipelines the frames before it drew: they are new
+                    // here only, and the capture must show what the frame draws.
+                    let captured = super::tracing_frame() || draw_details();
+                    if matches!(r, AsyncPipe::Pending) && (!p.targets_recur || once || captured) {
                         r = async_pipeline_wait(key.as_slice());
                     }
                     match r {

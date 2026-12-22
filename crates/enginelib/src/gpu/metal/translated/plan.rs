@@ -144,7 +144,8 @@ impl Gfx {
         };
         // With asynchronous pipelines, a draw in an open pass whose targets are drawn every frame is skipped while one of
         // its stages is still being translated (the next frame draws it), as while its pipeline compiles; other draws wait.
-        let may_skip = super::pipelines::async_pipelines() && !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() && st.enc_recur;
+        // Not in a traced frame: the capture must show what the frame draws.
+        let may_skip = super::pipelines::async_pipelines() && !super::tracing_frame() && !draw_details() && !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() && st.enc_recur;
         let lookup = |p: usize| -> Result<Option<std::sync::Arc<Vec<super::programs::StageCode>>>, ()> {
             if !may_skip {
                 return Ok(super::programs::stages(p));
