@@ -143,11 +143,16 @@ mod heap {
         if at >= len {
             return false;
         }
-        // The system can refuse while it grows the page file, so a refusal is tried again before it counts.
+        // The system refuses with ERROR_COMMITMENT_LIMIT while it grows the page file, so that refusal is tried again
+        // before it counts; any other refusal counts at once.
+        const ERROR_COMMITMENT_LIMIT: i32 = 1455;
         for _ in 0..10 {
             if !VirtualAlloc((base + at) as *mut c_void, CHUNK.min(len - at), MEM_COMMIT, flags(Prot::ReadWrite)).is_null() {
                 DONE[c / 64].fetch_or(1 << (c % 64), Ordering::AcqRel);
                 return true;
+            }
+            if io::Error::last_os_error().raw_os_error() != Some(ERROR_COMMITMENT_LIMIT) {
+                break;
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
