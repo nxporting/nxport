@@ -187,7 +187,8 @@ pub(crate) fn start_startup_indicator() {
 pub fn present(nvn_tex: usize, crop: [i32; 4]) {
     autoreleasepool(|_| {
         wait_while_suspended();
-        let Some(g) = GFX.get() else { return };
+        // In order with the submits before it (submit waits for the executor too).
+        let g = GFX.wait();
         // --log-sizes: the NVN frontend's tables are read here, before the backend state is locked. Their locks rank
         // before it: recording threads (nvnCommandBufferEndRecording) hold one while they reach the backend.
         let nvn_sizes = crate::settings::get().log.log_sizes.then(crate::nvn::api::debug_table_sizes);

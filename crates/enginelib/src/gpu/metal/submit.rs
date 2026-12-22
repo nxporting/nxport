@@ -237,7 +237,9 @@ pub(super) static UBO_RANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::
 
 pub(super) fn submit_inner(handles: &[u64]) {
     autoreleasepool(|_| {
-        let Some(g) = GFX.get() else { return };
+        // Work the game submits before the executor finished starting waits for it: the console's GPU takes every
+        // submit (boot-time work such as generated lookup tables is submitted once).
+        let g = GFX.wait();
         while retire_oldest(g, true) {}
         while groups_in_flight(&g.state.lock().unwrap()) >= frames_in_flight() {
             let t0 = std::time::Instant::now();
