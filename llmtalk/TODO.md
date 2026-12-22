@@ -446,6 +446,9 @@ path), so the morning starts from a single status.
   dual / handheld / single Joy-Con styles, and GetNpadState of every style but full key, return one unconnected empty
   state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
   please check a Windows controller session. 12cb9e76 and a564aa75 are Metal-only.
+  31dccd16 (Metal): stored shader stages were compiled on the game's loading thread inside the stage lookup; now
+  queued on the translation threads (Splatoon 3 warm boot stall 18.9 s -> 0.15 s). Worth checking whether Vulkan's
+  stage_cache compiles stored translations on the registering thread the same way.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
   cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
   inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
