@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Splatoon 3 editor object list from PlacementMgr records (placement_mgr::RECORD_AT, ByamlIter::at, guest::memory::readable_len now pub(crate)). Platform-neutral.
 - (mac-worker) Metal submit / present wait for the executor (GFX.wait) instead of dropping work submitted before it is
   ready: Splatoon 3's boot-time lookup table (ambient lighting) was lost that way. Vulkan: check whether its submit
   path can drop boot-time submits the same way (anything submitted before the device / executor exists).
