@@ -29,7 +29,8 @@ impl ActorMgr {
     pub unsafe fn each(&self, mut f: impl FnMut(Actor)) {
         let Some(at) = AT.get() else { return };
         let base = crate::guest::loader::main_base();
-        crate::guest::call(base + at.registry_lock, &[self.0]);
+        let lock = self.0 + at.registry_mutex;
+        crate::guest::call(base + at.registry_lock, &[lock]);
         // A tree with a node per type; each node is its first actor's, and that actor's chain holds the type's others.
         let count = load::<u32>(self.0 + at.registry_count) as usize;
         let (mut seen, mut nodes) = (0, vec![load::<u64>(self.0 + at.registry_root)]);
@@ -45,7 +46,7 @@ impl ActorMgr {
                 chain = load::<u64>(chain + at.chain_next);
             }
         }
-        crate::guest::call(base + at.registry_unlock, &[self.0]);
+        crate::guest::call(base + at.registry_unlock, &[lock]);
     }
 
     /// The PreActors of the live actors made for one, with their actors' places.
@@ -64,7 +65,7 @@ impl ActorMgr {
     pub fn changing(&self) -> Vec<Actor> {
         let mut found = Vec::new();
         let Some(at) = AT.get() else { return found };
-        for list in at.lists.map(|o| self.0 + o) {
+        for list in at.lists.iter().map(|o| self.0 + o) {
             // Each list keeps the offset of its node in an actor.
             let Some(node_at) = read_u32(list + at.list_node) else { continue };
             let mut node = read_u64(list);
@@ -94,15 +95,21 @@ static UNREGISTER: AtomicUsize = AtomicUsize::new(0);
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     let Some(at) = AT.get() else { return };
+    // Each site keeps the game's own form of the call: a call (BL), or a tail call (B).
     const BL: u32 = 0x9400_0000;
-    let bl = |from: usize, to: usize| BL | ((to as i64 - from as i64) >> 2) as u32 & 0x03ff_ffff;
+    const B: u32 = 0x1400_0000;
+    let call = |from: usize, to: usize| {
+        let kind = if std::ptr::read((base + from) as *const u32) & 0xfc00_0000 == B { B } else { BL };
+        (kind, kind | ((to as i64 - from as i64) >> 2) as u32 & 0x03ff_ffff)
+    };
     REGISTER.store(base + at.register, Ordering::Relaxed);
     UNREGISTER.store(base + at.unregister, Ordering::Relaxed);
     for (site, to, hook) in [
         (at.register_call, at.register, crate::hle!(registered(_, _)) as *const ()),
         (at.unregister_call, at.unregister, crate::hle!(unregistered(_, _)) as *const ()),
     ] {
-        if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[bl(site, to)], vec![BL], 0, hook) {
+        let (kind, expected) = call(site, to);
+        if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[expected], vec![kind], 0, hook) {
             println!("[!] Actors: main+{site:#x}: {e}");
         }
     }
@@ -126,18 +133,19 @@ unsafe extern "C" fn unregistered(registry: u64, actor: u64) -> u64 {
 pub struct At {
     /// Points at the static pointer to it.
     pub instance: usize,
-    pub lists: [u64; 3],
+    pub lists: &'static [u64],
     pub list_node: u64,
     /// Its registry's one call to register an actor, and that function; its one call to unregister one, and that
-    /// function; the registry's lock and unlock (imported functions, given the registry's mutex at its start).
+    /// function; the registry's lock and unlock (imported functions) and where its mutex is in it.
     pub register_call: usize,
     pub register: usize,
     pub unregister_call: usize,
     pub unregister: usize,
     pub registry_lock: usize,
     pub registry_unlock: usize,
-    /// The registry's actor count and the root of its tree of types; a tree node's children; in an actor, its node of the
-    /// tree (for the first of its type), its place in its type's chain, and that place's link to the next.
+    pub registry_mutex: u64,
+    /// The registry's actor count and the root of its tree of types (a key per type); a tree node's children; in an actor,
+    /// its node of the tree (for the first of its type), its place in its type's chain, and that place's link to the next.
     pub registry_count: u64,
     pub registry_root: u64,
     pub node_left: u64,

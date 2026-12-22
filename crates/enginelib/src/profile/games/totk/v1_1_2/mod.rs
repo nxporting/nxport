@@ -216,7 +216,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At {
         instance: 0x462ab30,
-        lists: [0x3c0, 0x3d8, 0x3f0],
+        lists: &[0x3c0, 0x3d8, 0x3f0],
         list_node: 0x14,
         register_call: 0xc0f408,
         register: 0xc0f4c4,
@@ -224,6 +224,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         unregister: 0x10ca8ac,
         registry_lock: 0x2b15370,
         registry_unlock: 0x2b15380,
+        registry_mutex: 0,
         registry_count: 0x28,
         registry_root: 0x38,
         node_left: 0,
