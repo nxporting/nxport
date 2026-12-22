@@ -57,8 +57,14 @@ fn update() {
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());
     let now = selected.and_then(|(id, hash)| {
-        let p = PreActor(id).read().filter(|p| p.hash == hash)?;
-        let at = p.position.unwrap_or(p.transform.position);
+        let at = if crate::profile::engines::modulesystem::pre_actor::AT.get().is_some() {
+            let p = PreActor(id).read().filter(|p| p.hash == hash)?;
+            p.position.unwrap_or(p.transform.position)
+        } else {
+            // A record of a map entity (versions whose PlacementMgr keeps records): where the entity is placed.
+            // SAFETY: on the game's thread; the id is a record the editor listed.
+            unsafe { crate::profile::engines::modulesystem::placement_mgr::entity(id) }.filter(|e| e.hash == hash)?.translate
+        };
         let around = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
         Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| handle(at))))
     });

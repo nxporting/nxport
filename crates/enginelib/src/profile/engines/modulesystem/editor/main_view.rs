@@ -1,5 +1,6 @@
 // Main view: its depth target and viewport, as the game's deferred view pass is given them each frame (the scene's view
-// record names the target by its place in a memory pool). What is picked and outlined is tested against them.
+// record names the target by its place in a memory pool), or, in versions that draw the world in one forward pass, as
+// the scene's render step binds its render buffer. What is picked and outlined is tested against them.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -24,6 +25,61 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, a.call, &[bl(a.pass)], vec![BL], 0, crate::hle!(view_pass(_, _, _, _))) {
         println!("[!] Main view: main+{:#x}: {e}", a.call);
     }
+}
+
+// Hooks (render-step versions): the calls of the helper that binds a render step's render buffer and viewport now go
+// through step_bind, which keeps the buffer's depth target and the viewport it sets.
+
+static BIND: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(nx_runtime)]
+pub unsafe fn install_render_step(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, a: StepAt) {
+    STEP_AT.give(a);
+    let Some(a) = STEP_AT.get() else { return };
+    const BL: u32 = 0x9400_0000;
+    BIND.store(base + a.bind, Ordering::Relaxed);
+    for &call in a.calls {
+        let bl = BL | ((a.bind as i64 - call as i64) >> 2) as u32 & 0x03ff_ffff;
+        if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, call, &[bl], vec![BL], 0, crate::hle!(step_bind(_, _))) {
+            println!("[!] Main view: main+{call:#x}: {e}");
+        }
+    }
+}
+
+#[cfg(nx_runtime)]
+unsafe extern "C" fn step_bind(step: u64, ctx: u64) -> u64 {
+    if let Some(a) = STEP_AT.get() {
+        let buffer = read_u64(step + a.step_buffer).filter(|&b| b != 0);
+        let f = |p: u64| crate::guest::memory::read_f32(p);
+        // The viewport as the helper sets it: sead::Viewport's rectangle (normal posture), its size scaled from the
+        // buffer's virtual size to its physical area, y measured from the physical area's top.
+        if let (Some(b), Some(v)) = (buffer, read_u64(step + a.step_viewport).filter(|&v| v != 0)) {
+            if read_u32(v + a.viewport_posture) == Some(0) {
+                if let (Some(x0), Some(y0), Some(x1), Some(y1), Some(vw), Some(vh), Some(px0), Some(py0), Some(px1), Some(py1)) = (
+                    f(v + a.viewport_rect), f(v + a.viewport_rect + 4), f(v + a.viewport_rect + 8), f(v + a.viewport_rect + 12),
+                    f(b + a.buffer_virtual), f(b + a.buffer_virtual + 4),
+                    f(b + a.buffer_physical), f(b + a.buffer_physical + 4), f(b + a.buffer_physical + 8), f(b + a.buffer_physical + 12),
+                ) {
+                    let (w, h) = ((x1 - x0) / vw * (px1 - px0), (y1 - y0) / vh * (py1 - py0));
+                    let y = (py1 - py0) - h - y0;
+                    let pair = |a: f32, b: f32| a.to_bits() as u64 | (b.to_bits() as u64) << 32;
+                    VIEWPORT[0].store(pair(x0, y), Ordering::Relaxed);
+                    VIEWPORT[1].store(pair(w, h), Ordering::Relaxed);
+                }
+            }
+        }
+        let target = buffer.and_then(|b| read_u64(b + a.buffer_depth)).filter(|&t| t != 0);
+        let place = target.map(|t| t + a.target_place);
+        if let (Some(offset), Some(pool)) = (place.and_then(|p| read_u64(p + a.place_offset)), place.and_then(|p| read_u64(p + a.place_pool)).filter(|&p| p != 0)) {
+            // SAFETY: the NVNmemoryPool the game placed the texture in.
+            let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
+            DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
+            // The world is drawn into this buffer right after: the texture at that memory is the world's depth.
+            // SAFETY: into the command buffer this thread records.
+            unsafe { crate::nvn::api::record_main_view_depth() };
+        }
+    }
+    crate::guest::call(BIND.load(Ordering::Relaxed), &[step, ctx])
 }
 
 /// The storage of the main view's depth target, once the game has drawn one.
@@ -87,6 +143,29 @@ pub struct At {
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+/// Where a render-step version keeps it (main + offset) and its members.
+pub struct StepAt {
+    /// The helper that binds a render step's render buffer and viewport: (step, draw context), and its calls.
+    pub bind: usize,
+    pub calls: &'static [usize],
+    /// A render step's render buffer (an agl::RenderBuffer) and viewport (a sead::Viewport).
+    pub step_buffer: u64,
+    pub step_viewport: u64,
+    /// A render buffer's virtual size (2 floats), physical area (4 floats) and depth target.
+    pub buffer_virtual: u64,
+    pub buffer_physical: u64,
+    pub buffer_depth: u64,
+    /// A render target's texture place, and in that the offset (low 32 bits) and the NVNmemoryPool.
+    pub target_place: u64,
+    pub place_offset: u64,
+    pub place_pool: u64,
+    /// A viewport's rectangle (4 floats) and device posture.
+    pub viewport_rect: u64,
+    pub viewport_posture: u64,
+}
+
+pub static STEP_AT: crate::profile::given::Given<StepAt> = crate::profile::given::Given::new();
 
 fn l() -> &'static At {
     AT.get().expect("main_view: not given")

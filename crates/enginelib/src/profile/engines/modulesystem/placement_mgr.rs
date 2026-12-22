@@ -196,9 +196,16 @@ pub struct Entity {
 /// # Safety
 /// `actor` is a live actor of the game's registry.
 pub unsafe fn entity_of_actor(actor: u64) -> Option<Entity> {
+    let at = RECORD_AT.get()?;
+    entity(read_u64(actor + at.actor_record).filter(|&r| r != 0)?)
+}
+
+/// The map entity `record` names, read with the map document's own iterator.
+/// # Safety
+/// `record` is one of the PlacementMgr's records.
+pub unsafe fn entity(record: u64) -> Option<Entity> {
     use crate::profile::libs::byaml::{node, ByamlIter};
     let at = RECORD_AT.get()?;
-    let record = read_u64(actor + at.actor_record).filter(|&r| r != 0)?;
     let document = read_u64(record + at.document)?;
     let node_at = read_u64(record + at.node)?.checked_sub(document)?;
     // The document carries no size (32-bit offsets): its readable mapping bounds it.
@@ -224,4 +231,18 @@ pub unsafe fn entity_of_actor(actor: u64) -> Option<Entity> {
         }
     }
     (found.hash != 0 && !found.type_name.is_empty()).then_some(found)
+}
+
+/// The live actor made from the map entity `record` names: the registry's actor that points at it.
+/// # Safety
+/// On the game's thread.
+pub unsafe fn actor_of_record(record: u64) -> Option<u64> {
+    let at = RECORD_AT.get()?;
+    let mut found = None;
+    crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?.each(|a| {
+        if found.is_none() && read_u64(a.0 + at.actor_record) == Some(record) {
+            found = Some(a.0);
+        }
+    });
+    found
 }

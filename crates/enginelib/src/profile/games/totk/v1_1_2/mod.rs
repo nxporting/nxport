@@ -184,12 +184,14 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
-        actor_components: 0x228,
-        model_component: 0x8,
-        method_model: 0xe8,
-        model_unit: 0x258,
+        actor_model: crate::profile::engines::modulesystem::editor::drawn_object::ActorModel::Component {
+            components: 0x228,
+            component: 0x8,
+            method: 0xe8,
+            unit: 0x258,
+        },
         model: (0x45bdf40, 0x688c68),
-        copies: (0x45c2a90, 0x2a47078),
+        copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
     });
     #[cfg(nx_runtime)]

@@ -14,7 +14,7 @@ pub const GROUND: u64 = 1;
 /// The draw methods swapped for ours while what is drawn is named.
 struct Methods {
     model: crate::guest::hook::Override,
-    copies: crate::guest::hook::Override,
+    copies: Option<crate::guest::hook::Override>,
 }
 
 static METHODS: OnceLock<Methods> = OnceLock::new();
@@ -36,8 +36,10 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     AT.give(a);
     let Some(a) = AT.get() else { return };
     use crate::guest::hook::Override;
-    let made = Override::new(base, mem_space, a.model.0, a.model.1, crate::hle!(draw_model(_, _, _, _)))
-        .and_then(|model| Ok((model, Override::new(base, mem_space, a.copies.0, a.copies.1, crate::hle!(draw_copies(_, _, _, _)))?)));
+    let made = Override::new(base, mem_space, a.model.0, a.model.1, crate::hle!(draw_model(_, _, _, _))).and_then(|model| {
+        let copies = a.copies.map(|(slot, method)| Override::new(base, mem_space, slot, method, crate::hle!(draw_copies(_, _, _, _)))).transpose()?;
+        Ok((model, copies))
+    });
     let (model, copies) = match made {
         Ok(m) => m,
         Err(e) => {
@@ -46,7 +48,9 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         }
     };
     MODEL_DRAW.store(model.own, Ordering::Relaxed);
-    COPIES_DRAW.store(copies.own, Ordering::Relaxed);
+    if let Some(c) = &copies {
+        COPIES_DRAW.store(c.own, Ordering::Relaxed);
+    }
     MODEL_CLASS.store(base + a.model_class, Ordering::Relaxed);
     let _ = METHODS.set(Methods { model, copies });
 }
@@ -55,7 +59,9 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 pub fn name(on: bool) {
     let Some(m) = METHODS.get() else { return };
     m.model.set(on);
-    m.copies.set(on);
+    if let Some(c) = &m.copies {
+        c.set(on);
+    }
 }
 
 unsafe extern "C" fn draw_model(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {
@@ -89,30 +95,53 @@ pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
     let rendered = move || crate::profile::engines::modulesystem::pre_actor_renderer::model(pre_actor);
     let own = move || {
-        let component = some(some(crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).actor()? + l().actor_components)? + l().model_component)?;
-        let method = some(some(component)? + l().method_model).filter(|&m| readable_exec(m as usize))?;
-        // SAFETY: a live actor's component, its own method.
-        let model = unsafe { crate::guest::call(method as usize, &[component]) };
-        (model != 0).then(|| some(model + l().model_unit))?
+        let actor = actor_of(pre_actor)?;
+        match l().actor_model {
+            ActorModel::Component { components, component, method, unit } => {
+                let component = some(some(actor + components)? + component)?;
+                let method = some(some(component)? + method).filter(|&m| readable_exec(m as usize))?;
+                // SAFETY: a live actor's component, its own method.
+                let model = unsafe { crate::guest::call(method as usize, &[component]) };
+                (model != 0).then(|| some(model + unit))?
+            }
+            ActorModel::Member { part, unit } => some(some(actor + part)? + unit),
+        }
     };
     [rendered(), own()].into_iter().flatten()
 }
 
 /// Where a version keeps it (main + offset) and its members.
+/// How an actor reaches the unit its model is drawn with.
+pub enum ActorModel {
+    /// Its components (+components), the model's (+component), that's method (vtable offset) for the model, and the
+    /// model's unit.
+    Component { components: u64, component: u64, method: u64, unit: u64 },
+    /// Its model part (+part) and that's unit.
+    Member { part: u64, unit: u64 },
+}
+
+/// The live actor of what the editor lists (a PreActor, or the record of a map entity where the PlacementMgr keeps
+/// records).
+fn actor_of(id: u64) -> Option<u64> {
+    use crate::profile::engines::modulesystem::{placement_mgr, pre_actor};
+    if pre_actor::AT.get().is_some() {
+        return pre_actor::PreActor(id).actor();
+    }
+    // SAFETY: on the game's thread (the editor's lookups run there).
+    unsafe { placement_mgr::actor_of_record(id) }
+}
+
 pub struct At {
     /// A drawn model's unit. A draw context's command buffer, and NVN's of that.
     pub drawn_unit: u64,
     pub context_buffer: u64,
     pub buffer_nvn: u64,
-    /// An actor's components, the one with its model, that's method (vtable offset) for it, and a model's unit.
-    pub actor_components: u64,
-    pub model_component: u64,
-    pub method_model: u64,
-    pub model_unit: u64,
+    /// How an actor reaches its model's unit.
+    pub actor_model: ActorModel,
     /// Where the vtables of what is drawn have draw, and those methods: a model's, and that of what draws a model many
-    /// times at once (or the ground).
+    /// times at once (or the ground), where a version has one.
     pub model: (usize, usize),
-    pub copies: (usize, usize),
+    pub copies: Option<(usize, usize)>,
     /// A model's vtable.
     pub model_class: usize,
 }

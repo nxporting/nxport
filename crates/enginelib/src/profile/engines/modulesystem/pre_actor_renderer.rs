@@ -90,6 +90,7 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
 /// model of. Looks through PlacementMgr's PreActors as the game reads them. On the game's thread.
 pub fn drawn_for(unit: u64) -> Option<u64> {
     use crate::guest::memory::load;
+    AT.get()?;
     let slot = read_u64(unit + l().unit_slot).filter(|&s| s != 0)?;
     let slots = crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.slots();
     // SAFETY: PlacementMgr's own arrays, read on its game thread.
