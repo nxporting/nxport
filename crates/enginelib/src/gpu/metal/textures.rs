@@ -1787,14 +1787,28 @@ pub(crate) unsafe fn guest_bytes_hash(t: &NvnTexture) -> u64 {
         return 0;
     }
     let len = layout_of(t).total as usize;
-    let words = std::slice::from_raw_parts(t.storage as *const u64, len / 8);
-    let mut h: u64 = 0x9E37_79B9_7F4A_7C15 ^ len as u64;
-    for (i, w) in words.iter().enumerate() {
-        h = (h ^ w.wrapping_add(i as u64))
-            .rotate_left(27)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    words_hash(std::slice::from_raw_parts(t.storage as *const u64, len / 8), len)
+}
+
+/// The hash guest_bytes_hash takes of `words` (`len` bytes): four independent lanes over consecutive words, so the
+/// multiplies overlap instead of each waiting for the one before (large textures are hashed when created), then joined.
+fn words_hash(words: &[u64], len: usize) -> u64 {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mix = |h: u64, w: u64| (h ^ w).rotate_left(27).wrapping_mul(K);
+    let mut lanes = [K ^ len as u64, K.rotate_left(16) ^ len as u64, K.rotate_left(32) ^ len as u64, K.rotate_left(48) ^ len as u64];
+    let chunks = words.chunks_exact(4);
+    let rest = chunks.remainder();
+    for (i, c) in chunks.enumerate() {
+        let i = (i * 4) as u64;
+        for k in 0..4 {
+            lanes[k] = mix(lanes[k], c[k].wrapping_add(i + k as u64));
+        }
     }
-    h
+    let base = (words.len() - rest.len()) as u64;
+    for (k, &w) in rest.iter().enumerate() {
+        lanes[k] = mix(lanes[k], w.wrapping_add(base + k as u64));
+    }
+    lanes.iter().fold(K, |h, &l| mix(h, l))
 }
 
 /// Cheap content fingerprint: a few words from each mip level of each layer (up to 8 per level, spread over its pages).
@@ -1822,4 +1836,39 @@ pub(crate) unsafe fn sparse_bytes_hash(t: &NvnTexture, layout: &crate::nvn::layo
         }
     }
     h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words_hash;
+
+    #[test]
+    fn a_changed_or_moved_word_changes_the_hash() {
+        let words: Vec<u64> = (0..1031u64).map(|i| i.wrapping_mul(0x1234_5678_9abc_def1)).collect();
+        let h = words_hash(&words, words.len() * 8);
+        for i in [0, 1, 2, 3, 4, 517, 1027, 1030] {
+            let mut w = words.clone();
+            w[i] ^= 1;
+            assert_ne!(words_hash(&w, w.len() * 8), h, "word {i}");
+        }
+        let mut swapped = words.clone();
+        swapped.swap(10, 11);
+        assert_ne!(words_hash(&swapped, swapped.len() * 8), h);
+        assert_ne!(words_hash(&words[..1030], 1030 * 8), h);
+    }
+
+    #[test]
+    fn hashing_sixteen_megabytes() {
+        let words: Vec<u64> = (0..(16u64 << 20) / 8).collect();
+        let t = std::time::Instant::now();
+        let h = words_hash(&words, words.len() * 8);
+        let lanes = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        for (i, w) in words.iter().enumerate() {
+            s = (s ^ w.wrapping_add(i as u64)).rotate_left(27).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+        let serial = t.elapsed();
+        println!("16 MiB: four lanes {lanes:?}, one chain {serial:?} ({h:x} {s:x})");
+    }
 }
