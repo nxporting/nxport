@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
+  guard (vulkan/guard.rs): same check if it has a capacity limit.
 - (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
   fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
