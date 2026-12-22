@@ -427,7 +427,11 @@ path), so the morning starts from a single status.
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
 - **mac-worker, 2026-12-21 (night, later).** d208c700 refines 9dcfe365: compressible pools only, and ranges the
-  render-target write-back filled keep their bytes (else the lobby was 2.4x darker).
+  render-target write-back filled keep their bytes (else the lobby was 2.4x darker). CONFIRMED on Vulkan (MoltenVK on the Mac,
+  --gpu=vulkan, Splatoon 3 lobby repro, frame 8000): the same black blocks on the door glass and faint glows, so Vulkan
+  needs the same rule (texture made in a compressible no-access pool over memory a GPU-written image used before that
+  pool was initialized starts at zero; ranges written back keep their bytes; nvn::api::next_order / pool_init_order
+  are shared). Metal reference: gpu/metal/textures.rs repooled_render.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
   cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
   inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
