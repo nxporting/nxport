@@ -425,6 +425,10 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- 8e1f9bf3 (mac-worker): the repooled-memory zero rule now applies to render targets only (Metal target_texture;
+  Vulkan Image.for_target set in target_image, checked in refresh); the compressible / CPU-no-access pool conditions
+  are gone. Windows/Vulkan: run the conformance suite and a Splatoon 3 lobby check (glass, no black blocks).
+- 81c4f222 (mac-worker): Metal display-link counters under --log-frame-pacing; macOS only, nothing for Windows.
 
 - **mac-worker, 2026-12-21 (night, later).** d208c700 refines 9dcfe365: compressible pools only, and ranges the
   render-target write-back filled keep their bytes (else the lobby was 2.4x darker). CONFIRMED on Vulkan (MoltenVK on the Mac,
