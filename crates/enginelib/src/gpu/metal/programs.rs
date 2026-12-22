@@ -49,13 +49,15 @@ pub fn register(program: usize, stages: &[crate::gpu::ShaderStage]) {
             cached: None,
         })
         .collect();
-    // Stages the cache lacks are translated on the translation threads; the program's first use waits for them
+    // Stages the cache lacks, or whose library is still to be compiled from source, are made on the translation threads;
+    // the program's first use waits for them
     // (stages()). Translating them here, one by one on the game's loading thread, would hold BotW 1.9.0 on a black
     // screen.
     let mut pending = Vec::new();
     for (i, st) in stages.iter_mut().enumerate() {
-        st.cached = unsafe { shader_cache::lookup(st.data) };
-        if st.cached.is_none() && st.data >= 0x1_0000_0000 && crate::settings::get().graphics.dynamic_shaders {
+        let queued = st.data >= 0x1_0000_0000 && crate::settings::get().graphics.dynamic_shaders;
+        st.cached = unsafe { if queued { shader_cache::lookup_compiled(st.data) } else { shader_cache::lookup(st.data) } };
+        if st.cached.is_none() && queued {
             pending.push((i, queue_translation(st.data, st.control, i)));
             continue;
         }
@@ -177,7 +179,10 @@ impl TranslationJob {
         if self.taken.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return false;
         }
-        let r = unsafe { shader_cache::lookup_or_translate_dynamic(self.data, self.control, self.index) };
+        // A stage of the cache or of earlier starts is compiled from its source; any other is translated.
+        let r = unsafe {
+            shader_cache::lookup(self.data).or_else(|| shader_cache::lookup_or_translate_dynamic(self.data, self.control, self.index))
+        };
         *self.result.lock().unwrap() = Some(r);
         self.done.notify_all();
         true

@@ -635,6 +635,17 @@ unsafe fn dynamic_at(data: u64) -> Option<&'static CachedStage> {
 /// `data` must point at readable guest memory covering at least the stage's real size (the executor
 /// already reads a 64 KB window there for dumping).
 pub unsafe fn lookup(data: u64) -> Option<&'static CachedStage> {
+    lookup_as(data, true)
+}
+
+/// As lookup, but a stage whose library is still to be compiled from source (source set, stages of earlier starts)
+/// gives None instead of being compiled here: programs register many stages at once while the game loads, and those
+/// compiles belong on the translation threads (metal/programs.rs), not on the game's thread.
+pub unsafe fn lookup_compiled(data: u64) -> Option<&'static CachedStage> {
+    lookup_as(data, false)
+}
+
+unsafe fn lookup_as(data: u64, compile: bool) -> Option<&'static CachedStage> {
     if let Some(st) = dynamic_at(data) {
         return Some(st);
     }
@@ -652,6 +663,10 @@ pub unsafe fn lookup(data: u64) -> Option<&'static CachedStage> {
         Some(st) => st,
         // A stage the source set lacks, or whose source fails to compile, goes on to the stages of earlier starts and
         // then to translation (the caller's lookup_or_translate_dynamic).
+        None if !compile => {
+            let st = source_set().and_then(|(idx, _)| find(idx)).or_else(|| runtime_index().and_then(find))?;
+            COMPILED.get_or_init(Default::default).lock().unwrap().contains(&st.entry).then_some(st)?
+        }
         None => match source_set().and_then(|(idx, pack)| compiled_stage(find(idx)?, || pack.source(&find(idx)?.entry))) {
             Some(st) => st,
             None => runtime_stage(runtime_index().and_then(find)?)?,
