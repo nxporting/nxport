@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- mac-worker, Metal pick (commit "Metal pick: each named draw tested as itself"): now like Vulkan's exact pass in
+  effect, done in-pass (probe = same draw, same pipeline, depth/stencil writes off, own visibility slot). Nothing for
+  Windows; Vulkan already had the exact pass.
 - f5207772 (mac-worker): Metal pick results now wait only for the picked frame's own work and the read-back buffer
   (2 frames from click, was 3-4). vulkan/pick.rs: check whether its wait also takes a serial later than the picked
   frame's end; the faithful cost of an ID-buffer pick is 2 frames.
