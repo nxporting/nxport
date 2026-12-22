@@ -426,6 +426,11 @@ path), so the morning starts from a single status.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 
+- **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
+  cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
+  inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
+  into them, and NaN spread (glows / black blocks). Vulkan has the same split (render output only in its images):
+  check the Splatoon 3 lobby on Vulkan.
 - **mac-worker, 2026-12-21 (later).** f56f8533 (shared): nvnMemoryPoolFinalize prints "[+] NVN: MemoryPool finalized"
   like initialization. Design draft for stale guest bytes under GPU-rendered memory (Splatoon 3 lobby NaN; affects any
   backend whose render output stays in its own textures): work/docs/TEXTURE_MEMORY_COHERENCE.md, waiting on the user.
