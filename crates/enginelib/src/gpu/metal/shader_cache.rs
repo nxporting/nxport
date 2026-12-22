@@ -429,12 +429,11 @@ fn index() -> Option<&'static Index> {
         .as_ref()
 }
 
-/// Stages translated at run time are kept for later starts in <app support>/translated_shaders/<program>/<build>/:
-/// index.txt (records in the cache index format) and <entry>.metal (the specialized source, compiled again when the game
-/// first uses the stage). <program> is the executable's path (an installed app and development builds keep their own),
-/// <build> the source hashes of everything that shapes a translation (sass2spv, metalshaderlib, this file): an engine
-/// rebuilt with the same translation keeps them; a changed translator starts over and removes the folders of earlier ones. Each <program> folder names its executable in program.txt; folders whose
-/// executable is gone (or that name none) are removed.
+/// Stages translated at run time are kept for later starts in <app support>/translated_shaders/<build>/: index.txt
+/// (records in the cache index format) and <entry>.metal (the specialized source, compiled again when the game first uses
+/// the stage). <build> is the source hash of everything that shapes a translation (sass2spv, metalshaderlib, this file),
+/// so every engine built from the same translator shares the stages, wherever its executable is. owners.txt lists the
+/// executables that used a folder; one none of them exists any more is removed.
 fn runtime_dir() -> Option<&'static std::path::Path> {
     static D: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     D.get_or_init(|| {
@@ -443,30 +442,37 @@ fn runtime_dir() -> Option<&'static std::path::Path> {
         }
         let exe = std::env::current_exe().ok()?;
         let root = crate::profile::data_dir()?.join("translated_shaders");
-        let program = format!("{:016x}", fnv1a64(exe.as_os_str().as_encoded_bytes()));
-        for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-            if e.file_name() == program.as_str() || !e.path().is_dir() {
-                continue;
-            }
-            let owner = std::fs::read_to_string(e.path().join("program.txt")).ok();
-            if !owner.is_some_and(|p| std::path::Path::new(p.trim_end()).exists()) {
-                let _ = std::fs::remove_dir_all(e.path());
-            }
-        }
-        let base = root.join(program);
+        // Kept per source hash of what shapes a translation, shared by every executable built from those sources
+        // (copies and rebuilds included): a stage is translated once per translator, not once per binary.
         let mut id = Vec::new();
         id.extend(sass2spv::SOURCE_HASH.as_bytes());
         id.extend(nxport_metalshaderlib::SOURCE_HASH.as_bytes());
         id.extend(env!("TRANSLATE_SOURCE_HASH").as_bytes());
         let name = format!("{:016x}", fnv1a64(&id));
-        for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
-            if e.file_name() != name.as_str() && e.path().is_dir() {
+        // A folder goes once no executable that used it exists (owners.txt lists them; program.txt names the last, as
+        // older engines read it).
+        let owners = |dir: &std::path::Path| -> Vec<String> {
+            let list = std::fs::read_to_string(dir.join("owners.txt")).unwrap_or_default();
+            let last = std::fs::read_to_string(dir.join("program.txt")).unwrap_or_default();
+            list.lines().chain(std::iter::once(last.trim_end())).filter(|l| !l.is_empty()).map(str::to_string).collect()
+        };
+        for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+            if e.file_name() == name.as_str() || !e.path().is_dir() {
+                continue;
+            }
+            if !owners(&e.path()).iter().any(|p| std::path::Path::new(p).exists()) {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
-        let d = base.join(name);
+        let d = root.join(name);
         std::fs::create_dir_all(&d).ok()?;
-        let _ = std::fs::write(base.join("program.txt"), exe.as_os_str().as_encoded_bytes());
+        let me = exe.to_string_lossy().into_owned();
+        let mut list: Vec<String> = owners(&d).into_iter().filter(|p| std::path::Path::new(p).exists()).collect();
+        if !list.contains(&me) {
+            list.push(me.clone());
+        }
+        let _ = std::fs::write(d.join("owners.txt"), list.join("\n") + "\n");
+        let _ = std::fs::write(d.join("program.txt"), me);
         Some(d)
     })
     .as_deref()
