@@ -36,14 +36,15 @@ pub(super) struct Pick {
     depths: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
     targets: Vec<(u64, Tex, usize, usize, [usize; 2], u64)>,
     finals: Option<Retained<ProtocolObject<dyn MTLBuffer>>>,
-    /// The last GPU work of that frame.
+    /// The GPU work of that frame (submitted by its end), and the command buffer reading the depths back.
     serial: Option<u64>,
+    read: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
 }
 
 impl Pick {
     pub(super) fn new(at: [f32; 2], named_from: u64) -> Self {
         let frame = presented_frames() + 1;
-        Pick { at, frame, named_from, unnamed: false, probes: Vec::new(), depths: None, targets: Vec::new(), finals: None, serial: None }
+        Pick { at, frame, named_from, unnamed: false, probes: Vec::new(), depths: None, targets: Vec::new(), finals: None, serial: None, read: None }
     }
 }
 
@@ -154,6 +155,8 @@ impl Gfx {
             }
         }
         blit.endEncoding();
+        p.serial = Some(submitted_serial());
+        p.read = Some(cb.clone());
         if own {
             cb.commit();
         }
@@ -164,8 +167,10 @@ impl Gfx {
         let mut st = self.state.lock().unwrap();
         let main_depth = st.main_depth;
         let p = st.pick.as_mut().filter(|p| presented_frames() > p.frame)?;
+        // That frame's work and the read: no later frame's.
         let serial = *p.serial.get_or_insert_with(submitted_serial);
-        if completed_serial() < serial {
+        let read_done = p.read.as_ref().is_none_or(|cb| matches!(cb.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error));
+        if completed_serial() < serial || !read_done {
             return None;
         }
         let p = st.pick.take()?;
