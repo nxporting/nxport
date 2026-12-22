@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- 0ceec1df (mac-worker): Splatoon 3 profile (GameKind::Splatoon3, 1.0.0) + engine::module::module_system game-thread
+  hook. On Windows: Splatoon 3 should boot and play as before (the profile keeps the unknown-title defaults).
 - b388daed + press-to-pick (mac-worker): BancModule::map_entry reads rings with one range check each (selection -40 ms);
   the editor starts a pick at the press and applies it on release. Platform-neutral; nothing to port.
 - mac-worker, Metal pick (commit "Metal pick: each named draw tested as itself"): now like Vulkan's exact pass in
