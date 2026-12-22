@@ -1,4 +1,18 @@
+include!("../sass2spv/src/source_text.rs");
+
 fn main() {
+    // TRANSLATE_SOURCE_HASH: the engine's own part of run-time shader translation (gpu/metal/shader_cache.rs), hashed as
+    // sass2spv's sources are: the translations it keeps for later starts are reused while this, sass2spv and
+    // metalshaderlib stay the same.
+    {
+        let f = "src/gpu/metal/shader_cache.rs";
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in code_only(&std::fs::read(f).unwrap()) {
+            h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        println!("cargo:rustc-env=TRANSLATE_SOURCE_HASH={h:016x}");
+        println!("cargo:rerun-if-changed={f}");
+    }
     // nx_native: hosts that run guest code natively (guest/exec/, horizon/, host/, the Metal backend): Apple Silicon.
     // Other hosts build the platform-independent parts.
     // nx_runtime: hosts that run games at all, natively or as lifted code (guest/, horizon/, nvn/, gpu/): the native

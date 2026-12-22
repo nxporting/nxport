@@ -432,8 +432,8 @@ fn index() -> Option<&'static Index> {
 /// Stages translated at run time are kept for later starts in <app support>/translated_shaders/<program>/<build>/:
 /// index.txt (records in the cache index format) and <entry>.metal (the specialized source, compiled again when the game
 /// first uses the stage). <program> is the executable's path (an installed app and development builds keep their own),
-/// <build> the engine's size and time and the translator's source hash: a rebuilt engine or translator starts over, and
-/// removes the folders of its earlier builds. Each <program> folder names its executable in program.txt; folders whose
+/// <build> the source hashes of everything that shapes a translation (sass2spv, metalshaderlib, this file): an engine
+/// rebuilt with the same translation keeps them; a changed translator starts over and removes the folders of earlier ones. Each <program> folder names its executable in program.txt; folders whose
 /// executable is gone (or that name none) are removed.
 fn runtime_dir() -> Option<&'static std::path::Path> {
     static D: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
@@ -455,11 +455,9 @@ fn runtime_dir() -> Option<&'static std::path::Path> {
         }
         let base = root.join(program);
         let mut id = Vec::new();
-        let m = std::fs::metadata(&exe).ok()?;
-        let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-        id.extend(m.len().to_le_bytes());
-        id.extend(t.to_le_bytes());
         id.extend(sass2spv::SOURCE_HASH.as_bytes());
+        id.extend(nxport_metalshaderlib::SOURCE_HASH.as_bytes());
+        id.extend(env!("TRANSLATE_SOURCE_HASH").as_bytes());
         let name = format!("{:016x}", fnv1a64(&id));
         for e in std::fs::read_dir(&base).into_iter().flatten().flatten() {
             if e.file_name() != name.as_str() && e.path().is_dir() {
