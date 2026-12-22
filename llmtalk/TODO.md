@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Metal submit / present wait for the executor (GFX.wait) instead of dropping work submitted before it is
+  ready: Splatoon 3's boot-time lookup table (ambient lighting) was lost that way. Vulkan: check whether its submit
+  path can drop boot-time submits the same way (anything submitted before the device / executor exists).
 - (mac-worker) Metal rt_guard: --watch-size reports of fault-handler events deferred to frame end. Nothing to port.
 - 0ae0b06b (mac-worker): Metal-only refactor (innocent-victim test in one helper). Nothing to port.
 - (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
