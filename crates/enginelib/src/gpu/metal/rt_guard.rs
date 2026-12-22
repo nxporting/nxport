@@ -225,6 +225,18 @@ static WAIT_LOG_SEEN: AtomicU64 = AtomicU64::new(0);
 static WAIT_LOG_PAGE: [AtomicUsize; WAIT_LOG] = [const { AtomicUsize::new(0) }; WAIT_LOG];
 static WAIT_LOG_PC: [AtomicUsize; WAIT_LOG] = [const { AtomicUsize::new(0) }; WAIT_LOG];
 static WAIT_LOG_US: [AtomicU64; WAIT_LOG] = [const { AtomicU64::new(0) }; WAIT_LOG];
+/// Engine reads of held pages under --watch-size, reported at the frame's end.
+const WATCH_READ_LOG: usize = 64;
+static WATCH_READ_N: AtomicU64 = AtomicU64::new(0);
+static WATCH_READ_SEEN: AtomicU64 = AtomicU64::new(0);
+static WATCH_READ_PAGE: [AtomicUsize; WATCH_READ_LOG] = [const { AtomicUsize::new(0) }; WATCH_READ_LOG];
+static WATCH_READ_PC: [AtomicUsize; WATCH_READ_LOG] = [const { AtomicUsize::new(0) }; WATCH_READ_LOG];
+static WATCH_READ_LR: [AtomicUsize; WATCH_READ_LOG] = [const { AtomicUsize::new(0) }; WATCH_READ_LOG];
+static WATCH_READ_NAME: [[AtomicU64; 2]; WATCH_READ_LOG] = [const { [const { AtomicU64::new(0) }; 2] }; WATCH_READ_LOG];
+static WATCH_END_N: AtomicU64 = AtomicU64::new(0);
+static WATCH_END_SEEN: AtomicU64 = AtomicU64::new(0);
+/// Holds an engine write ended under --watch-size: hold bytes, written bytes.
+static WATCH_END: [[AtomicUsize; 4]; WATCH_READ_LOG] = [const { [const { AtomicUsize::new(0) }; 4] }; WATCH_READ_LOG];
 /// Holds ended without a write-back because newer data reached their memory.
 static DROPS: AtomicU64 = AtomicU64::new(0);
 static WRITEBACKS: AtomicU64 = AtomicU64::new(0);
@@ -480,9 +492,19 @@ unsafe fn supersede_with(start: usize, end: usize, keep: bool, rendering: bool, 
             if let Some(w) = why {
                 super::journal(|| format!("  rt-guard end {:#x}..{:#x} without write-back: {} {:#x}..{:#x}", s, e, w, start, end));
             }
-            super::watch_log(s, e, || {
-                format!("rt-guard hold {:#x}..{:#x} ended without write-back: {} {:#x}..{:#x}", s, e, why.unwrap_or("engine write"), start, end)
-            });
+            match why {
+                Some(w) => super::watch_log(s, e, || {
+                    format!("rt-guard hold {:#x}..{:#x} ended without write-back: {} {:#x}..{:#x}", s, e, w, start, end)
+                }),
+                // From the fault handler (an engine write): recorded, reported at the frame's end.
+                None if super::watch_size().is_some() => {
+                    let k = WATCH_END_N.fetch_add(1, Ordering::Relaxed) as usize % WATCH_READ_LOG;
+                    for (slot, v) in WATCH_END[k].iter().zip([s, e, start, end]) {
+                        slot.store(v, Ordering::Relaxed);
+                    }
+                }
+                None => {}
+            }
         }
     }
 }
@@ -975,20 +997,17 @@ pub(super) unsafe fn fault(addr: usize, pc: usize, lr: usize, guest: bool, write
         }
         libc::mprotect(page as *mut libc::c_void, PAGE, libc::PROT_READ);
         wake();
-        super::watch_log(page, page + PAGE, || {
-            let mut name = [0u8; 32];
+        // --watch-size: recorded here, reported at the frame's end (formatting allocates, which a fault handler must not).
+        if super::watch_size().is_some() {
+            let k = WATCH_READ_N.fetch_add(1, Ordering::Relaxed) as usize % WATCH_READ_LOG;
+            WATCH_READ_PAGE[k].store(page, Ordering::Relaxed);
+            WATCH_READ_PC[k].store(pc, Ordering::Relaxed);
+            WATCH_READ_LR[k].store(lr, Ordering::Relaxed);
+            let mut name = [0u8; 16];
             libc::pthread_getname_np(libc::pthread_self(), name.as_mut_ptr() as *mut libc::c_char, name.len());
-            let name = std::ffi::CStr::from_bytes_until_nul(&name).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
-            let mut info: libc::Dl_info = std::mem::zeroed();
-            let sym = if libc::dladdr(lr as *const libc::c_void, &mut info) != 0 && !info.dli_sname.is_null() {
-                format!("{}+{:#x}", std::ffi::CStr::from_ptr(info.dli_sname).to_string_lossy(), lr - info.dli_saddr as usize)
-            } else if libc::dladdr(lr as *const libc::c_void, &mut info) != 0 {
-                format!("image+{:#x}", lr - info.dli_fbase as usize)
-            } else {
-                format!("{:#x}", lr)
-            };
-            format!("engine read of held page {:#x} (thread {}, pc {:#x}, lr {}): opened read-only, write-back requested", page, name, pc, sym)
-        });
+            WATCH_READ_NAME[k][0].store(u64::from_le_bytes(name[..8].try_into().unwrap()), Ordering::Relaxed);
+            WATCH_READ_NAME[k][1].store(u64::from_le_bytes(name[8..].try_into().unwrap()), Ordering::Relaxed);
+        }
         return true;
     }
     // A load of bytes no hold covers (other data on a held target's first or last page) needs no rendering: it reads
@@ -1201,6 +1220,35 @@ pub(super) fn frame_end(frame: u64) {
             let pc = WAIT_LOG_PC[k].load(Ordering::Relaxed);
             super::journal(|| format!("  rt-guard game wait page {:#x} pc main+{:#x} {} us", WAIT_LOG_PAGE[k].load(Ordering::Relaxed), pc.wrapping_sub(base), WAIT_LOG_US[k].load(Ordering::Relaxed)));
         }
+    }
+    let (seen, n_now) = (WATCH_END_SEEN.swap(WATCH_END_N.load(Ordering::Relaxed), Ordering::Relaxed), WATCH_END_N.load(Ordering::Relaxed));
+    for k in seen.max(n_now.saturating_sub(WATCH_READ_LOG as u64))..n_now {
+        let [s, e, start, end] = WATCH_END[k as usize % WATCH_READ_LOG].each_ref().map(|v| v.load(Ordering::Relaxed));
+        super::watch_log(s, e, || format!("rt-guard hold {s:#x}..{e:#x} ended without write-back: engine write {start:#x}..{end:#x}"));
+    }
+    let (seen, n_now) = (WATCH_READ_SEEN.swap(WATCH_READ_N.load(Ordering::Relaxed), Ordering::Relaxed), WATCH_READ_N.load(Ordering::Relaxed));
+    for k in seen.max(n_now.saturating_sub(WATCH_READ_LOG as u64))..n_now {
+        let k = k as usize % WATCH_READ_LOG;
+        let page = WATCH_READ_PAGE[k].load(Ordering::Relaxed);
+        let (pc, lr) = (WATCH_READ_PC[k].load(Ordering::Relaxed), WATCH_READ_LR[k].load(Ordering::Relaxed));
+        super::watch_log(page, page + PAGE, || {
+            let mut name = [0u8; 17];
+            name[..8].copy_from_slice(&WATCH_READ_NAME[k][0].load(Ordering::Relaxed).to_le_bytes());
+            name[8..16].copy_from_slice(&WATCH_READ_NAME[k][1].load(Ordering::Relaxed).to_le_bytes());
+            let name = std::ffi::CStr::from_bytes_until_nul(&name).map(|c| c.to_string_lossy().into_owned()).unwrap_or_default();
+            // SAFETY: dladdr only reads the loaded images' tables.
+            let sym = unsafe {
+                let mut info: libc::Dl_info = std::mem::zeroed();
+                if libc::dladdr(lr as *const libc::c_void, &mut info) != 0 && !info.dli_sname.is_null() {
+                    format!("{}+{:#x}", std::ffi::CStr::from_ptr(info.dli_sname).to_string_lossy(), lr - info.dli_saddr as usize)
+                } else if libc::dladdr(lr as *const libc::c_void, &mut info) != 0 {
+                    format!("image+{:#x}", lr - info.dli_fbase as usize)
+                } else {
+                    format!("{:#x}", lr)
+                }
+            };
+            format!("engine read of held page {:#x} (thread {}, pc {:#x}, lr {}): opened read-only, write-back requested", page, name, pc, sym)
+        });
     }
     let n = HIGH.load(Ordering::Acquire).min(SLOTS);
     let mut aged = false;
