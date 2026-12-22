@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- b388daed + press-to-pick (mac-worker): BancModule::map_entry reads rings with one range check each (selection -40 ms);
+  the editor starts a pick at the press and applies it on release. Platform-neutral; nothing to port.
 - mac-worker, Metal pick (commit "Metal pick: each named draw tested as itself"): now like Vulkan's exact pass in
   effect, done in-pass (probe = same draw, same pipeline, depth/stencil writes off, own visibility slot). Nothing for
   Windows; Vulkan already had the exact pass.
