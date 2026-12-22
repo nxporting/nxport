@@ -610,9 +610,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     }
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::At {
-        mgr: 0x471f4a8,
-    });
+    crate::profile::engines::modulesystem::editor::picking::install();
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::install(
         crate::profile::engines::modulesystem::editor::Addrs { known_as: crate::profile::games::totk::npc_names::known_as },
