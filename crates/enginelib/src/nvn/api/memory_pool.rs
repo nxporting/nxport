@@ -107,6 +107,23 @@ pub(crate) fn pool_info(addr: usize) -> Option<(usize, usize, bool)> {
     Some((base, size, writable))
 }
 
+/// One order for pool initializations and the backend's GPU writes (next_order): memory a pool was initialized over
+/// after a texture's last GPU write is not that texture's any more.
+static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static POOL_INIT_ORDER: std::sync::Mutex<std::collections::BTreeMap<usize, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The next position in that order.
+pub fn next_order() -> u64 {
+    ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// When the live pool containing `addr` was initialized, in next_order's order.
+pub fn pool_init_order(addr: usize) -> Option<u64> {
+    let (base, _) = containing_pool(translate_virtual(addr), 1)?;
+    POOL_INIT_ORDER.lock().unwrap().get(&base).copied()
+}
+
 /// Whether the CPU can write the memory pool containing `addr` (so data the GPU reads from it may change under it).
 pub fn memory_pool_cpu_writable(addr: usize) -> bool {
     pool_info(translate_virtual(addr)).map_or(false, |p| p.2)
@@ -411,6 +428,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
             }
         }
         pools.insert(memory, size);
+        POOL_INIT_ORDER.lock().unwrap().insert(memory, next_order());
         let mut flags = MEMORY_POOL_FLAGS.lock().unwrap();
         flags.insert(memory, (*builder).flags as i32);
         bump_pools_gen();

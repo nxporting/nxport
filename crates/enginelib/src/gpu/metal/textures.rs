@@ -327,13 +327,23 @@ impl Gfx {
                 storage_id(&tex)
             );
         }
+        // --repooled-memory-zero (a workaround, on by default): a texture made in a pool the CPU cannot access, over
+        // memory cached GPU-written textures used before that pool was initialized, starts at zero (repooled_render).
+        // Splatoon 3's lobby probes, made over its title targets' released memory, otherwise took stale non-finite guest
+        // bytes, which its probe filter blends into (NaN survives a blend on any GPU): glows and black blocks.
+        static ZERO: OnceLock<bool> = OnceLock::new();
+        let zero_start = *ZERO.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
+            && !is_compressed
+            && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
+            && repooled_render(tc, &desc_key);
         // Uploaded even for GPU-only (CPU_NO_ACCESS) memory: games keep textures in such pools that depend on these
         // contents (HUD textures; the pool's initial bytes). Except for a COMPRESSIBLE texture
         // (render targets) over bytes of any earlier texture: NVN requires such textures to be cleared before the GPU
         // reads or writes them when they reuse memory, so their old bytes are never used, and the CPU cannot have written
         // them since (CPU_NO_ACCESS). Dynamic resolution can re-create full-screen targets over their old memory every
         // few seconds; uploading and hashing them would stutter at every resize.
-        let stale_rt = !is_compressed
+        let stale_rt = zero_start
+            || !is_compressed
             && t.flags & 0x8 != 0
             && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
             && {
@@ -372,46 +382,10 @@ impl Gfx {
         if poison > 0
             && !is_compressed
             && (poison >= 2 || !crate::nvn::api::memory_pool_cpu_writable(t.storage))
-            && matches!(
-                tt,
-                MTLTextureType::Type2D
-                    | MTLTextureType::Type2DArray
-                    | MTLTextureType::TypeCube
-                    | MTLTextureType::TypeCubeArray
-            )
         {
-            if let Some(info) = crate::nvn::layout::format_info(t.format) {
-                let slices = match tt {
-                    MTLTextureType::TypeCube => 6,
-                    MTLTextureType::TypeCubeArray => 6 * array_len,
-                    _ => array_len,
-                };
-                for level in 0..levels {
-                    let (lw, lh) = (
-                        ((t.width as usize) >> level).max(1),
-                        ((t.height as usize) >> level).max(1),
-                    );
-                    let bpr = lw * info.bytes as usize;
-                    let mut buf = vec![0xFFu8; bpr * lh];
-                    for slice in 0..slices {
-                        tex.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
-                            MTLRegion {
-                                origin: MTLOrigin { x: 0, y: 0, z: 0 },
-                                size: MTLSize {
-                                    width: lw,
-                                    height: lh,
-                                    depth: 1,
-                                },
-                            },
-                            level,
-                            slice,
-                            std::ptr::NonNull::new(buf.as_mut_ptr() as *mut libc::c_void).unwrap(),
-                            bpr,
-                            0,
-                        );
-                    }
-                }
-            }
+            fill_new(&tex, t, tt, levels, array_len, 0xFF);
+        } else if zero_start {
+            fill_new(&tex, t, tt, levels, array_len, 0);
         }
         tc.textures.insert(nvn_tex, tex.clone());
         tc.tex_gens.insert(nvn_tex, gen);
@@ -1185,6 +1159,53 @@ pub(crate) fn demote_scaled(tc: &mut TexCache, tex: &Tex, guest_storage: usize, 
     tc.tex_by_desc.retain(|_, (t, _)| storage_id(t) != id);
     tc.textures.retain(|_, t| storage_id(t) != id);
     bump_tex_epoch();
+}
+
+/// A texture is about to be made from guest memory in a pool the CPU cannot access. Cached textures the GPU wrote on its
+/// bytes before that pool was initialized had their memory released and pooled again since: the guest bytes there are
+/// older data (their output stayed in Metal), not what the Switch's memory holds. Then the new texture starts at zero
+/// (true). Over output written since the pool was initialized nothing changes: the texture is made from guest memory.
+fn repooled_render(tc: &mut TexCache, new: &TexDesc) -> bool {
+    let (start, end) = (new.storage, new.storage + desc_len(new));
+    let pooled = crate::nvn::api::pool_init_order(new.storage).unwrap_or(0);
+    let TexCache { tex_by_desc, lens, gpu_written, gpu_write_seq, .. } = &mut *tc;
+    tex_by_desc.iter().any(|(k, (t, _))| {
+        k.storage < end
+            && k.storage + *lens.entry(*k).or_insert_with(|| desc_len(k)) > start
+            && gpu_written.contains(&storage_id(t))
+            && gpu_write_seq.get(&storage_id(t)).copied().unwrap_or(0) < pooled
+    })
+}
+
+/// Every byte of a new texture's levels and slices set to `byte` (2D, 2D array and cube textures; others are left).
+unsafe fn fill_new(tex: &Tex, t: &NvnTexture, tt: MTLTextureType, levels: usize, array_len: usize, byte: u8) {
+    if !matches!(
+        tt,
+        MTLTextureType::Type2D | MTLTextureType::Type2DArray | MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray
+    ) {
+        return;
+    }
+    let Some(info) = crate::nvn::layout::format_info(t.format) else { return };
+    let slices = match tt {
+        MTLTextureType::TypeCube => 6,
+        MTLTextureType::TypeCubeArray => 6 * array_len,
+        _ => array_len,
+    };
+    for level in 0..levels {
+        let (lw, lh) = (((t.width as usize) >> level).max(1), ((t.height as usize) >> level).max(1));
+        let bpr = lw * info.bytes as usize;
+        let mut buf = vec![byte; bpr * lh];
+        for slice in 0..slices {
+            tex.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+                MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: lw, height: lh, depth: 1 } },
+                level,
+                slice,
+                std::ptr::NonNull::new(buf.as_mut_ptr() as *mut libc::c_void).unwrap(),
+                bpr,
+                0,
+            );
+        }
+    }
 }
 
 /// Bytes of guest memory the texture description covers.

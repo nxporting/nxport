@@ -342,7 +342,7 @@ impl TexCache {
     /// The GPU wrote the storage `id`: its contents live in Metal (gpu_written), newer than any depth twin of it.
     pub(super) fn mark_gpu_written(&mut self, id: u64) {
         self.gpu_written.insert(id);
-        self.gpu_write_counter += 1;
+        self.gpu_write_counter = crate::nvn::api::next_order();
         self.gpu_write_seq.insert(id, self.gpu_write_counter);
     }
 }
