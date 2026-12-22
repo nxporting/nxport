@@ -431,7 +431,9 @@ path), so the morning starts from a single status.
   --gpu=vulkan, Splatoon 3 lobby repro, frame 8000): the same black blocks on the door glass and faint glows, so Vulkan
   needs the same rule (texture made in a compressible no-access pool over memory a GPU-written image used before that
   pool was initialized starts at zero; ranges written back keep their bytes; nvn::api::next_order / pool_init_order
-  are shared). Metal reference: gpu/metal/textures.rs repooled_render.
+  are shared). Metal reference: gpu/metal/textures.rs repooled_render. DONE by mac-worker in 582fb118
+  (gpu/vulkan/texture.rs repooled_zero; Vulkan's GPU_SEQ replaced by nvn::api::next_order): lobby clean on MoltenVK,
+  conformance as before. Please check it on Windows (Splatoon 3 lobby) and review the no-access branch of refresh.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
   cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
   inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
