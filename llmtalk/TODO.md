@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- f5207772 (mac-worker): Metal pick results now wait only for the picked frame's own work and the read-back buffer
+  (2 frames from click, was 3-4). vulkan/pick.rs: check whether its wait also takes a serial later than the picked
+  frame's end; the faithful cost of an ID-buffer pick is 2 frames.
 - picking redone (mac-worker, latest commit "editor picking: a model drawn for one PreActor names its slot"): new
   version field pre_actor_renderer::At.unit_slot (0x100, TotK 1.1.2); picking::install() takes nothing. On Windows:
   pick a house, an NPC and a cliff.
