@@ -56,7 +56,7 @@ impl Default for Occlusion {
 
 impl Occlusion {
     /// Metal limits visibility result offsets to 256 KiB on Apple GPUs (larger ones are silently not written).
-    const SLOTS: usize = 1 << 15;
+    pub(super) const SLOTS: usize = 1 << 15;
 
     /// The visibility buffer every render pass is given (so counting can start inside any open encoder).
     pub(super) fn buffer(
