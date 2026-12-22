@@ -166,7 +166,7 @@ struct TranslationJob {
     control: u64,
     index: usize,
     taken: std::sync::atomic::AtomicBool,
-    /// Sent to the urgent threads (a draw skipped while it was queued).
+    /// Moved to the front of the queue (a draw skipped while it was queued).
     urgent: std::sync::atomic::AtomicBool,
     result: Mutex<Option<Option<&'static CachedStage>>>,
     done: std::sync::Condvar,
@@ -192,25 +192,15 @@ impl TranslationJob {
         self.result.lock().unwrap().is_some()
     }
 
-    /// Translated ahead of the queue, on threads of their own: a draw was skipped for it and will be again until it is.
+    /// Moved to the front of the queue: a draw was skipped for it and will be again until it is done.
     fn hurry(self: &std::sync::Arc<Self>) {
         if self.taken.load(std::sync::atomic::Ordering::Acquire) || self.urgent.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return;
         }
-        static URGENT: OnceLock<Mutex<std::sync::mpsc::Sender<Translation>>> = OnceLock::new();
-        let tx = URGENT.get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<Translation>();
-            let rx = std::sync::Arc::new(Mutex::new(rx));
-            for k in 0..2 {
-                let rx = rx.clone();
-                let _ = std::thread::Builder::new().name(format!("shader-urgent-{k}")).spawn(move || loop {
-                    let Ok(job) = rx.lock().unwrap().recv() else { return };
-                    job.run();
-                });
-            }
-            Mutex::new(tx)
-        });
-        let _ = tx.lock().unwrap().send(self.clone());
+        let mut q = queue().0.lock().unwrap();
+        if let Some(job) = q.iter().position(|j| std::sync::Arc::ptr_eq(j, self)).and_then(|at| q.remove(at)) {
+            q.push_front(job);
+        }
     }
 
     /// The result, translating the stage here when it is still waiting in the queue: a draw needs it now, and the
@@ -225,12 +215,41 @@ impl TranslationJob {
     }
 }
 
+/// The stages waiting for the translation threads, in order, and the threads' wake-up.
+fn queue() -> &'static (Mutex<std::collections::VecDeque<Translation>>, std::sync::Condvar) {
+    static QUEUE: OnceLock<(Mutex<std::collections::VecDeque<Translation>>, std::sync::Condvar)> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(2);
+        for k in 0..n {
+            let _ = std::thread::Builder::new().name(format!("shader-translate-{k}")).spawn(move || loop {
+                let job = {
+                    let (q, cv) = queue();
+                    let mut q = q.lock().unwrap();
+                    loop {
+                        match q.pop_front() {
+                            Some(job) => break job,
+                            None => q = cv.wait(q).unwrap(),
+                        }
+                    }
+                };
+                job.run();
+                in_flight().lock().unwrap().remove(&job.data);
+                crate::gpu::pipeline_list::stage_done();
+            });
+        }
+        Default::default()
+    })
+}
+
+/// Translations queued or running, by stage address: one job per stage.
+fn in_flight() -> &'static Mutex<HashMap<u64, Translation>> {
+    static IN_FLIGHT: OnceLock<Mutex<HashMap<u64, Translation>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(Default::default)
+}
+
 /// Queues the translation of a stage the cache lacks (one job per stage address while it runs).
 fn queue_translation(data: u64, control: u64, index: usize) -> Translation {
-    static IN_FLIGHT: OnceLock<Mutex<HashMap<u64, Translation>>> = OnceLock::new();
-    static QUEUE: OnceLock<Mutex<std::sync::mpsc::Sender<Translation>>> = OnceLock::new();
-    let in_flight = IN_FLIGHT.get_or_init(Default::default);
-    if let Some(t) = in_flight.lock().unwrap().get(&data) {
+    if let Some(t) = in_flight().lock().unwrap().get(&data) {
         return t.clone();
     }
     let t: Translation = std::sync::Arc::new(TranslationJob {
@@ -242,24 +261,11 @@ fn queue_translation(data: u64, control: u64, index: usize) -> Translation {
         result: Mutex::new(None),
         done: Default::default(),
     });
-    in_flight.lock().unwrap().insert(data, t.clone());
-    let tx = QUEUE.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<Translation>();
-        let rx = std::sync::Arc::new(Mutex::new(rx));
-        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(2);
-        for k in 0..n {
-            let rx = rx.clone();
-            let _ = std::thread::Builder::new().name(format!("shader-translate-{k}")).spawn(move || loop {
-                let Ok(job) = rx.lock().unwrap().recv() else { return };
-                job.run();
-                IN_FLIGHT.get().unwrap().lock().unwrap().remove(&job.data);
-                crate::gpu::pipeline_list::stage_done();
-            });
-        }
-        Mutex::new(tx)
-    });
+    in_flight().lock().unwrap().insert(data, t.clone());
     crate::gpu::pipeline_list::stage_queued();
-    let _ = tx.lock().unwrap().send(t.clone());
+    let (q, cv) = queue();
+    q.lock().unwrap().push_back(t.clone());
+    cv.notify_one();
     t
 }
 
