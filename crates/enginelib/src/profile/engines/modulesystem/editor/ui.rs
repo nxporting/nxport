@@ -47,6 +47,9 @@ struct State {
     insp_filter: String,
     /// Where the mouse was pressed in the game's picture, for a click there.
     pressed: Option<[f32; 2]>,
+    /// What is at the place pressed, looked for from the press on: (what was found once it is known, the press ended
+    /// as a click). Applied once both are known; a drag drops it.
+    press_pick: Option<(Option<Option<u64>>, bool)>,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
@@ -85,6 +88,7 @@ impl Default for State {
             insp_sel: None,
             insp_filter: String::new(),
             pressed: None,
+            press_pick: None,
             insp_split: 0.6,
             document: Document::default(),
             pending: None,
@@ -300,33 +304,45 @@ fn handles(ui: &Ui, st: &mut State) {
 /// How far the mouse may move in a click (pixels).
 const CLICK: f32 = 4.0;
 
-/// A click in the game's picture selects what is there; where there is nothing, nothing any more.
+/// A click in the game's picture selects what is there; where there is nothing, nothing any more. What is there is
+/// looked for from the press on, so it is known by the time the button is let go.
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
-    match super::with(|b| b.picked()).flatten() {
-        Some(Some(id)) => {
-            let live = objects::live_objects();
-            let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
-            st.document.select(id, label, project);
-            st.insp_sel = Some(id);
-            crate::host::workspace::show("ed_selected");
+    if let Some(found) = super::with(|b| b.picked()).flatten() {
+        if let Some(p) = st.press_pick.as_mut() {
+            p.0 = Some(found);
         }
-        Some(None) => {
-            st.document.deselect();
-            st.insp_sel = None;
-        }
-        None => {}
     }
     let io = ui.io();
     let at = io.mouse_pos();
     if ui.is_mouse_clicked(MouseButton::Left) {
         // With Option held a drag moves a camera.
         st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging()).then_some(at);
+        let [x, y, w, h] = st.game;
+        if st.pressed.is_some() && w > 0.0 && h > 0.0 {
+            super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+            st.press_pick = Some((None, false));
+        }
     }
     if ui.is_mouse_released(MouseButton::Left) {
-        let pressed = st.pressed.take().filter(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < CLICK);
-        let [x, y, w, h] = st.game;
-        if pressed.is_some() && w > 0.0 && h > 0.0 {
-            super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+        let click = st.pressed.take().is_some_and(|p| (p[0] - at[0]).hypot(p[1] - at[1]) < CLICK);
+        match st.press_pick.as_mut() {
+            Some(p) if click => p.1 = true,
+            _ => st.press_pick = None,
+        }
+    }
+    let Some((Some(found), true)) = st.press_pick else { return };
+    st.press_pick = None;
+    match found {
+        Some(id) => {
+            let live = objects::live_objects();
+            let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
+            st.document.select(id, label, project);
+            st.insp_sel = Some(id);
+            crate::host::workspace::show("ed_selected");
+        }
+        None => {
+            st.document.deselect();
+            st.insp_sel = None;
         }
     }
 }
