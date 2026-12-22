@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- 2de7822d (mac-worker): dd3ee503 reverted: single stand-ins (one PreActor per model slot, e.g. houses) got no owner;
+  picking is back to the old search until the owner comes from what agl's screen_pick wrote (being decoded).
 - dd3ee503 (mac-worker): TotK editor picking's owner from the drawn instance's uniform block or the registry's live
   actors; picking::install() has no version data now; PlacementMgr::listed removed. On Windows: a pick of a house,
   a cliff and an NPC should still select the right object, without the long pause.
