@@ -442,6 +442,10 @@ path), so the morning starts from a single status.
   bb0c3295 (Metal): with async pipelines, draws in recurring passes skip a stage still being translated (it is then
   translated ahead of the queue); cold Splatoon 3 lobby: frames over 100 ms 19-23 -> 7-9. Vulkan translates stages at
   run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur).
+- **mac-worker, 2026-12-22 (later).** 70ced539 (shared horizon/hid.rs, affects Windows): GetNpadStates of the Joy-Con
+  dual / handheld / single Joy-Con styles, and GetNpadState of every style but full key, return one unconnected empty
+  state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
+  please check a Windows controller session. 12cb9e76 and a564aa75 are Metal-only.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
   cached GPU-written texture used before that pool was initialized starts at zero (graphics.repooled_memory_zero; pool
   inits and GPU writes share nvn::api::next_order). Splatoon 3's lobby took stale non-finite guest bytes there, blended
