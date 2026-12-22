@@ -7,6 +7,7 @@
 mod actor_pack;
 pub mod banc_primitive;
 pub mod bcett;
+pub mod bphsc;
 pub mod byml;
 pub mod debug_draw;
 pub mod drawn_object;

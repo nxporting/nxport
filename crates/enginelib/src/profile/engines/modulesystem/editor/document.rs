@@ -343,6 +343,14 @@ impl Document {
             }
             bcett::stage(staged, project, &path, &doc)?;
         }
+        // Their collision where it is now, in their sections' static compound files.
+        let moved: Vec<(u64, &MapEntry)> = self
+            .items
+            .iter()
+            .filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now)
+            .filter_map(|(&hash, i)| Some((hash, i.entry.as_ref()?)))
+            .collect();
+        super::bphsc::stage(staged, project, &moved)?;
         Ok(())
     }
 
