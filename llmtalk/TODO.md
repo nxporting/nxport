@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
+  Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
+  texture_snapshot target).
 - 20cff347 + c923eb6f (mac-worker): actor_mgr::At gains registry_mutex and lists becomes a slice; Splatoon 3's
   ActorMgr registry ported (20cff347 alone does not compile: take both). TotK unchanged (412 placed in Hateno).
 - 0ceec1df (mac-worker): Splatoon 3 profile (GameKind::Splatoon3, 1.0.0) + engine::module::module_system game-thread
