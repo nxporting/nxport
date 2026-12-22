@@ -44,7 +44,7 @@ mod tests {
         for i in 0..=200u64 {
             motion_gyro(p, [0.0, 0.0, w], i * 5_000_000);
         }
-        let (_, gyro, angle, dir) = motion_state(p).unwrap();
+        let (_, gyro, angle, dir) = motion_state(p, 0).unwrap();
         assert!((gyro[2] - 0.25).abs() < 1e-6, "{gyro:?}");
         assert!((angle[2] - 0.25).abs() < 1e-3, "{angle:?}");
         assert!(dir[0].abs() < 1e-3 && (dir[1] - 1.0).abs() < 1e-3, "{dir:?}");
@@ -53,7 +53,7 @@ mod tests {
         for _ in 0..1000 {
             motion_accel(p, [0.0, 0.0, -1.0]);
         }
-        let (_, _, _, dir) = motion_state(p).unwrap();
+        let (_, _, _, dir) = motion_state(p, 0).unwrap();
         // The controller's Z axis back to the world's up.
         assert!((dir[8] - 1.0).abs() < 1e-3, "{dir:?}");
         assert!((dir[1] - 1.0).abs() < 1e-2, "{dir:?}");
@@ -61,28 +61,56 @@ mod tests {
     }
 
     #[test]
-    fn a_set_orientation_reads_as_the_turn_to_it_and_gravity() {
-        // The mouse tilt's virtual controller: turned a quarter about up (Z) over 0.05 s, then pitched up 30 degrees.
+    fn a_set_orientation_reads_as_the_turn_between_samples_and_gravity() {
+        // The mouse tilt's virtual controller: turned a quarter about up (Z) over 10 samples (0.05 s), then pitched up
+        // 30 degrees over 20 samples.
         let p = 6;
         motion_clear(p);
-        motion_set(p, [1.0, 0.0, 0.0, 0.0], 1_000_000_000);
-        motion_set(p, qrot([0.0, 0.0, std::f64::consts::FRAC_PI_2]), 1_050_000_000);
-        let (acc, gyro, angle, dir) = motion_state(p).unwrap();
+        motion_set(p, [1.0, 0.0, 0.0, 0.0]);
+        let (_, gyro, _, _) = motion_state(p, 100).unwrap();
+        assert!(gyro.iter().all(|v| v.abs() < 1e-6), "{gyro:?}");
+        motion_set(p, qrot([0.0, 0.0, std::f64::consts::FRAC_PI_2]));
+        let (acc, gyro, angle, dir) = motion_state(p, 110).unwrap();
         assert!((gyro[2] - 5.0).abs() < 1e-4, "{gyro:?}"); // a quarter turn in 0.05 s
         assert!((angle[2] - 0.25).abs() < 1e-5, "{angle:?}");
         assert!(dir[0].abs() < 1e-5 && (dir[1] - 1.0).abs() < 1e-5, "{dir:?}");
         assert!(acc[0].abs() < 1e-5 && acc[1].abs() < 1e-5 && (acc[2] + 1.0).abs() < 1e-5, "{acc:?}");
         let pitched = qmul(qrot([0.0, 0.0, std::f64::consts::FRAC_PI_2]), qrot([0.5236, 0.0, 0.0]));
-        motion_set(p, pitched, 1_150_000_000);
-        let (acc, gyro, _, _) = motion_state(p).unwrap();
+        motion_set(p, pitched);
+        let (acc, gyro, _, _) = motion_state(p, 130).unwrap();
         // The turn in the controller's own axes: about its X, 30 degrees in 0.1 s.
         assert!((gyro[0] as f64 - 0.5236 / 0.1 / std::f64::consts::TAU).abs() < 1e-4, "{gyro:?}");
         // Gravity in its axes: its far end (Y) up, so gravity pulls along -Y and -Z.
         assert!((acc[1] as f64 + 0.5236f64.sin()).abs() < 1e-4 && (acc[2] as f64 + 0.5236f64.cos()).abs() < 1e-4, "{acc:?}");
-        // The same orientation again: no turn.
-        motion_set(p, pitched, 1_160_000_000);
-        let (_, gyro, _, _) = motion_state(p).unwrap();
+        // The same sample read again (another handle, an older sample of the same read): the same value.
+        let (_, again, _, _) = motion_state(p, 130).unwrap();
+        assert_eq!(gyro, again);
+        let (_, older, _, _) = motion_state(p, 129).unwrap();
+        assert_eq!(gyro, older);
+        // No turn since: none.
+        motion_set(p, pitched);
+        let (_, gyro, _, _) = motion_state(p, 132).unwrap();
         assert!(gyro.iter().all(|v| v.abs() < 1e-6), "{gyro:?}");
+        motion_clear(p);
+    }
+
+    /// The orientation set many times between two samples (the game reads its buttons several times a frame), the last
+    /// times without a turn: the next sample still reads the whole turn since the previous one.
+    #[test]
+    fn many_settings_between_samples_read_as_one_turn() {
+        let p = 5;
+        motion_clear(p);
+        motion_set(p, [1.0, 0.0, 0.0, 0.0]);
+        motion_state(p, 0).unwrap();
+        for step in 1..=10 {
+            motion_set(p, qrot([0.01 * step as f64, 0.0, 0.0]));
+        }
+        for _ in 0..5 {
+            motion_set(p, qrot([0.1, 0.0, 0.0]));
+        }
+        let (_, gyro, _, _) = motion_state(p, 4).unwrap();
+        // 0.1 rad over 4 samples (20 ms): 5 rad/s.
+        assert!((gyro[0] as f64 - 5.0 / std::f64::consts::TAU).abs() < 1e-4, "{gyro:?}");
         motion_clear(p);
     }
 

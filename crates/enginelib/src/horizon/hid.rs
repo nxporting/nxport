@@ -620,12 +620,12 @@ impl Default for SixAxisSensorState {
 /// The six-axis sensor's sample count: one sample every 5 ms (200 Hz), from the host clock (the system tick's rate is
 /// the host counter's, not the console's 19.2 MHz).
 fn six_axis_sample_number() -> i64 {
-    (crate::platform::clock::now_ns() / 5_000_000) as i64
+    (crate::platform::clock::now_ns() / crate::host::input::SIX_AXIS_SAMPLE_NS) as i64
 }
 
 /// The first player's controller motion (host/input/motion.rs), when it has a gyroscope; otherwise the default: flat and still.
 pub(crate) fn with_motion(state: &mut SixAxisSensorState) {
-    if let Some((acc, w, angle, dir)) = crate::host::input::motion_state(0) {
+    if let Some((acc, w, angle, dir)) = crate::host::input::motion_state(0, state.sampling_number) {
         state.acceleration = acc;
         state.angular_velocity = w;
         state.angle = angle;

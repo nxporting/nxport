@@ -25,7 +25,14 @@ pub(crate) struct Motion {
     angle: [f64; 3],
     /// The newest gyroscope reading's time, ns.
     gyro_ns: u64,
+    /// A virtual controller (motion_set): the sensor sample last given to the game and the orientation then. Its
+    /// gyroscope reads, for each new sample, the turn since that one over the samples between (motion_state).
+    sampled: Option<(i64, [f64; 4])>,
+    virtual_: bool,
 }
+
+/// The six-axis sensor's sample period: 200 Hz.
+pub(crate) const SIX_AXIS_SAMPLE_NS: u64 = 5_000_000;
 
 pub(crate) static MOTION: [Mutex<Option<Motion>>; MAX_PLAYERS] = [const { Mutex::new(None) }; MAX_PLAYERS];
 
@@ -72,7 +79,9 @@ pub(crate) fn qmat(q: [f64; 4]) -> [[f64; 3]; 3] {
 pub fn motion_gyro(player: usize, w: [f64; 3], ns: u64) {
     let Some(slot) = MOTION.get(player) else { return };
     let mut g = slot.lock().unwrap();
-    let m = g.get_or_insert(Motion { q: [1.0, 0.0, 0.0, 0.0], gyro: [0.0; 3], acc: [0.0, 0.0, -1.0], angle: [0.0; 3], gyro_ns: ns });
+    let m = g.get_or_insert(Motion::new([1.0, 0.0, 0.0, 0.0], ns));
+    m.virtual_ = false;
+    m.sampled = None;
     let dt = if ns > m.gyro_ns { ((ns - m.gyro_ns) as f64 / 1e9).min(0.1) } else { 0.0 };
     m.gyro_ns = ns;
     m.gyro = w;
@@ -102,25 +111,37 @@ pub fn motion_accel(player: usize, a: [f64; 3]) {
     m.q = qnorm(qmul(m.q, qrot(axis.map(|v| v * TILT_CORRECTION))));
 }
 
-/// `player`'s controller is at orientation `q` at `ns` (a virtual controller: the mouse tilt). Its gyroscope reads the
-/// turn from the previous orientation over the time since it, and its accelerometer gravity alone, so everything the
-/// game reads agrees with the orientation.
-pub(crate) fn motion_set(player: usize, q: [f64; 4], ns: u64) {
-    let Some(slot) = MOTION.get(player) else { return };
-    let mut g = slot.lock().unwrap();
-    let m = g.get_or_insert(Motion { q, gyro: [0.0; 3], acc: [0.0, 0.0, -1.0], angle: [0.0; 3], gyro_ns: ns });
-    let dt = if ns > m.gyro_ns { ((ns - m.gyro_ns) as f64 / 1e9).min(0.1) } else { 0.0 };
-    // The turn in the controller's own axes: conj(old) * new, as a rotation vector.
-    let d = qnorm(qmul([m.q[0], -m.q[1], -m.q[2], -m.q[3]], q));
+impl Motion {
+    fn new(q: [f64; 4], ns: u64) -> Self {
+        Motion { q, gyro: [0.0; 3], acc: [0.0, 0.0, -1.0], angle: [0.0; 3], gyro_ns: ns, sampled: None, virtual_: false }
+    }
+}
+
+/// The turn from orientation `a` to `b` in the controller's own axes: conj(a) * b, as a rotation vector (radians).
+fn turn_between(a: [f64; 4], b: [f64; 4]) -> [f64; 3] {
+    let d = qnorm(qmul([a[0], -a[1], -a[2], -a[3]], b));
     let d = if d[0] < 0.0 { d.map(|v| -v) } else { d };
     let s = (d[1] * d[1] + d[2] * d[2] + d[3] * d[3]).sqrt();
-    let turn = if s < 1e-12 { [0.0; 3] } else { [d[1], d[2], d[3]].map(|v| v / s * 2.0 * s.atan2(d[0])) };
-    m.gyro = if dt > 0.0 { turn.map(|v| v / dt) } else { [0.0; 3] };
+    if s < 1e-12 { [0.0; 3] } else { [d[1], d[2], d[3]].map(|v| v / s * 2.0 * s.atan2(d[0])) }
+}
+
+/// `player`'s controller is at orientation `q` (a virtual controller: the mouse tilt, the stick tilt). Its accelerometer
+/// reads gravity alone and its gyroscope the turn between the sensor samples the game is given (motion_state), so
+/// everything the game reads agrees with the orientation however often the orientation is set.
+pub(crate) fn motion_set(player: usize, q: [f64; 4]) {
+    let Some(slot) = MOTION.get(player) else { return };
+    let mut g = slot.lock().unwrap();
+    let m = g.get_or_insert(Motion::new(q, 0));
+    if !m.virtual_ {
+        m.virtual_ = true;
+        m.sampled = None;
+        m.gyro = [0.0; 3];
+    }
+    let turn = turn_between(m.q, q);
     for i in 0..3 {
         m.angle[i] += turn[i] / std::f64::consts::TAU;
     }
     m.q = q;
-    m.gyro_ns = ns;
     let r = qmat(q);
     m.acc = [-r[2][0], -r[2][1], -r[2][2]];
 }
@@ -133,10 +154,29 @@ pub fn motion_clear(player: usize) {
     }
 }
 
-/// `player`'s motion as nn::hid's SixAxisSensorState has it: acceleration (G), angular velocity (turns per second),
-/// angle (turns), direction (the controller's X, Y and Z axes in the world, Z up). None without a motion source.
-pub fn motion_state(player: usize) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 9])> {
-    let m = (*MOTION.get(player)?.lock().unwrap())?;
+/// `player`'s motion as nn::hid's SixAxisSensorState has it at sensor sample `sample` (SIX_AXIS_SAMPLE_NS apart):
+/// acceleration (G), angular velocity (turns per second), angle (turns), direction (the controller's X, Y and Z axes in
+/// the world, Z up). None without a motion source. A virtual controller's angular velocity is the turn since the last
+/// sample given over the samples since, so a game that sums each new sample's velocity times the period turns exactly
+/// as far as the orientation did; reads of the same sample get the same value.
+pub fn motion_state(player: usize, sample: i64) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32; 9])> {
+    let mut g = MOTION.get(player)?.lock().unwrap();
+    let m = g.as_mut()?;
+    if m.virtual_ {
+        match m.sampled {
+            None => {
+                m.gyro = [0.0; 3];
+                m.sampled = Some((sample, m.q));
+            }
+            Some((last, q)) if sample > last => {
+                let span = (sample - last) as f64 * SIX_AXIS_SAMPLE_NS as f64 / 1e9;
+                m.gyro = turn_between(q, m.q).map(|v| v / span);
+                m.sampled = Some((sample, m.q));
+            }
+            Some(_) => {}
+        }
+    }
+    let m = *m;
     let r = qmat(m.q);
     let dir = [r[0][0], r[1][0], r[2][0], r[0][1], r[1][1], r[2][1], r[0][2], r[1][2], r[2][2]].map(|v| v as f32);
     Some((m.acc.map(|v| v as f32), m.gyro.map(|v| (v / std::f64::consts::TAU) as f32), m.angle.map(|v| v as f32), dir))
@@ -146,13 +186,6 @@ pub fn motion_state(player: usize) -> Option<([f32; 3], [f32; 3], [f32; 3], [f32
 
 /// How far the virtual controller (mouse tilt, stick tilt) pitches up or down at most.
 pub(crate) const TILT_PITCH_MAX: f64 = 85.0 * std::f64::consts::PI / 180.0;
-
-/// The virtual controller's sample time: one clock for every source that sets its orientation, since motion_set derives
-/// the gyroscope from the time between samples.
-pub(crate) fn virtual_motion_ns() -> u64 {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
-}
 
 // ---- stick tilt ----
 
@@ -187,7 +220,7 @@ pub(crate) fn update_stick_tilt() {
         *pitch = (*pitch + stick_tilt_rate(y) * STICK_TILT_DEG_PER_S.to_radians() * dt).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
         qrot([*pitch, 0.0, 0.0])
     };
-    motion_set(0, q, virtual_motion_ns());
+    motion_set(0, q);
 }
 
 #[cfg(test)]

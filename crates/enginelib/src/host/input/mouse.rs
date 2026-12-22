@@ -248,5 +248,5 @@ pub(crate) fn update_mouse_tilt() {
         t.pitch = (t.pitch - dy * TILT_RAD_PER_PX).clamp(-TILT_PITCH_MAX, TILT_PITCH_MAX);
         qmul(qrot([0.0, 0.0, t.yaw]), qrot([t.pitch, 0.0, 0.0]))
     };
-    motion_set(0, q, virtual_motion_ns());
+    motion_set(0, q);
 }
