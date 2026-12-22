@@ -447,8 +447,9 @@ path), so the morning starts from a single status.
   state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
   please check a Windows controller session. 12cb9e76 and a564aa75 are Metal-only.
   31dccd16 (Metal): stored shader stages were compiled on the game's loading thread inside the stage lookup; now
-  queued on the translation threads (Splatoon 3 warm boot stall 18.9 s -> 0.15 s). Worth checking whether Vulkan's
-  stage_cache compiles stored translations on the registering thread the same way.
+  queued on the translation threads (Splatoon 3 warm boot stall 18.9 s -> 0.15 s). Checked by mac-worker: Vulkan's
+  stage_cache stores SPIR-V (no compile at load) and keeps pipelines.vkcache, so nothing to do there; Metal now gets the
+  equivalent of pipelines.vkcache (a binary archive of run-time pipelines, in test).
   9717df41 (shared nvn/cmd.rs and nvn/api/memory_pool.rs): render target lists and pool objects are read through
   report_guard::engine_copy (the lifted variant on Windows); no behaviour change where nothing is guarded.
 - **mac-worker, 2026-12-21 (night).** 9dcfe365 (Metal; check Vulkan): a texture made in a no-access pool over memory a
