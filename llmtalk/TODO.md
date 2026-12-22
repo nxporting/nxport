@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- d2f4d3dd (mac-worker): TotK editor list / primitive models from ActorMgr's registry (hooks at two call sites in
+  v1_1_2/mod.rs actor_mgr::At, guest::memory::load). Platform-neutral profile code; on Windows check the editor's
+  object list still fills and the primitive models still draw (hle! trampolines for the two hooks).
 - 8e1f9bf3 (mac-worker): the repooled-memory zero rule now applies to render targets only (Metal target_texture;
   Vulkan Image.for_target set in target_image, checked in refresh); the compressible / CPU-no-access pool conditions
   are gone. Windows/Vulkan: run the conformance suite and a Splatoon 3 lobby check (glass, no black blocks).
