@@ -1,0 +1,36 @@
+// Profile definition for Splatoon 3.
+
+use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
+
+#[cfg(nx_runtime)]
+mod v1_0_0;
+
+pub static V1_0_0: VersionProfile = VersionProfile {
+    version_string: "1.0.0",
+    build_id_prefix: "19fe149d2955756c21eef824f9c7d966",
+    #[cfg(nx_runtime)]
+    install_hooks: Some(v1_0_0::install_hooks),
+    #[cfg(not(nx_runtime))]
+    install_hooks: None,
+    heap_instance_offset: None,
+    allocator_pool_offset: None,
+    draw_item: None,
+    pacing_log: None,
+};
+
+pub static PROFILE: GameProfile = GameProfile {
+    kind: GameKind::Splatoon3,
+    name: "Splatoon 3",
+    short_name: "splatoon3",
+    title_id: SPLATOON3_TITLE_ID,
+    lower_left_window_origin: false,
+    compute_has_preamble: true,
+    versions: &[V1_0_0],
+    shader_dirs: &[],
+    options: None,
+    platform_options: None,
+    presets: &[],
+    module_patches: &[],
+    main_thread_tick: None,
+    mods: &[],
+};

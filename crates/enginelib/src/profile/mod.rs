@@ -11,7 +11,7 @@ pub mod given;
 pub mod libs;
 
 use engines::unity;
-use games::{botw, jamboree, kirby, silver_pines, smo, totk, wonder};
+use games::{botw, jamboree, kirby, silver_pines, smo, splatoon3, totk, wonder};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -24,6 +24,7 @@ pub enum GameKind {
     BotW,
     SilverPines,
     MarioPartyJamboree,
+    Splatoon3,
     Unknown(u64),
 }
 
@@ -194,6 +195,7 @@ pub const SMO_TITLE_ID: u64 = 0x0100_0000_0001_0000;
 pub const BOTW_TITLE_ID: u64 = 0x0100_7EF0_0011_E000;
 pub const SILVER_PINES_TITLE_ID: u64 = 0x0100_D5B0_2684_4000;
 pub const JAMBOREE_TITLE_ID: u64 = 0x0100_9650_1733_8000;
+pub const SPLATOON3_TITLE_ID: u64 = 0x0100_C250_0FC2_0000;
 
 pub static PROFILES: &[GameProfile] = &[
     totk::PROFILE,
@@ -203,6 +205,7 @@ pub static PROFILES: &[GameProfile] = &[
     botw::PROFILE,
     silver_pines::PROFILE,
     jamboree::PROFILE,
+    splatoon3::PROFILE,
 ];
 
 /// What a game dump is: its program id, profile and version (by the main module's build id), if known.
