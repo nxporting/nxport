@@ -65,7 +65,13 @@ impl Record {
         if count == 0 || count > room || start >= room || room > 0x1_0000 {
             return false;
         }
-        (0..count).any(|i| read_u64(ring + (start + i) % room * at.ring_stride) == Some(hash))
+        // The record may go with its map file meanwhile (another thread unloads it): its ring is checked once, then read as
+        // the game reads it.
+        if !crate::profile::readable(ring as usize, (room * at.ring_stride) as usize) {
+            return false;
+        }
+        // SAFETY: inside the ring, readable just now.
+        (0..count).any(|i| unsafe { crate::guest::memory::load::<u64>(ring + (start + i) % room * at.ring_stride) } == hash)
     }
 }
 
