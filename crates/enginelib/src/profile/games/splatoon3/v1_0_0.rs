@@ -27,9 +27,4 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         chain_next: 0x40,
     });
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(base, mem_space);
-        }
-        let total = crate::guest::memory::read_u64(crate::profile::given::in_main(0x57905b8)).and_then(crate::guest::memory::read_u64).and_then(|m| crate::guest::memory::read_u32(m + 0x4c0)).unwrap_or(0);
-        let _ = &m;
-        println!("[tmp-am] step {n}: walked {count} actors (total {total}), {} types, changes {}; e.g. {:?}", names.len(), actor_mgr::changes(), names.iter().take(6).collect::<Vec<_>>());
-    });
 }
