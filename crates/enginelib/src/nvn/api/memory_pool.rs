@@ -118,6 +118,13 @@ pub fn next_order() -> u64 {
     ORDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
+/// Whether the memory pool containing `addr` is COMPRESSIBLE (it may hold compressible textures).
+pub fn memory_pool_compressible(addr: usize) -> bool {
+    containing_pool(translate_virtual(addr), 1)
+        .and_then(|(base, _)| MEMORY_POOL_FLAGS.lock().unwrap().get(&base).copied())
+        .is_some_and(|f| f & 0x80 != 0)
+}
+
 /// When the live pool containing `addr` was initialized, in next_order's order.
 pub fn pool_init_order(addr: usize) -> Option<u64> {
     let (base, _) = containing_pool(translate_virtual(addr), 1)?;

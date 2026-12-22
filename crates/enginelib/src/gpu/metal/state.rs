@@ -286,6 +286,9 @@ pub(crate) struct TexCache {
     /// A compressible texture was made since the last present: textures on its memory may be gone
     /// (textures.rs release_overtaken).
     pub(super) overtake_pending: bool,
+    /// Guest memory ranges the render-target write-back filled with a texture's output (textures.rs writeback_pass):
+    /// their bytes are that output, not older data.
+    pub(super) written_back: Vec<(usize, usize)>,
     /// Overlapping pairs (a compressible one among them) last used in the same frame: decided at a later present, once
     /// one of them is used after the other.
     pub(super) overtake_watch: rustc_hash::FxHashSet<(TexDesc, TexDesc)>,
@@ -331,6 +334,7 @@ impl Default for TexCache {
             demoted: HashMap::default(),
             lens: HashMap::default(),
             overtake_pending: false,
+            written_back: Vec::new(),
             overtake_watch: Default::default(),
             downscale_pending: Vec::new(),
             twin_uses: 0,

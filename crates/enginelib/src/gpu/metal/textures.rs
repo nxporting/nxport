@@ -327,14 +327,16 @@ impl Gfx {
                 storage_id(&tex)
             );
         }
-        // --repooled-memory-zero (a workaround, on by default): a texture made in a pool the CPU cannot access, over
-        // memory cached GPU-written textures used before that pool was initialized, starts at zero (repooled_render).
+        // --repooled-memory-zero (a workaround, on by default): a texture made in a compressible pool the CPU cannot
+        // access, over memory cached GPU-written textures used before that pool was initialized, starts at zero
+        // (repooled_render). Other pools keep their guest bytes: zeroing there darkened Splatoon 3's lobby 2.4x.
         // Splatoon 3's lobby probes, made over its title targets' released memory, otherwise took stale non-finite guest
         // bytes, which its probe filter blends into (NaN survives a blend on any GPU): glows and black blocks.
         static ZERO: OnceLock<bool> = OnceLock::new();
         let zero_start = *ZERO.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
             && !is_compressed
             && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
+            && crate::nvn::api::memory_pool_compressible(t.storage)
             && repooled_render(tc, &desc_key);
         // Uploaded even for GPU-only (CPU_NO_ACCESS) memory: games keep textures in such pools that depend on these
         // contents (HUD textures; the pool's initial bytes). Except for a COMPRESSIBLE texture
@@ -1168,6 +1170,10 @@ pub(crate) fn demote_scaled(tc: &mut TexCache, tex: &Tex, guest_storage: usize, 
 fn repooled_render(tc: &mut TexCache, new: &TexDesc) -> bool {
     let (start, end) = (new.storage, new.storage + desc_len(new));
     let pooled = crate::nvn::api::pool_init_order(new.storage).unwrap_or(0);
+    // Memory the write-back filled holds that output already.
+    if tc.written_back.iter().any(|&(s, e)| s < end && e > start) {
+        return false;
+    }
     let TexCache { tex_by_desc, lens, gpu_written, gpu_write_seq, .. } = &mut *tc;
     tex_by_desc.iter().any(|(k, (t, _))| {
         k.storage < end
@@ -1626,6 +1632,9 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
             let data = std::slice::from_raw_parts(buf.contents().as_ptr() as *const u8, *len);
             crate::nvn::api::guest_write_level(&job.t, *level, data);
         }
+        let len = layout_of(&job.t).total as usize;
+        st.tc.written_back.retain(|&(s, e)| crate::nvn::api::containing_pool(s, e - s).is_some());
+        st.tc.written_back.push((job.t.storage, job.t.storage + len));
         // Guest memory now holds what the GPU wrote, as on the Switch: unless the GPU wrote the texture again since the
         // copy, the Metal texture is a copy of guest data like any other (made again from guest memory once swept).
         if let Some((id, seq)) = job.whole {
