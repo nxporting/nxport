@@ -38,11 +38,15 @@ fn bytes(addr: u64, len: usize) -> Option<Vec<u8>> {
 
 /// A static compound file (RomFS path, ".zs") as an edit starts from it: as the mod last made it, else the game's,
 /// decompressed with `dictionary` (the resource system has the loaded file in place and does not hand it out again).
-fn base(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8]) -> Option<Vec<u8>> {
-    project.saved_source(staged, path).or_else(|| {
-        let z = std::fs::read(project.romfs.join(path)).ok()?;
-        zstd::bulk::Decompressor::with_dictionary(dictionary).ok()?.decompress(&z, 64 << 20).ok()
-    })
+/// None unless it is `size` bytes.
+fn base(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], size: usize) -> Option<Vec<u8>> {
+    project
+        .saved_source(staged, path)
+        .or_else(|| {
+            let z = std::fs::read(project.romfs.join(path)).ok()?;
+            zstd::bulk::Decompressor::with_dictionary(dictionary).ok()?.decompress(&z, size).ok()
+        })
+        .filter(|f| f.len() == size)
 }
 
 /// Of the candidate files, the one loaded at [base, base+size): the same size, and the fewest bytes differing.
@@ -58,11 +62,9 @@ fn loaded_as(
     candidates
         .iter()
         .filter_map(|path| {
-            let file = base(staged, project, path, dictionary)?;
-            (file.len() == size).then(|| {
-                let differing = file.iter().zip(&loaded).filter(|(a, b)| a != b).count();
-                (differing, path.clone(), file)
-            })
+            let file = base(staged, project, path, dictionary, size)?;
+            let differing = file.iter().zip(&loaded).filter(|(a, b)| a != b).count();
+            Some((differing, path.clone(), file))
         })
         .min_by_key(|c| c.0)
         .map(|(_, path, file)| (path, file))

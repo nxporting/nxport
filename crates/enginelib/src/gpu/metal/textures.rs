@@ -329,9 +329,9 @@ impl Gfx {
         }
         // --repooled-memory-zero (a workaround, on by default): a texture made in a compressible pool the CPU cannot
         // access, over memory cached GPU-written textures used before that pool was initialized, starts at zero
-        // (repooled_render). Other pools keep their guest bytes: zeroing there darkened Splatoon 3's lobby 2.4x.
-        // Splatoon 3's lobby probes, made over its title targets' released memory, otherwise took stale non-finite guest
-        // bytes, which its probe filter blends into (NaN survives a blend on any GPU): glows and black blocks.
+        // (repooled_render): the GPU output there stayed in Metal, so the guest bytes are older data, which a texture
+        // that blends into itself would carry on (non-finite values survive a blend). Other pools keep their guest bytes:
+        // render targets in them are written back, and their contents are what the game left.
         static ZERO: OnceLock<bool> = OnceLock::new();
         let zero_start = *ZERO.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
             && !is_compressed
