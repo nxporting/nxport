@@ -142,7 +142,24 @@ impl Gfx {
                 return Err(false);
             }
         };
-        let Some(stages) = super::programs::stages(program) else {
+        // With asynchronous pipelines, a draw in an open pass whose targets are drawn every frame is skipped while one of
+        // its stages is still being translated (the next frame draws it), as while its pipeline compiles; other draws wait.
+        let may_skip = super::pipelines::async_pipelines() && !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() && st.enc_recur;
+        let lookup = |p: usize| -> Result<Option<std::sync::Arc<Vec<super::programs::StageCode>>>, ()> {
+            if !may_skip {
+                return Ok(super::programs::stages(p));
+            }
+            match super::programs::stages_if_ready(p) {
+                Some(None) => Err(()),
+                Some(Some(s)) => Ok(Some(s)),
+                None => Ok(None),
+            }
+        };
+        let Ok(stages) = lookup(program) else {
+            crate::gpu::history::journal(|| format!("stage-skip program {program:#x}"));
+            return Err(true);
+        };
+        let Some(stages) = stages else {
             {
                 if super::tracing_frame() {
                     println!("[ftrace] SKIP draw at translated.rs:875");
@@ -151,9 +168,13 @@ impl Gfx {
             }
         };
         let fstages = match fprog {
-            Some(fp) if fp != program => match super::programs::stages(fp) {
-                Some(s) => s,
-                None => {
+            Some(fp) if fp != program => match lookup(fp) {
+                Err(()) => {
+                    crate::gpu::history::journal(|| format!("stage-skip program {fp:#x}"));
+                    return Err(true);
+                }
+                Ok(Some(s)) => s,
+                Ok(None) => {
                     if super::tracing_frame() {
                         println!("[ftrace] SKIP draw: no fragment-program stages");
                     }

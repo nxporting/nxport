@@ -164,6 +164,8 @@ struct TranslationJob {
     control: u64,
     index: usize,
     taken: std::sync::atomic::AtomicBool,
+    /// Sent to the urgent threads (a draw skipped while it was queued).
+    urgent: std::sync::atomic::AtomicBool,
     result: Mutex<Option<Option<&'static CachedStage>>>,
     done: std::sync::Condvar,
 }
@@ -179,6 +181,31 @@ impl TranslationJob {
         *self.result.lock().unwrap() = Some(r);
         self.done.notify_all();
         true
+    }
+
+    fn done(&self) -> bool {
+        self.result.lock().unwrap().is_some()
+    }
+
+    /// Translated ahead of the queue, on threads of their own: a draw was skipped for it and will be again until it is.
+    fn hurry(self: &std::sync::Arc<Self>) {
+        if self.taken.load(std::sync::atomic::Ordering::Acquire) || self.urgent.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        static URGENT: OnceLock<Mutex<std::sync::mpsc::Sender<Translation>>> = OnceLock::new();
+        let tx = URGENT.get_or_init(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<Translation>();
+            let rx = std::sync::Arc::new(Mutex::new(rx));
+            for k in 0..2 {
+                let rx = rx.clone();
+                let _ = std::thread::Builder::new().name(format!("shader-urgent-{k}")).spawn(move || loop {
+                    let Ok(job) = rx.lock().unwrap().recv() else { return };
+                    job.run();
+                });
+            }
+            Mutex::new(tx)
+        });
+        let _ = tx.lock().unwrap().send(self.clone());
     }
 
     /// The result, translating the stage here when it is still waiting in the queue: a draw needs it now, and the
@@ -206,6 +233,7 @@ fn queue_translation(data: u64, control: u64, index: usize) -> Translation {
         control,
         index,
         taken: Default::default(),
+        urgent: Default::default(),
         result: Mutex::new(None),
         done: Default::default(),
     });
@@ -274,6 +302,19 @@ fn dump_missing(st: &StageCode, index: usize) {
             println!("[shader-cache] missing stage written to {}.code (rebuild the cache to translate it)", base);
         }
     }
+}
+
+/// `program`'s stages when none is still being translated (Some(None) while one is: those are translated ahead of the
+/// queue). A draw that may be skipped asks this instead of waiting (stages).
+pub fn stages_if_ready(program: usize) -> Option<Option<std::sync::Arc<Vec<StageCode>>>> {
+    let pending = pending_programs().lock().unwrap().get(&program).map(|w| w.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>());
+    if let Some(jobs) = pending {
+        if !jobs.iter().all(|t| t.done()) {
+            jobs.iter().filter(|t| !t.done()).for_each(|t| t.hurry());
+            return Some(None);
+        }
+    }
+    stages(program).map(Some)
 }
 
 /// Shared, not copied: looked up for every draw.
