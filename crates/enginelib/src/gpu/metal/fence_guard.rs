@@ -477,6 +477,10 @@ pub(super) fn protect(fence: u64) {
     }
     if ranges.len() > SLOTS {
         OVERFLOW.fetch_add(1, Ordering::Relaxed);
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            println!("[!] write guard: {} ranges in one frame, {SLOTS} guarded; the rest stay unguarded (once)", ranges.len());
+        }
         ranges.truncate(SLOTS); // the rest stays unguarded this frame
     }
     // 4. Publish the new table, then protect (a fault on a new range must find it).
