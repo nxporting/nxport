@@ -28,6 +28,10 @@ static LINK: AtomicPtr<CAMetalDisplayLink> = AtomicPtr::new(std::ptr::null_mut()
 static RATE: AtomicU64 = AtomicU64::new(0);
 /// Set while the link's thread is making it.
 static STARTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// --log-frame-pacing: callbacks, drawables replaced before a frame took them, and waits that got none.
+static CALLBACKS: AtomicU64 = AtomicU64::new(0);
+static REPLACED: AtomicU64 = AtomicU64::new(0);
+static MISSED: AtomicU64 = AtomicU64::new(0);
 /// Presentation times of the last two frames presented (f64 bits; 0: none yet).
 static SHOWN: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
@@ -45,7 +49,10 @@ define_class!(
         fn needs_update(&self, _link: &CAMetalDisplayLink, update: &CAMetalDisplayLinkUpdate) {
             let d = update.drawable();
             let t = update.targetPresentationTimestamp();
-            *NEXT.lock().unwrap() = Some((Handed(d), t));
+            CALLBACKS.fetch_add(1, Ordering::Relaxed);
+            if NEXT.lock().unwrap().replace((Handed(d), t)).is_some() {
+                REPLACED.fetch_add(1, Ordering::Relaxed);
+            }
             NEXT_CV.notify_all();
         }
     }
@@ -113,11 +120,31 @@ pub(super) fn next(timeout: std::time::Duration) -> Option<(Drawable, f64)> {
     while g.is_none() {
         let now = std::time::Instant::now();
         if now >= end {
+            MISSED.fetch_add(1, Ordering::Relaxed);
+            log_counts();
             return None;
         }
         g = NEXT_CV.wait_timeout(g, end - now).unwrap().0;
     }
-    g.take().map(|(d, t)| (d.0, t))
+    let taken = g.take().map(|(d, t)| (d.0, t));
+    drop(g);
+    log_counts();
+    taken
+}
+
+/// Every 60 frames with --log-frame-pacing: what the link did since.
+fn log_counts() {
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    if !crate::settings::get().log.log_frame_pacing || FRAMES.fetch_add(1, Ordering::Relaxed) % 60 != 59 {
+        return;
+    }
+    let take = |a: &AtomicU64| a.swap(0, Ordering::Relaxed);
+    println!(
+        "[display-link] last 60 frames: {} callbacks, {} drawables replaced before a frame took them, {} frames got none",
+        take(&CALLBACKS),
+        take(&REPLACED),
+        take(&MISSED)
+    );
 }
 
 /// A frame for the refresh at `shown` (host seconds) was presented.
