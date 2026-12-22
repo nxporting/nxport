@@ -185,7 +185,7 @@ pub(crate) unsafe extern "C" fn get_npad_states(
         },
         count,
     );
-    npad_states(states, count, _npad_id, 0)
+    npad_states(states, count, _npad_id)
 }
 
 /// GetTouchScreenStates<16>(states, count): the latest state only.
@@ -211,7 +211,41 @@ pub(crate) unsafe extern "C" fn get_npad_joy_dual_states(
         },
         count,
     );
-    npad_states(states, count, npad_id, (1 << 2) | (1 << 4)) // IsLeftConnected | IsRightConnected
+    unconnected_states(states, count)
+}
+
+/// GetNpadStates / GetNpadState of a style the controller does not have (our players report the full-key style only,
+/// GetNpadStyleSet): one state with no buttons, centred sticks and no connection attributes, as the console's rings
+/// for such styles hold (Ryujinx writes empty states to them).
+unsafe fn unconnected_states(states: *mut NpadFullKeyState, count: i32) -> i32 {
+    if states.is_null() || count <= 0 {
+        return 0;
+    }
+    std::ptr::write(
+        states,
+        NpadFullKeyState {
+            sampling_number: SAMPLING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            buttons: 0,
+            analog_stick_l_x: 0,
+            analog_stick_l_y: 0,
+            analog_stick_r_x: 0,
+            analog_stick_r_y: 0,
+            attributes: 0,
+            _reserved: 0,
+        },
+    );
+    1
+}
+
+/// GetNpadState of a Joy-Con, dual or handheld style: see unconnected_states.
+pub(crate) unsafe extern "C" fn get_npad_state_unconnected(out: *mut NpadFullKeyState, _id: *const u32) {
+    unconnected_states(out, 1);
+}
+
+/// GetNpadStates of a single Joy-Con style: see unconnected_states.
+pub(crate) unsafe extern "C" fn get_npad_joy_single_states(states: *mut NpadFullKeyState, count: i32, id: *const u32) -> i32 {
+    crate::host::input::log_hid("GetNpadStates(JoyLeft/JoyRight)", if id.is_null() { u32::MAX } else { *id }, count);
+    unconnected_states(states, count)
 }
 
 pub(crate) unsafe extern "C" fn get_npad_handheld_states(
@@ -228,7 +262,7 @@ pub(crate) unsafe extern "C" fn get_npad_handheld_states(
         },
         count,
     );
-    npad_states(states, count, npad_id, (1 << 2) | (1 << 4))
+    unconnected_states(states, count)
 }
 
 pub(crate) unsafe extern "C" fn get_six_axis_sensor_handles(
@@ -509,19 +543,6 @@ pub(crate) unsafe extern "C" fn reset_seven_six_axis_sensor_timestamp() {
     println!("[+] HLE: nn::hid::ResetSevenSixAxisSensorTimestamp called");
 }
 
-pub(crate) unsafe extern "C" fn get_states_zero(_out: *mut u8, _count: i32, _id: *const u8) -> i32 {
-    crate::host::input::log_hid(
-        "GetNpadStates(JoyLeft/JoyRight/SixAxis)",
-        if _id.is_null() {
-            u32::MAX
-        } else {
-            *(_id as *const u32)
-        },
-        _count,
-    );
-    0 // no single Joy-Con or six-axis source: zero new states
-}
-
 pub(crate) unsafe extern "C" fn set_handheld_activation_mode(mode: i64) {
     HANDHELD_ACTIVATION_MODE.store(mode, std::sync::atomic::Ordering::Relaxed);
 }
@@ -635,12 +656,10 @@ pub(crate) fn with_motion(state: &mut SixAxisSensorState) {
 
 /// The shared body of the GetNpadStates overloads (all state structs have the NpadFullKeyState layout).
 /// Supports up to 8 players (NpadId No1..No8, plus Handheld mapped to player 0);
-/// `extra_attributes` adds style-specific attribute bits (JoyDual: IsLeftConnected | IsRightConnected).
 pub(crate) unsafe fn npad_states(
     states: *mut NpadFullKeyState,
     count: i32,
     _npad_id: *const u32,
-    extra_attributes: u32,
 ) -> i32 {
     let id = if _npad_id.is_null() {
         u32::MAX
@@ -676,7 +695,7 @@ pub(crate) unsafe fn npad_states(
             id,
             player,
             buttons,
-            1 | extra_attributes,
+            1,
             guest_chain(fp)
         );
     }
@@ -693,7 +712,7 @@ pub(crate) unsafe fn npad_states(
                 analog_stick_l_y: sticks[1],
                 analog_stick_r_x: sticks[2],
                 analog_stick_r_y: sticks[3],
-                attributes: if connected { 1 | extra_attributes } else { 0 }, // IsConnected
+                attributes: if connected { 1 } else { 0 }, // IsConnected
                 _reserved: 0,
             },
         );
