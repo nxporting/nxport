@@ -1633,8 +1633,11 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
             crate::nvn::api::guest_write_level(&job.t, *level, data);
         }
         let len = layout_of(&job.t).total as usize;
-        st.tc.written_back.retain(|&(s, e)| crate::nvn::api::containing_pool(s, e - s).is_some());
-        st.tc.written_back.push((job.t.storage, job.t.storage + len));
+        let range = (job.t.storage, job.t.storage + len);
+        if !st.tc.written_back.contains(&range) {
+            st.tc.written_back.retain(|&(s, e)| crate::nvn::api::containing_pool(s, e - s).is_some());
+            st.tc.written_back.push(range);
+        }
         // Guest memory now holds what the GPU wrote, as on the Switch: unless the GPU wrote the texture again since the
         // copy, the Metal texture is a copy of guest data like any other (made again from guest memory once swept).
         if let Some((id, seq)) = job.whole {
