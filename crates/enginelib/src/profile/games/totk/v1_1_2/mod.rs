@@ -296,6 +296,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         sets_offset: 0x21c,
         set_id: 0x28,
         set_info: 0x30,
+        file_base: 0x8,
+        file_size: 0x10,
         entry_count: 0x28,
         entries: 0x30,
         entry_size: 0x20,

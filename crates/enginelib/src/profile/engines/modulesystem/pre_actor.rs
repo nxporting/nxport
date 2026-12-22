@@ -121,12 +121,12 @@ impl PreActor {
     /// Moves its collision in its static compound set as its placement moved from `old` to `new` (position, rotation by
     /// rows): each instance turned and carried about the placement. A change of scale is not applied.
     fn move_static_compound(&self, old: ([f32; 3], [f32; 9]), new: ([f32; 3], [f32; 9])) {
-        use crate::profile::libs::{hknp_compound_shape::InstanceTransform, phive_static_compound};
-        let Some(handle) = self.static_compound() else { return };
+        use crate::profile::libs::{hknp_compound_shape::InstanceTransform, phive_static_compound::StaticCompoundSet};
+        let Some((set, entry)) = self.static_compound().and_then(StaticCompoundSet::of) else { return };
         // The turn: new * old^T.
         let d: [f32; 9] = std::array::from_fn(|i| (0..3).map(|k| new.1[(i / 3) * 3 + k] * old.1[(i % 3) * 3 + k]).sum());
         let dq = quaternion(&d);
-        for (shape, id) in phive_static_compound::instances(handle) {
+        for (shape, id) in set.entry_instances(entry) {
             let Some(t) = shape.instance_transform(id) else { continue };
             let o = [0, 1, 2].map(|k| t.translation[k] - old.0[k]);
             let moved = InstanceTransform {
