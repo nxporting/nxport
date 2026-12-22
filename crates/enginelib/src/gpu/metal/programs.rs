@@ -158,38 +158,75 @@ fn account(program: usize, st: &StageCode, i: usize, translated: bool) {
 
 }
 
-/// A translation queued for the translation threads: its result once done.
-type Translation = std::sync::Arc<(Mutex<Option<Option<&'static CachedStage>>>, std::sync::Condvar)>;
+/// A translation queued for the translation threads: the stage, whether a thread has taken it, its result once done.
+struct TranslationJob {
+    data: u64,
+    control: u64,
+    index: usize,
+    taken: std::sync::atomic::AtomicBool,
+    result: Mutex<Option<Option<&'static CachedStage>>>,
+    done: std::sync::Condvar,
+}
+type Translation = std::sync::Arc<TranslationJob>;
+
+impl TranslationJob {
+    /// Translates the stage if no thread has taken it yet (false: another thread has).
+    fn run(&self) -> bool {
+        if self.taken.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return false;
+        }
+        let r = unsafe { shader_cache::lookup_or_translate_dynamic(self.data, self.control, self.index) };
+        *self.result.lock().unwrap() = Some(r);
+        self.done.notify_all();
+        true
+    }
+
+    /// The result, translating the stage here when it is still waiting in the queue: a draw needs it now, and the
+    /// queue holds every stage registered before it (games register thousands while loading).
+    fn wait(&self) -> Option<&'static CachedStage> {
+        self.run();
+        let mut r = self.result.lock().unwrap();
+        while r.is_none() {
+            r = self.done.wait(r).unwrap();
+        }
+        r.unwrap()
+    }
+}
 
 /// Queues the translation of a stage the cache lacks (one job per stage address while it runs).
 fn queue_translation(data: u64, control: u64, index: usize) -> Translation {
     static IN_FLIGHT: OnceLock<Mutex<HashMap<u64, Translation>>> = OnceLock::new();
-    static QUEUE: OnceLock<Mutex<std::sync::mpsc::Sender<(u64, u64, usize, Translation)>>> = OnceLock::new();
+    static QUEUE: OnceLock<Mutex<std::sync::mpsc::Sender<Translation>>> = OnceLock::new();
     let in_flight = IN_FLIGHT.get_or_init(Default::default);
     if let Some(t) = in_flight.lock().unwrap().get(&data) {
         return t.clone();
     }
-    let t: Translation = Default::default();
+    let t: Translation = std::sync::Arc::new(TranslationJob {
+        data,
+        control,
+        index,
+        taken: Default::default(),
+        result: Mutex::new(None),
+        done: Default::default(),
+    });
     in_flight.lock().unwrap().insert(data, t.clone());
     let tx = QUEUE.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<(u64, u64, usize, Translation)>();
+        let (tx, rx) = std::sync::mpsc::channel::<Translation>();
         let rx = std::sync::Arc::new(Mutex::new(rx));
         let n = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(2);
         for k in 0..n {
             let rx = rx.clone();
             let _ = std::thread::Builder::new().name(format!("shader-translate-{k}")).spawn(move || loop {
-                let Ok((data, control, index, done)) = rx.lock().unwrap().recv() else { return };
-                let r = unsafe { shader_cache::lookup_or_translate_dynamic(data, control, index) };
-                *done.0.lock().unwrap() = Some(r);
-                done.1.notify_all();
-                IN_FLIGHT.get().unwrap().lock().unwrap().remove(&data);
+                let Ok(job) = rx.lock().unwrap().recv() else { return };
+                job.run();
+                IN_FLIGHT.get().unwrap().lock().unwrap().remove(&job.data);
                 crate::gpu::pipeline_list::stage_done();
             });
         }
         Mutex::new(tx)
     });
     crate::gpu::pipeline_list::stage_queued();
-    let _ = tx.lock().unwrap().send((data, control, index, t.clone()));
+    let _ = tx.lock().unwrap().send(t.clone());
     t
 }
 
@@ -245,12 +282,7 @@ pub fn stages(program: usize) -> Option<std::sync::Arc<Vec<StageCode>>> {
     if let Some(waiting) = waiting {
         let mut stages = (*programs().lock().unwrap().get(&program)?.clone()).clone();
         for (i, t) in waiting {
-            let mut r = t.0.lock().unwrap();
-            while r.is_none() {
-                r = t.1.wait(r).unwrap();
-            }
-            stages[i].cached = r.unwrap();
-            drop(r);
+            stages[i].cached = t.wait();
             account(program, &stages[i], i, stages[i].cached.is_some());
         }
         let stages = std::sync::Arc::new(stages);
