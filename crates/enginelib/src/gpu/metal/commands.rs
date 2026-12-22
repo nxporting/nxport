@@ -951,7 +951,7 @@ impl Gfx {
         let frame = presented_frames();
         for c in colors.iter().chain(depth.iter()) {
             let Some((_, t)) = tex_info(c.texture) else { continue };
-            if let Some(tex) = self.texture(&mut st.tc, c.texture) {
+            if let Some(tex) = self.target_texture(&mut st.tc, c.texture) {
                 st.tc.bound_at.insert(storage_id(&tex), frame);
                 if rt_guard::enabled() {
                     rt_guard::hold(&tex, &t, c.level as usize, c.layer as usize);

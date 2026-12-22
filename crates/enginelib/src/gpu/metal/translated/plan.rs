@@ -311,7 +311,7 @@ impl Gfx {
                         if rt.texture == 0 {
                             continue;
                         }
-                        match self.texture(&mut st.tc, rt.texture) {
+                        match self.target_texture(&mut st.tc, rt.texture) {
                             // GPU texture compression: the game renders compressed blocks through an integer view of a BCn texture.
                             Some(t) if let Some(p) = (rt.view_format != 0).then(|| self.bc_proxy(st, &t, rt)).flatten() => {
                                 // Registered for resolve_bc_proxies when the pass opens: the previous pass ends after this
@@ -337,7 +337,7 @@ impl Gfx {
                     }
                     let depth_tex = match st.depth {
                         Some(d) if d.texture != 0 => {
-                            self.texture(&mut st.tc, d.texture).map(|t| (t, d))
+                            self.target_texture(&mut st.tc, d.texture).map(|t| (t, d))
                         }
                         _ => None,
                     };

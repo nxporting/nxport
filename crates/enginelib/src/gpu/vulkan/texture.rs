@@ -91,6 +91,8 @@ pub struct Image {
     cpu_writable: (u64, bool),
     /// Made for a render target and not loaded from guest memory yet (`target_image`).
     never_loaded: bool,
+    /// Made for a render target (`target_image`), not sampled or copied first (repooled_zero).
+    for_target: bool,
     /// The write sequence its contents are as of: its last GPU write, or the upload. A GPU write over the same memory with a
     /// later one has made them stale; the memory's bytes need not be looked at to know.
     content_seq: u64,
@@ -411,6 +413,7 @@ impl Textures {
         if !self.images.contains_key(&d) {
             let mut img = self.create(dev, &d)?;
             img.never_loaded = true;
+            img.for_target = true;
             self.images.insert(d, img);
             self.index_image(&d);
         }
@@ -446,6 +449,15 @@ impl Textures {
             return;
         }
         img.checked = serial;
+        if first && img.for_target && self.repooled_zero(d) {
+            // Its guest bytes are not its contents: they are the baseline later CPU writes are found against.
+            if let Some(img) = self.images.get_mut(d) {
+                Self::take_baseline(d, img);
+                img.content_seq = crate::nvn::api::next_order();
+            }
+            return;
+        }
+        let Some(img) = self.images.get_mut(d) else { return };
         let gen = crate::nvn::api::pools_gen();
         if img.cpu_writable.0 != gen {
             img.cpu_writable = (gen, d.storage > 0x10000 && crate::nvn::api::memory_pool_cpu_writable(d.storage));
@@ -455,9 +467,6 @@ impl Textures {
             // post-processing targets share scratch memory every frame, and a rebuild there would show a frame of solid
             // blocks every few hundred frames.
             if first {
-                if self.repooled_zero(d) {
-                    return;
-                }
                 self.flush_overlaps(dev, d);
                 self.upload(dev, d);
             }
@@ -977,19 +986,16 @@ impl Textures {
     }
 
     /// (write sequence, image) of each image with unflushed GPU contents from completed submits over this memory.
-    /// graphics.repooled_memory_zero (a workaround, as Metal's textures.rs repooled_render): images whose GPU writes over
-    /// `d`'s memory came before the pool holding `d` was initialized have no say in it any more (their memory was released
-    /// and pooled again); in a compressible pool the CPU cannot access, when only such images lay there, `d` keeps the
-    /// zeros it was made with instead of taking their contents or the stale guest bytes (true).
+    /// graphics.repooled_memory_zero (as Metal's textures.rs repooled_render, Ryujinx's rule for a render target): images
+    /// whose GPU writes over `d`'s memory came before the pool holding `d` was initialized gave up their output when that
+    /// memory was released and pooled again; when only such images lay there, `d` keeps the zeros it was made with
+    /// instead of the older guest bytes (true).
     fn repooled_zero(&mut self, d: &Desc) -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
             || d.storage <= 0x10000
             || layout::format_info(d.params.format).is_none_or(|i| i.block_w > 1)
         {
-            return false;
-        }
-        if !crate::nvn::api::memory_pool_compressible(d.storage) {
             return false;
         }
         let Some(pooled) = crate::nvn::api::pool_init_order(d.storage) else { return false };
@@ -1264,6 +1270,7 @@ impl Textures {
             storage: d.storage,
             cpu_writable: (u64::MAX, false),
             never_loaded: false,
+            for_target: false,
             interior_token: None,
             content_seq: 0,
             bands: Vec::new(),

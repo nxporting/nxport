@@ -528,7 +528,7 @@ impl Gfx {
             return;
         }
         let rt = st.colors[index as usize];
-        let Some(tex) = self.texture(&mut st.tc, rt.texture) else {
+        let Some(tex) = self.target_texture(&mut st.tc, rt.texture) else {
             return;
         };
         if tracing_frame() {
@@ -610,7 +610,7 @@ impl Gfx {
         stencil_mask: i32,
     ) {
         let Some(rt) = st.depth else { return };
-        let Some(tex) = self.texture(&mut st.tc, rt.texture) else {
+        let Some(tex) = self.target_texture(&mut st.tc, rt.texture) else {
             return;
         };
         st.tc.mark_gpu_written(storage_id(&tex));

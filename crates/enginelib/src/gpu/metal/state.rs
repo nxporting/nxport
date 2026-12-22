@@ -237,6 +237,8 @@ pub(crate) struct State {
 /// See State::tc.
 pub(crate) struct TexCache {
     pub(super) textures: HashMap<usize, Tex>,
+    /// A texture made now is made to be rendered into (Gfx::target_texture), not sampled or copied.
+    pub(super) for_target: bool,
     /// Snapshot generation each cached Metal texture was built from (see `tex_info`).
     pub(super) tex_gens: HashMap<usize, u64>,
     /// Texture object -> (generation, frame) of its last CPU-write check (see bound_texture).
@@ -309,6 +311,7 @@ impl Default for TexCache {
     fn default() -> Self {
         TexCache {
             textures: HashMap::default(),
+            for_target: false,
             tex_gens: HashMap::default(),
             refresh_memo: HashMap::default(),
             dummy_textures: HashMap::default(),

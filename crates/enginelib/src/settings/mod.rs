@@ -371,8 +371,8 @@ group! {
         /// Render targets in CPU-visible memory pools are copied into guest memory when the CPU touches them (off: the
         /// older copy of rarely drawn targets one frame later)
         rt_guard: bool = true,
-        /// A texture made in a compressible pool the CPU cannot access, over memory GPU-written textures used before
-        /// that pool was initialized, starts at zero instead of stale guest bytes (a workaround: that output stays in Metal)
+        /// A texture made to be rendered into, over memory whose earlier GPU writers' output was given up when that
+        /// memory was released and pooled again, starts without the older guest bytes (as Ryujinx's texture cache)
         repooled_memory_zero: bool = true,
     }
 }

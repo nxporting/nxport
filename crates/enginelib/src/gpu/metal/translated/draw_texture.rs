@@ -33,7 +33,7 @@ impl Gfx {
         src: [f32; 4],
     ) {
         let Some(rt) = st.colors.first().copied() else { return };
-        let Some(base) = self.texture(&mut st.tc, rt.texture) else { return };
+        let Some(base) = self.target_texture(&mut st.tc, rt.texture) else { return };
         // Drawn through the target's view format (an sRGB view encodes, as for draws).
         let target = self.rt_format_view(st, &base, &rt).unwrap_or_else(|| base.clone());
         let pf = target.pixelFormat();

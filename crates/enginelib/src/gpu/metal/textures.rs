@@ -4,6 +4,14 @@
 use super::*;
 
 impl Gfx {
+    /// `texture` for a render target: a texture made here starts as one made to be rendered into (repooled_render).
+    pub(super) unsafe fn target_texture(&self, tc: &mut TexCache, nvn_tex: usize) -> Option<Tex> {
+        tc.for_target = true;
+        let t = self.texture(tc, nvn_tex);
+        tc.for_target = false;
+        t
+    }
+
     /// Metal texture backing an NVNtexture, created on first use and re-uploaded from guest storage when the
     /// guest wrote texels into it since (nvnTextureWriteTexels / FlushTexels).
     pub(super) unsafe fn texture(&self, tc: &mut TexCache, nvn_tex: usize) -> Option<Tex> {
@@ -327,16 +335,15 @@ impl Gfx {
                 storage_id(&tex)
             );
         }
-        // --repooled-memory-zero (a workaround, on by default): a texture made in a compressible pool the CPU cannot
-        // access, over memory cached GPU-written textures used before that pool was initialized, starts at zero
-        // (repooled_render): the GPU output there stayed in Metal, so the guest bytes are older data, which a texture
-        // that blends into itself would carry on (non-finite values survive a blend). Other pools keep their guest bytes:
-        // render targets in them are written back, and their contents are what the game left.
+        // --repooled-memory-zero (on by default): a texture made to be rendered into, over memory whose earlier GPU
+        // writers' output was given up when that memory was released and pooled again (repooled_render), is made without
+        // the guest bytes, as Ryujinx's texture cache does (a render target over overlaps none of which holds pending
+        // output loads no data; a texture whose memory is unmapped loses its pending output). Those bytes are older than
+        // what the GPU rendered there, and a target that blends into itself would carry them on.
         static ZERO: OnceLock<bool> = OnceLock::new();
         let zero_start = *ZERO.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
             && !is_compressed
-            && !crate::nvn::api::memory_pool_cpu_writable(t.storage)
-            && crate::nvn::api::memory_pool_compressible(t.storage)
+            && tc.for_target
             && repooled_render(tc, &desc_key);
         // Uploaded even for GPU-only (CPU_NO_ACCESS) memory: games keep textures in such pools that depend on these
         // contents (HUD textures; the pool's initial bytes). Except for a COMPRESSIBLE texture
