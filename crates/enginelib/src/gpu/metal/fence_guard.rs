@@ -158,7 +158,7 @@ pub(super) fn engine_write_ptr(a: usize) -> usize {
     if !enabled() {
         return a;
     }
-    static ALIASES: Mutex<Option<std::collections::HashMap<usize, usize>>> = Mutex::new(None);
+    unmap_retired_aliases();
     let mut g = ALIASES.lock().unwrap();
     let m = g.get_or_insert_with(Default::default);
     let alias = *m.entry(page).or_insert_with(|| unsafe {
@@ -178,6 +178,46 @@ pub(super) fn engine_write_ptr(a: usize) -> usize {
     } else {
         alias + (a & (PAGE - 1))
     }
+}
+
+/// engine_write_ptr's second mappings, by guest page. A mapping shares the memory the page had when it was made.
+static ALIASES: Mutex<Option<std::collections::HashMap<usize, usize>>> = Mutex::new(None);
+/// Mappings of released pages, with the newest serial submitted at the release: work submitted before it may still
+/// write reports through them, so they are unmapped once it completed.
+static RETIRED: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
+
+/// Guest memory was released (nvn::api::guest_memory_released): its pages' mappings no longer share what the guest
+/// will map there, so engine writes must not go through them; they are unmapped when the work that may use them is done.
+pub(crate) fn released(addr: usize, len: usize) {
+    let (start, end) = (addr & !(PAGE - 1), addr + len);
+    let mut gone = Vec::new();
+    if let Some(m) = ALIASES.lock().unwrap().as_mut() {
+        m.retain(|&page, &mut alias| {
+            let keep = page + PAGE <= start || page >= end;
+            if !keep && alias != 0 {
+                gone.push(alias);
+            }
+            keep
+        });
+    }
+    if !gone.is_empty() {
+        let serial = super::submitted_serial();
+        RETIRED.lock().unwrap().extend(gone.into_iter().map(|a| (a, serial)));
+    }
+}
+
+fn unmap_retired_aliases() {
+    // Both threads that write a finished command buffer's reports count it only after writing (the watcher in GPU_DONE,
+    // retire_oldest in the completed serial): either alone may run ahead of the other's write.
+    let done = GPU_DONE.load(Ordering::Acquire).min(super::completed_serial());
+    let mut r = RETIRED.lock().unwrap();
+    r.retain(|&(alias, serial)| {
+        if serial > done {
+            return true;
+        }
+        unsafe { libc::munmap(alias as *mut libc::c_void, PAGE) };
+        false
+    });
 }
 
 /// Whether the guard holds `page` read-only now (report_guard opens such a page read-only, not writable).

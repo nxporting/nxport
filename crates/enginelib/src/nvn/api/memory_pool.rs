@@ -147,6 +147,8 @@ pub(crate) fn guest_memory_released(addr: usize, size: usize) {
     unsafe { crate::guest::dirty_track::release(addr, size) };
     #[cfg(nx_native)]
     crate::gpu::metal::rt_guard::released(addr, size);
+    #[cfg(nx_native)]
+    crate::gpu::metal::fence_guard::released(addr, size);
     RELEASED_RANGES.lock().unwrap().push((addr, size));
     TEX_RELEASED.lock().unwrap().push((addr, size));
     bump_pools_gen();

@@ -514,6 +514,9 @@ pub(super) unsafe fn holdable(tex: &Tex, storage: usize, format: i32, samples: i
         && !crate::gpu::metal::copy::is_depth_stencil(tex.pixelFormat())
         && matches!(tex.textureType(), MTLTextureType::Type2D | MTLTextureType::Type2DArray)
         && tex.storageMode() != MTLStorageMode::Private
+        // A target rendered at a resolution scale holds a larger image than guest memory: write_back copies texels one
+        // for one, so these are left to the scaled write-back (textures.rs writeback_scaled).
+        && super::textures::tex_scale(tex) == 1
         && crate::nvn::api::containing_pool(at, size).is_some()
 }
 
@@ -733,6 +736,15 @@ unsafe fn write_back(i: usize) {
     let Some(pl) = table.get(i).and_then(|p| p.as_ref()) else {
         return;
     };
+    // Its command buffer failed (or was discarded): the target holds nothing defined, so guest memory keeps what it had,
+    // as if the rendering had not run.
+    if pl.cb.as_ref().is_some_and(|cb| cb.status() == MTLCommandBufferStatus::Error) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if N.fetch_add(1, Ordering::Relaxed) < 3 {
+            println!("[!] rt-guard: {}x{} target at {:#x} not written back: its command buffer failed", pl.t.width, pl.t.height, pl.t.storage);
+        }
+        return;
+    }
     let Some(info) = crate::nvn::layout::format_info(pl.t.format) else {
         return;
     };
@@ -929,7 +941,8 @@ pub(super) unsafe fn fault(addr: usize, pc: usize, lr: usize, guest: bool, write
                 return true;
             }
             LAST_RETRY.with(|r| r.set(0));
-            libc::mprotect(page as *mut libc::c_void, PAGE, open_prot(page));
+            // Opened as open_range does: what the report guard and texture backing hold stays closed.
+            open_range(page, page + PAGE);
             return true;
         }
         return false;
@@ -1144,9 +1157,16 @@ pub(crate) fn engine_ptr(a: usize) -> Option<usize> {
         return None;
     }
     let n = HIGH.load(Ordering::Acquire).min(SLOTS);
-    (0..n)
-        .find(|&i| covers(i, page))
-        .map(|i| ALIAS[i].load(Ordering::Acquire) + (a - START[i].load(Ordering::Acquire)))
+    // A slot being reused has no alias for a moment (hold() stores it after the range): read the alias first, then
+    // check the slot still covers the page, so the alias and its start belong to one hold.
+    (0..n).find_map(|i| {
+        if !covers(i, page) {
+            return None;
+        }
+        let alias = ALIAS[i].load(Ordering::Acquire);
+        let start = START[i].load(Ordering::Acquire);
+        (alias != 0 && covers(i, page)).then(|| alias + (a - start))
+    })
 }
 
 /// Guest memory [addr, addr+len) was released (pool finalized, region freed): the holds on its bytes end without a

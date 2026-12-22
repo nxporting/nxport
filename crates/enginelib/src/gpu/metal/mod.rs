@@ -56,7 +56,7 @@ pub(crate) mod backend;
 mod batch;
 mod copy;
 mod downscale;
-mod fence_guard;
+pub(crate) mod fence_guard;
 mod issuer;
 pub use nxport_metalshaderlib::msl_specialize;
 mod pass_graph;
