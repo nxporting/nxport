@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
+  fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
