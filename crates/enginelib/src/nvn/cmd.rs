@@ -574,14 +574,30 @@ unsafe fn view_format_target(view: *const u8) -> (u16, u8) {
     }
 }
 
+/// `n` words of guest memory at `p` (none if null), read as the engine reads guest memory: through the guards' second
+/// mappings where a page is held (a game's render target list can share a page with a target being written back).
+unsafe fn guest_words(p: *const usize, n: usize) -> Vec<usize> {
+    let mut v = vec![0usize; if p.is_null() { 0 } else { n }];
+    let bytes = std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, v.len() * 8);
+    crate::gpu::report_guard::engine_copy(bytes, p as *const u8);
+    v
+}
+
 unsafe fn rt_list(tex: *const usize, views: *const usize, n: usize) -> Vec<RtRef> {
+    let (texs, views) = (guest_words(tex, n), guest_words(views, n));
     (0..n)
         .map(|i| {
-            let t = if tex.is_null() { 0 } else { *tex.add(i) };
+            let t = texs.get(i).copied().unwrap_or(0);
             crate::nvn::api::capture_texture(t);
-            let v = if views.is_null() { 0 } else { *views.add(i) };
-            let (level, layer) = view_level_layer(v as *const u8);
-            let (view_format, view_target) = view_format_target(v as *const u8);
+            // The view's level, layer, format and target (its first 11 bytes), read as above.
+            let mut view = [0u8; 12];
+            let v = views.get(i).copied().unwrap_or(0);
+            if v != 0 {
+                crate::gpu::report_guard::engine_copy(&mut view, v as *const u8);
+            }
+            let vp = if v == 0 { std::ptr::null() } else { view.as_ptr() };
+            let (level, layer) = view_level_layer(vp);
+            let (view_format, view_target) = view_format_target(vp);
             RtRef {
                 texture: t,
                 gen: crate::nvn::api::texture_ref_gen(t),

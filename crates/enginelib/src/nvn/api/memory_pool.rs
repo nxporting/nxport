@@ -21,6 +21,7 @@ pub(crate) struct NvnMemoryPoolBuilder {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct NvnMemoryPool {
     pub memory: usize,
     pub size: usize,
@@ -28,6 +29,15 @@ pub struct NvnMemoryPool {
     pub _pad: u32,
     pub device: usize,
     pub owns_memory: u8, // 1 if we host-allocated `memory` ourselves (VIRTUAL pool) and must free it on Finalize
+}
+
+/// The pool object `pool` (non-null), read as the engine reads guest memory: through the guards' second mappings where
+/// its page is held (a game can keep pool objects on a page with a render target being written back).
+unsafe fn pool_object(pool: *const NvnMemoryPool) -> NvnMemoryPool {
+    let mut out = std::mem::MaybeUninit::<NvnMemoryPool>::zeroed();
+    let bytes = std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, std::mem::size_of::<NvnMemoryPool>());
+    crate::gpu::report_guard::engine_copy(bytes, pool as *const u8);
+    out.assume_init()
 }
 
 // Live memory pools as (base, size) host ranges. GPU addresses are host pointers, so the Metal executor
@@ -502,7 +512,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolMap(pool: *const NvnMemoryPool) -> usi
     if pool.is_null() {
         0
     } else {
-        (*pool).memory
+        pool_object(pool).memory
     }
 }
 
@@ -515,7 +525,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolGetBufferAddress(pool: *const NvnMemor
     if pool.is_null() {
         0
     } else {
-        (*pool).memory as u64
+        pool_object(pool).memory as u64
     }
 }
 
@@ -534,7 +544,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolGetFlags(pool: *const NvnMemoryPool) -
     if pool.is_null() {
         0
     } else {
-        (*pool).flags
+        pool_object(pool).flags
     }
 }
 
@@ -668,7 +678,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInvalidateMappedRange(
 ) -> u8 {
     record_hle_call("hle_nvnMemoryPoolInvalidateMappedRange");
     if !pool.is_null() && offset >= 0 && size > 0 {
-        crate::gpu::backend().invalidate_mapped_range((*pool).memory + offset as usize, size as usize);
+        crate::gpu::backend().invalidate_mapped_range(pool_object(pool).memory + offset as usize, size as usize);
     }
     1
 }
@@ -678,6 +688,6 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolGetSize(pool: *const NvnMemoryPool) ->
     if pool.is_null() {
         0
     } else {
-        (*pool).size
+        pool_object(pool).size
     }
 }
