@@ -229,7 +229,6 @@ fn order(d: &Desc) -> (i32, i32, i32, i32, i32, i32, i64) {
 
 /// The submit being recorded (Image::mark_gpu_write) and a sequence ordering GPU writes.
 static SUBMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static GPU_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// Images written to guest memory by flush_overlaps (reported with the fps line).
 pub static FLUSHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// The size of the chunks of guest memory the image index is kept by (2^CHUNK_SHIFT bytes). A tuning number: it trades the
@@ -265,7 +264,7 @@ impl Image {
         use std::sync::atomic::Ordering::Relaxed;
         self.gpu_written = true;
         self.unflushed = true;
-        self.gpu_seq = GPU_SEQ.fetch_add(1, Relaxed) + 1;
+        self.gpu_seq = crate::nvn::api::next_order();
         self.content_seq = self.gpu_seq;
         self.gpu_submit = SUBMIT.load(Relaxed);
         note_write(self.storage, self.guest_len, self.gpu_seq);
@@ -456,6 +455,9 @@ impl Textures {
             // post-processing targets share scratch memory every frame, and a rebuild there would show a frame of solid
             // blocks every few hundred frames.
             if first {
+                if self.repooled_zero(d) {
+                    return;
+                }
                 self.flush_overlaps(dev, d);
                 self.upload(dev, d);
             }
@@ -492,7 +494,7 @@ impl Textures {
             None
         };
         Self::take_baseline(d, img);
-        img.content_seq = GPU_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        img.content_seq = crate::nvn::api::next_order();
         img.gpu_written = false;
         img.settled = false;
         // Rebuilt from its own GPU contents too: guest memory still lacks them.
@@ -975,6 +977,28 @@ impl Textures {
     }
 
     /// (write sequence, image) of each image with unflushed GPU contents from completed submits over this memory.
+    /// graphics.repooled_memory_zero (a workaround, as Metal's textures.rs repooled_render): images whose GPU writes over
+    /// `d`'s memory came before the pool holding `d` was initialized have no say in it any more (their memory was released
+    /// and pooled again); in a compressible pool the CPU cannot access, when only such images lay there, `d` keeps the
+    /// zeros it was made with instead of taking their contents or the stale guest bytes (true).
+    fn repooled_zero(&mut self, d: &Desc) -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| crate::settings::get().graphics.repooled_memory_zero)
+            || d.storage <= 0x10000
+            || layout::format_info(d.params.format).is_none_or(|i| i.block_w > 1)
+        {
+            return false;
+        }
+        let Some(pooled) = crate::nvn::api::pool_init_order(d.storage) else { return false };
+        let (start, end) = (d.storage, d.storage + layout::compute_layout(&d.params).total as usize);
+        let group: Vec<(u64, Desc)> = self.unflushed_over(start, end).into_iter().filter(|h| h.1 != *d).collect();
+        let (old, new): (Vec<_>, Vec<_>) = group.into_iter().partition(|(seq, _)| *seq < pooled);
+        for (_, o) in &old {
+            self.no_longer_unflushed(o);
+        }
+        !old.is_empty() && new.is_empty() && crate::nvn::api::memory_pool_compressible(d.storage)
+    }
+
     fn unflushed_over(&self, start: usize, end: usize) -> Vec<(u64, Desc)> {
         let mut hits = Vec::new();
         self.for_each_over(start, end, |o, _| {
