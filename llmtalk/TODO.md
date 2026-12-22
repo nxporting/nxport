@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- dd3ee503 (mac-worker): TotK editor picking's owner from the drawn instance's uniform block or the registry's live
+  actors; picking::install() has no version data now; PlacementMgr::listed removed. On Windows: a pick of a house,
+  a cliff and an NPC should still select the right object, without the long pause.
 - d2f4d3dd (mac-worker): TotK editor list / primitive models from ActorMgr's registry (hooks at two call sites in
   v1_1_2/mod.rs actor_mgr::At, guest::memory::load). Platform-neutral profile code; on Windows check the editor's
   object list still fills and the primitive models still draw (hle! trampolines for the two hooks).
