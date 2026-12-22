@@ -86,6 +86,25 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
     crate::profile::engines::modulesystem::editor::drawn_object::units(pre_actor).filter_map(of).collect()
 }
 
+/// Whose model a model drawn for one PreActor is: the PreActor whose model slot it is drawn from (the game draws a slot
+/// several PreActors share as copies). Looks through PlacementMgr's PreActors as the game reads them. On the game's thread.
+pub fn drawn_for(unit: u64) -> Option<u64> {
+    use crate::guest::memory::load;
+    let slot = read_u64(unit + l().unit_slot).filter(|&s| s != 0)?;
+    let slots = crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.slots();
+    let mut found = None;
+    for p in slots.pre_actors() {
+        // SAFETY: PlacementMgr's own arrays, read on its game thread.
+        if unsafe { load::<u64>(p + l().pre_actor_slot) } == slot && crate::profile::engines::modulesystem::pre_actor::PreActor(p).hash().is_some() {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(p);
+        }
+    }
+    found.filter(|&p| model(p) == Some(unit))
+}
+
 /// Draws the PreActor where it is placed now. On the game's main thread.
 pub fn place(pre_actor: u64) {
     if read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
@@ -165,6 +184,8 @@ pub struct At {
     pub unit_size: u64,
     pub model_flags: u64,
     pub model_method_place: u64,
+    /// A model drawn for one PreActor: its slot.
+    pub unit_slot: u64,
     /// What a slot's drawn model has: its flags (shown), and what it is drawn many times at once with, if it is.
     pub drawn_flags: u64,
     pub drawn_shown: u32,

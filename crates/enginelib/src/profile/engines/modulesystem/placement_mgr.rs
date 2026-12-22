@@ -4,7 +4,7 @@
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
-use super::pre_actor::{PreActor, Spawned, AT as PRE_ACTOR};
+use super::pre_actor::{PreActor, AT as PRE_ACTOR};
 
 /// Where a PlacementMgr's groups' PreActors are: their arrays (first PreActor, room) and a PreActor's size.
 pub struct Slots {
@@ -13,6 +13,12 @@ pub struct Slots {
 }
 
 impl Slots {
+    /// Each of them.
+    pub fn pre_actors(&self) -> impl Iterator<Item = u64> + '_ {
+        let size = self.size.max(1);
+        self.groups.iter().flat_map(move |&(first, room)| (0..room).map(move |k| first + k * size)).filter(move |_| self.size > 0)
+    }
+
     /// Whether `p` is one of them.
     pub fn holds(&self, p: u64) -> bool {
         self.size > 0
@@ -76,25 +82,6 @@ impl PlacementMgr {
             found.is_some()
         });
         found
-    }
-
-    /// The PreActors whose actors exist now and, with `near` (a position and a distance), all others there (the bodies of
-    /// houses: the game draws those without an actor), sorted by actor type. On the game's thread, where none of them goes
-    /// meanwhile.
-    pub fn listed(&self, near: Option<([f32; 3], f32)>) -> Vec<Spawned> {
-        let mut out = Vec::new();
-        self.each(|p, hash| {
-            let Some(at) = p.matrices().map(|m| m.0) else { return false };
-            let actor = p.actor_position();
-            let here = || near.is_some_and(|(c, far)| (0..3).map(|i| (c[i] - at[i]).powi(2)).sum::<f32>() <= far * far);
-            if actor.is_some() || here() {
-                let type_name = p.type_name().unwrap_or_else(|| "?".into());
-                out.push(Spawned { pre_actor: p.0, hash, type_name, position: actor.unwrap_or(at) });
-            }
-            false
-        });
-        out.sort_by(|a, b| a.type_name.cmp(&b.type_name));
-        out
     }
 
     /// Whether `p` is one of its groups' PreActors.

@@ -243,6 +243,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::pre_actor_renderer::AT.give(crate::profile::engines::modulesystem::pre_actor_renderer::At {
         pre_actor_slot: 0x28,
+        unit_slot: 0x100,
         pre_actor_instance_first: 0x30,
         pre_actor_instance_second: 0x38,
         pre_actor_group: 0xac,
@@ -610,9 +611,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     }
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::editor::picking::install(crate::profile::engines::modulesystem::editor::picking::At {
-        mgr: 0x471f4a8,
-    });
+    crate::profile::engines::modulesystem::editor::picking::install();
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::install(
         crate::profile::engines::modulesystem::editor::Addrs { known_as: crate::profile::games::totk::npc_names::known_as },
