@@ -422,9 +422,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 };
                 if let Some(p) = prev_present {
                     if p.status() == MTLCommandBufferStatus::Error {
-                        let victim = p.error().map_or(false, |e| {
-                            e.localizedDescription().to_string().contains("victim")
-                        });
+                        let victim = super::inflight::innocent_victim(&p);
                         if !victim {
                             println!("[!!] GPU: the window PRESENT command buffer failed (this, not the rendering buffer, is the culprit):");
                             report_gpu_error(&p, &[], &[]);

@@ -80,6 +80,12 @@ pub fn frames_in_flight() -> usize {
 
 /// Retires the oldest in-flight command buffer: waits for it (unless `only_if_done` and it is still running), then
 /// publishes its occlusion reports and GPU time and handles errors. Returns whether one was retired.
+/// A command buffer the GPU discarded while recovering from an error something else caused. Metal's public error codes
+/// have no such case: the driver says so only in the error's text (IOGPU's kIOGPUCommandBufferCallbackErrorInnocentVictim).
+pub(super) fn innocent_victim(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> bool {
+    cb.error().map_or(false, |e| e.localizedDescription().to_string().contains("victim"))
+}
+
 pub(super) fn retire_oldest(g: &Gfx, only_if_done: bool) -> bool {
     // One retirer at a time (the executor and fence waits both retire): COMPLETED_SERIAL must not pass a serial whose
     // reports another thread has popped and not yet written.
@@ -155,9 +161,7 @@ pub(super) fn retire_oldest(g: &Gfx, only_if_done: bool) -> bool {
             *last = last.max(end);
         }
         if prev.status() == MTLCommandBufferStatus::Error {
-            let victim = prev.error().map_or(false, |e| {
-                e.localizedDescription().to_string().contains("victim")
-            });
+            let victim = innocent_victim(&prev);
             let mut st = g.state.lock().unwrap();
             if victim {
                 // Discarded because the GPU was recovering from an error caused by something else (another process, or
