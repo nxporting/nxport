@@ -49,14 +49,26 @@ impl ActorMgr {
         crate::guest::call(base + at.registry_unlock, &[lock]);
     }
 
-    /// The PreActors of the live actors made for one, with their actors' places.
+    /// The map entities of the live actors made from one: their PreActors with the actors' places, or, where the
+    /// PlacementMgr keeps records, the records with the entities' places.
     /// # Safety
     /// On one of the game's threads.
     pub unsafe fn placed(&self) -> Vec<crate::profile::engines::modulesystem::pre_actor::Spawned> {
-        use crate::profile::engines::modulesystem::{placement_mgr::PlacementMgr, pre_actor::PreActor};
-        let Some(slots) = PlacementMgr::instance().map(|m| m.slots()) else { return Vec::new() };
+        use crate::profile::engines::modulesystem::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::{PreActor, Spawned}};
         let mut out = Vec::new();
-        self.each(|a| out.extend(PreActor::of_live_actor(a.0, &slots)));
+        if let Some(slots) = PlacementMgr::instance().map(|m| m.slots()) {
+            self.each(|a| out.extend(PreActor::of_live_actor(a.0, &slots)));
+        } else if placement_mgr::RECORD_AT.get().is_some() {
+            // Versions whose PlacementMgr keeps records: the record stands for the entity.
+            self.each(|a| {
+                out.extend(placement_mgr::entity_of_actor(a.0).map(|e| Spawned {
+                    pre_actor: e.record,
+                    hash: e.hash,
+                    type_name: e.type_name,
+                    position: e.translate,
+                }))
+            });
+        }
         out.sort_by(|a, b| a.type_name.cmp(&b.type_name));
         out
     }

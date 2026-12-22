@@ -27,4 +27,12 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         chain_next: 0x40,
     });
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(base, mem_space);
+    // A live actor made from a map entity points at its record; a record holds the loaded map and the entity's node.
+    crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.give(crate::profile::engines::modulesystem::placement_mgr::RecordAt {
+        actor_record: 0x348,
+        document: 0,
+        node: 8,
+    });
+    crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
+    crate::profile::engines::modulesystem::editor::ui::register();
 }

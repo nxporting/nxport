@@ -216,6 +216,14 @@ impl<'a> ByamlIter<'a> {
         })
     }
 
+    /// The node at offset `node` of the document (the game keeps its iterators as a document and a node).
+    pub fn at(data: &'a [u8], node: usize) -> R<Self> {
+        if node >= data.len() {
+            return Err(format!("node {node:#x} outside the document"));
+        }
+        Ok(ByamlIter { node, ..Self::new(data)? })
+    }
+
     pub fn is_valid(&self) -> bool {
         self.node != 0
     }

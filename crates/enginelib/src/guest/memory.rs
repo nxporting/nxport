@@ -3,7 +3,7 @@
 
 /// How many bytes from `addr` (up to `max`) lie in mapped, readable memory. Covers the game heap arena, not just the
 /// module range — live objects live in the heap, far above guest_end.
-fn readable_len(addr: u64, max: u64) -> u64 {
+pub(crate) fn readable_len(addr: u64, max: u64) -> u64 {
     if addr < 0x10000 {
         return 0;
     }
