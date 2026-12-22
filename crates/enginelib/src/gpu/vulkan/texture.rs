@@ -989,14 +989,20 @@ impl Textures {
         {
             return false;
         }
+        if !crate::nvn::api::memory_pool_compressible(d.storage) {
+            return false;
+        }
         let Some(pooled) = crate::nvn::api::pool_init_order(d.storage) else { return false };
         let (start, end) = (d.storage, d.storage + layout::compute_layout(&d.params).total as usize);
         let group: Vec<(u64, Desc)> = self.unflushed_over(start, end).into_iter().filter(|h| h.1 != *d).collect();
         let (old, new): (Vec<_>, Vec<_>) = group.into_iter().partition(|(seq, _)| *seq < pooled);
+        if old.is_empty() || !new.is_empty() {
+            return false;
+        }
         for (_, o) in &old {
             self.no_longer_unflushed(o);
         }
-        !old.is_empty() && new.is_empty() && crate::nvn::api::memory_pool_compressible(d.storage)
+        true
     }
 
     fn unflushed_over(&self, start: usize, end: usize) -> Vec<(u64, Desc)> {
