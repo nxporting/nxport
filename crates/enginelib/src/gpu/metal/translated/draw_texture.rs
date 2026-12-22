@@ -51,6 +51,20 @@ impl Gfx {
             shadow: false,
             declared: MTLTextureType::Type2D.0 as usize,
         };
+        // Drawn as a 2D texture: a layered handle would draw its first layer, not the one its view names.
+        if let Some((addr, view)) = crate::nvn::api::lookup_pool_texture((handle & 0xFFFFF) as i32) {
+            let layered = |t: i32| {
+                use crate::nvn::layout::*;
+                !matches!(t, NVN_TARGET_2D | NVN_TARGET_RECTANGLE)
+            };
+            let target = crate::nvn::api::texture_snapshot(addr).map(|(_, t)| t.target);
+            if target.is_some_and(layered) && view.map_or(true, |v| v.num_layers != 1) {
+                warn_once(
+                    format!("draw-texture-target-{}", target.unwrap_or(-1)),
+                    format!("DrawTexture of an NVN target {} texture draws its first layer", target.unwrap_or(-1)),
+                );
+            }
+        }
         let (tex, sampler_id, _) = self.bound_texture_handle(&mut st.cx.bind_memo, &mut &mut st.tc, Some(handle), &tb);
         let Some(tex) = tex else { return };
         let sampler = {
