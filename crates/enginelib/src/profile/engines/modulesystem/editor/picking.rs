@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::drawn_object;
+use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
+use crate::guest::memory::read_u64;
 
 /// How big one with neither body nor model is marked (metres each way).
 const HANDLE: f32 = 0.4;
@@ -28,9 +30,8 @@ static NAMED: AtomicBool = AtomicBool::new(false);
 /// The frame naming began.
 static NAMED_AT: AtomicU64 = AtomicU64::new(0);
 
-pub fn install() {
-    static INSTALLED: AtomicBool = AtomicBool::new(false);
-    if !INSTALLED.swap(true, Ordering::Relaxed) {
+pub fn install(addrs: At) {
+    if AT.give(addrs) {
         crate::profile::game_thread::each_frame(update);
     }
 }
@@ -111,25 +112,28 @@ fn set_named(on: bool) {
     }
 }
 
-/// Whose model it is, as the game's data names it. A model the PreActor renderer draws belongs to every PreActor drawn with
-/// it (their model slots are shared): its instances name them, and the one a draw was for is the instance whose own uniform
-/// block the draw bound. A model an actor draws itself is that actor's alone: one of the registry's live actors. None for
-/// the ground, for what no PreActor draws (the player, effects), and where the draw does not say which one.
+/// Whose model it is: the PreActor whose models include it; of a model drawn for many objects at once (stones, pots,
+/// fences), the copy whose own uniform block that draw bound. None for the ground, for what no PreActor draws (the player,
+/// effects), and where the draw does not say which one.
 fn of_drawn(unit: u64, blocks: &[u64]) -> Option<u64> {
-    use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, uniform_blocks};
     if unit <= drawn_object::GROUND {
         return None;
     }
-    let drawn_for: Vec<u64> = copies_of(unit).into_iter().filter(|&p| uniform_blocks(p).iter().any(|b| blocks.contains(b))).collect();
-    if let [one] = drawn_for[..] {
-        return Some(one);
-    }
     if drawn_object::copied(unit) {
-        return None;
+        let copies = crate::profile::engines::modulesystem::pre_actor_renderer::copies_of(unit);
+        let own: Vec<u64> = copies
+            .into_iter()
+            .filter(|&p| crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(p).iter().any(|b| blocks.contains(b)))
+            .collect();
+        return match own[..] {
+            [one] => Some(one),
+            _ => None,
+        };
     }
-    let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
-    // SAFETY: picking runs on the game's thread (update, each frame).
-    let owners: Vec<u64> = unsafe { mgr.placed() }
+    let mgr = read_u64((crate::guest::loader::main_base() + AT.get()?.mgr) as u64)?;
+    // Every PreActor placed, whether its actor exists or not (the game draws some without one).
+    let owners: Vec<u64> = PlacementMgr(mgr)
+        .listed(Some(([0.0; 3], f32::INFINITY)))
         .into_iter()
         .map(|s| s.pre_actor)
         .filter(|&p| drawn_object::units(p).any(|u| u == unit))
@@ -153,3 +157,10 @@ mod tests {
 
 }
 
+/// Where a version keeps it (main + offset) and its members.
+pub struct At {
+    /// Static pointer to PlacementMgr.
+    pub mgr: usize,
+}
+
+pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
