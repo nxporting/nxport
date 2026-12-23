@@ -314,7 +314,9 @@ unsafe fn install_time_step(base: usize, mem_space: &mut crate::guest::loader::G
         NOP,
     ];
     crate::guest::hook::replace_with_call(base, mem_space, s.input, &s.input_code, input, 5, crate::hle!(input_step(_)))
-        .map_err(|e| format!("main+{:#x}: {e}", s.input))
+        .map_err(|e| format!("main+{:#x}: {e}", s.input))?;
+    crate::profile::game_thread::has_between_frames_point();
+    Ok(())
 }
 
 /// Game time from real time, and the pacer free to run at any interval (the engine caps it while the game runs).

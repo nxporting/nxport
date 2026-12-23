@@ -92,14 +92,41 @@ impl DevTools {
     /// Moves a live camera by a drag of (x right, y up), with the game's function for it (the binary does not name it or
     /// its class). On the game's main thread.
     pub fn drag_camera(camera: u64, what: Drag, by: [f32; 2]) {
-        let Some(f) = CONTROLLER.get().and_then(|c| c.drag).map(|f| in_main(f) as usize) else { return };
+        let Some(c) = CONTROLLER.get() else { return };
         let amount = |w| if what == w { 1.0 } else { 0.0 };
+        if c.drag.is_none() {
+            if let Some(core) = c.move_camera {
+                Self::drag_with_move(in_main(core) as usize, camera, by, [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)]);
+            }
+            return;
+        }
+        let Some(f) = c.drag.map(|f| in_main(f) as usize) else { return };
         let amounts = [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)];
         // SAFETY: as in control_camera.
         unsafe { crate::guest::call_with_f32s(f, &[camera, by.as_ptr() as u64], &amounts) };
     }
 
     // Added methods.
+
+    /// A drag where the version has no drag function: its pointer control's steps, done here with agl's own scales
+    /// (pan -0.1 and rotate -0.08 per pixel, the same in every version seen; dolly half the drag's y less its x), then
+    /// the camera move both share: (camera, const Vector2f& rotate, const Vector2f& pan, bool, bool, float dolly,
+    /// float rise, float twist, float scale, float scale).
+    fn drag_with_move(core: usize, camera: u64, by: [f32; 2], [pan, rotate, dolly]: [f32; 3]) {
+        const PAN: f32 = -0.1;
+        const ROTATE: f32 = -0.08;
+        let rotation = [by[0] * ROTATE * rotate, by[1] * ROTATE * rotate];
+        let panning = [by[0] * PAN * pan, by[1] * PAN * pan];
+        let dollying = (by[1] - by[0]) * 0.5 * dolly;
+        // SAFETY: the game's function, and a camera the caller has found to be one.
+        unsafe {
+            crate::guest::call_with_f32s(
+                core,
+                &[camera, rotation.as_ptr() as u64, panning.as_ptr() as u64, 0, 0],
+                &[dollying, 0.0, 0.0, 1.0, 1.0],
+            )
+        };
+    }
 
     /// The controller, as the game takes it.
     pub fn controller() -> u64 {
@@ -223,6 +250,9 @@ pub struct Controller {
     pub control: Option<usize>,
     /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly), where it has one.
     pub drag: Option<usize>,
+    /// The camera move controlCamera and the pointer control share, where there is no drag function to call (see
+    /// drag_with_move for its arguments).
+    pub move_camera: Option<usize>,
     /// How fast a controller moves and turns cameras (1 at first), where that is one value.
     pub speed: Option<usize>,
 }

@@ -371,6 +371,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             button_farther: 1 << 4,
             control: Some(0x21f4b00),
             drag: Some(0x21f555c),
+            move_camera: None,
             speed: Some(0x45b8684),
         });
         crate::profile::libs::gsys::install(

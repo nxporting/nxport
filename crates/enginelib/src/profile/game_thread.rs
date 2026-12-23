@@ -55,6 +55,25 @@ pub fn between_frames(f: fn()) {
     }
 }
 
+/// Whether the profile runs run_between_frames from a point of the game's own main loop; else the module calc's end
+/// stands in for it (run_pending_and_between).
+static OWN_POINT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The profile runs run_between_frames from its game's main loop.
+pub fn has_between_frames_point() {
+    OWN_POINT.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Runs the queued jobs and, where the game has no between-frames point of its own, what is to run between two frames:
+/// the end of the frame's module calc comes before the frame is drawn, and what those jobs change is read by the next
+/// calc.
+pub fn run_pending_and_between() {
+    run_pending();
+    if !OWN_POINT.load(std::sync::atomic::Ordering::Relaxed) {
+        run_between_frames();
+    }
+}
+
 /// Runs what is to run between two frames. Called by the game's main thread then.
 pub fn run_between_frames() {
     let (jobs, each) = match BETWEEN.lock() {

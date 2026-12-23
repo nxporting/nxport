@@ -214,7 +214,9 @@ fn view(ui: &Ui, st: &mut State) {
         }
         ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
         ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
-        ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
+        if super::with(|b| b.frozen()).flatten().is_some() {
+            ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
+        }
     }
     if let Some(mut on) = super::with(|b| b.primitives_shown()).flatten() {
         if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
@@ -527,7 +529,7 @@ fn tools(ui: &Ui, st: &mut State) {
     }
     ui.text_disabled("|");
     ui.same_line();
-    if super::with(|b| b.free_camera()).flatten().is_some() {
+    if super::with(|b| b.free_camera()).flatten().is_some() && super::with(|b| b.frozen()).flatten().is_some() {
         ui.checkbox("Freeze time", &mut st.camera.freeze);
         ui.same_line();
     }

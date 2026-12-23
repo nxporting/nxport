@@ -22,7 +22,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 #[cfg(nx_runtime)]
 unsafe extern "C" fn last_step(system: u64, last: u64) -> u64 {
     let r = crate::guest::call(STEP.load(Ordering::Relaxed), &[system, last]);
-    crate::profile::game_thread::run_pending();
+    crate::profile::game_thread::run_pending_and_between();
     r
 }
 

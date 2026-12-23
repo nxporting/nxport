@@ -164,7 +164,9 @@ impl ModuleSystemEditor {
             .collect()
     }
 
+    /// None where the game's debug drawing is not set up.
     pub fn primitives_shown(&self) -> Option<bool> {
+        debug_draw::AT.get()?;
         Some(crate::profile::engines::modulesystem::editor::debug_draw::shown())
     }
 
@@ -244,7 +246,9 @@ impl ModuleSystemEditor {
         live_edits::added(hash).map(|p| p.0)
     }
 
+    /// None where the game's pause manager is not known.
     pub fn frozen(&self) -> Option<bool> {
+        crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.get()?;
         Some(freeze::frozen())
     }
 
