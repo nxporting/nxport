@@ -428,6 +428,7 @@ path), so the morning starts from a single status.
 - (mac-worker) Splatoon 3 editor picking: main_view::install_render_step, drawn_object At.copies Option + ActorModel enum (TotK data updated). Vulkan picking: uses the same main_view / drawn_object; check its exact pass with Splatoon 3.
 - (mac-worker) 1464704a Splatoon 3 free camera = agl layer debug cameras (debug.agl_debug_heap): agl_renderer DebugHeap::{InitArg, LayerScoped}, agl_dev_tools Controller split (TotK data moved, same behaviour). Backend-neutral (guest-side only); Windows: nothing to do beyond building.
 - (mac-worker) Metal-only: specialised stage functions cached per (stage, constants) in translated/pipelines.rs. Vulkan: check whether its pipeline creation re-specialises shared stages the same way.
+- (mac-worker) f0a5bc3f game_thread::run_pending_and_between (between-frames queue for games without their own point), Splatoon 3 editor camera; guest-side only, nothing to do on Windows beyond building.
 - (mac-worker) Metal shader_cache.rs runtime_dir: translations shared per translator hash (no executable-path level; owners.txt). Vulkan keeps stages in vulkan_stages/<SOURCE_HASH>: check it has no per-executable level either.
 - (mac-worker) Splatoon 3 editor object list from PlacementMgr records (placement_mgr::RECORD_AT, ByamlIter::at, guest::memory::readable_len now pub(crate)). Platform-neutral.
 - (mac-worker) Metal submit / present wait for the executor (GFX.wait) instead of dropping work submitted before it is
