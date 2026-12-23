@@ -635,6 +635,27 @@ pub(crate) fn pipeline_key(
 }
 /// The render pipeline descriptor of a translated draw (shaders, function constants, vertex layout, targets, blending);
 /// `y_negate`: the window origin the game uses (NVN's lower-left origin flips y).
+/// A stage function specialised with function constants, made once per entry and constant values: pipelines that share
+/// a stage and its constants (differing only in blending, targets or vertex layout) share the specialised function
+/// instead of each compiling it again.
+fn specialised<E>(
+    entry: String,
+    constants: Vec<(usize, u32)>,
+    make: impl FnOnce() -> Result<Retained<ProtocolObject<dyn objc2_metal::MTLFunction>>, E>,
+) -> Result<Retained<ProtocolObject<dyn objc2_metal::MTLFunction>>, E> {
+    struct Shared(Retained<ProtocolObject<dyn objc2_metal::MTLFunction>>);
+    // SAFETY: MTLFunction objects are immutable and thread-safe once made.
+    unsafe impl Send for Shared {}
+    static MADE: std::sync::LazyLock<Mutex<HashMap<(String, Vec<(usize, u32)>), Shared>>> = std::sync::LazyLock::new(Default::default);
+    let key = (entry, constants);
+    if let Some(f) = MADE.lock().unwrap().get(&key) {
+        return Ok(f.0.clone());
+    }
+    let f = make()?;
+    MADE.lock().unwrap().insert(key, Shared(f.clone()));
+    Ok(f)
+}
+
 pub(crate) fn pipeline_descriptor(
     device: &super::Device,
     lib: &ShaderLibs,
@@ -689,12 +710,14 @@ pub(crate) fn pipeline_descriptor(
     }
     // Batched pipelines (metal/batch.rs) use the stages' tb_<entry> variants; a fragment stage without one reads no
     // constant buffer and stays as it is.
+    let mut vkey: Vec<(usize, u32)> = attrs.iter().map(|&(loc, _, _, _, kind)| (loc as usize, kind as u32)).collect();
+    vkey.extend([(40, depth_gl as u32), (41, y_negate as u32), (42, point_size.to_bits())]);
     let vres = if batched {
-        lib.kernel(&vs.entry, &format!("tb_{}", vs.entry), &vcv)
+        specialised(format!("tb_{}", vs.entry), vkey, || lib.kernel(&vs.entry, &format!("tb_{}", vs.entry), &vcv))
     } else if args {
-        lib.kernel(&vs.entry, &format!("ab_{}", vs.entry), &vcv)
+        specialised(format!("ab_{}", vs.entry), vkey, || lib.kernel(&vs.entry, &format!("ab_{}", vs.entry), &vcv))
     } else {
-        lib.function(&vs.entry, &vcv)
+        specialised(vs.entry.clone(), vkey, || lib.function(&vs.entry, &vcv))
     };
     let mut vfn = match vres {
         Ok(f) => f,
@@ -740,12 +763,14 @@ pub(crate) fn pipeline_descriptor(
 
     if let Some(fs) = fs {
         let fcv = MTLFunctionConstantValues::new();
+        let mut fkey: Vec<(usize, u32)> = Vec::new();
         for &loc in &fs.colors {
             let pf = color_pfs
                 .get(loc as usize)
                 .copied()
                 .unwrap_or(MTLPixelFormat::Invalid);
             set_int(&fcv, 32 + loc as usize, pf_kind(pf));
+            fkey.push((32 + loc as usize, pf_kind(pf) as u32));
         }
         let set_bool = |cv: &MTLFunctionConstantValues, id: usize, v: bool| unsafe {
             cv.setConstantValue_type_atIndex(
@@ -756,16 +781,18 @@ pub(crate) fn pipeline_descriptor(
         };
         // A depth write with no depth target is dropped (as on the GPU); Metal rejects the pipeline otherwise.
         set_bool(&fcv, 43, depth_pf != MTLPixelFormat::Invalid);
+        fkey.push((43, (depth_pf != MTLPixelFormat::Invalid) as u32));
         // Varyings the vertex stage does not write read as zero (Metal rejects an unmatched fragment input).
         for &loc in &fs.varyings {
             set_bool(&fcv, 48 + loc as usize, vs.varyings.contains(&loc));
+            fkey.push((48 + loc as usize, vs.varyings.contains(&loc) as u32));
         }
         let fres = if batched && fs.batch_cbufs.is_some() {
-            lib.kernel(&fs.entry, &format!("tb_{}", fs.entry), &fcv)
+            specialised(format!("tb_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("tb_{}", fs.entry), &fcv))
         } else if args && fs.args.is_some() {
-            lib.kernel(&fs.entry, &format!("ab_{}", fs.entry), &fcv)
+            specialised(format!("ab_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("ab_{}", fs.entry), &fcv))
         } else {
-            lib.function(&fs.entry, &fcv)
+            specialised(fs.entry.clone(), fkey, || lib.function(&fs.entry, &fcv))
         };
         let ffn = match fres {
             Ok(f) => f,
