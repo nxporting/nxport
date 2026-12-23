@@ -190,6 +190,9 @@ pub struct Entity {
     pub hash: u64,
     pub type_name: String,
     pub translate: [f32; 3],
+    /// Euler angles (radians) and scale, where the entity gives them.
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
 }
 
 /// The map entity `actor` was made from, read through its record with the map document's own iterator.
@@ -212,21 +215,25 @@ pub unsafe fn entity(record: u64) -> Option<Entity> {
     let len = crate::guest::memory::readable_len(document, u32::MAX as u64) as usize;
     let data = std::slice::from_raw_parts(document as *const u8, len);
     let entity = ByamlIter::at(data, node_at as usize).ok()?;
-    let mut found = Entity { record, hash: 0, type_name: String::new(), translate: [0.0; 3] };
+    let mut found = Entity { record, hash: 0, type_name: String::new(), translate: [0.0; 3], rotate: [0.0; 3], scale: [1.0; 3] };
+    let vec3 = |i: u32, out: &mut [f32; 3]| -> Option<()> {
+        let v = entity.try_get_iter_by_index(i).ok()??;
+        for (k, c) in out.iter_mut().enumerate() {
+            let d = v.get_byaml_data_by_index(k as u32).ok()?;
+            if d.get_type() == node::FLOAT {
+                *c = f32::from_bits(d.get_value());
+            }
+        }
+        Some(())
+    };
     for i in 0..entity.get_size().ok()? {
         let Ok((_, key)) = entity.get_byaml_data_and_key_name(i) else { continue };
         match key {
             "Gyaml" => found.type_name = entity.try_get_string_by_index(i).ok()??.to_string(),
             "Hash" => found.hash = entity.try_get_uint64_by_index(i).ok()??,
-            "Translate" => {
-                let v = entity.try_get_iter_by_index(i).ok()??;
-                for (k, c) in found.translate.iter_mut().enumerate() {
-                    let d = v.get_byaml_data_by_index(k as u32).ok()?;
-                    if d.get_type() == node::FLOAT {
-                        *c = f32::from_bits(d.get_value());
-                    }
-                }
-            }
+            "Translate" => vec3(i, &mut found.translate)?,
+            "Rotate" => vec3(i, &mut found.rotate)?,
+            "Scale" => vec3(i, &mut found.scale)?,
             _ => {}
         }
     }

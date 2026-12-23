@@ -294,6 +294,13 @@ impl ModuleSystemEditor {
     }
 
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
+        // A game without PreActors names its map entities by their records.
+        if crate::profile::engines::modulesystem::pre_actor::AT.get().is_none() {
+            // SAFETY: ids of such games are the PlacementMgr's records (objects::live_objects).
+            let e = unsafe { crate::profile::engines::modulesystem::placement_mgr::entity(id) }?;
+            let transform = Transform { position: e.translate, rotation: e.rotate, scale: e.scale };
+            return Some(PlacedActor { hash: e.hash, transform, spawned: true });
+        }
         self.placement_mgr().filter(|&m| is_entry(m, id))?;
         let p = PreActor(id).read()?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
