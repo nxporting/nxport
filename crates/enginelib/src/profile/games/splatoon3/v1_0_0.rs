@@ -61,6 +61,58 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         model_class: 0x5727180,
     });
     crate::profile::engines::modulesystem::editor::picking::install();
+    #[cfg(nx_runtime)]
+    if crate::settings::get().debug.agl_debug_heap {
+        crate::profile::libs::agl_renderer::install(
+            base,
+            mem_space,
+            crate::profile::libs::agl_renderer::At {
+                // Retail lacks agl's debug resources (its shader holder would load them with a debug heap): only the
+                // layers' initialization sees one, which gives them their debug cameras.
+                debug_heap: crate::profile::libs::agl_renderer::DebugHeap::LayerScoped {
+                    call: 0x361f2cc,
+                    call_code: 0x97ff_d7ec, // bl main+0x361527c
+                    initialize: 0x361527c,
+                    globals: 0x57907f8,
+                    global_debug_heap: 0x58,
+                },
+                layer_count: 0x20,
+                layers: 0x28,
+                flags: 0x224,
+                state: 0x4e8,
+                control_type: 0x4ec,
+                controller: 0x4f0,
+                flag_control_types: 1 << 8,
+                layer_flags: 0x88,
+                layer_debug: 0x1f8,
+                flag_print_camera: 1 << 13, // main+0x36175e4 tests it before printing "Camera - Pos ..."
+                flag_debug_camera: 1 << 16,
+                flag_movable: 1 << 17,
+                layer_projection: 0x80,
+                debug_camera: 0x98,
+                debug_fovy: 0x150,
+                debug_aspect: 0x15c,
+                projection_aspect: 0xb0,
+                heap_create: 0x3511634,
+                renderer: 0x5999378,
+                change_state: 0x361f014,
+                asked_fovy: |fovy, _| fovy,
+            },
+        );
+    }
+    // agl's layers move their debug cameras with the controller themselves (main+0x361663c): no function of their own.
+    crate::profile::libs::agl_dev_tools::CONTROLLER.give(crate::profile::libs::agl_dev_tools::Controller {
+        buttons_held: 0x114,
+        left_stick: 0x120,
+        right_stick: 0x128,
+        button_rise: 1 << 0,
+        button_sink: 1 << 1,
+        button_nearer: 1 << 3,
+        button_farther: 1 << 4,
+        control: None,
+        drag: None,
+        speed: None,
+    });
     crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
     crate::profile::engines::modulesystem::editor::ui::register();
 }

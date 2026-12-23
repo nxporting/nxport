@@ -360,17 +360,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             begin_draw_imm: 0xdd0f6c,
             draw_line_imm: 0xd9a954,
             draw_axis_imm: 0x21eb234,
-                    buttons_held: 0x114,
+        });
+        crate::profile::libs::agl_dev_tools::CONTROLLER.give(crate::profile::libs::agl_dev_tools::Controller {
+            buttons_held: 0x114,
             left_stick: 0x120,
             right_stick: 0x128,
             button_rise: 1 << 0,
             button_sink: 1 << 1,
             button_nearer: 1 << 3,
             button_farther: 1 << 4,
-            control: 0x21f4b00,
-            drag: 0x21f555c,
-            speed: 0x45b8684,
-});
+            control: Some(0x21f4b00),
+            drag: Some(0x21f555c),
+            speed: Some(0x45b8684),
+        });
         crate::profile::libs::gsys::install(
             base,
             mem_space,
@@ -500,8 +502,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             base,
             mem_space,
             crate::profile::libs::agl_renderer::At {
-                arg_heap: 0x0,
-                arg_debug_heap: 0x10,
+                debug_heap: crate::profile::libs::agl_renderer::DebugHeap::InitArg {
+                    call: 0xca6d24,
+                    call_code: 0x9400_146f, // bl main+0xcabee0
+                    initialize: 0xcabee0,
+                    arg_heap: 0x0,
+                    arg_debug_heap: 0x10,
+                },
                 layer_count: 0x20,
                 layers: 0x28,
                 flags: 0x200,
@@ -519,9 +526,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 debug_fovy: 0x150,
                 debug_aspect: 0x15c,
                 projection_aspect: 0xb0,
-                initialize_call: 0xca6d24,
-                initialize_call_code: 0x9400_146f, // bl main+0xcabee0
-                initialize: 0xcabee0,
                 heap_create: 0x8d0944,
                 renderer: 0x47157a0,
                 change_state: 0x21fdca4,

@@ -142,35 +142,77 @@ fn update() {
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, at: At) {
     const BL: u32 = 0x9400_0000;
-    let (site, code) = (at.initialize_call, at.initialize_call_code);
+    let (site, code, hook) = match at.debug_heap {
+        DebugHeap::InitArg { call, call_code, .. } => (call, call_code, crate::hle!(initialize(_))),
+        DebugHeap::LayerScoped { call, call_code, .. } => (call, call_code, crate::hle!(initialize_layer(_, _))),
+    };
     if !AT.give(at) {
         return;
     }
-    if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[code], vec![BL], 0, crate::hle!(initialize(_))) {
+    if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[code], vec![BL], 0, hook) {
         println!("[!] Debug camera: main+{site:#x}: {e}");
         return;
     }
     crate::profile::game_thread::each_frame(update);
 }
 
+/// A heap of DEBUG_HEAP_SIZE for agl's debug use, made from `parent`.
+#[cfg(nx_runtime)]
+unsafe fn make_debug_heap(at: &At, parent: u64) -> u64 {
+    let name = c"agl::DebugHeap".as_ptr();
+    let name = &raw const name as u64;
+    crate::guest::call(in_main(at.heap_create) as usize, &[DEBUG_HEAP_SIZE, name, parent, 8, 1, 1])
+}
+
 #[cfg(nx_runtime)]
 unsafe extern "C" fn initialize(arg: u64) {
     let Some(at) = AT.get() else { return };
-    let name = c"agl::DebugHeap".as_ptr();
-    let debug_heap = (arg + at.arg_debug_heap) as *mut u64;
-    let parent = *((arg + at.arg_heap) as *const u64);
+    let DebugHeap::InitArg { initialize, arg_heap, arg_debug_heap, .. } = at.debug_heap else { return };
+    let debug_heap = (arg + arg_debug_heap) as *mut u64;
+    let parent = *((arg + arg_heap) as *const u64);
     if *debug_heap == 0 && parent != 0 {
-        let name = &raw const name as u64;
-        *debug_heap = crate::guest::call(in_main(at.heap_create) as usize, &[DEBUG_HEAP_SIZE, name, parent, 8, 1, 1]);
+        *debug_heap = make_debug_heap(at, parent);
     }
-    crate::guest::call(in_main(at.initialize) as usize, &[arg]);
+    crate::guest::call(in_main(initialize) as usize, &[arg]);
+}
+
+/// A layer's initialization with agl's debug heap in place, and only that: retail lacks agl's debug resources, which a
+/// debug heap given to all of agl would have it load.
+#[cfg(nx_runtime)]
+unsafe extern "C" fn initialize_layer(layer: u64, heap: u64) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static HEAP: AtomicU64 = AtomicU64::new(0);
+    let Some(at) = AT.get() else { return 0 };
+    let DebugHeap::LayerScoped { initialize, globals, global_debug_heap, .. } = at.debug_heap else { return 0 };
+    if HEAP.load(Ordering::Relaxed) == 0 && heap != 0 {
+        HEAP.store(make_debug_heap(at, heap), Ordering::Relaxed);
+    }
+    let field = read_u64(in_main(globals)).and_then(read_u64).filter(|&g| g != 0).map(|g| (g + global_debug_heap) as *mut u64);
+    let before = field.map(|f| *f);
+    if let Some(f) = field {
+        *f = HEAP.load(Ordering::Relaxed);
+    }
+    let done = crate::guest::call(in_main(initialize) as usize, &[layer, heap]);
+    if let (Some(f), Some(b)) = (field, before) {
+        *f = b;
+    }
+    done
+}
+
+/// Where agl is given its debug heap.
+pub enum DebugHeap {
+    /// In agl's initialization argument (heap, debug heap): the call of agl's initialization, the instruction there, the
+    /// function.
+    InitArg { call: usize, call_code: u32, initialize: usize, arg_heap: u64, arg_debug_heap: u64 },
+    /// Only while a layer initializes (layer, heap): that call, its instruction, the function, and agl's globals (a GOT
+    /// slot) with their debug heap.
+    LayerScoped { call: usize, call_code: u32, initialize: usize, globals: usize, global_debug_heap: u64 },
 }
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
-    /// agl's initialization argument: the heap it allocates from, and the debug heap.
-    pub arg_heap: u64,
-    pub arg_debug_heap: u64,
+    /// Where agl is given its debug heap.
+    pub debug_heap: DebugHeap,
     /// agl::lyr::Renderer fields.
     pub layer_count: u64,
     pub layers: u64,
@@ -196,10 +238,6 @@ pub struct At {
     pub debug_aspect: u64,
     /// sead::PerspectiveProjection: its aspect.
     pub projection_aspect: u64,
-    /// The call of agl's initialization, the instruction there, and the function.
-    pub initialize_call: usize,
-    pub initialize_call_code: u32,
-    pub initialize: usize,
     /// sead::ExpHeap::create(size, const SafeString& name, parent, alignment, direction, lock)
     pub heap_create: usize,
     /// Static pointer to agl::lyr::Renderer.

@@ -84,7 +84,7 @@ impl DevTools {
 
     /// controlCamera: moves a live camera as the controller is held, for a frame. On the game's main thread.
     pub fn control_camera(camera: u64, as_what: ControlType) {
-        let Some(f) = func(|a| a.control) else { return };
+        let Some(f) = CONTROLLER.get().and_then(|c| c.control).map(|f| in_main(f) as usize) else { return };
         // SAFETY: the game's function, and a camera the caller has found to be one.
         unsafe { crate::guest::call_with_f32s(f, &[camera, Self::controller(), (as_what == ControlType::Fly) as u64], &[0.0]) };
     }
@@ -92,7 +92,7 @@ impl DevTools {
     /// Moves a live camera by a drag of (x right, y up), with the game's function for it (the binary does not name it or
     /// its class). On the game's main thread.
     pub fn drag_camera(camera: u64, what: Drag, by: [f32; 2]) {
-        let Some(f) = func(|a| a.drag) else { return };
+        let Some(f) = CONTROLLER.get().and_then(|c| c.drag).map(|f| in_main(f) as usize) else { return };
         let amount = |w| if what == w { 1.0 } else { 0.0 };
         let amounts = [amount(Drag::Pan), amount(Drag::Rotate), amount(Drag::Dolly)];
         // SAFETY: as in control_camera.
@@ -117,7 +117,7 @@ impl DevTools {
 
     /// Holds the controller as `held`. On the game's main thread.
     pub fn hold(as_what: ControlType, held: Held) {
-        let Some(at) = AT.get() else { return };
+        let Some(at) = CONTROLLER.get() else { return };
         let set = |o: usize, v: u32| CONTROLLER_STATE[o / 4].store(v, Ordering::Relaxed);
         let pressed = |on: bool, button| if on { button } else { 0 };
         set(
@@ -127,9 +127,14 @@ impl DevTools {
                 | pressed(held.away < 0.0, at.button_nearer)
                 | pressed(held.away > 0.0, at.button_farther),
         );
-        crate::guest::memory::write_u32(in_main(at.speed), held.speed.to_bits());
-        // The speed is the turns' too.
-        let turn = held.turn.map(|t| t / held.speed);
+        // The speed is the turns' too; a version without a speed moves them at 1.
+        let turn = match at.speed {
+            Some(speed) => {
+                crate::guest::memory::write_u32(in_main(speed), held.speed.to_bits());
+                held.turn.map(|t| t / held.speed)
+            }
+            None => held.turn,
+        };
         for (stick, [x, y]) in [(at.left_stick, turn), (at.right_stick, held.go)] {
             set(stick, x.to_bits());
             set(stick + 4, y.to_bits());
@@ -199,6 +204,12 @@ pub struct At {
     pub draw_line_imm: usize,
     /// drawAxisImm(DrawContext*, const Matrix34f&, float length, float width, float alpha)
     pub draw_axis_imm: usize,
+}
+
+pub static AT: Given<At> = Given::new();
+
+/// The camera controls of a version: the controller's members and the functions that move a camera.
+pub struct Controller {
     /// The controller: the buttons held, and the left and right sticks (x, y each).
     pub buttons_held: usize,
     pub left_stick: usize,
@@ -208,13 +219,13 @@ pub struct At {
     pub button_sink: u32,
     pub button_nearer: u32,
     pub button_farther: u32,
-    /// DevTools::controlCamera(float twist, camera, const Controller&, bool fly)
-    pub control: usize,
-    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly)
-    pub drag: usize,
-    /// How fast a controller moves and turns cameras (1 at first).
-    pub speed: usize,
+    /// DevTools::controlCamera(float twist, camera, const Controller&, bool fly), where the version has it on its own.
+    pub control: Option<usize>,
+    /// Moves a camera by a drag: (camera, const Vector2f& drag, float pan, float rotate, float dolly), where it has one.
+    pub drag: Option<usize>,
+    /// How fast a controller moves and turns cameras (1 at first), where that is one value.
+    pub speed: Option<usize>,
 }
 
-pub static AT: Given<At> = Given::new();
+pub static CONTROLLER: Given<Controller> = Given::new();
 

@@ -176,12 +176,21 @@ impl ModuleSystemEditor {
         crate::profile::engines::modulesystem::editor::debug_draw::select(actor);
     }
 
+    /// The terrain module's editor camera; where the game has none, agl's layer debug cameras.
     pub fn free_camera(&self) -> Option<bool> {
-        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::state()
+        use crate::profile::engines::modulesystem::terrain::terrain_edit_camera;
+        terrain_edit_camera::state().or_else(|| Renderer::instance()?.debug_camera_state())
     }
 
     pub fn set_free_camera(&self, on: bool) {
-        crate::profile::game_thread::post_between_frames(move || crate::profile::engines::modulesystem::terrain::terrain_edit_camera::set(on));
+        use crate::profile::engines::modulesystem::terrain::terrain_edit_camera;
+        crate::profile::game_thread::post_between_frames(move || {
+            if terrain_edit_camera::state().is_some() {
+                terrain_edit_camera::set(on);
+            } else if let Some(r) = Renderer::instance() {
+                r.set_debug_camera_state(on);
+            }
+        });
     }
 
     pub fn fly_camera(&self, flight: Option<Flight>) {
