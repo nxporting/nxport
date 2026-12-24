@@ -444,6 +444,7 @@ path), so the morning starts from a single status.
 - (mac-worker) f8bcdaba editor: pre_actor::PLACEMENT_AT (position / rotation / scale / actor link / re-take method) split from pre_actor::At, RecordAt lost actor_record, placement_mgr::actor_of_record removed (PreActor::actor covers records). Guest-side only; Windows: build, and a Splatoon 3 gizmo move should move the object.
 - (mac-worker) e33ecc23 guest::call_with_f32s takes x0-x7 / s0-s7 (native); the lifted variant already loops over the floats: check lifted call() passes 5 ints. 23bcc0ef editor::camera::CAMERA provider (TotK terrain camera gives it; Splatoon 3 camera_module.rs: a controller object with HLE-trampoline vtable taking CameraMain via main+0x1010de0). Windows: build; Splatoon 3 free camera on / fly / drag / off.
 - (mac-worker) ares::At.archive is an enum (Cast / Checked) and the size table is ares::At.sizes (Option); Splatoon 3 gives ares + sead_archive_res. Guest-side; Windows: build.
+- (mac-worker) 04da553a editor saves Splatoon 3 maps into their scene pack (profile/libs/sarc_writer.rs, bcett::Storage; TotK gives Loose). Guest-side + file writing; Windows: build, cargo test sarc_writer.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
