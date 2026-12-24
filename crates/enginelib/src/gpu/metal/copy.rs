@@ -278,6 +278,12 @@ impl Gfx {
                     return;
                 };
                 let total = g.bytes_per_image * g.size.depth.max(g.layers);
+                journal(|| {
+                    format!(
+                        "  copy buffer {:#x}+{:#x} -> {:x}@{:#x} l{}s{}+{} {}x{}",
+                        src, total, tex_id(&tex), t.storage, g.level, g.slice0, g.layers, g.size.width, g.size.height
+                    )
+                });
                 let r = {
                     let mut g = shm.lock().unwrap();
                     self.guest_buffer_ro(&mut g, &mut st.cx, *src, total)
@@ -397,6 +403,15 @@ impl Gfx {
                 ) else {
                     return;
                 };
+                // In the frame history's journal: which texture, level and layers a copy wrote (texture -> texture copies
+                // fill arrays and cube arrays layer by layer).
+                journal(|| {
+                    format!(
+                        "  copy {:x}@{:#x} l{}s{}+{} {}x{} -> {:x}@{:#x} l{}s{}+{} {}x{}",
+                        tex_id(&stex), st_.storage, sg.level, sg.slice0, sg.layers, sg.size.width, sg.size.height,
+                        tex_id(&dtex), dt_.storage, dg.level, dg.slice0, dg.layers, dg.size.width, dg.size.height
+                    )
+                });
                 let ks = super::tex_scale(&stex);
                 if ks > 1 {
                     for g in [&mut sg, &mut dg] {
