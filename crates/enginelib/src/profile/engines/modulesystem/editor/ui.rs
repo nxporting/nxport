@@ -50,6 +50,8 @@ struct State {
     /// What is at the place pressed, looked for from the press on: (what was found once it is known, the press ended
     /// as a click). Applied once both are known; a drag drops it.
     press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
+    /// This frame's click ended a keyboard transform (it selects nothing).
+    modal_click: bool,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
@@ -89,6 +91,7 @@ impl Default for State {
             insp_filter: String::new(),
             pressed: None,
             press_pick: None,
+            modal_click: false,
             insp_split: 0.6,
             document: Document::default(),
             pending: None,
@@ -269,7 +272,8 @@ fn handle_color(part: Part, held: bool) -> [f32; 4] {
     }
 }
 
-/// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike).
+/// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike); G / R / S do the same
+/// from the keyboard.
 fn handles(ui: &Ui, st: &mut State) {
     let view = super::with(|b| b.view()).flatten();
     let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
@@ -292,7 +296,38 @@ fn handles(ui: &Ui, st: &mut State) {
             }
         }
     }
-    if ui.is_mouse_clicked(MouseButton::Left) && st.game_hovered && !io.key_alt() {
+    // G / R / S: move, turn, size from the keyboard, as Blender's; X / Y / Z hold it to an axis; a click or Enter keeps
+    // it, Esc or the right button puts the object back. (The camera flies with W A S D only while the right button is
+    // held, so S is free.)
+    st.modal_click = false;
+    if !io.want_text_input() && st.game_hovered && st.gizmo.modal.is_none() && !ui.is_mouse_down(MouseButton::Right) {
+        for (key, mode) in [(Key::G, Mode::Move), (Key::R, Mode::Turn), (Key::S, Mode::Size)] {
+            if ui.is_key_pressed(key) {
+                st.gizmo.begin_modal(mode, &now, mouse);
+            }
+        }
+    }
+    if st.gizmo.modal.is_some() {
+        for (key, k) in [(Key::X, 0), (Key::Y, 1), (Key::Z, 2)] {
+            if !io.want_text_input() && ui.is_key_pressed(key) {
+                st.gizmo.modal_axis(k);
+            }
+        }
+        if let Some(to) = st.gizmo.apply_modal(&view, size, mouse) {
+            st.document.set(hash, to, true);
+        }
+        if ui.is_key_pressed(Key::Escape) || ui.is_mouse_clicked(MouseButton::Right) {
+            if let Some(from) = st.gizmo.end_modal() {
+                st.document.set(hash, from, true);
+            }
+            st.document.finish_drag();
+            st.modal_click = true;
+        } else if ui.is_mouse_clicked(MouseButton::Left) || ui.is_key_pressed(Key::Enter) {
+            st.gizmo.end_modal();
+            st.document.finish_drag();
+            st.modal_click = true;
+        }
+    } else if ui.is_mouse_clicked(MouseButton::Left) && st.game_hovered && !io.key_alt() {
         st.gizmo.press(&view, size, &now, mouse);
     }
     if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
@@ -350,8 +385,8 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     let io = ui.io();
     let at = io.mouse_pos();
     if ui.is_mouse_clicked(MouseButton::Left) {
-        // With Option held a drag moves a camera.
-        st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging()).then_some(at);
+        // With Option held a drag moves a camera; the click that keeps a keyboard transform selects nothing.
+        st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging() && !st.modal_click).then_some(at);
         let [x, y, w, h] = st.game;
         if st.pressed.is_some() && w > 0.0 && h > 0.0 {
             super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
@@ -428,8 +463,11 @@ impl Camera {
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
             let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
             flight.fast = io.key_shift();
-            flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
-            flight.rise = axis(Key::E, Key::Q);
+            // As Blender's walk: the keys fly while the right button is held (G / R / S edit otherwise).
+            if ui.is_mouse_down(MouseButton::Right) {
+                flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
+                flight.rise = axis(Key::E, Key::Q);
+            }
         }
         if hovered {
             if ui.is_mouse_down(MouseButton::Right) {
@@ -442,7 +480,7 @@ impl Camera {
         }
         flight.speed = self.speed;
         super::with(|b| b.fly_camera(Some(flight)));
-        "Free camera: right drag looks around, W A S D moves, Q E down and up, Shift faster, scroll sets the speed"
+        "Free camera: hold the right button to look around and fly (W A S D, Q E down and up, Shift faster); scroll sets the speed; G R S move, turn, size the selected (X Y Z for an axis)"
     }
 
     /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for

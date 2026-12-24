@@ -66,10 +66,20 @@ struct Drag {
     held: Held,
 }
 
+/// A transform made from the keyboard, as Blender's G / R / S: what it does, the axis it is held to (X / Y / Z), how
+/// the object was and where the mouse was when it began. It follows the mouse until it is confirmed or cancelled.
+pub struct Modal {
+    pub mode: Mode,
+    pub axis: Option<usize>,
+    from: Transform,
+    start: V2,
+}
+
 #[derive(Default)]
 pub struct Gizmo {
     pub mode: Mode,
     drag: Option<Drag>,
+    pub modal: Option<Modal>,
 }
 
 /// A handle in the picture: which, its points, how it is drawn, and whether the mouse is on it (or drags it).
@@ -87,6 +97,64 @@ impl Gizmo {
 
     pub fn let_go(&mut self) {
         self.drag = None;
+    }
+
+    /// Begins a transform from the keyboard: the object at `at`, the mouse at `mouse`.
+    pub fn begin_modal(&mut self, mode: Mode, at: &Transform, mouse: V2) {
+        self.drag = None;
+        self.modal = Some(Modal { mode, axis: None, from: *at, start: mouse });
+    }
+
+    /// Holds the keyboard transform to an axis; the same axis again frees it.
+    pub fn modal_axis(&mut self, k: usize) {
+        if let Some(m) = &mut self.modal {
+            m.axis = if m.axis == Some(k) { None } else { Some(k) };
+        }
+    }
+
+    /// Ends the keyboard transform; returns how the object was before it (to put it back when cancelled).
+    pub fn end_modal(&mut self) -> Option<Transform> {
+        self.modal.take().map(|m| m.from)
+    }
+
+    /// How the object is under the keyboard transform with the mouse at `mouse`: free, it moves in the view's plane,
+    /// turns about the view's direction, or sizes every way by how far the mouse is from it compared with where it
+    /// began; held to an axis, along that axis (sizing: the object's own).
+    pub fn apply_modal(&self, view: &View, size: V2, mouse: V2) -> Option<Transform> {
+        let m = self.modal.as_ref()?;
+        let mut t = m.from;
+        let c = view.project(t.position, size)?;
+        match (m.mode, m.axis) {
+            (Mode::Move, Some(k)) => {
+                let (a, b) = (along(view, size, &t, AXES[k], m.start)?, along(view, size, &t, AXES[k], mouse)?);
+                t.position = add(t.position, scale(AXES[k], b - a));
+            }
+            (Mode::Move, None) => {
+                let (a, b) = (in_plane(view, size, &t, view.ahead(), m.start)?, in_plane(view, size, &t, view.ahead(), mouse)?);
+                t.position = add(t.position, sub(b, a));
+            }
+            (Mode::Turn, axis) => {
+                let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
+                let by = angle(mouse) - angle(m.start);
+                // About the view's direction, or about the axis as it faces the view (a turn clockwise on screen stays one).
+                let way = match axis {
+                    Some(k) if dot(AXES[k], view.ahead()) < 0.0 => scale(AXES[k], -1.0),
+                    Some(k) => AXES[k],
+                    None => view.ahead(),
+                };
+                t.rotation = rotation_angles(product(about(way, by), rotation_matrix(t.rotation)));
+            }
+            (Mode::Size, axis) => {
+                let (from, to) = ((m.start[0] - c[0]).hypot(m.start[1] - c[1]), (mouse[0] - c[0]).hypot(mouse[1] - c[1]));
+                if from < 1.0 {
+                    return None;
+                }
+                for i in (0..3).filter(|&i| axis.is_none_or(|k| k == i)) {
+                    t.scale[i] = (t.scale[i] * to / from).max(SMALLEST);
+                }
+            }
+        }
+        Some(t)
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -282,6 +350,21 @@ impl Gizmo {
     }
 }
 
+/// How far along `way` (through the object) the mouse's ray passes nearest; None seen end on.
+fn along(view: &View, size: V2, at: &Transform, way: V3, mouse: V2) -> Option<f32> {
+    let (ray, between) = (view.ray(mouse, size), sub(at.position, view.eye));
+    let (rr, rw) = (dot(ray, ray), dot(ray, way));
+    let apart = rr - rw * rw;
+    (apart >= ACROSS * ACROSS * rr * 0.1).then(|| (rw * dot(ray, between) - rr * dot(way, between)) / apart)
+}
+
+/// Where the mouse's ray meets the plane through the object across `n`; None seen edge on.
+fn in_plane(view: &View, size: V2, at: &Transform, n: V3, mouse: V2) -> Option<V3> {
+    let (ray, between) = (view.ray(mouse, size), sub(at.position, view.eye));
+    let (rr, rn) = (dot(ray, ray), dot(ray, n));
+    (rn * rn >= ACROSS * ACROSS * rr * 0.1).then(|| add(view.eye, scale(ray, dot(between, n) / rn)))
+}
+
 /// A ring about `p` in the plane of `u` and `v`, of radius `r`, in the picture.
 fn ring(view: &View, size: V2, p: V3, u: V3, v: V3, r: f32) -> Option<Vec<V2>> {
     let point = |i: usize| {
@@ -412,7 +495,7 @@ mod tests {
 
     #[test]
     fn a_drag_turns_about_its_ring() {
-        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, drag: None });
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
         assert!(g.press(&v, SIZE, &AT, pixel([LONG, 0.0, 0.0])));
         let t = g.apply(&v, SIZE, pixel([0.0, LONG, 0.0]), false).unwrap();
         assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
@@ -421,7 +504,7 @@ mod tests {
 
     #[test]
     fn the_outer_ring_turns_about_the_view() {
-        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, drag: None });
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
         let r = LENGTH * SIZE[1] * OUTER;
         let c = pixel([0.0; 3]);
         assert!(g.press(&v, SIZE, &AT, [c[0] + r, c[1]]));
@@ -433,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_drag_sizes_the_way_it_goes() {
-        let (v, mut g) = (view(), Gizmo { mode: Mode::Size, drag: None });
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Size, ..Default::default() });
         assert!(g.press(&v, SIZE, &AT, pixel([1.2, 0.0, 0.0])));
         assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), false).unwrap().scale, [2.0, 1.0, 1.0]));
         assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), true).unwrap().scale, [2.0, 2.0, 2.0]));
@@ -442,10 +525,31 @@ mod tests {
 
     #[test]
     fn the_middle_sizes_every_way() {
-        let (v, mut g) = (view(), Gizmo { mode: Mode::Size, drag: None });
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Size, ..Default::default() });
         let c = pixel([0.0; 3]);
         assert!(g.press(&v, SIZE, &AT, [c[0] + 10.0, c[1]]));
         let t = g.apply(&v, SIZE, [c[0] + 20.0, c[1]], false).unwrap();
         assert!(near(t.scale, [2.0, 2.0, 2.0]), "{:?}", t.scale);
+    }
+
+    #[test]
+    fn keyboard_transforms_follow_the_mouse() {
+        let v = view();
+        let mut g = Gizmo::default();
+        g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
+        let p = g.apply_modal(&v, SIZE, pixel([1.0, 2.0, 0.0])).unwrap().position;
+        assert!(near(p, [1.0, 2.0, 0.0]), "free: {p:?}");
+        g.modal_axis(0);
+        let p = g.apply_modal(&v, SIZE, pixel([1.0, 2.0, 0.0])).unwrap().position;
+        // Along x alone, to where the mouse's ray passes nearest the axis.
+        assert!(p[1] == 0.0 && p[2] == 0.0 && p[0] > 0.9 && p[0] <= 1.0, "held to x: {p:?}");
+        assert!(near(g.end_modal().unwrap().position, [0.0; 3]), "cancel gives back where it was");
+        let c = pixel([0.0; 3]);
+        g.begin_modal(Mode::Size, &AT, [c[0] + 50.0, c[1]]);
+        g.modal_axis(1);
+        assert!(near(g.apply_modal(&v, SIZE, [c[0] + 100.0, c[1]]).unwrap().scale, [1.0, 2.0, 1.0]));
+        g.begin_modal(Mode::Turn, &AT, [c[0] + 50.0, c[1]]);
+        let t = g.apply_modal(&v, SIZE, [c[0], c[1] - 50.0]).unwrap();
+        assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
     }
 }
