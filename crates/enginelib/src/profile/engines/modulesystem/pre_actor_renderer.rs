@@ -70,6 +70,9 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
 
 /// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
 pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
+    if AT.get().is_none() {
+        return Vec::new();
+    }
     let Some(p) = crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read() else { return Vec::new() };
     let t = p.transform;
     let at = p.position.unwrap_or(t.position);
@@ -107,7 +110,7 @@ pub fn drawn_for(unit: u64) -> Option<u64> {
 
 /// Draws the PreActor where it is placed now. On the game's main thread.
 pub fn place(pre_actor: u64) {
-    if read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
+    if AT.get().is_none() || read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
         return;
     }
     let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read()) else { return };

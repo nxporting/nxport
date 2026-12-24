@@ -1,6 +1,8 @@
 // PreActor: one per entry of every loaded map file (Banc), with the entry's hash, transform and actor type. While the
 // entry is spawned its PreActor points at the actor and the actor points back; while it is not, or its actor sleeps far
 // away, the game draws the PreActor in its place (pre_actor_renderer). The binary does not show its namespace.
+// Versions whose PlacementMgr keeps records have PreActors of an older form, the records: the same placement and the
+// same method of the actor's that takes it again, no hash or flags, and no pointer back at the actor.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -37,8 +39,8 @@ impl PreActor {
     /// `actor` is held by the game's actor registry.
     pub unsafe fn of_live_actor(actor: u64, slots: &crate::profile::engines::modulesystem::placement_mgr::Slots) -> Option<Spawned> {
         use crate::guest::memory::load;
-        let at = AT.get()?;
-        let p = load::<u64>(actor + at.actor_pre_actor);
+        let (at, placement) = (AT.get()?, PLACEMENT_AT.get()?);
+        let p = load::<u64>(actor + placement.actor_pre_actor);
         if !slots.holds(p) || load::<u64>(p + at.actor) != actor {
             return None;
         }
@@ -52,7 +54,7 @@ impl PreActor {
             pre_actor: p,
             hash,
             type_name: name.to_string_lossy().into_owned(),
-            position: load::<[f32; 3]>(actor + at.actor_position),
+            position: crate::profile::engines::modulesystem::engine::actor::actor::Actor(actor).position().unwrap_or_default(),
         })
     }
 
@@ -60,7 +62,12 @@ impl PreActor {
 
     /// Its entry's hash; None while it is unused.
     pub fn hash(&self) -> Option<u64> {
-        read_u64(self.0 + AT.get()?.hash).filter(|&h| h != NO_HASH)
+        let Some(at) = AT.get() else {
+            // The older form keeps none: its entity's in the map document.
+            // SAFETY: the older form's PreActors are the PlacementMgr's records.
+            return unsafe { crate::profile::engines::modulesystem::placement_mgr::entity(self.0) }.map(|e| e.hash);
+        };
+        read_u64(self.0 + at.hash).filter(|&h| h != NO_HASH)
     }
 
     /// Its entry in a static compound set (its collision when it has no actor): set id, entry.
@@ -70,7 +77,7 @@ impl PreActor {
 
     /// Where it is placed.
     pub fn transform(&self) -> Option<Transform> {
-        let at = AT.get()?;
+        let at = PLACEMENT_AT.get()?;
         Some(Transform {
             position: floats(self.0 + at.position)?,
             rotation: rotation_angles(floats(self.0 + at.rotation)?),
@@ -80,20 +87,28 @@ impl PreActor {
 
     /// Where it is placed, the rotation as the game keeps it (3x3, by rows).
     pub fn matrices(&self) -> Option<([f32; 3], [f32; 9], [f32; 3])> {
-        let at = AT.get()?;
+        let at = PLACEMENT_AT.get()?;
         Some((floats(self.0 + at.position)?, floats(self.0 + at.rotation)?, floats(self.0 + at.scale)?))
     }
 
-    /// Its actor, while that exists (and points back at it).
+    /// Its actor, while that exists (and points back at it). On the game's thread.
     pub fn actor(&self) -> Option<u64> {
-        let at = AT.get()?;
+        let link = PLACEMENT_AT.get()?.actor_pre_actor;
+        let Some(at) = AT.get() else {
+            // The older form does not point at its actor: the live actor that points at it.
+            let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
+            let mut found = None;
+            // SAFETY: the registry's actors, on the game's thread.
+            unsafe { mgr.each(|a| found = found.or((read_u64(a.0 + link) == Some(self.0)).then_some(a.0))) };
+            return found;
+        };
         let actor = read_u64(self.0 + at.actor).filter(|&a| is_pointer(a))?;
-        (read_u64(actor + at.actor_pre_actor)? == self.0).then_some(actor)
+        (read_u64(actor + link)? == self.0).then_some(actor)
     }
 
     /// Where its actor is now, while that exists.
     pub fn actor_position(&self) -> Option<[f32; 3]> {
-        floats(self.actor()? + AT.get()?.actor_position)
+        crate::profile::engines::modulesystem::engine::actor::actor::Actor(self.actor()?).position()
     }
 
     /// Its actor type's name.
@@ -200,16 +215,16 @@ impl PreActor {
     /// # Safety
     /// It is being filled in.
     pub unsafe fn write_placement(&self, position: [f32; 3], rotation: [f32; 9], scale: [f32; 3], hash: u64) {
-        let Some(at) = AT.get() else { return };
-        *((self.0 + at.position) as *mut [f32; 3]) = position;
-        *((self.0 + at.rotation) as *mut [f32; 9]) = rotation;
-        *((self.0 + at.scale) as *mut [f32; 3]) = scale;
+        let (Some(at), Some(placement)) = (AT.get(), PLACEMENT_AT.get()) else { return };
+        *((self.0 + placement.position) as *mut [f32; 3]) = position;
+        *((self.0 + placement.rotation) as *mut [f32; 9]) = rotation;
+        *((self.0 + placement.scale) as *mut [f32; 3]) = scale;
         *((self.0 + at.hash) as *mut u64) = hash;
     }
 
     /// Places it somewhere else, its actor with it if that exists. On the game's main thread.
     pub fn set_transform(&self, t: &Transform) {
-        let Some(at) = AT.get() else { return };
+        let Some(at) = PLACEMENT_AT.get() else { return };
         let old = self.matrices();
         let m = rotation_matrix(t.rotation);
         let parts = [(at.position, &t.position[..]), (at.rotation, &m[..]), (at.scale, &t.scale[..])];
@@ -285,17 +300,9 @@ pub struct At {
     pub size: u64,
     pub actor_type: u64,
     pub actor: u64,
-    pub position: u64,
-    /// Its rotation, a 3x3 matrix by rows.
-    pub rotation: u64,
-    pub scale: u64,
     pub hash: u64,
     /// An actor type's name.
     pub type_name: u64,
-    /// Its actor: where it is, its PreActor, and the method that takes the PreActor's state again (vtable index).
-    pub actor_position: u64,
-    pub actor_pre_actor: u64,
-    pub actor_method_replace: u64,
     /// Its flags: taken out; any reason it is not shown for; the ones the loader gives it of its entry.
     pub flags: u64,
     pub flag_taken_out: u32,
@@ -310,3 +317,16 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// Where every form of it keeps its placement, and its actor's pointer at it and method that takes the placement again
+/// (vtable index; arguments: the placement, the parameters).
+pub struct PlacementAt {
+    pub position: u64,
+    /// Its rotation, a 3x3 matrix by rows.
+    pub rotation: u64,
+    pub scale: u64,
+    pub actor_pre_actor: u64,
+    pub actor_method_replace: u64,
+}
+
+pub static PLACEMENT_AT: Given<PlacementAt> = Given::new();

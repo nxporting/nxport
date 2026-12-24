@@ -4,7 +4,7 @@
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
-use super::pre_actor::{PreActor, AT as PRE_ACTOR};
+use super::pre_actor::{PreActor, AT as PRE_ACTOR, PLACEMENT_AT};
 
 /// Where a PlacementMgr's groups' PreActors are: their arrays (first PreActor, room) and a PreActor's size.
 pub struct Slots {
@@ -177,7 +177,6 @@ pub static AT: Given<At> = Given::new();
 /// Where a version whose PlacementMgr keeps a record per map entity (not PreActors) has them: the record a live actor
 /// made from one points at, and in a record the loaded map document and the entity's node in it.
 pub struct RecordAt {
-    pub actor_record: u64,
     pub document: u64,
     pub node: u64,
 }
@@ -199,8 +198,8 @@ pub struct Entity {
 /// # Safety
 /// `actor` is a live actor of the game's registry.
 pub unsafe fn entity_of_actor(actor: u64) -> Option<Entity> {
-    let at = RECORD_AT.get()?;
-    entity(read_u64(actor + at.actor_record).filter(|&r| r != 0)?)
+    RECORD_AT.get()?;
+    entity(read_u64(actor + PLACEMENT_AT.get()?.actor_pre_actor).filter(|&r| r != 0)?)
 }
 
 /// The map entity `record` names, read with the map document's own iterator.
@@ -238,18 +237,4 @@ pub unsafe fn entity(record: u64) -> Option<Entity> {
         }
     }
     (found.hash != 0 && !found.type_name.is_empty()).then_some(found)
-}
-
-/// The live actor made from the map entity `record` names: the registry's actor that points at it.
-/// # Safety
-/// On the game's thread.
-pub unsafe fn actor_of_record(record: u64) -> Option<u64> {
-    let at = RECORD_AT.get()?;
-    let mut found = None;
-    crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?.each(|a| {
-        if found.is_none() && read_u64(a.0 + at.actor_record) == Some(record) {
-            found = Some(a.0);
-        }
-    });
-    found
 }

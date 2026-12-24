@@ -73,10 +73,6 @@ pub struct ModuleSystemEditor {
 }
 
 impl ModuleSystemEditor {
-    fn placement_mgr(&self) -> Option<PlacementMgr> {
-        PlacementMgr::instance()
-    }
-
     /// The live gsys::ModelScene of each scene slot (empty slots skipped), with the slot index.
     fn scenes(&self) -> Vec<(u64, u64)> {
         SceneSlots::instance().map(|s| s.scenes().into_iter().map(|(i, m)| (i, m.0)).collect()).unwrap_or_default()
@@ -291,21 +287,14 @@ impl ModuleSystemEditor {
     }
 
     pub fn fields(&self, id: u64) -> Vec<Field> {
-        if self.placement_mgr().is_some_and(|m| is_entry(m, id)) {
+        if PlacementMgr::instance().is_some() && is_entry(id) {
             return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
         }
         agl::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
     }
 
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
-        // A game without PreActors names its map entities by their records.
-        if crate::profile::engines::modulesystem::pre_actor::AT.get().is_none() {
-            // SAFETY: ids of such games are the PlacementMgr's records (objects::live_objects).
-            let e = unsafe { crate::profile::engines::modulesystem::placement_mgr::entity(id) }?;
-            let transform = Transform { position: e.translate, rotation: e.rotate, scale: e.scale };
-            return Some(PlacedActor { hash: e.hash, transform, spawned: true });
-        }
-        self.placement_mgr().filter(|&m| is_entry(m, id))?;
+        is_entry(id).then_some(())?;
         let p = PreActor(id).read()?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
@@ -317,7 +306,7 @@ impl ModuleSystemEditor {
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
         crate::profile::game_thread::post(move || {
             // The map file may have been unloaded since: only the same entry.
-            let ours = PlacementMgr::instance().is_some_and(|m| is_entry(m, id));
+            let ours = is_entry(id);
             let p = PreActor(id);
             if ours && p.hash() == Some(hash) {
                 p.set_transform(&transform);
@@ -327,9 +316,13 @@ impl ModuleSystemEditor {
     }
 }
 
-/// Whether `id` is a PreActor of a loaded map file, or one added.
-fn is_entry(mgr: PlacementMgr, id: u64) -> bool {
-    mgr.contains(PreActor(id)) || live_edits::all().contains(&PreActor(id))
+/// Whether `id` is a PreActor of a loaded map file, or one added; where the PlacementMgr keeps records, a record a live
+/// actor was made from (the editor lists no others). On the game's thread.
+fn is_entry(id: u64) -> bool {
+    match PlacementMgr::instance() {
+        Some(mgr) => mgr.contains(PreActor(id)) || live_edits::all().contains(&PreActor(id)),
+        None => crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.get().is_some() && PreActor(id).actor().is_some(),
+    }
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.

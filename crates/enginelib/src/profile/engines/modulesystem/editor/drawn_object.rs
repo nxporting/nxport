@@ -137,14 +137,9 @@ pub struct Units {
 }
 
 /// The live actor of what the editor lists (a PreActor, or the record of a map entity where the PlacementMgr keeps
-/// records).
+/// records: a PreActor of the older form).
 fn actor_of(id: u64) -> Option<u64> {
-    use crate::profile::engines::modulesystem::{placement_mgr, pre_actor};
-    if pre_actor::AT.get().is_some() {
-        return pre_actor::PreActor(id).actor();
-    }
-    // SAFETY: on the game's thread (the editor's lookups run there).
-    unsafe { placement_mgr::actor_of_record(id) }
+    crate::profile::engines::modulesystem::pre_actor::PreActor(id).actor()
 }
 
 pub struct At {

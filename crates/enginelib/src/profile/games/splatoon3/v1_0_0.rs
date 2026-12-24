@@ -28,10 +28,15 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(base, mem_space);
     // A live actor made from a map entity points at its record; a record holds the loaded map and the entity's node.
-    crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.give(crate::profile::engines::modulesystem::placement_mgr::RecordAt {
-        actor_record: 0x348,
-        document: 0,
-        node: 8,
+    crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.give(crate::profile::engines::modulesystem::placement_mgr::RecordAt { document: 0, node: 8 });
+    // The record keeps the entity's placement as TotK's PreActor does; the actor takes it again at main+0x3cc1f1c (its
+    // vtable's 41st method, through overrides such as main+0xf720e4).
+    crate::profile::engines::modulesystem::pre_actor::PLACEMENT_AT.give(crate::profile::engines::modulesystem::pre_actor::PlacementAt {
+        position: 0x40,
+        rotation: 0x4c,
+        scale: 0x70,
+        actor_pre_actor: 0x348,
+        actor_method_replace: 41,
     });
     // The world is drawn in one forward pass into the model scene's render buffer, bound with its viewport by one
     // helper (render step, draw context).

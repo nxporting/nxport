@@ -285,19 +285,21 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         place_instanced: 0x8b108c,
         drawn_model: 0x853de4,
     });
+    // The actor takes the placement again at main+0x2450734 (its vtable's 41st method).
+    crate::profile::engines::modulesystem::pre_actor::PLACEMENT_AT.give(crate::profile::engines::modulesystem::pre_actor::PlacementAt {
+        position: 0x40,
+        rotation: 0x4c,
+        scale: 0x70,
+        actor_pre_actor: 0x370,
+        actor_method_replace: 41,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::pre_actor::AT.give(crate::profile::engines::modulesystem::pre_actor::At {
         size: 0x100,
         actor_type: 0x18,
         actor: 0x20,
-        position: 0x40,
-        rotation: 0x4c,
-        scale: 0x70,
         hash: 0x88,
         type_name: 0x14,
-        actor_position: 0x2b4,
-        actor_pre_actor: 0x370,
-        actor_method_replace: 41,
         flags: 0x98,
         flag_taken_out: 1 << 23,
         flags_hidden: 0x80_0783,
