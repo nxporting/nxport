@@ -21,7 +21,7 @@ const CUBE: f32 = 0.06;
 /// The sides of a cone.
 const CONE_SIDES: usize = 16;
 /// The sides of a ring.
-const SIDES: usize = 48;
+pub const SIDES: usize = 48;
 const SMALLEST: f32 = 0.01;
 /// The plane squares: from and to how far out along their two axes (of an arrow's length).
 const SQUARE: [f32; 2] = [0.25, 0.45];

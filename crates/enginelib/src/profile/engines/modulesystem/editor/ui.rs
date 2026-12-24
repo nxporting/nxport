@@ -338,17 +338,21 @@ fn handles(ui: &Ui, st: &mut State) {
     let over = st.game_hovered || st.gizmo.dragging();
     // Turning, as Blender's: a faint disc inside the rings, and while a ring is dragged the angle turned so far.
     if let Some(disc) = st.gizmo.disc(&view, size, &now) {
+        // One polygon each (imgui smooths every filled shape's edge: shapes built of triangles show their seams).
         let disc: Vec<[f32; 2]> = disc.iter().map(|&p| on_screen(p)).collect();
-        let c = disc.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / disc.len() as f32, a[1] + p[1] / disc.len() as f32]);
-        for i in 0..disc.len() {
-            draw.add_triangle(c, disc[i], disc[(i + 1) % disc.len()], [1.0, 1.0, 1.0, 0.06]).filled(true).build();
-        }
+        draw.add_polyline(disc, [1.0, 1.0, 1.0, 0.06]).filled(true).build();
     }
     if let Some((wedge, k)) = st.gizmo.wedge(&view, size, mouse) {
         let w: Vec<[f32; 2]> = wedge.iter().map(|&p| on_screen(p)).collect();
         let c = AXIS_COLORS[k];
-        for i in 1..w.len().saturating_sub(1) {
-            draw.add_triangle(w[0], w[i], w[i + 1], [c[0], c[1], c[2], 0.3]).filled(true).build();
+        // In pieces of at most a quarter turn, each convex.
+        let quarter = super::gizmo::SIDES / 4;
+        let mut i = 1;
+        while i + 1 < w.len() {
+            let end = (i + quarter).min(w.len() - 1);
+            let piece: Vec<[f32; 2]> = std::iter::once(w[0]).chain(w[i..=end].iter().copied()).collect();
+            draw.add_polyline(piece, [c[0], c[1], c[2], 0.3]).filled(true).build();
+            i = end;
         }
     }
     for h in st.gizmo.handles(&view, size, &now, mouse) {
@@ -363,8 +367,7 @@ fn handles(ui: &Ui, st: &mut State) {
         match h.shape {
             Shape::Square => {
                 let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 } * h.fade];
-                draw.add_triangle(points[0], points[1], points[2], fill).filled(true).build();
-                draw.add_triangle(points[0], points[2], points[3], fill).filled(true).build();
+                draw.add_polyline(points.clone(), fill).filled(true).build();
             }
             Shape::Ring | Shape::Circle => {
                 for (i, l) in points.windows(2).enumerate() {
@@ -376,18 +379,46 @@ fn handles(ui: &Ui, st: &mut State) {
             }
             Shape::Arrow | Shape::Cube => {
                 draw.add_line(points[0], points[1], color).thickness(thick).build();
-                // The head's faces, farthest first, shaded by how much each faces the eye.
-                for (face, lit) in &h.head {
-                    let shade = 0.45 + 0.55 * lit;
-                    let fill = [color[0] * shade, color[1] * shade, color[2] * shade, color[3]];
-                    let face: Vec<[f32; 2]> = face.iter().map(|&p| on_screen(p)).collect();
-                    for i in 1..face.len().saturating_sub(1) {
-                        draw.add_triangle(face[0], face[i], face[i + 1], fill).filled(true).build();
+                // The head: a cone as its solid outline, a cube face by face (shaded by how much each faces the eye),
+                // each one polygon.
+                let shaded = |lit: f32| {
+                    let shade = 0.55 + 0.45 * lit;
+                    [color[0] * shade, color[1] * shade, color[2] * shade, color[3]]
+                };
+                if h.shape == Shape::Arrow {
+                    let all: Vec<[f32; 2]> = h.head.iter().flat_map(|(f, _)| f.iter().map(|&p| on_screen(p))).collect();
+                    let lit = h.head.iter().map(|f| f.1).fold(0.0f32, f32::max);
+                    if all.len() >= 3 {
+                        draw.add_polyline(hull(all), shaded(lit)).filled(true).build();
+                    }
+                } else {
+                    for (face, lit) in &h.head {
+                        let face: Vec<[f32; 2]> = face.iter().map(|&p| on_screen(p)).collect();
+                        draw.add_polyline(face, shaded(*lit)).filled(true).build();
                     }
                 }
             }
         }
     }
+}
+
+/// The convex hull of points in the picture (counter-clockwise).
+fn hull(mut p: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let turn = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<[f32; 2]> = Vec::new();
+    for pass in 0..2 {
+        let start = out.len();
+        let iter: Box<dyn Iterator<Item = &[f32; 2]>> = if pass == 0 { Box::new(p.iter()) } else { Box::new(p.iter().rev()) };
+        for &q in iter {
+            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 {
+                out.pop();
+            }
+            out.push(q);
+        }
+        out.pop();
+    }
+    out
 }
 
 /// How far the mouse may move in a click (pixels).
