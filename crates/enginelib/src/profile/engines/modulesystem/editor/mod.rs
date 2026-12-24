@@ -37,7 +37,7 @@ use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::gsys::{ModelScene, SceneSlots};
 use crate::profile::libs::agl_renderer::Renderer;
 use self::objects::{
-    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, PlacedActor, Transform,
+    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, Picked, PlacedActor, Transform,
 };
 
 /// What the game's profile gives the editor.
@@ -174,6 +174,10 @@ impl ModuleSystemEditor {
         crate::profile::engines::modulesystem::editor::debug_draw::show(on);
     }
 
+    pub fn mark_runtime(&self, actor: Option<u64>) {
+        crate::profile::engines::modulesystem::editor::picking::mark_runtime(actor);
+    }
+
     pub fn mark_selected(&self, actor: Option<(u64, u64)>) {
         crate::profile::engines::modulesystem::editor::debug_draw::select(actor);
     }
@@ -230,7 +234,7 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || crate::profile::engines::modulesystem::editor::picking::pick(at));
     }
 
-    pub fn picked(&self) -> Option<Option<u64>> {
+    pub fn picked(&self) -> Option<Option<Picked>> {
         crate::profile::engines::modulesystem::editor::picking::picked()
     }
 

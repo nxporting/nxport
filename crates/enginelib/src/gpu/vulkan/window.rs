@@ -277,6 +277,14 @@ impl Window {
             };
             (ax + (aw - dw) / 2, ay + (ah - dh) / 2, dw.clamp(1, aw), dh.clamp(1, ah))
         };
+        // Where in the area the picture is drawn, for the workspace to map the mouse into it.
+        #[cfg(not(target_os = "macos"))]
+        crate::host::workspace::set_picture_fit([
+            (dx - ax) as f32 / aw as f32,
+            (dy - ay) as f32 / ah as f32,
+            dw as f32 / aw as f32,
+            dh as f32 / ah as f32,
+        ]);
         if (dw, dh) != (full_w, full_h) {
             let black = vk::ClearColorValue { float32: [0.0, 0.0, 0.0, 1.0] };
             d.cmd_clear_color_image(slot.cb, dst, vk::ImageLayout::TRANSFER_DST_OPTIMAL, &black, &[range]);

@@ -18,10 +18,14 @@ use super::super::outline_paint::OutlinePaint;
 static SELECTED: Mutex<Option<(Vec<u64>, Vec<u64>)>> = Mutex::new(None);
 
 /// Outlines `objects` (none: no outline). Always true: this backend outlines.
-pub fn outline_objects(objects: Vec<u64>, blocks: Vec<u64>) -> bool {
+pub fn outline_objects(objects: Vec<u64>, blocks: Vec<u64>, color: [f32; 4]) -> bool {
     *SELECTED.lock().unwrap() = (!objects.is_empty()).then_some((objects, blocks));
+    *COLOR.lock().unwrap() = color;
     true
 }
+
+/// The colour the selected one is outlined in.
+pub(in crate::gpu::vulkan) static COLOR: std::sync::Mutex<[f32; 4]> = std::sync::Mutex::new([1.0, 0.85, 0.1, 1.0]);
 
 /// One frame's outline: the textures drawn into over the world's memory by the selected one's draws (size, the value
 /// their depth was cleared to, the viewport those draws used, and their image's size), the texture last drawn into

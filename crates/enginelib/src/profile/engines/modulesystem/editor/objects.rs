@@ -254,3 +254,11 @@ mod tests {
         assert_eq!(t.relative_to(&placed), None);
     }
 }
+
+/// What a click in the game's picture found: an entry of a map file, or an actor the game spawned at run time (no entry;
+/// shown, not edited).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Picked {
+    Entry(u64),
+    Runtime(u64),
+}

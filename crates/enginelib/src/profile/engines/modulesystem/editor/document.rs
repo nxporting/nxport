@@ -72,6 +72,8 @@ pub struct Document {
     /// By entry hash.
     items: BTreeMap<u64, Item>,
     selected: Option<u64>,
+    /// An actor the game spawned at run time, selected to be looked at (it has no map entry to edit).
+    runtime: Option<u64>,
     /// The changes made, oldest first; those from `done` on are undone.
     changes: Vec<Change>,
     done: usize,
@@ -111,15 +113,27 @@ impl Document {
         // The entry's map file may have been loaded again since, elsewhere.
         item.id = id;
         self.selected = Some(actor.hash);
+        self.runtime = None;
     }
 
     /// Nothing is selected any more.
     pub fn deselect(&mut self) {
         self.finish_drag();
         self.selected = None;
+        self.runtime = None;
     }
 
     /// The selected entry: its hash and item.
+    pub fn runtime(&self) -> Option<u64> {
+        self.runtime
+    }
+
+    pub fn select_runtime(&mut self, actor: u64) {
+        self.finish_drag();
+        self.selected = None;
+        self.runtime = Some(actor);
+    }
+
     pub fn selected(&self) -> Option<(u64, &Item)> {
         let hash = self.selected?;
         Some((hash, self.items.get(&hash)?))
@@ -212,6 +226,7 @@ impl Document {
             });
         }
         self.selected = Some(hash);
+        self.runtime = None;
     }
 
     fn changed(&mut self, hash: u64, what: What) {
@@ -251,6 +266,7 @@ impl Document {
             What::Existence { after } => self.exist(hash, !after),
         }
         self.selected = Some(hash);
+        self.runtime = None;
     }
 
     /// Makes the last change taken back again.
@@ -267,6 +283,7 @@ impl Document {
         }
         self.done += 1;
         self.selected = Some(hash);
+        self.runtime = None;
     }
 
     fn place(&mut self, hash: u64, to: Transform) {

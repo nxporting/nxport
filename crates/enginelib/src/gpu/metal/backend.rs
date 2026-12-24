@@ -79,13 +79,13 @@ impl Backend for Metal {
         }
     }
 
-    fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>) -> bool {
+    fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>, color: [f32; 4]) -> bool {
         let Some(g) = super::GFX.get() else { return false };
         let mut st = g.state.lock().unwrap();
         match st.outline.as_mut() {
             _ if objects.is_empty() => st.outline = None,
-            Some(o) => (o.objects, o.blocks) = (objects, blocks),
-            None => st.outline = Some(super::outline::Outline::new(objects, blocks)),
+            Some(o) => (o.objects, o.blocks, o.color) = (objects, blocks, color),
+            None => st.outline = Some(super::outline::Outline::new(objects, blocks, color)),
         }
         true
     }

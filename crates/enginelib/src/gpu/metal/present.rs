@@ -335,9 +335,11 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                         let picture = shape.map_or(cw / ch, |a| a as f32);
                         if crate::profile::renders_screen_shape() {
                             shown = crate::host::workspace::cover(w / h, picture);
+                            crate::host::workspace::set_picture_fit([0.0, 0.0, 1.0, 1.0]);
                         } else {
                             let [sx, sy] = crate::host::workspace::cover(picture, w / h);
                             (x, y, w, h) = (x + w * (1.0 - sx) / 2.0, y + h * (1.0 - sy) / 2.0, w * sx, h * sy);
+                            crate::host::workspace::set_picture_fit([(1.0 - sx) / 2.0, (1.0 - sy) / 2.0, sx, sy]);
                         }
                         let [x, y, w, h] = [x, y, w, h].map(f64::from);
                         enc.setViewport(MTLViewport { originX: x, originY: y, width: w, height: h, znear: 0.0, zfar: 1.0 });

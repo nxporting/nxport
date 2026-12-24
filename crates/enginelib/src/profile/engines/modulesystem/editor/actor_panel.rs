@@ -6,6 +6,10 @@ use super::document::{Document, Parameters};
 use super::ui::field_widget;
 
 pub fn draw(ui: &Ui, doc: &mut Document) {
+    if let Some(actor) = doc.runtime() {
+        runtime(ui, actor);
+        return;
+    }
     let Some((hash, item)) = doc.selected() else {
         ui.text_disabled("Click something in the game, or pick it in World.");
         return;
@@ -75,5 +79,17 @@ pub fn draw(ui: &Ui, doc: &mut Document) {
     }
     if let Some((name, to)) = edited {
         doc.set_parameter(hash, &name, to);
+    }
+}
+
+/// An actor the game spawned at run time: what it is and where, to look at (it has no map entry to edit).
+fn runtime(ui: &Ui, actor: u64) {
+    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    let a = Actor(actor);
+    ui.text(a.name().unwrap_or_else(|| "Actor".to_string()));
+    ui.text_disabled("Spawned by the game: not in a map file, so it can be looked at, not edited.");
+    match a.position() {
+        Some([x, y, z]) => ui.text_disabled(format!("Position  {x:.2}, {y:.2}, {z:.2}")),
+        None => ui.text_disabled("Position  unknown"),
     }
 }

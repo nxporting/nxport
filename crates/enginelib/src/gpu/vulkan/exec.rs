@@ -24,7 +24,7 @@ mod record;
 #[path = "pick.rs"]
 mod pick;
 #[path = "outline.rs"]
-mod outline;
+pub(super) mod outline;
 #[path = "decode.rs"]
 mod decode;
 pub(super) use outline::outline_objects;

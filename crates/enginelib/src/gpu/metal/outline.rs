@@ -45,7 +45,7 @@ static bool seen(device const uint* mask, depth2d<float> depth, int2 q) {
     return abs(as_type<float>(v) - left) <= max(1e-4, 0.003 * (1.0 - left));
 }
 fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer(0)]], constant float4& k [[buffer(1)]],
-                             depth2d<float> depth [[texture(0)]]) {
+                             constant float4& color [[buffer(2)]], depth2d<float> depth [[texture(0)]]) {
     float2 scale = k.xy / k.zw;
     int2 size = int2(k.xy);
     int2 c = int2(in.at.xy * scale);
@@ -56,7 +56,7 @@ fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer
         for (int x = -r; x <= r; x++) {
             int2 q = c + int2(x, y);
             if (x * x + y * y > r * r || q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
-            if (seen(mask, depth, q)) return float4(1.0, 0.85, 0.1, 1.0);
+            if (seen(mask, depth, q)) return color;
         }
     }
     discard_fragment();
@@ -76,6 +76,8 @@ pub(super) struct Outline {
     /// one copy of a model drawn many times at once: those draws are of every copy, each binding its own block.
     pub(super) objects: Vec<u64>,
     pub(super) blocks: Vec<u64>,
+    /// The colour it is outlined in.
+    pub(super) color: [f32; 4],
     /// The view of the world it is marked in: the depth target the game names as that view's, else the largest its draws
     /// were made against in the frame before (its reflections and the like have smaller ones). The ones of this frame so far.
     main: Option<Target>,
@@ -85,8 +87,8 @@ pub(super) struct Outline {
 }
 
 impl Outline {
-    pub(super) fn new(objects: Vec<u64>, blocks: Vec<u64>) -> Self {
-        Outline { objects, blocks, ..Default::default() }
+    pub(super) fn new(objects: Vec<u64>, blocks: Vec<u64>, color: [f32; 4]) -> Self {
+        Outline { objects, blocks, color, ..Default::default() }
     }
 }
 
@@ -170,7 +172,7 @@ impl Gfx {
     /// view to mark in then.
     pub(super) fn outline_paint(&self, st: &mut State, picture: &Tex) {
         let Some(o) = st.outline.as_mut() else { return };
-        let (main, marked) = (o.main.take(), o.marked.take());
+        let (main, marked, color) = (o.main.take(), o.marked.take(), o.color);
         let targets = std::mem::take(&mut o.targets);
         // (Smaller targets made over the same memory at other times of the frame share its storage: the largest is it.)
         let named = (0..targets.len()).filter(|&i| st.main_depth != 0 && targets[i].5 == st.main_depth).max_by_key(|&i| targets[i].4);
@@ -216,6 +218,7 @@ impl Gfx {
         unsafe {
             enc.setFragmentBuffer_offset_atIndex(Some(&marks), 0, 0);
             enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&k).cast(), 16, 1);
+            enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&color).cast(), 16, 2);
             enc.setFragmentTexture_atIndex(Some(&depth), 0);
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }

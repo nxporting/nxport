@@ -49,7 +49,7 @@ struct State {
     pressed: Option<[f32; 2]>,
     /// What is at the place pressed, looked for from the press on: (what was found once it is known, the press ended
     /// as a click). Applied once both are known; a drag drops it.
-    press_pick: Option<(Option<Option<u64>>, bool)>,
+    press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
@@ -138,7 +138,8 @@ fn with(f: impl FnOnce(&mut State)) {
 /// Each frame, before the windows: the document, the journal, the selection, the keyboard's shortcuts, edit mode, the
 /// free camera, and the handles and clicks in the game's picture.
 fn frame(ui: &Ui, st: &mut State, game: &Game) {
-    (st.game, st.game_hovered) = (game.area, game.hovered);
+    // Where the picture is drawn in the Game window (inside the bars of a game that keeps its own shape).
+    (st.game, st.game_hovered) = (crate::host::workspace::picture_rect(game.area), game.hovered);
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
     if !ui.is_any_item_active() && !st.gizmo.dragging() {
         st.document.finish_drag();
@@ -151,6 +152,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     }
     let selected = st.document.selected().map(|(hash, item)| (item.id, hash));
     super::with(|b| b.mark_selected(selected));
+    super::with(|b| b.mark_runtime(st.document.runtime()));
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
@@ -335,7 +337,12 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     let Some((Some(found), true)) = st.press_pick else { return };
     st.press_pick = None;
     match found {
-        Some(id) => {
+        Some(objects::Picked::Runtime(actor)) => {
+            st.document.select_runtime(actor);
+            st.insp_sel = None;
+            crate::host::workspace::show("ed_selected");
+        }
+        Some(objects::Picked::Entry(id)) => {
             let live = objects::live_objects();
             let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
             st.document.select(id, label, project);

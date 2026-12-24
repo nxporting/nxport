@@ -121,6 +121,23 @@ pub(crate) fn set_picture_area(area: Option<[f32; 4]>) {
 /// as shares of the picture's): its middle, as much as fits. A game that renders at the area's shape covers it (it
 /// draws at the shape the area had a frame before); with the arguments swapped it is the share of the area a picture
 /// fitted into it takes, the bars around a game that cannot follow (metal/present.rs).
+/// Where in the Game window's area the picture was last drawn, as fractions of the area (x, y, width, height): the
+/// whole area for a game that renders at its shape, else the part inside the bars.
+static PICTURE_FIT: Mutex<[f32; 4]> = Mutex::new([0.0, 0.0, 1.0, 1.0]);
+
+/// The presenter's report of where in the area it drew the picture.
+pub fn set_picture_fit(fit: [f32; 4]) {
+    if let Ok(mut f) = PICTURE_FIT.lock() {
+        *f = fit;
+    }
+}
+
+/// The part of `area` (x, y, width, height) the picture is drawn in.
+pub fn picture_rect([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    let [fx, fy, fw, fh] = PICTURE_FIT.lock().map(|f| *f).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    [x + w * fx, y + h * fy, w * fw, h * fh]
+}
+
 pub fn cover(area: f32, picture: f32) -> [f32; 2] {
     if area > picture {
         [1.0, picture / area]

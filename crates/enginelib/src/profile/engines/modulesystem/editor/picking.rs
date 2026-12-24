@@ -17,12 +17,23 @@ pub struct Bounds {
 }
 
 /// What was picked last, until it is asked for: an id, or none.
-static PICKED: Mutex<Option<Option<u64>>> = Mutex::new(None);
+static PICKED: Mutex<Option<Option<super::objects::Picked>>> = Mutex::new(None);
 
 /// The bounds of the one selected in the editor, by its hash.
 static SELECTED: Mutex<Option<(u64, Bounds)>> = Mutex::new(None);
 /// Whether a pick is under way, whether the selected one is outlined, and whether what is drawn is named for either.
 static PICKING: AtomicBool = AtomicBool::new(false);
+/// The actor the game spawned at run time that is selected (0: none).
+static RUNTIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The outline of an entry of a map file, and of an actor the game spawned at run time (looked at, not edited).
+const ENTRY_COLOR: [f32; 4] = [1.0, 0.85, 0.1, 1.0];
+const RUNTIME_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 1.0];
+
+/// Marks `actor`, spawned by the game at run time, as the one selected; None: no such one.
+pub fn mark_runtime(actor: Option<u64>) {
+    RUNTIME.store(actor.unwrap_or(0), Ordering::Relaxed);
+}
 static OUTLINED: AtomicBool = AtomicBool::new(false);
 static NAMED: AtomicBool = AtomicBool::new(false);
 /// The frame naming began.
@@ -78,10 +89,16 @@ fn update() {
         _ => Vec::new(),
     };
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
+    // An actor spawned at run time, when that is what is selected: its own model, in the other colour.
+    let runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0 && crate::host::workspace::is_active());
+    let (units, blocks, color) = match runtime {
+        Some(actor) if units.is_empty() => (drawn_object::actor_units(actor), Vec::new(), RUNTIME_COLOR),
+        _ => (units, blocks, ENTRY_COLOR),
+    };
     // Each frame while one is outlined, and once more when it is not any more (an empty list ends the outline).
     if !units.is_empty() || OUTLINED.load(Ordering::Relaxed) {
         let some = !units.is_empty();
-        let taken = crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, blocks));
+        let taken = crate::gpu::try_backend().is_some_and(|b| b.outline_objects(units, blocks, color));
         OUTLINED.store(some && taken, Ordering::Relaxed);
     }
     *SELECTED.lock().unwrap() = now;
@@ -95,7 +112,7 @@ fn handle(at: [f32; 3]) -> Bounds {
     Bounds { min: at.map(|v| v - HANDLE), max: at.map(|v| v + HANDLE) }
 }
 
-pub fn picked() -> Option<Option<u64>> {
+pub fn picked() -> Option<Option<super::objects::Picked>> {
     PICKED.lock().unwrap().take()
 }
 
@@ -121,7 +138,12 @@ fn set_named(on: bool) {
 /// copy whose own uniform block that draw bound; of a model drawn for one PreActor, the one whose slot it is drawn from; of
 /// an actor's own model, that actor's PreActor. None for the ground, for what no PreActor draws (the player, effects), and
 /// where the draw does not say which one.
-fn of_drawn(unit: u64, blocks: &[u64]) -> Option<u64> {
+fn of_drawn(unit: u64, blocks: &[u64]) -> Option<super::objects::Picked> {
+    use super::objects::Picked;
+    of_entry(unit, blocks).map(Picked::Entry).or_else(|| of_actor(unit))
+}
+
+fn of_entry(unit: u64, blocks: &[u64]) -> Option<u64> {
     use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, drawn_for, uniform_blocks};
     if unit <= drawn_object::GROUND {
         return None;
@@ -147,6 +169,22 @@ fn of_drawn(unit: u64, blocks: &[u64]) -> Option<u64> {
         [one] => Some(one),
         _ => None,
     }
+}
+
+/// The live actor whose own model this is: its map entry, or the actor itself where the game spawned it at run time.
+fn of_actor(unit: u64) -> Option<super::objects::Picked> {
+    use super::objects::Picked;
+    let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
+    let mut found = None;
+    // SAFETY: picking runs on the game's thread (update, each frame).
+    unsafe {
+        mgr.each(|a| {
+            if found.is_none() && drawn_object::actor_units(a.0).contains(&unit) {
+                found = Some(a.map_entry().map_or(Picked::Runtime(a.0), Picked::Entry));
+            }
+        })
+    };
+    found
 }
 
 #[cfg(test)]

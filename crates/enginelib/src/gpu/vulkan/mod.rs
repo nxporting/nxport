@@ -440,8 +440,8 @@ impl Backend for Vulkan {
         exec::set_main_depth(storage);
     }
 
-    fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>) -> bool {
-        exec::outline_objects(objects, blocks)
+    fn outline_objects(&self, objects: Vec<u64>, blocks: Vec<u64>, color: [f32; 4]) -> bool {
+        exec::outline_objects(objects, blocks, color)
     }
 
     fn read_texture(&self, texture: usize, gen: u32, level: u32, layer: u32) -> Option<Texels> {

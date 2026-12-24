@@ -161,7 +161,7 @@ pub trait Backend: Send + Sync {
     /// Outlines what the recorded commands name as `objects` (Cmd::Object) where it is seen, of those draws only the ones
     /// that bind a uniform buffer at one of `blocks` if any are given (one copy of a model drawn many times at once);
     /// none: no outline. False if the backend cannot.
-    fn outline_objects(&self, _objects: Vec<u64>, _blocks: Vec<u64>) -> bool {
+    fn outline_objects(&self, _objects: Vec<u64>, _blocks: Vec<u64>, _color: [f32; 4]) -> bool {
         false
     }
     /// The GPU's own time for the last completed submit, in ns, where the backend measures it.

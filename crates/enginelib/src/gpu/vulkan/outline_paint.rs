@@ -12,7 +12,6 @@ static FRAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outline_frag.spv"
 const COLOR_FORMAT: vk::Format = vk::Format::B8G8R8A8_UNORM;
 
 /// The outline's colour (as the Metal backend paints it).
-const GOLD: [f32; 4] = [1.0, 0.85, 0.1, 1.0];
 
 /// What a frame has to outline: its selected one's depth and the world's (depth views, GENERAL layout), the world's view
 /// in that target (x, y, width, height), the value the first was cleared to, and whether its rows run bottom-up.
@@ -180,7 +179,7 @@ impl Painter {
         let params = Params {
             picture: picture.map(|v| v as f32),
             view: paint.view,
-            color: GOLD,
+            color: *super::exec::outline::COLOR.lock().unwrap(),
             far: paint.far,
             flip: paint.flip as u32 as f32,
             reach,
