@@ -132,6 +132,21 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         move_camera: Some(0x35f14a0),
         speed: None,
     });
+    // BancModule as TotK's, its records grown: the instance's static is what main+0xfcdc64 reaches through GOT
+    // main+0x5790f88; each record's file is loaded at main+0x3cfcfc0 ("Banc/%s.byml" of the record's path).
+    crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
+        instance: 0x59a4098,
+        room: 0x148,
+        records: 0x150,
+        record_stride: 0x2f0,
+        record_path: 0x38,
+        record_transform: 0x260,
+        ring: 0x2a8,
+        ring_room: 0x2b0,
+        ring_start: 0x2b4,
+        ring_count: 0x2b8,
+        ring_stride: 0x10,
+    });
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
     // after an inline check of its type (main+0x30260a4).
     #[cfg(nx_runtime)]
