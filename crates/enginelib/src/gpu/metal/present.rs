@@ -270,10 +270,20 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                         }
                     }
                 }
-                // Display link: the drawable for the next refresh it scheduled (and when that is); else the layer's.
+                // Display link: the drawable for the next refresh it scheduled (and when that is); else the layer's. While the
+                // workspace is open the picture goes into a canvas the window is refreshed from at the display's rate
+                // (ui_present.rs).
                 let mode = crate::host::live::present_mode();
                 let mut link_shown = None;
-                let drawable = if mode == crate::settings::PresentMode::DisplayLink {
+                let canvas = if super::ui_present::takes_window(layer) {
+                    let Some(c) = super::ui_present::canvas(&g.device, layer) else { break 'show };
+                    Some(c)
+                } else {
+                    None
+                };
+                let drawable = if canvas.is_some() {
+                    None
+                } else if mode == crate::settings::PresentMode::DisplayLink {
                     let limit = if crate::host::overlay::fps_mode() == crate::settings::FpsMode::Stock30 {
                         30
                     } else {
@@ -285,7 +295,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     // display link is attached).
                     let Some((d, t)) = super::display_link::next(std::time::Duration::from_millis(100)) else { break 'show };
                     link_shown = Some(t);
-                    d
+                    Some(d)
                 } else {
                     super::display_link::stop();
                     if super::display_link::active() {
@@ -294,14 +304,19 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     let Some(d) = layer.nextDrawable() else {
                         break 'show;
                     };
-                    d
+                    Some(d)
+                };
+                let window_tex = match (&drawable, &canvas) {
+                    (Some(d), _) => d.texture(),
+                    (None, Some(c)) => c.clone(),
+                    (None, None) => break 'show,
                 };
                 // While the workspace has focus the picture goes into its Game window; the rest is under its windows.
                 let area = crate::host::workspace::picture_area();
                 let pass = MTLRenderPassDescriptor::renderPassDescriptor();
                 unsafe {
                     let att = pass.colorAttachments().objectAtIndexedSubscript(0);
-                    att.setTexture(Some(&drawable.texture()));
+                    att.setTexture(Some(&window_tex));
                     if area.is_some() {
                         att.setLoadAction(MTLLoadAction::Clear);
                         att.setClearColor(MTLClearColor { red: 0.1, green: 0.1, blue: 0.1, alpha: 1.0 });
@@ -330,7 +345,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     // frame later); any other game's picture is fitted into it with bars, as in a plain window.
                     let mut shown = [1.0f32, 1.0];
                     if let Some([fx, fy, fw, fh]) = area {
-                        let (dw, dh) = (drawable.texture().width() as f32, drawable.texture().height() as f32);
+                        let (dw, dh) = (window_tex.width() as f32, window_tex.height() as f32);
                         let [mut x, mut y, mut w, mut h] = [fx * dw, fy * dh, fw * dw, fh * dh];
                         let picture = shape.map_or(cw / ch, |a| a as f32);
                         if crate::profile::renders_screen_shape() {
@@ -378,43 +393,46 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     enc.endEncoding();
                 }
                 handoff_startup_indicator();
-                // Skip only if the startup thread still holds the imgui context (handoff timed out): a second context panics.
-                if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
-                    crate::host::overlay::render(&g.device, &cb, &drawable.texture());
-                }
-                {
-                    let (n, start, presented, paced, step) = (
-                        presented_frames() + 1,
-                        f64::from_bits(FRAME_START.load(Ordering::Acquire)),
-                        host_secs(),
-                        display_pacing(),
-                        crate::profile::frame_step::last_step_seconds() as f64,
-                    );
-                    let handler = block2::RcBlock::new(
-                        move |d: std::ptr::NonNull<ProtocolObject<dyn objc2_metal::MTLDrawable>>| {
-                            on_shown(unsafe { d.as_ref() }, n, start, presented, paced, step)
-                        },
-                    );
-                    unsafe { objc2_metal::MTLDrawable::addPresentedHandler(&*drawable, block2::RcBlock::as_ptr(&handler)) };
-                }
-                // A frame time of n >= 2 refreshes: the frame stays on screen n refreshes, as a console's present interval
-                // holds it. The game presents a few ms into its frame, and a plain present would flip a frame ready early one
-                // refresh after the previous one. Displays flip only at refreshes, so any minimum between n - 1 and n periods
-                // means n; the middle one leaves the most margin both ways.
-                let target = crate::nvn::api::FRAME_TARGET_NS.load(Ordering::Relaxed) as f64 / 1e9;
-                let refreshes = display_period().map_or(0.0, |p| (target / p).round());
-                if let Some(t) = link_shown {
-                    super::display_link::presented(t);
-                    cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
-                } else if mode == crate::settings::PresentMode::Adaptive {
-                    // A minimum time on screen (the limit's frame, a little under it; none without a limit): presenting this
-                    // way lets a variable-refresh display follow the frames instead of its fixed refresh.
-                    cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (target - 0.002).max(0.0));
-                } else if refreshes >= 2.0 && display_pacing() && crate::host::overlay::paces_to_refresh() {
-                    let period = display_period().unwrap_or_default();
-                    cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&*drawable), (refreshes - 0.5) * period);
-                } else {
-                    cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
+                // Drawn into the canvas: the window, the overlay and the present are ui_present's.
+                if let Some(drawable) = &drawable {
+                    // Skip only if the startup thread still holds the imgui context (handoff timed out): a second context panics.
+                    if STARTUP_STATE.load(Ordering::Relaxed) != 1 {
+                        crate::host::overlay::render(&g.device, &cb, &window_tex);
+                    }
+                    {
+                        let (n, start, presented, paced, step) = (
+                            presented_frames() + 1,
+                            f64::from_bits(FRAME_START.load(Ordering::Acquire)),
+                            host_secs(),
+                            display_pacing(),
+                            crate::profile::frame_step::last_step_seconds() as f64,
+                        );
+                        let handler = block2::RcBlock::new(
+                            move |d: std::ptr::NonNull<ProtocolObject<dyn objc2_metal::MTLDrawable>>| {
+                                on_shown(unsafe { d.as_ref() }, n, start, presented, paced, step)
+                            },
+                        );
+                        unsafe { objc2_metal::MTLDrawable::addPresentedHandler(&**drawable, block2::RcBlock::as_ptr(&handler)) };
+                    }
+                    // A frame time of n >= 2 refreshes: the frame stays on screen n refreshes, as a console's present interval
+                    // holds it. The game presents a few ms into its frame, and a plain present would flip a frame ready early one
+                    // refresh after the previous one. Displays flip only at refreshes, so any minimum between n - 1 and n periods
+                    // means n; the middle one leaves the most margin both ways.
+                    let target = crate::nvn::api::FRAME_TARGET_NS.load(Ordering::Relaxed) as f64 / 1e9;
+                    let refreshes = display_period().map_or(0.0, |p| (target / p).round());
+                    if let Some(t) = link_shown {
+                        super::display_link::presented(t);
+                        cb.presentDrawable(ProtocolObject::from_ref(&**drawable));
+                    } else if mode == crate::settings::PresentMode::Adaptive {
+                        // A minimum time on screen (the limit's frame, a little under it; none without a limit): presenting this
+                        // way lets a variable-refresh display follow the frames instead of its fixed refresh.
+                        cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&**drawable), (target - 0.002).max(0.0));
+                    } else if refreshes >= 2.0 && display_pacing() && crate::host::overlay::paces_to_refresh() {
+                        let period = display_period().unwrap_or_default();
+                        cb.presentDrawable_afterMinimumDuration(ProtocolObject::from_ref(&**drawable), (refreshes - 0.5) * period);
+                    } else {
+                        cb.presentDrawable(ProtocolObject::from_ref(&**drawable));
+                    }
                 }
                 cb.commit();
                 // Remember it: it is never waited on, so check how it ended when the next frame is presented. A failure here
