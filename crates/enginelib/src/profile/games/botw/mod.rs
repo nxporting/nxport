@@ -132,6 +132,7 @@ pub static ASPECT_V1_9_0: aspect::Sites = aspect::Sites {
     world_cameras: Some(0x1e39d10),
     // ksys::evt::Manager: made by main+0x110bf98 (0x1d438 bytes); hasActiveEvent main+0x110df98.
     event_manager: Some(0x1e3a638),
+    direct: &[],
 };
 
 /// 1.9.0's layout calculations (hud.rs): the library's (`mov x2, sp`) and the game's layout class's (`add x2, sp, #8`);
@@ -188,6 +189,7 @@ pub static ASPECT_V1_0_0: aspect::Sites = aspect::Sites {
     world_cameras: Some(0x22de770),
     // ksys::evt::Manager (through the GOT entry main+0x2264738); hasActiveEvent main+0xc363c8, the same offset.
     event_manager: Some(0x22def10),
+    direct: &[],
 };
 
 /// 1.0.0's layout calculations (in 1.5.0's order) and the clipping pane's scissor call (its rectangle at sp + 8).
@@ -232,6 +234,7 @@ pub static ASPECT_V1_5_0: aspect::Sites = aspect::Sites {
     world_cameras: Some(0x2600b60),
     // ksys::evt::Manager (GOT entry main+0x25792a0); hasActiveEvent main+0xdb1364.
     event_manager: Some(0x2601320),
+    direct: &[],
 };
 
 /// 1.5.0's layout calculations (nn::ui2d::Layout::CalculateImpl, eui::LayoutEx::CalculateImpl) and

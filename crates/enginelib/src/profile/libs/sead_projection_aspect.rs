@@ -60,6 +60,10 @@ pub struct Sites {
     pub world_cameras: Option<usize>,
     /// The global holding ksys::evt::Manager (its active event at +0x1d2b8); None: the field of view stays the game's.
     pub event_manager: Option<usize>,
+    /// Calls of the perspective matrix function (`bl`) on a projection the game builds for the moment, without its
+    /// dirty check: the view's own field of view with the aspect of the target it is drawn into, written straight into
+    /// a view's matrices. Each takes the screen's shape on the way (direct_update).
+    pub direct: &'static [usize],
 }
 
 /// One dirty-flag check: the code the game has at `at` (the flag's `ldrb w8, [xN, #8]`, the moves around it, `cbz w8,
@@ -337,6 +341,30 @@ pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
 }
 
 
+/// A perspective projection made into a matrix without the dirty check (Sites::direct; x0 the projection, x1 where the
+/// matrix goes): a 16:9 one takes the screen's shape first, as projection_update gives it, then the game's matrix
+/// function runs on it.
+pub unsafe extern "C" fn direct_update(p: usize, out: usize) {
+    let a = ASPECT.load(Ordering::Relaxed);
+    if a != 0 && *(p as *const usize) == PERSPECTIVE_VT.load(Ordering::Relaxed) {
+        let fields = (p + PROJ_FIELDS) as *mut u32;
+        let mut game = [0u32; PERSPECTIVE_FIELDS];
+        for (k, g) in game.iter_mut().enumerate() {
+            *g = *fields.add(k);
+        }
+        let w = widened(true, &game, f32::from_bits(a));
+        if let Some(want) = w {
+            for (k, w) in want.iter().enumerate() {
+                *fields.add(k) = *w;
+            }
+        }
+    }
+    crate::guest::call(PERSPECTIVE_MATRIX.load(Ordering::Relaxed), &[p as u64, out as u64]);
+}
+
+/// The perspective matrix function (main + Sites::perspective.1).
+static PERSPECTIVE_MATRIX: AtomicUsize = AtomicUsize::new(0);
+
 /// Installs the hook and, with the dynamic aspect ratio setting on, starts at the launch aspect (--launch-aspect, else
 /// 16:9). With it off the game keeps its own shape until set_aspect is called.
 #[cfg(nx_runtime)]
@@ -349,6 +377,14 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         let hle = crate::hle!(projection_update(_));
         if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, u.at, u.expected, u.code.to_vec(), u.call, hle) {
             return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", u.at);
+        }
+    }
+    PERSPECTIVE_MATRIX.store(base + s.perspective.1, Ordering::Relaxed);
+    for &at in s.direct {
+        let bl = 0x9400_0000 | (((base + s.perspective.1) as i64 - (base + at) as i64) >> 2) as u32 & 0x03ff_ffff;
+        let hle = crate::hle!(direct_update(_, _));
+        if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, at, &[bl], vec![0x9400_0000], 0, hle) {
+            return println!("[!] Aspect: main+{at:#x}: {e}; the picture stays 16:9");
         }
     }
     PERSPECTIVE_VT.store(base + s.perspective.0, Ordering::Relaxed);

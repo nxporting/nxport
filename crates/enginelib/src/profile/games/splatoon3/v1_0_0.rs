@@ -230,4 +230,7 @@ static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::prof
     frustum: (0x57214b8, 0x358a0f4),
     world_cameras: None,
     event_manager: None,
+    // Two views built from their own field of view and their target's shape (main+0x379e3b0 when its +0x223 flag is
+    // clear, and the one calling at main+0x36e99a4), written straight into a view's matrices.
+    direct: &[0x36e99a4, 0x379e51c],
 };
