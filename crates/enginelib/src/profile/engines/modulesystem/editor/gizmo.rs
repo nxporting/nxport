@@ -40,8 +40,8 @@ const RING: f32 = 1.0;
 const OUTER: f32 = 1.2;
 /// How far past the front half a ring still shows (units, Blender's DIAL_CLIP_BIAS).
 const CLIP_BIAS: f32 = 0.02;
-/// The trackball's turn per point the mouse moves (radians): Blender's 0.01 per pixel, two pixels to a point.
-const BALL_TURN: f32 = 0.02;
+/// The trackball's turn per pixel the mouse moves (radians): Blender's.
+const BALL_TURN: f32 = 0.01;
 
 pub const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -149,6 +149,8 @@ impl Snap {
 pub struct Gizmo {
     pub mode: Mode,
     pub snap: Snap,
+    /// The display's pixels per point (the picture's coordinates are points), for what Blender measures in pixels.
+    pub pixels_per_point: f32,
     drag: Option<Drag>,
     pub modal: Option<Modal>,
 }
@@ -402,7 +404,8 @@ impl Gizmo {
             }
             (Mode::Turn, Part::Ball, Held::Screen(a), Held::Screen(b)) => {
                 // Blender's trackball: up and down about the view's right, sideways about its up, as one turn.
-                let phi = [(b[1] - a[1]) * BALL_TURN, (b[0] - a[0]) * BALL_TURN];
+                let per_point = BALL_TURN * self.pixels_per_point.max(1.0);
+                let phi = [(b[1] - a[1]) * per_point, (b[0] - a[0]) * per_point];
                 let axis = add(scale(view.right(), phi[0]), scale(view.upward(), phi[1]));
                 let angle = self.snap.angle(dot(axis, axis).sqrt());
                 if angle > 1e-6 {
@@ -909,7 +912,7 @@ mod tests {
         // Inside the rings, away from every ring: the trackball.
         assert!(g.press(&v, SIZE, &AT, [c[0] + 0.3 * UNIT, c[1] + 0.3 * UNIT]));
         assert_eq!(g.drag.as_ref().unwrap().part, Part::Ball);
-        // 20 points to the right: about the view's up (y here), 20 * BALL_TURN.
+        // 20 points to the right on a display of one pixel a point: about the view's up (y here), 20 * BALL_TURN.
         let t = g.apply(&v, SIZE, [c[0] + 0.3 * UNIT + 20.0, c[1] + 0.3 * UNIT], false).unwrap();
         assert!(near(t.rotation, [0.0, 20.0 * BALL_TURN, 0.0]), "{:?}", t.rotation);
     }

@@ -295,6 +295,7 @@ fn handles(ui: &Ui, st: &mut State) {
     if !ui.is_mouse_down(MouseButton::Left) {
         st.gizmo.let_go();
     }
+    st.gizmo.pixels_per_point = io.display_framebuffer_scale()[0];
     // Snapping while Ctrl is held (Shift too: finer), as Blender's.
     st.gizmo.snap = match (io.key_ctrl() || io.key_super(), io.key_shift()) {
         (false, _) => Snap::Off,
