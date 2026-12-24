@@ -26,7 +26,8 @@ pub enum Kind {
     Physics,
     /// Sound (`.bars`, `.bfwav`, `.bfstm`, `.bwav`).
     Sound,
-    /// AAMP parameter files (`.bgparamlist` and other `.b*` agl parameter archives the game opens as such).
+    /// agl parameter files (AAMP): env sets and their parts (`.baglenvset`, `.baglenv`, `.bglght`, `.bgsdw`, `.bgenv`,
+    /// any `.bagl*`), `.bgparamlist`.
     Parameters,
     Other,
 }
@@ -41,7 +42,7 @@ impl Kind {
         let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
         match ext {
             "byml" | "bgyml" | "byaml" => Kind::Byml,
-            "pack" | "sarc" | "blarc" | "bfarc" | "szs" => Kind::Archive,
+            "pack" | "sarc" | "blarc" | "bfarc" | "szs" | "genvb" => Kind::Archive,
             "bfres" => Kind::Model,
             "bntx" => Kind::Texture,
             "ainb" => Kind::Logic,
@@ -51,7 +52,8 @@ impl Kind {
             "bflyt" | "bflan" | "bflim" => Kind::Layout,
             "bphsh" | "bphsc" | "bphcl" | "bphnm" | "bphyd" => Kind::Physics,
             "bars" | "bfwav" | "bfstm" | "bwav" | "bfsar" => Kind::Sound,
-            "bgparamlist" | "aamp" => Kind::Parameters,
+            "bgparamlist" | "aamp" | "bglght" | "bgsdw" | "bgenv" => Kind::Parameters,
+            e if e.starts_with("bagl") => Kind::Parameters,
             _ => Kind::Other,
         }
     }
@@ -117,6 +119,9 @@ mod tests {
         assert_eq!(Kind::of("Npc_Test.bfres.zs"), Kind::Model);
         assert_eq!(Kind::of("Player.ainb"), Kind::Logic);
         assert_eq!(Kind::of("README"), Kind::Other);
+        assert_eq!(Kind::of("Default.Nin_NX_NVN.genvb.zs"), Kind::Archive);
+        assert_eq!(Kind::of("day/defaultday.baglenv"), Kind::Parameters);
+        assert_eq!(Kind::of("night/defaultnight.bglght"), Kind::Parameters);
     }
 
     #[test]
