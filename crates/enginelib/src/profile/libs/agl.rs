@@ -6,7 +6,7 @@
 // ParameterList (ParameterBase::next). The three accessors are leaf functions returning a constant or this + an offset,
 // so their values are taken from the instructions their vtable slots point at.
 
-use crate::guest::memory::{read_cstr, read_u32, read_u64, readable_exec};
+use crate::guest::memory::{read_cstr, read_u32, read_u64, readable_exec, write_u32};
 use crate::profile::given::{in_main, Given};
 
 /// agl::utl::ParameterType, as returned by getType(). The value types the editor shows and edits are named; the others
@@ -127,6 +127,24 @@ impl ParameterBase {
             }
             ParamType::Other(e) => ParamValue::Other(e),
         })
+    }
+
+    /// Writes its value in place, where the game reads it, as getType() says; false if the type is not one written here
+    /// (strings, curves, ...) or the value is not of that type. A bool is one byte: the word's other bytes are kept.
+    pub fn set_value(&self, v: &ParamValue) -> bool {
+        let Some(s) = self.shape() else { return false };
+        let a = self.0 + s.value_off;
+        match (s.ty, v) {
+            (ParamType::Bool, ParamValue::Bool(b)) => read_u32(a).is_some_and(|w| write_u32(a, (w & !0xff) | *b as u32)),
+            (ParamType::F32, ParamValue::F32(f)) => write_u32(a, f.to_bits()),
+            (ParamType::Int, ParamValue::Int(i)) => write_u32(a, *i as u32),
+            (ParamType::Vec2, ParamValue::Vec(c)) if c.len() == 2 => c.iter().enumerate().all(|(k, f)| write_u32(a + 4 * k as u64, f.to_bits())),
+            (ParamType::Vec3, ParamValue::Vec(c)) if c.len() == 3 => c.iter().enumerate().all(|(k, f)| write_u32(a + 4 * k as u64, f.to_bits())),
+            (ParamType::Vec4 | ParamType::Color, ParamValue::Vec(c)) if c.len() == 4 => {
+                c.iter().enumerate().all(|(k, f)| write_u32(a + 4 * k as u64, f.to_bits()))
+            }
+            _ => false,
+        }
     }
 
     // Added methods.

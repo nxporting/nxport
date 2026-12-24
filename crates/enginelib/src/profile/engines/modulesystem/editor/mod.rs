@@ -302,6 +302,16 @@ impl ModuleSystemEditor {
         agl::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
     }
 
+    /// Writes a parameter of the object `id` (an agl ParameterObj: an env object's, ...) found by its name hash, on the
+    /// game's thread, where the game reads it: the running game uses the value from its next read on.
+    pub fn set_param(&self, id: u64, hash: u32, value: ParamValue) {
+        crate::profile::game_thread::post(move || {
+            if let Some(p) = agl::ParameterObj(id).params().into_iter().find(|p| p.name_hash() == Some(hash)) {
+                p.set_value(&value);
+            }
+        });
+    }
+
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
         is_entry(id).then_some(())?;
         let p = PreActor(id).read()?;
@@ -350,11 +360,11 @@ fn param_field(n: agl::ParameterBase) -> Option<Field> {
         ParamValue::Other(e) => FieldValue::Opaque(format!("type {e:#x}")),
     };
     let range = text.min.zip(text.max);
-    Some(Field { name, label: text.label, range, value })
+    Some(Field { name, hash, label: text.label, range, value })
 }
 
 fn pre_actor_fields(p: Snapshot) -> Vec<Field> {
-    let field = |name: &str, value| Field { name: name.to_string(), label: None, range: None, value };
+    let field = |name: &str, value| Field { name: name.to_string(), hash: None, label: None, range: None, value };
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
         field("Position", p.position.map_or(FieldValue::Text("not spawned".into()), FieldValue::Vec3)),

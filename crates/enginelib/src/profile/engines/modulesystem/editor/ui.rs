@@ -830,17 +830,43 @@ fn inspector_fields(ui: &Ui, id: u64) {
             Some(l) if *l != f.name => format!("{l} ({})", f.name),
             _ => f.name.clone(),
         };
+        // An agl parameter is edited in place: the running game reads it from its next read on.
+        let set = |v: crate::profile::libs::agl::ParamValue| {
+            if let Some(h) = f.hash {
+                super::with(|b| b.set_param(id, h, v));
+            }
+        };
+        let label = format!("{title}##{:x}{}", id, f.name);
+        let (lo, hi) = f.range.unwrap_or((0.0, 0.0));
         match f.value {
+            FieldValue::Bool(mut v) if f.hash.is_some() => {
+                if ui.checkbox(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Bool(v));
+                }
+            }
+            FieldValue::Int(v) if f.hash.is_some() => {
+                let mut i = v as i32;
+                if ui.drag_int_config(&label).range(lo as i32, hi as i32).build(ui, &mut i) {
+                    set(crate::profile::libs::agl::ParamValue::Int(i));
+                }
+            }
+            FieldValue::Float(mut v) if f.hash.is_some() => {
+                let speed = if f.range.is_some() { (hi - lo) / 200.0 } else { (v.abs() / 100.0).max(0.001) };
+                if ui.drag_float_config(&label).range(lo, hi).speed(speed).build(ui, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::F32(v));
+                }
+            }
+            FieldValue::Vec3(mut v) if f.hash.is_some() => {
+                if ui.drag_float3(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
             FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Vec3(v) => ui.text(format!("{title}: [{}, {}, {}]", v[0], v[1], v[2])),
             FieldValue::Text(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Opaque(v) => ui.text_disabled(format!("{title}: {v}")),
-        }
-        if let Some((lo, hi)) = f.range {
-            ui.same_line();
-            ui.text_disabled(format!("[{lo} .. {hi}]"));
         }
     }
 }

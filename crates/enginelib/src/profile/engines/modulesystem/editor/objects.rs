@@ -29,6 +29,8 @@ pub struct Folder {
 /// One field of an object.
 pub struct Field {
     pub name: String,
+    /// The parameter's name hash, where the field is an agl parameter (it is written through it).
+    pub hash: Option<u32>,
     /// What the game's editor called the field, where known.
     pub label: Option<String>,
     /// The range the game's editor gave its slider.
