@@ -218,8 +218,10 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || live_edits::place(hash, &transform));
     }
 
+    /// The camera the picture on screen was drawn from (so handles drawn over it stay on what it shows), else the
+    /// camera's live state.
     pub fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
-        (camera::CAMERA.get()?.view)()
+        main_view::drawn_view().or_else(|| (camera::CAMERA.get()?.view)())
     }
 
     pub fn put_all_back(&self) {

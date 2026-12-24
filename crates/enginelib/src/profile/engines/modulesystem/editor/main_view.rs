@@ -82,6 +82,15 @@ unsafe extern "C" fn step_bind(step: u64, ctx: u64) -> u64 {
     crate::guest::call(BIND.load(Ordering::Relaxed), &[step, ctx])
 }
 
+/// The camera the last world view the game drew was seen from (the picture on screen is that frame, or close to it; the
+/// camera's live state may already be a frame or more ahead of it).
+static DRAWN_VIEW: std::sync::Mutex<Option<crate::profile::engines::modulesystem::editor::objects::View>> = std::sync::Mutex::new(None);
+
+/// The camera of the last world view drawn, once one has been.
+pub fn drawn_view() -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
+    *DRAWN_VIEW.lock().unwrap()
+}
+
 /// The storage of the main view's depth target, once the game has drawn one.
 pub fn depth_storage() -> Option<u64> {
     Some(DEPTH.load(Ordering::Relaxed) as u64).filter(|&d| d != 0)
@@ -114,6 +123,9 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
             // SAFETY: the NVNmemoryPool the game placed the texture in.
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
             DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
+        }
+        if let Some(v) = super::camera::CAMERA.get().and_then(|c| (c.view)()) {
+            *DRAWN_VIEW.lock().unwrap() = Some(v);
         }
         // The world's depth is drawn by now: the texture last drawn into at that memory is the world's (others are made
         // over the same memory at other times of the frame).
