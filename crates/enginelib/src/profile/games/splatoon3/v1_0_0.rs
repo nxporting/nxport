@@ -132,6 +132,29 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         move_camera: Some(0x35f14a0),
         speed: None,
     });
+    // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
+    // after an inline check of its type (main+0x30260a4).
+    #[cfg(nx_runtime)]
+    {
+        use crate::profile::engines::modulesystem::ares;
+        ares::AT.give(ares::At {
+            load: 0x37b2b28,
+            release: 0x37b2804,
+            archive: ares::Archive::Checked(0x372234c),
+            handle_vtable: Some(0x57909e0),
+            arg_vtable: 0x5791940,
+            heap: 0x57901f8,
+            resource_data: 0x8,
+            resource_size: 0x10,
+            arg_size: 0x68,
+            arg_fill: &[(0x8, &[1, 1, 1]), (0x18, &[0, 1, 1, 1, 0, 1, 1, 1, 1])],
+            arg_name: 0x10,
+            arg_alignment: 0x24,
+            arg_heap: 0x60,
+            sizes: None,
+        });
+        crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
+    }
     // The editor's camera takes the main camera as the game's states do (main+0x1010de0 has 31 callers).
     super::camera_module::install(
         mem_space,

@@ -21,7 +21,7 @@ pub struct SizeTable(u64);
 impl SizeTable {
     /// The game's, from the static the resource system is kept in.
     pub fn instance() -> Option<Self> {
-        let at = AT.get()?;
+        let at = AT.get()?.sizes.as_ref()?;
         let system = read_u64(in_main(at.resource_system)).filter(|&m| m != 0)?;
         read_u64(system + at.resource_sizes).filter(|&t| t != 0).map(Self)
     }
@@ -30,8 +30,8 @@ impl SizeTable {
 
     /// Has the game make room for `size` bytes when it loads `path`, at least. Returns whether it will.
     pub fn allow(&self, path: &str, size: u32) -> bool {
-        let Some(at) = AT.get() else { return false };
-        let (Some(count), Some(sizes)) = (read_u32(self.0 + at.sizes_count), read_u64(self.0 + at.sizes)) else { return false };
+        let Some(at) = AT.get().and_then(|a| a.sizes.as_ref()) else { return false };
+        let (Some(count), Some(sizes)) = (read_u32(self.0 + at.count), read_u64(self.0 + at.entries)) else { return false };
         let hash = crate::profile::libs::sead_hash_crc32::calc_hash(path.as_bytes());
         let (mut from, mut to) = (0, count as u64);
         while from < to {
@@ -78,6 +78,9 @@ impl Handle {
         arg[at.arg_heap..at.arg_heap + 8].copy_from_slice(&read_u64(in_main(at.heap))?.to_le_bytes());
         let mut raw = Box::new([0u64; 8]);
         raw[0] = 1;
+        if let Some(vtable) = at.handle_vtable {
+            raw[2] = read_u64(in_main(vtable))? + 0x10;
+        }
         let mut status = -1i32;
         // SAFETY: the game's load, with a handle, path and argument laid out as its own callers lay them out.
         let resource = unsafe {
@@ -107,9 +110,20 @@ impl Handle {
 
     /// The file as an archive, if it is one.
     pub fn archive(&self) -> Option<crate::profile::libs::sead_archive_res::ArchiveRes<'_>> {
-        let a = AT.get()?;
-        // SAFETY: the game's cast of a resource it loaded.
-        let archive = unsafe { crate::guest::call(in_main(a.archive) as usize, &[self.resource]) };
+        let archive = match AT.get()?.archive {
+            // SAFETY: the game's cast of a resource it loaded.
+            Archive::Cast(f) => unsafe { crate::guest::call(in_main(f) as usize, &[self.resource]) },
+            Archive::Checked(type_info) => {
+                // SAFETY: the class's static type info (made on first use), and the resource's own check against it
+                // (its first virtual), as the game's code checks before it uses a resource as an archive.
+                let derived = unsafe {
+                    let info = crate::guest::call(in_main(type_info) as usize, &[]);
+                    let check = read_u64(read_u64(self.resource)?)?;
+                    crate::guest::call(check as usize, &[self.resource, info]) & 1 != 0
+                };
+                if derived { self.resource } else { 0 }
+            }
+        };
         crate::profile::libs::sead_archive_res::ArchiveRes::new(archive)
     }
 }
@@ -128,8 +142,10 @@ pub struct At {
     pub load: usize,
     /// Lets a handle go.
     pub release: usize,
-    /// The archive resource the resource is, or 0.
-    pub archive: usize,
+    /// The archive resource the resource is.
+    pub archive: Archive,
+    /// The handle's vtable (a pointer to it), where the game's handles are made with one.
+    pub handle_vtable: Option<usize>,
     /// The load argument's vtable (a pointer to it), and the heap pointer it names.
     pub arg_vtable: usize,
     pub heap: usize,
@@ -143,11 +159,25 @@ pub struct At {
     pub arg_name: usize,
     pub arg_alignment: usize,
     pub arg_heap: usize,
-    /// The resource system (the static pointer to it), and its table of file sizes (count, array).
+    /// Its table of file sizes, where it is known.
+    pub sizes: Option<SizesAt>,
+}
+
+/// How a version finds the archive resource a resource is.
+pub enum Archive {
+    /// Its cast function: (resource) -> the archive, or 0.
+    Cast(usize),
+    /// The archive class's type info function: the resource is the archive where its runtime type derives from it (the
+    /// game checks inline).
+    Checked(usize),
+}
+
+/// The resource system (the static pointer to it), and its table of file sizes (count, array).
+pub struct SizesAt {
     pub resource_system: usize,
     pub resource_sizes: u64,
-    pub sizes_count: u64,
-    pub sizes: u64,
+    pub count: u64,
+    pub entries: u64,
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();

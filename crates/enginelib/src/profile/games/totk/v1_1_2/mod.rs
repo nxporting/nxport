@@ -580,7 +580,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         ares::AT.give(ares::At {
             load: 0x77e3c8,
             release: 0x77dd18,
-            archive: 0x1130de0,
+            archive: ares::Archive::Cast(0x1130de0),
+            handle_vtable: None,
             arg_vtable: 0x462c3a8,
             heap: 0x462ae10,
             resource_data: 0x8,
@@ -590,10 +591,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_name: 0x10,
             arg_alignment: 0x24,
             arg_heap: 0x60,
-            resource_system: 0x47160d8,
-            resource_sizes: 0x5f0,
-            sizes_count: 0x8,
-            sizes: 0x10,
+            sizes: Some(ares::SizesAt { resource_system: 0x47160d8, resource_sizes: 0x5f0, count: 0x8, entries: 0x10 }),
         });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
