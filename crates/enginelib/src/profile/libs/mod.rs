@@ -24,4 +24,5 @@ pub mod sead_archive_res;
 pub mod sead_hash_crc32;
 pub mod sead_math;
 pub mod sead_projection;
+pub mod sead_projection_aspect;
 pub mod ui2d;

@@ -147,6 +147,11 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         ring_count: 0x2b8,
         ring_stride: 0x10,
     });
+    // Its views are sead projections, made into matrices in sead::Projection::updateMatrixImpl (main+0x35899b4); the
+    // PerspectiveProjection (vtable main+0x57213b8) and FrustumProjection (main+0x57214b8) matrix functions are their
+    // vtables' +0x58 entries.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::sead_projection_aspect::install(base, mem_space, &ASPECT);
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
@@ -195,3 +200,18 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
     crate::profile::engines::modulesystem::editor::ui::register();
 }
+
+/// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.
+#[cfg(nx_runtime)]
+static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::profile::libs::sead_projection_aspect::Sites {
+    updates: &[crate::profile::libs::sead_projection_aspect::Update {
+        at: 0x35899c4,
+        expected: &[0x3940_2008, 0xaa02_03f5, 0xaa01_03f3, 0xaa00_03f4, 0x3400_0128],
+        code: &[0xaa02_03f5, 0xaa01_03f3, 0xaa00_03f4, 0x9400_0000, 0x3400_0120],
+        call: 3,
+    }],
+    perspective: (0x57213b8, 0x3589d74),
+    frustum: (0x57214b8, 0x358a0f4),
+    world_cameras: None,
+    event_manager: None,
+};

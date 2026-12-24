@@ -442,7 +442,7 @@ pub fn set_debug_camera(on: bool) {
 pub fn rendered_aspect() -> Option<f64> {
     match active().kind {
         GameKind::TotK => totk::aspect::rendered_aspect(),
-        GameKind::BotW => botw::aspect::rendered_aspect(),
+        GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::rendered_aspect(),
         _ => None,
     }
 }
@@ -483,7 +483,9 @@ pub fn renders_screen_shape() -> bool {
         // BotW follows TotK's setting (profile/games/botw/aspect.rs), as its game time follows TotK's variable frame rate.
         // Only where the hook is in: a version without one (BotW 1.6.0) or a failed install keeps rendering 16:9.
         GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::aspect::installed(),
-        GameKind::BotW => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && botw::aspect::installed(),
+        GameKind::BotW | GameKind::Splatoon3 => {
+            crate::settings::get().totk.enhancements.dynamic_aspect_ratio && libs::sead_projection_aspect::installed()
+        }
         _ => false,
     }
 }
@@ -492,7 +494,7 @@ pub fn renders_screen_shape() -> bool {
 pub fn screen_aspect_changed(aspect: f64) {
     match active().kind {
         GameKind::TotK => totk::aspect::set_aspect(aspect),
-        GameKind::BotW => botw::aspect::set_aspect(aspect),
+        GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::set_aspect(aspect),
         _ => {}
     }
 }

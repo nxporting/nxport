@@ -2,7 +2,7 @@
 
 use crate::profile::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
 
-pub mod aspect;
+use crate::profile::libs::sead_projection_aspect as aspect;
 pub mod frame_time;
 pub mod draw_distance;
 pub mod hud;

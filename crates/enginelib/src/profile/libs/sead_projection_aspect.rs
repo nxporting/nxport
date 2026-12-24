@@ -1,4 +1,5 @@
-// Screen shapes other than 16:9 in Breath of the Wild (1.9.0).
+// Screen shapes other than 16:9 in games whose views are sead projections (Breath of the Wild 1.0.0 / 1.5.0 / 1.9.0,
+// Splatoon 3 1.0.0: each gives its `Sites`).
 //
 // The game's views are sead projections, each made into a matrix by sead::Projection::updateMatrixImpl when its dirty
 // flag (+8) is set; every getter of the matrix, of the device matrix and of a point's projection goes through it. With

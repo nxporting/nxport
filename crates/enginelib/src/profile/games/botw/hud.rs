@@ -86,7 +86,7 @@ static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
 /// (x, y) factors for panes that fill the screen: F along x wider than 16:9, 1 / f along y narrower; (1, 1) at 16:9.
 fn fill_factors() -> (f32, f32) {
-    match super::aspect::rendered_aspect() {
+    match crate::profile::libs::sead_projection_aspect::rendered_aspect() {
         Some(a) => {
             let f = (a * 9.0 / 16.0) as f32;
             if f >= 1.0 {
@@ -161,7 +161,7 @@ static SCISSOR_TO: AtomicUsize = AtomicUsize::new(0);
 /// by 1 / F wider than 16:9, y by f narrower. Then the game's setter.
 #[cfg(nx_runtime)]
 pub unsafe extern "C" fn scissor_pane(rect: usize, a1: u64, a2: u64) {
-    if let Some(a) = super::aspect::rendered_aspect() {
+    if let Some(a) = crate::profile::libs::sead_projection_aspect::rendered_aspect() {
         let f = (a * 9.0 / 16.0) as f32;
         let canvas = *((rect + 0x38) as *const usize) + 8;
         let (c, r) = (canvas as *const f32, (rect + 8) as *mut f32);
