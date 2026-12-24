@@ -111,9 +111,44 @@ pub struct Modal {
     start: V2,
 }
 
+/// Snapping while transforming (Blender's with Ctrl): turns in steps of SNAP_TURN, sizes in steps of SNAP_SIZE; fine
+/// (with Shift too) in a tenth or a fifth of them, as Blender's precision increments.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Snap {
+    #[default]
+    Off,
+    On,
+    Fine,
+}
+
+/// Blender's increments: the scene's snap angle (5 degrees, 1 with precision) and resize's 0.1 (0.01).
+const SNAP_TURN: [f32; 2] = [5.0, 1.0];
+const SNAP_SIZE: [f32; 2] = [0.1, 0.01];
+
+impl Snap {
+    fn step(self, steps: [f32; 2]) -> Option<f32> {
+        match self {
+            Snap::Off => None,
+            Snap::On => Some(steps[0]),
+            Snap::Fine => Some(steps[1]),
+        }
+    }
+
+    /// An angle (radians) to the snap's degree steps.
+    fn angle(self, a: f32) -> f32 {
+        self.step(SNAP_TURN).map_or(a, |d| ((a.to_degrees() / d).round() * d).to_radians())
+    }
+
+    /// A size factor to the snap's steps.
+    fn factor(self, f: f32) -> f32 {
+        self.step(SNAP_SIZE).map_or(f, |s| ((f / s).round() * s).max(s))
+    }
+}
+
 #[derive(Default)]
 pub struct Gizmo {
     pub mode: Mode,
+    pub snap: Snap,
     drag: Option<Drag>,
     pub modal: Option<Modal>,
 }
@@ -275,7 +310,7 @@ impl Gizmo {
             }
             (Mode::Turn, axis) => {
                 let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
-                let by = angle(mouse) - angle(m.start);
+                let by = self.snap.angle(angle(mouse) - angle(m.start));
                 // About the view's direction, or about the axis as it faces the view (a turn clockwise on screen stays one).
                 let way = match axis.map(|k| Self::modal_way(m, k)) {
                     Some(w) if dot(w, view.ahead()) < 0.0 => scale(w, -1.0),
@@ -290,7 +325,7 @@ impl Gizmo {
                     return None;
                 }
                 for i in (0..3).filter(|&i| axis.is_none_or(|k| k == i)) {
-                    t.scale[i] = (t.scale[i] * to / from).max(SMALLEST);
+                    t.scale[i] = (t.scale[i] * self.snap.factor(to / from)).max(SMALLEST);
                 }
             }
         }
@@ -335,20 +370,20 @@ impl Gizmo {
             (Mode::Move, Part::Axis(k), Held::Along(a), Held::Along(b)) => t.position = add(t.position, scale(AXES[k], b - a)),
             (Mode::Move, _, Held::Point(a), Held::Point(b)) => t.position = add(t.position, sub(b, a)),
             (Mode::Turn, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
-                t.rotation = rotation_angles(product(about(AXES[k], b - a), rotation_matrix(t.rotation)));
+                t.rotation = rotation_angles(product(about(AXES[k], self.snap.angle(b - a)), rotation_matrix(t.rotation)));
             }
             (Mode::Turn, Part::View, Held::Screen(a), Held::Screen(b)) => {
                 let c = view.project(t.position, size)?;
                 let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
                 // The picture's y goes down: a turn clockwise on screen is about the view's direction.
-                t.rotation = rotation_angles(product(about(view.ahead(), angle(b) - angle(a)), rotation_matrix(t.rotation)));
+                t.rotation = rotation_angles(product(about(view.ahead(), self.snap.angle(angle(b) - angle(a))), rotation_matrix(t.rotation)));
             }
             (Mode::Size, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
                 if a.abs() < 1e-3 {
                     return None;
                 }
                 for i in (0..3).filter(|&i| all || i == k) {
-                    t.scale[i] = (t.scale[i] * b / a).max(SMALLEST);
+                    t.scale[i] = (t.scale[i] * self.snap.factor(b / a)).max(SMALLEST);
                 }
             }
             (Mode::Size, Part::Plane(n), Held::Point(a), Held::Point(b)) => {
@@ -359,7 +394,7 @@ impl Gizmo {
                     if from.abs() < 1e-3 {
                         return None;
                     }
-                    let by = to / from;
+                    let by = self.snap.factor(to / from);
                     for j in (0..3).filter(|&j| if all { true } else { j == i }) {
                         t.scale[j] = (d.from.scale[j] * by).max(SMALLEST);
                     }
@@ -369,7 +404,7 @@ impl Gizmo {
                 // Blender's trackball: up and down about the view's right, sideways about its up, as one turn.
                 let phi = [(b[1] - a[1]) * BALL_TURN, (b[0] - a[0]) * BALL_TURN];
                 let axis = add(scale(view.right(), phi[0]), scale(view.upward(), phi[1]));
-                let angle = dot(axis, axis).sqrt();
+                let angle = self.snap.angle(dot(axis, axis).sqrt());
                 if angle > 1e-6 {
                     t.rotation = rotation_angles(product(about(scale(axis, 1.0 / angle), angle), rotation_matrix(t.rotation)));
                 }
@@ -380,7 +415,7 @@ impl Gizmo {
                 if from < 1.0 {
                     return None;
                 }
-                t.scale = t.scale.map(|s| (s * to / from).max(SMALLEST));
+                t.scale = t.scale.map(|s| (s * self.snap.factor(to / from)).max(SMALLEST));
             }
             _ => return None,
         }
@@ -916,5 +951,22 @@ mod tests {
         }
         let t = g.apply_modal(&v, SIZE, pixel([7.0, 7.0, 0.0])).unwrap();
         assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
+    }
+
+    #[test]
+    fn snapping_steps_turns_and_sizes() {
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, snap: Snap::On, ..Default::default() });
+        g.begin_modal(Mode::Turn, &AT, [800.0 + 50.0, 450.0]);
+        g.modal_axis(2);
+        // About 37 degrees on screen: 35 with 5-degree steps.
+        let a = 37f32.to_radians();
+        let t = g.apply_modal(&v, SIZE, [800.0 + 50.0 * a.cos(), 450.0 + 50.0 * a.sin()]).unwrap();
+        assert!((t.rotation[2].abs().to_degrees() - 35.0).abs() < 0.01, "{:?}", t.rotation);
+        g.snap = Snap::Fine;
+        let t = g.apply_modal(&v, SIZE, [800.0 + 50.0 * a.cos(), 450.0 + 50.0 * a.sin()]).unwrap();
+        assert!((t.rotation[2].abs().to_degrees() - 37.0).abs() < 0.01, "{:?}", t.rotation);
+        g.begin_modal(Mode::Size, &AT, [850.0, 450.0]);
+        g.snap = Snap::On;
+        assert!(near(g.apply_modal(&v, SIZE, [867.0, 450.0]).unwrap().scale, [1.3, 1.3, 1.3]));
     }
 }

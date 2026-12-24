@@ -15,7 +15,7 @@ use super::actor_panel;
 use super::objects::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
-use super::gizmo::{Gizmo, Mode, Part, Shape};
+use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};
 use super::journal::Journal;
 use super::byml::Byml;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project, DEFAULT_MOD};
@@ -295,6 +295,12 @@ fn handles(ui: &Ui, st: &mut State) {
     if !ui.is_mouse_down(MouseButton::Left) {
         st.gizmo.let_go();
     }
+    // Snapping while Ctrl is held (Shift too: finer), as Blender's.
+    st.gizmo.snap = match (io.key_ctrl() || io.key_super(), io.key_shift()) {
+        (false, _) => Snap::Off,
+        (true, false) => Snap::On,
+        (true, true) => Snap::Fine,
+    };
     // (Not during a keyboard transform: there digits type its value.)
     if !io.want_text_input() && st.gizmo.modal.is_none() {
         for (key, mode) in [(Key::Key1, Mode::Move), (Key::Key2, Mode::Turn), (Key::Key3, Mode::Size)] {
