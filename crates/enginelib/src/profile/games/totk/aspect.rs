@@ -452,27 +452,6 @@ const FOVY_CODE: [u32; 3] = [
     0xbd00_ae60, // str s0, [x19, #0xac]
     0x3900_2268, // strb w8, [x19, #8]
 ];
-const LAYOUT_CODE_A: [u32; 9] = [
-    0xf940_0c08, // ldr x8, [x0, #0x18]
-    0xb400_0008, // cbz x8, <return>
-    0xaa00_03f5, // mov x21, x0
-    0x2a02_03f4, // mov w20, w2
-    0x3900_a3ff, // strb wzr, [sp, #0x28]
-    0x9100_03e0, // mov x0, sp
-    0xaa15_03e2, // mov x2, x21
-    0xf900_03ff, // str xzr, [sp]
-    0xaa01_03f3, // mov x19, x1
-];
-const LAYOUT_CODE_B: [u32; 7] = [
-    0xf940_0c08, // ldr x8, [x0, #0x18]
-    0xb400_0008, // cbz x8, <return>
-    0xaa00_03f4, // mov x20, x0
-    0x2a02_03f5, // mov w21, w2
-    0x9100_23e0, // add x0, sp, #8
-    0xaa14_03e2, // mov x2, x20
-    0xaa01_03f3, // mov x19, x1
-];
-
 /// The code at main offset `at` against `expected` (ANY: not compared).
 #[cfg(nx_runtime)]
 unsafe fn check(base: usize, at: usize, expected: &[u32]) -> Result<Vec<u32>, String> {
@@ -559,21 +538,10 @@ unsafe fn plan(base: usize, s: &Sites) -> Result<Vec<Patch>, String> {
         let code = vec![W(w[1]), W(mov_x(0, 19)), Call];
         patches.push(Patch { at, code, hle: crate::hle!(fovy_set(_)) });
     }
-    // The arguments into the callee-saved registers the prologue freed, layout_calculate(x0, x1) -> (its root pane, x1),
-    // then the game's check of the root (cbz x0 now) and the rest of the code it displaced.
-    let cbz_x0 = |w: &[u32], at: usize, to: usize| {
-        relocate(w[1] & !31, base + at + 4, base + at + 4 * to).ok_or_else(|| format!("main+{at:#x}: cbz out of range"))
-    };
-    {
-        let at = s.layout[0];
-        let w = check(base, at, &LAYOUT_CODE_A)?;
-        let code = vec![W(w[2]), W(w[3]), W(w[8]), Call, W(cbz_x0(&w, at, 4)?), W(w[4]), W(w[5]), W(w[6]), W(w[7])];
-        patches.push(Patch { at, code, hle: crate::hle!(layout_calculate(_, _)) });
-    }
-    {
-        let at = s.layout[1];
-        let w = check(base, at, &LAYOUT_CODE_B)?;
-        let code = vec![W(w[2]), W(w[3]), W(w[6]), Call, W(cbz_x0(&w, at, 4)?), W(w[4]), W(w[5])];
+    // The layout calculations, as the shared code puts them, calling layout_calculate.
+    let sites = crate::profile::libs::ui2d_screen_shape::Sites { library: s.layout[0], game: s.layout[1] };
+    for (at, code) in crate::profile::libs::ui2d_screen_shape::plan(base, &sites)? {
+        let code = code.into_iter().map(|w| w.map_or(Call, W)).collect();
         patches.push(Patch { at, code, hle: crate::hle!(layout_calculate(_, _)) });
     }
     {

@@ -50,34 +50,43 @@ struct Layout {
 
 static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
-/// Installs the hooks (both or none). They keep the game's layouts until an aspect is set.
+/// The code to put at each layout calculation (`Sites::library`, then `Sites::game`), None where the call of the hook
+/// goes: the arguments into the callee-saved registers the prologue freed, the call (x0, x1) -> (its root pane, x1),
+/// then the game's check of the root (cbz x0 now, moved) and the rest of the code it displaced.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
+pub unsafe fn plan(base: usize, s: &Sites) -> Result<[(usize, Vec<Option<u32>>); 2], String> {
     let words = |at: usize, n: usize| (0..n).map(|k| std::ptr::read((base + at + 4 * k) as *const u32)).collect::<Vec<u32>>();
     // Compared without the cbz's offset.
     let same = |w: &[u32], e: &[u32]| w.iter().zip(e).all(|(w, e)| if e & 0x7e00_0000 == 0x3400_0000 { w & 0xff00_001f == e & 0xff00_001f } else { w == e });
     let (a, b) = (words(s.library, CODE_LIBRARY.len()), words(s.game, CODE_GAME.len()));
     if !same(&a, &CODE_LIBRARY) || !same(&b, &CODE_GAME) {
-        return println!("[!] HUD: unexpected layout code at main+{:#x} / main+{:#x}; layouts stay 16:9", s.library, s.game);
+        return Err(format!("unexpected layout code at main+{:#x} / main+{:#x}", s.library, s.game));
     }
-    // The arguments into the callee-saved registers the prologue freed, calculated(x0, x1) -> (its root pane, x1), then
-    // the game's check of the root (cbz x0 now, moved) and the rest of the code it displaced.
-    let cbz_x0 = |w: u32, from: usize, to: usize| {
+    let cbz_x0 = |w: u32, at: usize| {
+        let (from, to) = (base + at + 4, base + at + 16);
         let off = (((w >> 5) & 0x7ffff) << 13) as i32 >> 13;
-        let target = from as i64 + off as i64 * 4;
-        let d = (target - to as i64) / 4;
-        (d.abs() < 1 << 18).then(|| w & 0xff00_0000 | ((d as u32 & 0x7ffff) << 5))
+        let d = (from as i64 + off as i64 * 4 - to as i64) / 4;
+        (d.abs() < 1 << 18).then(|| w & 0xff00_0000 | ((d as u32 & 0x7ffff) << 5)).ok_or_else(|| format!("main+{at:#x}: cbz out of range"))
     };
-    let plans: [(usize, Vec<Option<u32>>); 2] = [
-        (s.library, vec![Some(a[2]), Some(a[3]), Some(a[8]), None, cbz_x0(a[1], base + s.library + 4, base + s.library + 16), Some(a[4]), Some(a[5]), Some(a[6]), Some(a[7])]),
-        (s.game, vec![Some(b[2]), Some(b[3]), Some(b[6]), None, cbz_x0(b[1], base + s.game + 4, base + s.game + 16), Some(b[4]), Some(b[5])]),
-    ];
+    Ok([
+        (s.library, vec![Some(a[2]), Some(a[3]), Some(a[8]), None, Some(cbz_x0(a[1], s.library)?), Some(a[4]), Some(a[5]), Some(a[6]), Some(a[7])]),
+        (s.game, vec![Some(b[2]), Some(b[3]), Some(b[6]), None, Some(cbz_x0(b[1], s.game)?), Some(b[4]), Some(b[5])]),
+    ])
+}
+
+/// Installs the hooks (both or none). They keep the game's layouts until an aspect is set.
+#[cfg(nx_runtime)]
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
+    let plans = match plan(base, s) {
+        Ok(p) => p,
+        Err(e) => return println!("[!] HUD: {e}; layouts stay 16:9"),
+    };
     let mut writes = Vec::new();
     for (at, code) in &plans {
         let tramp = mem_space.make_hle_trampoline(crate::hle!(calculated(_, _))) as usize;
         let call = base + at + 12;
         let d = tramp as i64 - call as i64;
-        if d.abs() >= 1 << 27 || code[4].is_none() {
+        if d.abs() >= 1 << 27 {
             return println!("[!] HUD: main+{at:#x} out of branch range; layouts stay 16:9");
         }
         let code: Vec<u32> = code.iter().map(|w| w.unwrap_or(0x9400_0000 | ((d >> 2) as u32 & 0x03ff_ffff))).collect();
