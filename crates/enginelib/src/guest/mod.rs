@@ -81,18 +81,19 @@ pub unsafe fn call_f32(addr: usize, arg: Option<f32>) -> f32 {
     }
 }
 
-/// Calls the guest function at `addr` with up to four integer or pointer arguments and one float, which AAPCS64 passes
-/// in s0 whatever the integer arguments' count (e.g. a line width after a draw context and vertex pointers).
+/// Calls the guest function at `addr` with up to eight integer or pointer arguments and eight floats: AAPCS64 passes the
+/// integers in x0-x7 and the floats in s0-s7, each counted on its own (e.g. a line width after a draw context and vertex
+/// pointers is s0).
 /// # Safety
 /// As `call`.
 #[cfg(nx_native)]
 pub unsafe fn call_with_f32s(addr: usize, args: &[u64], floats: &[f32]) {
-    let (mut r, mut f) = ([0u64; 4], [0f32; 3]);
-    assert!(args.len() <= 4 && floats.len() <= 3, "guest::call_with_f32s: {} + {} arguments", args.len(), floats.len());
+    let (mut r, mut f) = ([0u64; 8], [0f32; 8]);
+    assert!(args.len() <= 8 && floats.len() <= 8, "guest::call_with_f32s: {} + {} arguments", args.len(), floats.len());
     r[..args.len()].copy_from_slice(args);
     f[..floats.len()].copy_from_slice(floats);
-    type Function = unsafe extern "C" fn(u64, u64, u64, u64, f32, f32, f32);
-    std::mem::transmute::<usize, Function>(addr)(r[0], r[1], r[2], r[3], f[0], f[1], f[2]);
+    type Function = unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, f32, f32, f32, f32, f32, f32, f32, f32);
+    std::mem::transmute::<usize, Function>(addr)(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
 }
 
 /// `call_with_f32s` on a lifted host.
