@@ -280,7 +280,7 @@ fn handle_color(part: Part, held: bool) -> [f32; 4] {
 fn handles(ui: &Ui, st: &mut State) {
     let view = super::with(|b| b.view()).flatten();
     let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
-    let (Some(view), Some((hash, now))) = (view, selected) else { return st.gizmo.let_go() };
+    let (Some(view), Some((hash, mut now))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();
     // In the Game window's picture (none yet before the window's first frame).
     let [gx, gy, gw, gh] = st.game;
@@ -318,10 +318,13 @@ fn handles(ui: &Ui, st: &mut State) {
         }
         if let Some(to) = st.gizmo.apply_modal(&view, size, mouse) {
             st.document.set(hash, to, true);
+            // Drawn where the object is going this frame, so the handles stay with the mouse.
+            now = to;
         }
         if ui.is_key_pressed(Key::Escape) || ui.is_mouse_clicked(MouseButton::Right) {
             if let Some(from) = st.gizmo.end_modal() {
                 st.document.set(hash, from, true);
+                now = from;
             }
             st.document.finish_drag();
             st.modal_click = true;
@@ -335,6 +338,7 @@ fn handles(ui: &Ui, st: &mut State) {
     }
     if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
         st.document.set(hash, to, true);
+        now = to;
     }
     let draw = ui.get_background_draw_list();
     let over = st.game_hovered || st.gizmo.dragging();
