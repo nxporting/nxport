@@ -2,6 +2,7 @@
 // labels its editor gave parameters, its developer drawing, its debug camera), its gsys scene library (environment
 // sets), nn::ui2d layouts, sead's archives, hash and math constants, the BYML iterator and writer, Havok's compound
 // shapes and Phive's static compound sets.
+pub mod aamp_writer;
 #[cfg(nx_runtime)]
 pub mod agl;
 #[cfg(nx_runtime)]
