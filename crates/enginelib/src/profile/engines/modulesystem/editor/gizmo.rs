@@ -132,6 +132,41 @@ impl Gizmo {
         self.drag.is_some()
     }
 
+    /// While a keyboard transform is held to an axis: that axis through where the object began, as two far points in
+    /// the picture, and the axis (Blender draws the constraint as a line across the view).
+    pub fn modal_line(&self, view: &View, size: V2) -> Option<([V2; 2], usize)> {
+        let m = self.modal.as_ref()?;
+        let k = m.axis?;
+        let way = match m.mode {
+            Mode::Size => {
+                let r = rotation_matrix(m.from.rotation);
+                [r[k], r[3 + k], r[6 + k]]
+            }
+            _ => AXES[k],
+        };
+        // Far along the axis both ways, within what the view can project (in front of the eye).
+        let reach = 1000.0 * Self::long(view, size, &m.from);
+        let ends = [1.0f32, -1.0].map(|s| {
+            let mut f = reach;
+            loop {
+                if let Some(p) = view.project(add(m.from.position, scale(way, s * f)), size) {
+                    return Some(p);
+                }
+                f /= 2.0;
+                if f < 1e-3 {
+                    return None;
+                }
+            }
+        });
+        Some(([ends[0]?, ends[1]?], k))
+    }
+
+    /// A keyboard turn or size: the object's middle in the picture (Blender draws a dashed line from it to the mouse).
+    pub fn modal_centre(&self, view: &View, size: V2) -> Option<V2> {
+        let m = self.modal.as_ref().filter(|m| m.mode != Mode::Move)?;
+        view.project(m.from.position, size)
+    }
+
     /// The handle dragged and how the object was when the drag began (Blender leaves a grey copy of an arrow there).
     pub fn ghost(&self, view: &View, size: V2) -> Option<Handle> {
         let d = self.drag.as_ref()?;

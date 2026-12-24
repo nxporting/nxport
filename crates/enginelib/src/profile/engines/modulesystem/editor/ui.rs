@@ -267,6 +267,8 @@ const RING_LINE: f32 = 3.0;
 /// The turn's wedge colour, and a dragged arrow's copy where the drag began, Blender's.
 const WEDGE: [f32; 4] = [0.8, 0.8, 0.8, 0.2];
 const GHOST: [f32; 4] = [0.5, 0.5, 0.5, 0.5];
+/// The help line's dash period (points), Blender's.
+const HELP_DASH: f32 = 8.0;
 
 fn handle_color(part: Part, held: bool) -> [f32; 4] {
     let c = match part {
@@ -363,6 +365,25 @@ fn handles(ui: &Ui, st: &mut State) {
         if w.len() >= 2 {
             draw.add_line(w[0], w[1], c).thickness(1.0).build();
             draw.add_line(w[0], w[w.len() - 1], c).thickness(3.0).build();
+        }
+    }
+    // A keyboard transform held to an axis: the axis across the view; turning or sizing: a dashed line from the middle to
+    // the mouse (Blender's constraint line and help line).
+    if let Some(([a, b], k)) = st.gizmo.modal_line(&view, size) {
+        draw.add_line(on_screen(a), on_screen(b), handle_color(Part::Axis(k), true)).thickness(1.0).build();
+    }
+    if let Some(c) = st.gizmo.modal_centre(&view, size) {
+        // Blender's help line (transform_draw_cursors.cc): dashes of half an 8-point period, first in the background
+        // colour at half opacity, then in the text colour over it a point up and left.
+        let (c, m) = (on_screen(c), on_screen(mouse));
+        let len = (m[0] - c[0]).hypot(m[1] - c[1]).max(1e-3);
+        for (shift, color) in [(0.0, [0.0, 0.0, 0.0, 0.5]), (-1.0, [1.0, 1.0, 1.0, 1.0])] {
+            let at = |d: f32| [c[0] + (m[0] - c[0]) * d / len + shift, c[1] + (m[1] - c[1]) * d / len + shift];
+            let mut d = 0.0;
+            while d < len {
+                draw.add_line(at(d), at((d + HELP_DASH / 2.0).min(len)), color).thickness(1.0).build();
+                d += HELP_DASH;
+            }
         }
     }
     // A dragged arrow's grey copy where the drag began, as Blender's (its arrow gizmo's interaction draw).
