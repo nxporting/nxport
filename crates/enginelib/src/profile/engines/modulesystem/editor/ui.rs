@@ -337,18 +337,25 @@ fn handles(ui: &Ui, st: &mut State) {
     let over = st.game_hovered || st.gizmo.dragging();
     for h in st.gizmo.handles(&view, size, &now, mouse) {
         let held = h.held && over;
-        let color = handle_color(h.part, held);
+        if h.fade <= 0.0 {
+            continue;
+        }
+        let mut color = handle_color(h.part, held);
+        color[3] *= h.fade;
         let points: Vec<[f32; 2]> = h.line.iter().map(|&p| on_screen(p)).collect();
         let thick = if held { 4.0 } else { 2.5 };
         match h.shape {
             Shape::Square => {
-                let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 }];
+                let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 } * h.fade];
                 draw.add_triangle(points[0], points[1], points[2], fill).filled(true).build();
                 draw.add_triangle(points[0], points[2], points[3], fill).filled(true).build();
             }
             Shape::Ring | Shape::Circle => {
-                for l in points.windows(2) {
-                    draw.add_line(l[0], l[1], color).thickness(thick).build();
+                for (i, l) in points.windows(2).enumerate() {
+                    // The far half shows while the ring is dragged, as Blender's.
+                    if st.gizmo.dragging() && held || h.front.get(i).copied().unwrap_or(true) {
+                        draw.add_line(l[0], l[1], color).thickness(thick).build();
+                    }
                 }
             }
             Shape::Arrow | Shape::Cube => {

@@ -88,6 +88,11 @@ pub struct Handle {
     pub line: Vec<V2>,
     pub shape: Shape,
     pub held: bool,
+    /// Per piece of a ring: whether it is on the half toward the eye (the far half is hidden, as Blender clips its rings
+    /// to the sphere they lie on). Empty for the other shapes.
+    pub front: Vec<bool>,
+    /// How much it shows (1 across the view, fading to 0 as an arrow turns end on or a square edge on).
+    pub fade: f32,
 }
 
 impl Gizmo {
@@ -173,7 +178,8 @@ impl Gizmo {
             .into_iter()
             .filter_map(|part| {
                 let (line, shape) = self.outline(view, size, at, part)?;
-                Some(Handle { part, line, shape, held: on == Some(part) })
+                let (front, fade) = (self.front(view, at, part), self.fade(view, at, part));
+                Some(Handle { part, line, shape, held: on == Some(part), front, fade })
             })
             .collect()
     }
@@ -249,7 +255,13 @@ impl Gizmo {
     fn under(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> Option<Part> {
         let far = |part: Part| {
             let (line, shape) = self.outline(view, size, at, part)?;
-            let near = line.windows(2).map(|l| off(mouse, l[0], l[1])).min_by(f32::total_cmp)?;
+            let front = self.front(view, at, part);
+            let near = line
+                .windows(2)
+                .enumerate()
+                .filter(|(i, _)| front.get(*i).copied().unwrap_or(true))
+                .map(|(_, l)| off(mouse, l[0], l[1]))
+                .min_by(f32::total_cmp)?;
             let into = match shape {
                 Shape::Square => inside(mouse, &line),
                 Shape::Circle => inside(mouse, &line[..line.len() - 1]),
@@ -259,6 +271,35 @@ impl Gizmo {
             Some((if into { -1.0 } else { near }, part))
         };
         self.parts().into_iter().filter_map(far).filter(|f| f.0 < REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+    }
+
+    /// For an axis ring: whether each of its pieces lies on the half toward the eye (the plane through the object across
+    /// the line of sight cuts the sphere the rings lie on). Empty for the other handles.
+    fn front(&self, view: &View, at: &Transform, part: Part) -> Vec<bool> {
+        let (Mode::Turn, Part::Axis(k)) = (self.mode, part) else { return Vec::new() };
+        let toward = normal(sub(view.eye, at.position));
+        let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
+        (0..SIDES)
+            .map(|i| {
+                let (sin, cos) = ((i as f32 + 0.5) / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                dot(add(scale(u, cos), scale(v, sin)), toward) >= 0.0
+            })
+            .collect()
+    }
+
+    /// How much a handle shows: an arrow fades as it turns end on, a square as it turns edge on (from twice the angle
+    /// at which it can no longer be taken), the rest always show.
+    fn fade(&self, view: &View, at: &Transform, part: Part) -> f32 {
+        let toward = normal(sub(at.position, view.eye));
+        let across = match (self.mode, part) {
+            (Mode::Turn, _) | (_, Part::View) => return 1.0,
+            (_, Part::Axis(k)) => {
+                let f = dot(self.way(at, k), toward);
+                (1.0 - f * f).max(0.0).sqrt()
+            }
+            (_, Part::Plane(n)) => dot(self.way(at, n), toward).abs(),
+        };
+        ((across - ACROSS) / ACROSS).clamp(0.0, 1.0)
     }
 
     /// An object's own axis `k` (sizing), else the world's.
@@ -551,5 +592,16 @@ mod tests {
         g.begin_modal(Mode::Turn, &AT, [c[0] + 50.0, c[1]]);
         let t = g.apply_modal(&v, SIZE, [c[0], c[1] - 50.0]).unwrap();
         assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
+    }
+
+    #[test]
+    fn the_far_half_of_a_ring_is_hidden() {
+        let g = Gizmo { mode: Mode::Turn, ..Default::default() };
+        // Seen from +z, the ring about x (in y and z) has its +z half toward the eye.
+        let front = g.front(&view(), &AT, Part::Axis(0));
+        let toward_eye = |i: usize| ((i as f32 + 0.5) / SIDES as f32 * std::f32::consts::TAU).sin() >= 0.0;
+        assert!((0..SIDES).all(|i| front[i] == toward_eye(i)));
+        // The ring about z faces the eye whole.
+        assert!(g.front(&view(), &AT, Part::Axis(2)).iter().all(|f| *f));
     }
 }
