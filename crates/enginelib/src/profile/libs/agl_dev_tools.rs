@@ -57,6 +57,8 @@ pub enum Drag {
 static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80];
 /// What the controller does now.
 static HELD_AS: AtomicU32 = AtomicU32::new(ControlType::Orbit as u32);
+/// How fast the controller is held to move cameras (f32 bits), for versions that pass it to the camera move.
+static HELD_SPEED: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 impl DevTools {
     // Methods.
@@ -136,15 +138,17 @@ impl DevTools {
 
     /// controlCamera where the version has it only inlined (Splatoon 3 1.0.0: agl's layer update, main+0x361663c): its
     /// steps, done here as there: the camera move with the left stick to turn and the right to go, dolly 1 farther and -1
-    /// nearer, rise 1 up and -1 down, no twist, scales 1.
+    /// nearer, rise 1 up and -1 down, no twist, and the debug camera's two speeds, going (and dollying, rising) and
+    /// turning: the speed held, and 1.
     fn control_with_move(c: &Controller, core: usize, camera: u64, as_what: ControlType) {
         let held = CONTROLLER_STATE[c.buttons_held / 4].load(Ordering::Relaxed);
         let either = |minus: u32, plus: u32| if held & plus != 0 { 1.0 } else if held & minus != 0 { -1.0 } else { 0.0 };
         let (dolly, rise) = (either(c.button_nearer, c.button_farther), either(c.button_sink, c.button_rise));
         let controller = Self::controller();
         let (turn, go) = (controller + c.left_stick as u64, controller + c.right_stick as u64);
+        let speed = f32::from_bits(HELD_SPEED.load(Ordering::Relaxed));
         // SAFETY: the game's function, and a camera the caller has found to be one.
-        unsafe { crate::guest::call_with_f32s(core, &[camera, turn, go, 1, (as_what == ControlType::Fly) as u64], &[dolly, rise, 0.0, 1.0, 1.0]) };
+        unsafe { crate::guest::call_with_f32s(core, &[camera, turn, go, 1, (as_what == ControlType::Fly) as u64], &[dolly, rise, 0.0, speed, 1.0]) };
     }
 
     /// The controller, as the game takes it.
@@ -186,6 +190,7 @@ impl DevTools {
             set(stick + 4, y.to_bits());
         }
         HELD_AS.store(as_what as u32, Ordering::Relaxed);
+        HELD_SPEED.store(held.speed.to_bits(), Ordering::Relaxed);
     }
 
     /// Sets the render state lines are drawn with: sead's defaults (depth test, alpha blending), no face culling and no
