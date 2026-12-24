@@ -270,7 +270,7 @@ const WEDGE: [f32; 4] = [0.8, 0.8, 0.8, 0.2];
 fn handle_color(part: Part, held: bool) -> [f32; 4] {
     let c = match part {
         Part::Axis(k) | Part::Plane(k) => AXIS_COLORS[k],
-        Part::View => VIEW_COLOR,
+        Part::View | Part::Ball => VIEW_COLOR,
     };
     [c[0], c[1], c[2], ALPHA[held as usize]]
 }
@@ -389,6 +389,12 @@ fn handles(ui: &Ui, st: &mut State) {
             }
             Shape::Ring => ring(&points, if matches!(h.part, Part::Axis(_)) { RING_LINE } else { LINE }, &h.front),
             Shape::Circle => ring(&points, LINE, &[]),
+            // Blender draws its trackball only under the mouse, at a twentieth of a handle's opacity.
+            Shape::Ball => {
+                if held {
+                    draw.add_polyline(points[..points.len() - 1].to_vec(), [color[0], color[1], color[2], color[3] * 0.05]).filled(true).build();
+                }
+            }
             Shape::Annulus => {
                 ring(&points, LINE, &[]);
                 let c = points.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / points.len() as f32, a[1] + p[1] / points.len() as f32]);

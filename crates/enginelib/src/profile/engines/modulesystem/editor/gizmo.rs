@@ -40,6 +40,8 @@ const RING: f32 = 1.0;
 const OUTER: f32 = 1.2;
 /// How far past the front half a ring still shows (units, Blender's DIAL_CLIP_BIAS).
 const CLIP_BIAS: f32 = 0.02;
+/// The trackball's turn per point the mouse moves (radians): Blender's 0.01 per pixel, two pixels to a point.
+const BALL_TURN: f32 = 0.02;
 
 pub const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -52,16 +54,19 @@ pub enum Mode {
     Size,
 }
 
-/// One handle: along (or about) an axis, in the plane across an axis (the two others), or the view's own.
+/// One handle: along (or about) an axis, in the plane across an axis (the two others), the view's own, or (turning)
+/// the trackball inside the rings.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Part {
     Axis(usize),
     Plane(usize),
     View,
+    Ball,
 }
 
-/// How a handle is drawn: a line ending in a cone (arrow) or a cube, a closed ring, a square, a circle, or two circles
-/// (sizing's middle: the line is the outer one, the inner one is MIDDLE / OUTER of it).
+/// How a handle is drawn: a line ending in a cone (arrow) or a cube, a closed ring, a square, a circle, two circles
+/// (sizing's middle: the line is the outer one, the inner one is MIDDLE / OUTER of it), or the trackball's disc (filled,
+/// shown only under the mouse, as Blender's).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape {
     Arrow,
@@ -70,6 +75,7 @@ pub enum Shape {
     Square,
     Circle,
     Annulus,
+    Ball,
 }
 
 /// The inner circle's share of the annulus.
@@ -256,6 +262,15 @@ impl Gizmo {
                     }
                 }
             }
+            (Mode::Turn, Part::Ball, Held::Screen(a), Held::Screen(b)) => {
+                // Blender's trackball: up and down about the view's right, sideways about its up, as one turn.
+                let phi = [(b[1] - a[1]) * BALL_TURN, (b[0] - a[0]) * BALL_TURN];
+                let axis = add(scale(view.right(), phi[0]), scale(view.upward(), phi[1]));
+                let angle = dot(axis, axis).sqrt();
+                if angle > 1e-6 {
+                    t.rotation = rotation_angles(product(about(scale(axis, 1.0 / angle), angle), rotation_matrix(t.rotation)));
+                }
+            }
             (Mode::Size, Part::View, Held::Screen(a), Held::Screen(b)) => {
                 let c = view.project(t.position, size)?;
                 let (from, to) = ((a[0] - c[0]).hypot(a[1] - c[1]), (b[0] - c[0]).hypot(b[1] - c[1]));
@@ -273,7 +288,7 @@ impl Gizmo {
     fn parts(&self) -> Vec<Part> {
         let axes = (0..3).map(Part::Axis);
         match self.mode {
-            Mode::Turn => axes.chain([Part::View]).collect(),
+            Mode::Turn => axes.chain([Part::View, Part::Ball]).collect(),
             _ => axes.chain((0..3).map(Part::Plane)).chain([Part::View]).collect(),
         }
     }
@@ -292,6 +307,7 @@ impl Gizmo {
             let into = match shape {
                 Shape::Square => inside(mouse, &line),
                 Shape::Circle => inside(mouse, &line[..line.len() - 1]),
+                Shape::Ball => false,
                 Shape::Annulus => {
                     let c = centre(&line);
                     let inner: Vec<V2> = line.iter().map(|p| [c[0] + (p[0] - c[0]) * ANNULUS_INNER, c[1] + (p[1] - c[1]) * ANNULUS_INNER]).collect();
@@ -299,7 +315,11 @@ impl Gizmo {
                 }
                 _ => false,
             };
-            // Inside one takes it before any line that passes there (every arrow starts in the middle).
+            // Inside one takes it before any line that passes there (every arrow starts in the middle). The trackball
+            // is taken only where nothing else is (Blender's, selected in the background).
+            if shape == Shape::Ball {
+                return inside(mouse, &line[..line.len() - 1]).then_some((REACH - 0.5, part));
+            }
             Some((if into { -1.0 } else { near }, part))
         };
         // Only one a drag can follow from here (a ring seen edge on is drawn, as Blender's, but not taken).
@@ -331,7 +351,7 @@ impl Gizmo {
     fn fade(&self, view: &View, at: &Transform, part: Part) -> f32 {
         let ahead = view.ahead();
         let (x, [lo, hi]) = match (self.mode, part) {
-            (Mode::Turn, _) | (_, Part::View) => return 1.0,
+            (Mode::Turn, _) | (_, Part::View) | (_, Part::Ball) => return 1.0,
             (_, Part::Axis(k)) => (1.0 - dot(self.way(at, k), ahead).abs(), AXIS_FADE),
             (_, Part::Plane(n)) => (dot(self.way(at, n), ahead).abs(), PLANE_FADE),
         };
@@ -429,6 +449,15 @@ impl Gizmo {
                 let corner = |x: f32, y: f32| view.project(add(p, add(scale(u, x), scale(v, y))), size);
                 Some((vec![corner(a, a)?, corner(b, a)?, corner(b, b)?, corner(a, b)?], Shape::Square))
             }
+            (_, Part::Ball) => {
+                let c = view.project(p, size)?;
+                let r = RING * UNIT;
+                let point = |i: usize| {
+                    let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                    [c[0] + r * cos, c[1] + r * sin]
+                };
+                Some(((0..=SIDES).map(point).collect(), Shape::Ball))
+            }
             (mode, Part::View) => {
                 let c = view.project(p, size)?;
                 let (r, shape) = match mode {
@@ -471,7 +500,7 @@ impl Gizmo {
             }
             (_, Part::Plane(n)) => Some(Held::Point(in_plane(self.way(at, n))?)),
             (Mode::Move, Part::View) => Some(Held::Point(in_plane(view.ahead())?)),
-            (_, Part::View) => Some(Held::Screen(mouse)),
+            (_, Part::View | Part::Ball) => Some(Held::Screen(mouse)),
         }
     }
 }
@@ -733,5 +762,17 @@ mod tests {
         let near2 = |a: V2, b: V2| (a[0] - b[0]).abs() < 0.5 && (a[1] - b[1]).abs() < 0.5;
         assert!(near2(w[1], pixel([RING * LONG, 0.0, 0.0])) && near2(*w.last().unwrap(), pixel([0.0, RING * LONG, 0.0])));
         assert_eq!(w.len(), SIDES / 4 + 2, "a quarter of the ring");
+    }
+
+    #[test]
+    fn the_trackball_turns_freely() {
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
+        let c = pixel([0.0; 3]);
+        // Inside the rings, away from every ring: the trackball.
+        assert!(g.press(&v, SIZE, &AT, [c[0] + 0.3 * UNIT, c[1] + 0.3 * UNIT]));
+        assert_eq!(g.drag.as_ref().unwrap().part, Part::Ball);
+        // 20 points to the right: about the view's up (y here), 20 * BALL_TURN.
+        let t = g.apply(&v, SIZE, [c[0] + 0.3 * UNIT + 20.0, c[1] + 0.3 * UNIT], false).unwrap();
+        assert!(near(t.rotation, [0.0, 20.0 * BALL_TURN, 0.0]), "{:?}", t.rotation);
     }
 }
