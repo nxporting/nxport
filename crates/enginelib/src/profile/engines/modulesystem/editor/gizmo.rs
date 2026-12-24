@@ -101,6 +101,8 @@ struct Drag {
 pub struct Modal {
     pub mode: Mode,
     pub axis: Option<usize>,
+    /// Held to the object's own axis rather than the world's (the axis key pressed twice).
+    pub local: bool,
     from: Transform,
     start: V2,
 }
@@ -137,13 +139,7 @@ impl Gizmo {
     pub fn modal_line(&self, view: &View, size: V2) -> Option<([V2; 2], usize)> {
         let m = self.modal.as_ref()?;
         let k = m.axis?;
-        let way = match m.mode {
-            Mode::Size => {
-                let r = rotation_matrix(m.from.rotation);
-                [r[k], r[3 + k], r[6 + k]]
-            }
-            _ => AXES[k],
-        };
+        let way = Self::modal_way(m, k);
         // Far along the axis both ways, within what the view can project (in front of the eye).
         let reach = 1000.0 * Self::long(view, size, &m.from);
         let ends = [1.0f32, -1.0].map(|s| {
@@ -185,13 +181,29 @@ impl Gizmo {
     /// Begins a transform from the keyboard: the object at `at`, the mouse at `mouse`.
     pub fn begin_modal(&mut self, mode: Mode, at: &Transform, mouse: V2) {
         self.drag = None;
-        self.modal = Some(Modal { mode, axis: None, from: *at, start: mouse });
+        self.modal = Some(Modal { mode, axis: None, local: false, from: *at, start: mouse });
     }
 
-    /// Holds the keyboard transform to an axis; the same axis again frees it.
+    /// Holds the keyboard transform to an axis, as Blender's: the world's first, the same key again the object's own,
+    /// a third time free. (Sizing is always along the object's own axes.)
     pub fn modal_axis(&mut self, k: usize) {
         if let Some(m) = &mut self.modal {
-            m.axis = if m.axis == Some(k) { None } else { Some(k) };
+            (m.axis, m.local) = match (m.axis, m.local) {
+                (Some(a), false) if a == k && m.mode != Mode::Size => (Some(k), true),
+                (Some(a), _) if a == k => (None, false),
+                _ => (Some(k), m.mode == Mode::Size),
+            };
+        }
+    }
+
+    /// The direction a keyboard transform's axis `k` runs: the object's own (as it was when the transform began) or the
+    /// world's.
+    fn modal_way(m: &Modal, k: usize) -> V3 {
+        if m.local {
+            let r = rotation_matrix(m.from.rotation);
+            [r[k], r[3 + k], r[6 + k]]
+        } else {
+            AXES[k]
         }
     }
 
@@ -209,8 +221,9 @@ impl Gizmo {
         let c = view.project(t.position, size)?;
         match (m.mode, m.axis) {
             (Mode::Move, Some(k)) => {
-                let (a, b) = (along(view, size, &t, AXES[k], m.start)?, along(view, size, &t, AXES[k], mouse)?);
-                t.position = add(t.position, scale(AXES[k], b - a));
+                let way = Self::modal_way(m, k);
+                let (a, b) = (along(view, size, &t, way, m.start)?, along(view, size, &t, way, mouse)?);
+                t.position = add(t.position, scale(way, b - a));
             }
             (Mode::Move, None) => {
                 let (a, b) = (in_plane(view, size, &t, view.ahead(), m.start)?, in_plane(view, size, &t, view.ahead(), mouse)?);
@@ -220,9 +233,9 @@ impl Gizmo {
                 let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
                 let by = angle(mouse) - angle(m.start);
                 // About the view's direction, or about the axis as it faces the view (a turn clockwise on screen stays one).
-                let way = match axis {
-                    Some(k) if dot(AXES[k], view.ahead()) < 0.0 => scale(AXES[k], -1.0),
-                    Some(k) => AXES[k],
+                let way = match axis.map(|k| Self::modal_way(m, k)) {
+                    Some(w) if dot(w, view.ahead()) < 0.0 => scale(w, -1.0),
+                    Some(w) => w,
                     None => view.ahead(),
                 };
                 t.rotation = rotation_angles(product(about(way, by), rotation_matrix(t.rotation)));
@@ -820,5 +833,22 @@ mod tests {
         // 20 points to the right: about the view's up (y here), 20 * BALL_TURN.
         let t = g.apply(&v, SIZE, [c[0] + 0.3 * UNIT + 20.0, c[1] + 0.3 * UNIT], false).unwrap();
         assert!(near(t.rotation, [0.0, 20.0 * BALL_TURN, 0.0]), "{:?}", t.rotation);
+    }
+
+    #[test]
+    fn an_axis_key_cycles_world_own_free() {
+        let v = view();
+        let mut g = Gizmo::default();
+        // Turned a quarter about z: its own x is the world's y.
+        let at = Transform { rotation: [0.0, 0.0, std::f32::consts::FRAC_PI_2], ..AT };
+        g.begin_modal(Mode::Move, &at, pixel([0.0; 3]));
+        g.modal_axis(0);
+        let p = g.apply_modal(&v, SIZE, pixel([1.0, 1.0, 0.0])).unwrap().position;
+        assert!(p[1].abs() < 1e-3 && p[0] > 0.5, "world x: {p:?}");
+        g.modal_axis(0);
+        let p = g.apply_modal(&v, SIZE, pixel([1.0, 1.0, 0.0])).unwrap().position;
+        assert!(p[0].abs() < 1e-3 && p[1] > 0.5, "own x (world y): {p:?}");
+        g.modal_axis(0);
+        assert_eq!(g.modal.as_ref().unwrap().axis, None, "free");
     }
 }
