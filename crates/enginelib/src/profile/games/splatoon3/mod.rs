@@ -20,6 +20,16 @@ pub static V1_0_0: VersionProfile = VersionProfile {
     pacing_log: None,
 };
 
+fn options() -> crate::settings::SettingsPatch {
+    let mut s = crate::settings::SettingsPatch::default();
+    // nn::font's TextureCache (1.0.0 main+0x8502e0: a glyph's width) keeps one nn::fontll::ScalableFontEngine per core,
+    // chosen by nn::os::GetCurrentCoreNumber, and sets its font, scale and glyph without a lock. ModuleSystemWorker1 and
+    // SceneLowPriority are both on core 1: run at once they share that engine and one finds no font set (sdk
+    // FSS_set_scale / FSS_get_advance reading null) at boot. The console never runs threads of one core at once.
+    s.guest.guest_cores = Some(true);
+    s
+}
+
 pub static PROFILE: GameProfile = GameProfile {
     kind: GameKind::Splatoon3,
     name: "Splatoon 3",
@@ -29,7 +39,7 @@ pub static PROFILE: GameProfile = GameProfile {
     compute_has_preamble: true,
     versions: &[V1_0_0],
     shader_dirs: &[],
-    options: None,
+    options: Some(options),
     platform_options: None,
     presets: &[],
     module_patches: &[],
