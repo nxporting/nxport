@@ -264,8 +264,9 @@ const ALPHA: [f32; 2] = [0.6, 1.0];
 const LINE: f32 = 2.0;
 const PLANE_LINE: f32 = 1.0;
 const RING_LINE: f32 = 3.0;
-/// The turn's wedge colour, Blender's.
+/// The turn's wedge colour, and a dragged arrow's copy where the drag began, Blender's.
 const WEDGE: [f32; 4] = [0.8, 0.8, 0.8, 0.2];
+const GHOST: [f32; 4] = [0.5, 0.5, 0.5, 0.5];
 
 fn handle_color(part: Part, held: bool) -> [f32; 4] {
     let c = match part {
@@ -362,6 +363,14 @@ fn handles(ui: &Ui, st: &mut State) {
         if w.len() >= 2 {
             draw.add_line(w[0], w[1], c).thickness(1.0).build();
             draw.add_line(w[0], w[w.len() - 1], c).thickness(3.0).build();
+        }
+    }
+    // A dragged arrow's grey copy where the drag began, as Blender's (its arrow gizmo's interaction draw).
+    if let Some(g) = st.gizmo.ghost(&view, size) {
+        let p = poly(&g.line);
+        draw.add_line(p[0], p[1], GHOST).thickness(LINE).build();
+        if g.head.len() >= 3 {
+            draw.add_polyline(poly(&g.head), GHOST).filled(true).build();
         }
     }
     for h in st.gizmo.handles(&view, size, &now, mouse) {

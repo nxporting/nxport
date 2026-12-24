@@ -132,6 +132,17 @@ impl Gizmo {
         self.drag.is_some()
     }
 
+    /// The handle dragged and how the object was when the drag began (Blender leaves a grey copy of an arrow there).
+    pub fn ghost(&self, view: &View, size: V2) -> Option<Handle> {
+        let d = self.drag.as_ref()?;
+        let Part::Axis(_) = d.part else { return None };
+        if self.mode == Mode::Turn {
+            return None;
+        }
+        let (line, shape) = self.outline(view, size, &d.from, d.part)?;
+        Some(Handle { part: d.part, line, shape, held: false, front: Vec::new(), fade: 1.0, head: self.head(view, size, &d.from, d.part) })
+    }
+
     pub fn let_go(&mut self) {
         self.drag = None;
     }
