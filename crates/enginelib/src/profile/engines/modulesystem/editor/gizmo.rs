@@ -312,6 +312,46 @@ impl Gizmo {
         ((across - ACROSS) / ACROSS).clamp(0.0, 1.0)
     }
 
+    /// While a ring is dragged, the angle turned so far as Blender shows it: a wedge in the ring's plane from where the
+    /// drag took hold to where the mouse is now (its points in the picture, the middle first), and its axis.
+    pub fn wedge(&self, view: &View, size: V2, mouse: V2) -> Option<(Vec<V2>, usize)> {
+        let d = self.drag.as_ref()?;
+        let (Mode::Turn, Part::Axis(k), Held::Along(a)) = (self.mode, d.part, d.held) else { return None };
+        let Held::Along(b) = self.hold(view, size, &d.from, d.part, mouse)? else { return None };
+        let p = d.from.position;
+        let r = Self::long(view, &d.from);
+        let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
+        // The short way round, as the turn applied.
+        let mut by = b - a;
+        by -= (by / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+        let steps = ((by.abs() / std::f32::consts::TAU * SIDES as f32).ceil() as usize).max(1);
+        let mut points = vec![view.project(p, size)?];
+        for i in 0..=steps {
+            let (sin, cos) = (a + by * i as f32 / steps as f32).sin_cos();
+            points.push(view.project(add(p, add(scale(u, r * cos), scale(v, r * sin))), size)?);
+        }
+        Some((points, k))
+    }
+
+    /// The faint disc inside the rings (turning), as Blender's: its outline in the picture.
+    pub fn disc(&self, view: &View, size: V2, at: &Transform) -> Option<Vec<V2>> {
+        if self.mode != Mode::Turn {
+            return None;
+        }
+        let c = view.project(at.position, size)?;
+        // The rings' size in the picture where they face the view.
+        let edge = view.project(add(at.position, scale(view.right(), Self::long(view, at))), size)?;
+        let r = (edge[0] - c[0]).hypot(edge[1] - c[1]);
+        Some(
+            (0..SIDES)
+                .map(|i| {
+                    let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                    [c[0] + r * cos, c[1] + r * sin]
+                })
+                .collect(),
+        )
+    }
+
     /// An axis's head in the picture: a cone at the end of a moving arrow, a cube at the end of a sizing line (turned
     /// with the object), as the faces toward the eye, farthest first, each lit by how much it faces the eye.
     fn head(&self, view: &View, size: V2, at: &Transform, part: Part) -> Vec<(Vec<V2>, f32)> {
@@ -672,5 +712,17 @@ mod tests {
         assert!((0..SIDES).all(|i| front[i] == toward_eye(i)));
         // The ring about z faces the eye whole.
         assert!(g.front(&view(), &AT, Part::Axis(2)).iter().all(|f| *f));
+    }
+
+    #[test]
+    fn a_turn_shows_its_angle() {
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
+        assert!(g.press(&v, SIZE, &AT, pixel([LONG, 0.0, 0.0])));
+        let (w, k) = g.wedge(&v, SIZE, pixel([0.0, LONG, 0.0])).unwrap();
+        assert_eq!(k, 2);
+        assert_eq!(w[0], pixel([0.0; 3]), "from the middle");
+        let near2 = |a: V2, b: V2| (a[0] - b[0]).abs() < 0.5 && (a[1] - b[1]).abs() < 0.5;
+        assert!(near2(w[1], pixel([LONG, 0.0, 0.0])) && near2(*w.last().unwrap(), pixel([0.0, LONG, 0.0])));
+        assert_eq!(w.len(), SIDES / 4 + 2, "a quarter of the ring");
     }
 }

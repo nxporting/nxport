@@ -336,6 +336,21 @@ fn handles(ui: &Ui, st: &mut State) {
     }
     let draw = ui.get_background_draw_list();
     let over = st.game_hovered || st.gizmo.dragging();
+    // Turning, as Blender's: a faint disc inside the rings, and while a ring is dragged the angle turned so far.
+    if let Some(disc) = st.gizmo.disc(&view, size, &now) {
+        let disc: Vec<[f32; 2]> = disc.iter().map(|&p| on_screen(p)).collect();
+        let c = disc.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / disc.len() as f32, a[1] + p[1] / disc.len() as f32]);
+        for i in 0..disc.len() {
+            draw.add_triangle(c, disc[i], disc[(i + 1) % disc.len()], [1.0, 1.0, 1.0, 0.06]).filled(true).build();
+        }
+    }
+    if let Some((wedge, k)) = st.gizmo.wedge(&view, size, mouse) {
+        let w: Vec<[f32; 2]> = wedge.iter().map(|&p| on_screen(p)).collect();
+        let c = AXIS_COLORS[k];
+        for i in 1..w.len().saturating_sub(1) {
+            draw.add_triangle(w[0], w[i], w[i + 1], [c[0], c[1], c[2], 0.3]).filled(true).build();
+        }
+    }
     for h in st.gizmo.handles(&view, size, &now, mouse) {
         let held = h.held && over;
         if h.fade <= 0.0 {

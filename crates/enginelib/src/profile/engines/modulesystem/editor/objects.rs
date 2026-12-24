@@ -148,6 +148,10 @@ impl View {
         [self.axes[k * 3], self.axes[k * 3 + 1], self.axes[k * 3 + 2]]
     }
 
+    pub fn right(&self) -> [f32; 3] {
+        self.axis(0)
+    }
+
     pub fn ahead(&self) -> [f32; 3] {
         self.axis(2).map(|v| -v)
     }
