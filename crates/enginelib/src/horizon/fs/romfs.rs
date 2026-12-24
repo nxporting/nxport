@@ -85,6 +85,19 @@ pub(crate) fn romfs_dirs_in<'a>(layers: &'a [RomfsLayer], game: &Path, rel: &str
 
 /// What `dirs` hold, the first of a name winning: (name, whether a folder and size, if known). None if none could be read.
 pub(crate) fn merged_listing(dirs: &[ListedDir]) -> Option<Vec<(String, Option<(bool, u64)>)>> {
+    merged_listing_by_origin(dirs).map(|v| v.into_iter().map(|e| (e.name, e.kind)).collect())
+}
+
+/// One name of a merged listing: whether a folder and its size (if known), and whether a mod's layer provides it (the
+/// first layer that has the name wins).
+pub(crate) struct Listed {
+    pub name: String,
+    pub kind: Option<(bool, u64)>,
+    pub of_mod: bool,
+}
+
+/// merged_listing, each name with the layer it comes from.
+pub(crate) fn merged_listing_by_origin(dirs: &[ListedDir]) -> Option<Vec<Listed>> {
     let (mut found, mut seen, mut out) = (false, std::collections::HashSet::new(), Vec::new());
     for d in dirs {
         match d {
@@ -98,7 +111,7 @@ pub(crate) fn merged_listing(dirs: &[ListedDir]) -> Option<Vec<(String, Option<(
                         continue;
                     }
                     if seen.insert(name.clone()) {
-                        out.push((name, e.metadata().ok().map(|m| (m.is_dir(), m.len()))));
+                        out.push(Listed { name, kind: e.metadata().ok().map(|m| (m.is_dir(), m.len())), of_mod });
                     }
                 }
             }
@@ -106,13 +119,19 @@ pub(crate) fn merged_listing(dirs: &[ListedDir]) -> Option<Vec<(String, Option<(
                 found = true;
                 for e in *entries {
                     if seen.insert(e.name.clone()) {
-                        out.push((e.name.clone(), Some((e.is_dir, e.size))));
+                        out.push(Listed { name: e.name.clone(), kind: Some((e.is_dir, e.size)), of_mod: true });
                     }
                 }
             }
         }
     }
     found.then_some(out)
+}
+
+/// A RomFS folder as the game sees it with the mods over it: each name, whether a folder and its size, and whether a
+/// mod provides it. None if the folder is nowhere.
+pub(crate) fn listing(rel: &str) -> Option<Vec<Listed>> {
+    merged_listing_by_origin(&romfs_dirs_in(mod_romfs_layers(), &romfs_root(), rel))
 }
 
 /// The RomFS-relative part of a guest path, if it names the game's RomFS.

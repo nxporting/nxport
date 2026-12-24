@@ -16,6 +16,7 @@ pub mod freeze;
 pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
+pub mod assets;
 pub mod objects;
 pub mod picking;
 pub mod session;
@@ -25,6 +26,8 @@ pub mod session;
 pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod actor_panel;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod assets_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]

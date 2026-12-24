@@ -64,6 +64,8 @@ struct State {
     camera: Camera,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
+    /// The Assets window.
+    assets: super::assets_panel::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -98,6 +100,7 @@ impl Default for State {
             saving: None,
             journal: Journal::default(),
             gizmo: Gizmo::default(),
+            assets: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -117,6 +120,7 @@ static TOOLS: Tools = Tools {
     windows: &[
         Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
         Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
+        Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| actor_panel::draw(ui, &mut st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
@@ -470,6 +474,15 @@ fn handles(ui: &Ui, st: &mut State) {
                 }
             }
         }
+    }
+}
+
+/// The Assets window; a map double-clicked there opens in the Map file window.
+fn assets(ui: &Ui, st: &mut State) {
+    if let Some(super::assets_panel::Ask::OpenMap(path)) = st.assets.draw(ui) {
+        st.path = path;
+        st.load();
+        crate::host::workspace::show("ed_map_file");
     }
 }
 

@@ -9,7 +9,7 @@ use std::sync::Mutex;
 mod mods;
 #[cfg(nx_runtime)]
 pub mod mod_writer;
-mod romfs;
+pub(crate) mod romfs;
 pub(crate) mod romfs_patch;
 mod dirs;
 mod storage;
