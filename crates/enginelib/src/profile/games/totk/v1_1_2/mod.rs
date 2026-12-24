@@ -184,11 +184,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
-        actor_model: crate::profile::engines::modulesystem::editor::drawn_object::ActorModel::Component {
+        // main+0x6883c0 walks a model's units so: min(+0x10, u16 +0x248) entries of 0x38 bytes from [+0x18].
+        actor_model: crate::profile::engines::modulesystem::editor::drawn_object::ActorModel {
             components: 0x228,
             component: 0x8,
             method: 0xe8,
-            unit: 0x258,
+            units: crate::profile::engines::modulesystem::editor::drawn_object::Units { count: 0x10, cap: 0x248, list: 0x18, stride: 0x38 },
         },
         model: (0x45bdf40, 0x688c68),
         copies: Some((0x45c2a90, 0x2a47078)),
@@ -207,6 +208,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         told: 0x48,
     });
     #[cfg(nx_runtime)]
+    // The actor's type name (a C string) and its position (read as floats ~1800 times in main).
+    crate::profile::engines::modulesystem::engine::actor::actor::IDENTITY_AT.give(crate::profile::engines::modulesystem::engine::actor::actor::IdentityAt {
+        name: 0x218,
+        position: 0x2b4,
+    });
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
         state_made: 3,

@@ -30,6 +30,39 @@ impl Actor {
         read_u64(self.0 + AT.get()?.pre_actor).filter(|&p| p != 0)
     }
 
+    // Added methods.
+
+    /// The map entry it was made from, as the editor names entries: its PreActor where the version has them, else its
+    /// PlacementMgr record, by the same test as the list of placed actors (ActorMgr::placed). None for an actor the game
+    /// spawned at run time.
+    pub fn map_entry(&self) -> Option<u64> {
+        use crate::profile::engines::modulesystem::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::PreActor};
+        // SAFETY: self is an actor of the game's registry, read on the game's thread.
+        unsafe {
+            match PlacementMgr::instance().map(|m| m.slots()) {
+                Some(slots) => PreActor::of_live_actor(self.0, &slots).map(|s| s.pre_actor),
+                None => placement_mgr::entity_of_actor(self.0).map(|e| e.record),
+            }
+        }
+    }
+
+    /// Its type name (the actor's own, e.g. "NpcIdolNewsA").
+    pub fn name(&self) -> Option<String> {
+        let p = read_u64(self.0 + IDENTITY_AT.get()?.name).filter(|&p| p != 0)?;
+        let len = crate::guest::memory::readable_len(p, 256) as usize;
+        // SAFETY: a readable range of the game's memory.
+        let bytes = unsafe { std::slice::from_raw_parts(p as *const u8, len) };
+        let end = bytes.iter().position(|&b| b == 0)?;
+        std::str::from_utf8(&bytes[..end]).ok().map(str::to_string)
+    }
+
+    /// Where it is now.
+    pub fn position(&self) -> Option<[f32; 3]> {
+        let at = self.0 + IDENTITY_AT.get()?.position;
+        let f = |k: u64| crate::guest::memory::read_f32(at + 4 * k);
+        Some([f(0)?, f(1)?, f(2)?])
+    }
+
     /// Its pause groups (hashes of their names). A pause that stops either stops the actor; 0 is in none.
     pub fn pause_groups(&self) -> Option<[u32; 2]> {
         let at = AT.get()?;
@@ -69,3 +102,11 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// Where a version keeps an actor's type name (a C string pointer) and its position (three floats).
+pub struct IdentityAt {
+    pub name: u64,
+    pub position: u64,
+}
+
+pub static IDENTITY_AT: Given<IdentityAt> = Given::new();

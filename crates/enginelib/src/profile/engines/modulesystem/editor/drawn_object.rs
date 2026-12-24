@@ -92,32 +92,48 @@ unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
 
 /// The units a PreActor and its actor, if any, are drawn with. On the game's thread.
 pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
-    let some = |a: u64| read_u64(a).filter(|&v| v != 0);
     let rendered = move || crate::profile::engines::modulesystem::pre_actor_renderer::model(pre_actor);
-    let own = move || {
-        let actor = actor_of(pre_actor)?;
-        match l().actor_model {
-            ActorModel::Component { components, component, method, unit } => {
-                let component = some(some(actor + components)? + component)?;
-                let method = some(some(component)? + method).filter(|&m| readable_exec(m as usize))?;
-                // SAFETY: a live actor's component, its own method.
-                let model = unsafe { crate::guest::call(method as usize, &[component]) };
-                (model != 0).then(|| some(model + unit))?
-            }
-            ActorModel::Member { part, unit } => some(some(actor + part)? + unit),
-        }
+    let own = actor_of(pre_actor).map(actor_units).unwrap_or_default();
+    rendered().into_iter().chain(own)
+}
+
+/// The units a live actor's own model is drawn with: its model component's model (the component's own method), and
+/// that model's units as the game walks them. On the game's thread.
+pub fn actor_units(actor: u64) -> Vec<u64> {
+    let some = |a: u64| read_u64(a).filter(|&v| v != 0);
+    let m = &l().actor_model;
+    let model = || {
+        let component = some(some(actor + m.components)? + m.component)?;
+        let method = some(some(component)? + m.method).filter(|&f| readable_exec(f as usize))?;
+        // SAFETY: a live actor's component, its own method.
+        let model = unsafe { crate::guest::call(method as usize, &[component]) };
+        (model != 0).then_some(model)
     };
-    [rendered(), own()].into_iter().flatten()
+    let Some(model) = model() else { return Vec::new() };
+    let u = &m.units;
+    let count = crate::guest::memory::read_u32(model + u.count).unwrap_or(0);
+    let cap = crate::guest::memory::read_u32(model + u.cap).map_or(0, |v| v & 0xffff);
+    let Some(list) = some(model + u.list) else { return Vec::new() };
+    (0..count.min(cap) as u64).filter_map(|i| some(list + i * u.stride)).collect()
 }
 
 /// Where a version keeps it (main + offset) and its members.
-/// How an actor reaches the unit its model is drawn with.
-pub enum ActorModel {
-    /// Its components (+components), the model's (+component), that's method (vtable offset) for the model, and the
-    /// model's unit.
-    Component { components: u64, component: u64, method: u64, unit: u64 },
-    /// Its model part (+part) and that's unit.
-    Member { part: u64, unit: u64 },
+/// How an actor reaches the units its model is drawn with: its components (+components), the model's (+component),
+/// that's method (vtable offset) for the model, and the model's units.
+pub struct ActorModel {
+    pub components: u64,
+    pub component: u64,
+    pub method: u64,
+    pub units: Units,
+}
+
+/// A model's units, as the game walks them: min(count (u32), cap (u16)) entries of `stride` bytes from the pointer at
+/// +list, each starting with a unit.
+pub struct Units {
+    pub count: u64,
+    pub cap: u64,
+    pub list: u64,
+    pub stride: u64,
 }
 
 /// The live actor of what the editor lists (a PreActor, or the record of a map entity where the PlacementMgr keeps
