@@ -295,7 +295,8 @@ fn handles(ui: &Ui, st: &mut State) {
     if !ui.is_mouse_down(MouseButton::Left) {
         st.gizmo.let_go();
     }
-    if !io.want_text_input() {
+    // (Not during a keyboard transform: there digits type its value.)
+    if !io.want_text_input() && st.gizmo.modal.is_none() {
         for (key, mode) in [(Key::Key1, Mode::Move), (Key::Key2, Mode::Turn), (Key::Key3, Mode::Size)] {
             if ui.is_key_pressed(key) {
                 st.gizmo.set_mode(mode);
@@ -317,6 +318,21 @@ fn handles(ui: &Ui, st: &mut State) {
         for (key, k) in [(Key::X, 0), (Key::Y, 1), (Key::Z, 2)] {
             if !io.want_text_input() && ui.is_key_pressed(key) {
                 st.gizmo.modal_axis(k);
+            }
+        }
+        // A value typed in, as Blender's numeric input.
+        if !io.want_text_input() {
+            let digits = [Key::Key0, Key::Key1, Key::Key2, Key::Key3, Key::Key4, Key::Key5, Key::Key6, Key::Key7, Key::Key8, Key::Key9];
+            let pads = [Key::Keypad0, Key::Keypad1, Key::Keypad2, Key::Keypad3, Key::Keypad4, Key::Keypad5, Key::Keypad6, Key::Keypad7, Key::Keypad8, Key::Keypad9];
+            for (n, (d, p)) in digits.iter().zip(pads.iter()).enumerate() {
+                if ui.is_key_pressed(*d) || ui.is_key_pressed(*p) {
+                    st.gizmo.modal_type(char::from(b'0' + n as u8));
+                }
+            }
+            for (key, c) in [(Key::Period, '.'), (Key::KeypadDecimal, '.'), (Key::Minus, '-'), (Key::KeypadSubtract, '-'), (Key::Backspace, '\u{8}')] {
+                if ui.is_key_pressed(key) {
+                    st.gizmo.modal_type(c);
+                }
             }
         }
         if let Some(to) = st.gizmo.apply_modal(&view, size, mouse) {
@@ -371,6 +387,13 @@ fn handles(ui: &Ui, st: &mut State) {
     // the mouse (Blender's constraint line and help line).
     if let Some(([a, b], k)) = st.gizmo.modal_line(&view, size) {
         draw.add_line(on_screen(a), on_screen(b), handle_color(Part::Axis(k), true)).thickness(1.0).build();
+    }
+    // The value being typed, by the mouse (Blender shows it in the view's header).
+    if let Some(m) = st.gizmo.modal.as_ref().filter(|m| !m.typed.is_empty()) {
+        let axis = m.axis.map_or(String::new(), |k| format!("{}{} ", ["X", "Y", "Z"][k], if m.local { " (own)" } else { "" }));
+        let unit = if m.mode == Mode::Turn { "\u{b0}" } else { "" };
+        let at = on_screen([mouse[0] + 16.0, mouse[1] + 16.0]);
+        draw.add_text(at, [1.0, 1.0, 1.0, 1.0], format!("{axis}{}{unit}", m.typed));
     }
     if let Some(c) = st.gizmo.modal_centre(&view, size) {
         // Blender's help line (transform_draw_cursors.cc): dashes of half an 8-point period, first in the background

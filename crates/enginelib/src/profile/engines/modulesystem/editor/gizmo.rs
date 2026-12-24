@@ -103,6 +103,9 @@ pub struct Modal {
     pub axis: Option<usize>,
     /// Held to the object's own axis rather than the world's (the axis key pressed twice).
     pub local: bool,
+    /// A value typed in (Blender's numeric input): distance (moving, along the axis, else the view's right), degrees
+    /// (turning), factor (sizing); it replaces the mouse while it reads as a number.
+    pub typed: String,
     from: Transform,
     start: V2,
 }
@@ -181,7 +184,7 @@ impl Gizmo {
     /// Begins a transform from the keyboard: the object at `at`, the mouse at `mouse`.
     pub fn begin_modal(&mut self, mode: Mode, at: &Transform, mouse: V2) {
         self.drag = None;
-        self.modal = Some(Modal { mode, axis: None, local: false, from: *at, start: mouse });
+        self.modal = Some(Modal { mode, axis: None, local: false, typed: String::new(), from: *at, start: mouse });
     }
 
     /// Holds the keyboard transform to an axis, as Blender's: the world's first, the same key again the object's own,
@@ -193,6 +196,26 @@ impl Gizmo {
                 (Some(a), _) if a == k => (None, false),
                 _ => (Some(k), m.mode == Mode::Size),
             };
+        }
+    }
+
+    /// A key typed into the keyboard transform's value: a digit, '.', '-' (the sign, flipped), or '\u{8}' (one back).
+    pub fn modal_type(&mut self, c: char) {
+        let Some(m) = &mut self.modal else { return };
+        match c {
+            '0'..='9' => m.typed.push(c),
+            '.' if !m.typed.contains('.') => m.typed.push('.'),
+            '-' => {
+                if m.typed.starts_with('-') {
+                    m.typed.remove(0);
+                } else {
+                    m.typed.insert(0, '-');
+                }
+            }
+            '\u{8}' => {
+                m.typed.pop();
+            }
+            _ => {}
         }
     }
 
@@ -218,6 +241,24 @@ impl Gizmo {
     pub fn apply_modal(&self, view: &View, size: V2, mouse: V2) -> Option<Transform> {
         let m = self.modal.as_ref()?;
         let mut t = m.from;
+        if let Ok(v) = m.typed.parse::<f32>() {
+            match m.mode {
+                Mode::Move => {
+                    let way = m.axis.map_or(view.right(), |k| Self::modal_way(m, k));
+                    t.position = add(t.position, scale(way, v));
+                }
+                Mode::Turn => {
+                    let way = m.axis.map_or(scale(view.ahead(), -1.0), |k| Self::modal_way(m, k));
+                    t.rotation = rotation_angles(product(about(way, v.to_radians()), rotation_matrix(t.rotation)));
+                }
+                Mode::Size => {
+                    for i in (0..3).filter(|&i| m.axis.is_none_or(|k| k == i)) {
+                        t.scale[i] = (t.scale[i] * v).max(SMALLEST);
+                    }
+                }
+            }
+            return Some(t);
+        }
         let c = view.project(t.position, size)?;
         match (m.mode, m.axis) {
             (Mode::Move, Some(k)) => {
@@ -850,5 +891,27 @@ mod tests {
         assert!(p[0].abs() < 1e-3 && p[1] > 0.5, "own x (world y): {p:?}");
         g.modal_axis(0);
         assert_eq!(g.modal.as_ref().unwrap().axis, None, "free");
+    }
+
+    #[test]
+    fn a_typed_value_replaces_the_mouse() {
+        let v = view();
+        let mut g = Gizmo::default();
+        g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
+        g.modal_axis(1);
+        for c in "2.5".chars() {
+            g.modal_type(c);
+        }
+        let p = g.apply_modal(&v, SIZE, pixel([7.0, 7.0, 0.0])).unwrap().position;
+        assert!(near(p, [0.0, 2.5, 0.0]), "{p:?}");
+        g.modal_type('-');
+        assert!(near(g.apply_modal(&v, SIZE, pixel([7.0, 7.0, 0.0])).unwrap().position, [0.0, -2.5, 0.0]));
+        g.begin_modal(Mode::Turn, &AT, pixel([0.0; 3]));
+        g.modal_axis(2);
+        for c in "90".chars() {
+            g.modal_type(c);
+        }
+        let t = g.apply_modal(&v, SIZE, pixel([7.0, 7.0, 0.0])).unwrap();
+        assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
     }
 }
