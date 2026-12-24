@@ -152,6 +152,22 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // vtables' +0x58 entries.
     #[cfg(nx_runtime)]
     crate::profile::libs::sead_projection_aspect::install(base, mem_space, &ASPECT);
+    // nn::ui2d as TotK's (pane name +0xb0) with a pane's size after its scale; the layout calculations: the library's
+    // nn::ui2d::Layout::Calculate (main+0x38dc6f8) and the game's layout class's (main+0x858dc0), after their prologue.
+    crate::profile::libs::ui2d::AT.give(crate::profile::libs::ui2d::At {
+        layout_root: 0x18,
+        layout_name: 0x30,
+        layout_size: 0x28,
+        pane_translate: 0x30,
+        pane_scale: 0x48,
+        pane_flags: 0x58,
+        pane_name: 0xb0,
+        pane_children: 0x20,
+        pane_size: Some(0x50),
+        anim_list: None,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::libs::ui2d_screen_shape::install(base, mem_space, &crate::profile::libs::ui2d_screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive

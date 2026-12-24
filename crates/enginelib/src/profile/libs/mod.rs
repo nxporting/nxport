@@ -26,3 +26,5 @@ pub mod sead_math;
 pub mod sead_projection;
 pub mod sead_projection_aspect;
 pub mod ui2d;
+#[cfg(nx_runtime)]
+pub mod ui2d_screen_shape;

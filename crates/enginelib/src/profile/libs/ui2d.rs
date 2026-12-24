@@ -83,6 +83,26 @@ impl Pane {
         Some([at, at + 4])
     }
 
+    /// Where its size (width, height in layout units) is, where the version gives it.
+    pub fn size(&self) -> Option<[usize; 2]> {
+        let at = self.0 + AT.get()?.pane_size?;
+        Some([at, at + 4])
+    }
+
+    /// Its children, in their order.
+    pub fn children(&self) -> Vec<Pane> {
+        let Some(at) = AT.get() else { return Vec::new() };
+        let head = self.0 + at.pane_children;
+        let mut out = Vec::new();
+        // SAFETY: the game's list of the pane's children (a child's node at child + 8, its next pointer at node + 8).
+        let mut node = unsafe { *((head + 8) as *const usize) };
+        while node != head && node != 0 && out.len() < 4096 {
+            out.push(Pane(node - 8));
+            node = unsafe { *((node + 8) as *const usize) };
+        }
+        out
+    }
+
     pub fn scale(&self) -> Option<[usize; 2]> {
         let at = self.0 + AT.get()?.pane_scale;
         Some([at, at + 4])
@@ -191,6 +211,8 @@ pub struct At {
     pub pane_flags: usize,
     pub pane_name: usize,
     pub pane_children: usize,
+    /// Its size, where known.
+    pub pane_size: Option<usize>,
     /// The layout's list of AnimTransforms (its head), where a transform is linked into it, and its resource; where known.
     pub anim_list: Option<(usize, usize, usize)>,
 }

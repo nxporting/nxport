@@ -35,6 +35,7 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
     pane_flags: 0x58,
     pane_name: 0xb0,
     pane_children: 0x20,
+    pane_size: None,
     anim_list: Some((0x8, 0x8, 0x18)),
 };
 
