@@ -103,8 +103,9 @@ pub struct Modal {
     pub axis: Option<usize>,
     /// Held to the object's own axis rather than the world's (the axis key pressed twice).
     pub local: bool,
-    /// A value typed in (Blender's numeric input): distance (moving, along the axis, else the view's right), degrees
-    /// (turning), factor (sizing); it replaces the mouse while it reads as a number.
+    /// A value typed in (Blender's numeric input): distance (moving, along the held axis, else the world's x), degrees
+    /// (turning, about the held axis, else the view's direction), factor (sizing); it replaces the mouse while it reads as a
+    /// number.
     pub typed: String,
     from: Transform,
     start: V2,
@@ -244,11 +245,13 @@ impl Gizmo {
         if let Ok(v) = m.typed.parse::<f32>() {
             match m.mode {
                 Mode::Move => {
-                    let way = m.axis.map_or(view.right(), |k| Self::modal_way(m, k));
+                    // Unheld, along the world's x: Blender's numeric input fills x first.
+                    let way = m.axis.map_or(AXES[0], |k| Self::modal_way(m, k));
                     t.position = add(t.position, scale(way, v));
                 }
                 Mode::Turn => {
-                    let way = m.axis.map_or(scale(view.ahead(), -1.0), |k| Self::modal_way(m, k));
+                    // Unheld, about the view's direction into the picture: Blender's R 90 (checked against Blender 4.4.3).
+                    let way = m.axis.map_or(view.ahead(), |k| Self::modal_way(m, k));
                     t.rotation = rotation_angles(product(about(way, v.to_radians()), rotation_matrix(t.rotation)));
                 }
                 Mode::Size => {
