@@ -441,6 +441,7 @@ path), so the morning starts from a single status.
 - (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
   fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - (mac-worker) 05811ebd / 1ba78eff editor: ActorModel is now a struct (model component method + Units list walk), Actor::{name, position, map_entry}; runtime actors pick as Picked::Runtime, outlined blue: outline_objects takes a colour (Vulkan outline.rs / outline_paint.rs changed, check it builds and draws blue); workspace::set_picture_fit is set from vulkan/window.rs off macOS (letterboxed picture: verify clicks land on the object on Windows).
+- (mac-worker) f8bcdaba editor: pre_actor::PLACEMENT_AT (position / rotation / scale / actor link / re-take method) split from pre_actor::At, RecordAt lost actor_record, placement_mgr::actor_of_record removed (PreActor::actor covers records). Guest-side only; Windows: build, and a Splatoon 3 gizmo move should move the object.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
