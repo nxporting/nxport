@@ -18,6 +18,7 @@ pub mod gsys;
 pub mod hknp_compound_shape;
 #[cfg(nx_runtime)]
 pub mod phive_static_compound;
+pub mod sarc_writer;
 #[cfg(nx_runtime)]
 pub mod sead_archive_res;
 pub mod sead_hash_crc32;

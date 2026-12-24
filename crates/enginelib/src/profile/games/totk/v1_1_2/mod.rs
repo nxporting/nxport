@@ -343,6 +343,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         part_shape: 0x10,
     });
     #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
     crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
         instance: 0x471f6e0,
         room: 0x140,

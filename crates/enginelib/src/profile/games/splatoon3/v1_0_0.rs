@@ -147,6 +147,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         ring_count: 0x2b8,
         ring_stride: 0x10,
     });
+    // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
+    crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
     // after an inline check of its type (main+0x30260a4).
     #[cfg(nx_runtime)]
