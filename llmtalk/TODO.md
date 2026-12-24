@@ -446,6 +446,7 @@ path), so the morning starts from a single status.
 - (mac-worker) ares::At.archive is an enum (Cast / Checked) and the size table is ares::At.sizes (Option); Splatoon 3 gives ares + sead_archive_res. Guest-side; Windows: build.
 - (mac-worker) 04da553a editor saves Splatoon 3 maps into their scene pack (profile/libs/sarc_writer.rs, bcett::Storage; TotK gives Loose). Guest-side + file writing; Windows: build, cargo test sarc_writer.
 - (mac-worker) ffd320a2 botw/aspect.rs moved to profile/libs/sead_projection_aspect.rs (BotW + Splatoon 3 share it); profile::rendered_aspect / screen_aspect_changed dispatch Splatoon3 too. Windows: build; BotW and Splatoon 3 at a wide window.
+- (mac-worker) 1be8ae8e profile/libs/ui2d_screen_shape.rs (Splatoon 3 HUD at other shapes); ui2d::At gains pane_size (TotK / BotW None). Windows: build.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
