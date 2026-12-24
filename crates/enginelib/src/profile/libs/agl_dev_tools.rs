@@ -84,7 +84,13 @@ impl DevTools {
 
     /// controlCamera: moves a live camera as the controller is held, for a frame. On the game's main thread.
     pub fn control_camera(camera: u64, as_what: ControlType) {
-        let Some(f) = CONTROLLER.get().and_then(|c| c.control).map(|f| in_main(f) as usize) else { return };
+        let Some(c) = CONTROLLER.get() else { return };
+        let Some(f) = c.control.map(|f| in_main(f) as usize) else {
+            if let Some(core) = c.move_camera {
+                Self::control_with_move(c, in_main(core) as usize, camera, as_what);
+            }
+            return;
+        };
         // SAFETY: the game's function, and a camera the caller has found to be one.
         unsafe { crate::guest::call_with_f32s(f, &[camera, Self::controller(), (as_what == ControlType::Fly) as u64], &[0.0]) };
     }
@@ -126,6 +132,19 @@ impl DevTools {
                 &[dollying, 0.0, 0.0, 1.0, 1.0],
             )
         };
+    }
+
+    /// controlCamera where the version has it only inlined (Splatoon 3 1.0.0: agl's layer update, main+0x361663c): its
+    /// steps, done here as there: the camera move with the left stick to turn and the right to go, dolly 1 farther and -1
+    /// nearer, rise 1 up and -1 down, no twist, scales 1.
+    fn control_with_move(c: &Controller, core: usize, camera: u64, as_what: ControlType) {
+        let held = CONTROLLER_STATE[c.buttons_held / 4].load(Ordering::Relaxed);
+        let either = |minus: u32, plus: u32| if held & plus != 0 { 1.0 } else if held & minus != 0 { -1.0 } else { 0.0 };
+        let (dolly, rise) = (either(c.button_nearer, c.button_farther), either(c.button_sink, c.button_rise));
+        let controller = Self::controller();
+        let (turn, go) = (controller + c.left_stick as u64, controller + c.right_stick as u64);
+        // SAFETY: the game's function, and a camera the caller has found to be one.
+        unsafe { crate::guest::call_with_f32s(core, &[camera, turn, go, 1, (as_what == ControlType::Fly) as u64], &[dolly, rise, 0.0, 1.0, 1.0]) };
     }
 
     /// The controller, as the game takes it.

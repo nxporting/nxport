@@ -254,7 +254,7 @@ impl PreActor {
 }
 
 /// The quaternion (x, y, z, w) of a rotation matrix by rows.
-fn quaternion(m: &[f32; 9]) -> [f32; 4] {
+pub(crate) fn quaternion(m: &[f32; 9]) -> [f32; 4] {
     let trace = m[0] + m[4] + m[8];
     if trace > 0.0 {
         let s = (trace + 1.0).sqrt() * 2.0;

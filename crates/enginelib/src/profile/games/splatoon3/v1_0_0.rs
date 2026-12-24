@@ -78,10 +78,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         position: 0x28c,
     });
     crate::profile::engines::modulesystem::editor::picking::install();
-    // agl's layer debug cameras are the editor's free camera here (the game has no camera of its own for it), so they
-    // are set up whether or not the debug heap setting is on.
     #[cfg(nx_runtime)]
-    {
+    if crate::settings::get().debug.agl_debug_heap {
         crate::profile::libs::agl_renderer::install(
             base,
             mem_space,
@@ -134,6 +132,26 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         move_camera: Some(0x35f14a0),
         speed: None,
     });
+    // The editor's camera takes the main camera as the game's states do (main+0x1010de0 has 31 callers).
+    super::camera_module::install(
+        mem_space,
+        super::camera_module::At {
+            module: 0x580c3b0,
+            main_camera: 0xe8,
+            set_controller: 0x1010de0,
+            controller: 0x120,
+            state: 0xd4,
+            look_at: 0x190,
+            projection: 0x220,
+            method_update: 0x28,
+            method_state: 0x30,
+            matrix: 0x8,
+            eye: 0x38,
+            method_matrix: 0x20,
+            projection_fovy: 0xa0,
+            projection_aspect: 0xb0,
+        },
+    );
     crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
     crate::profile::engines::modulesystem::editor::ui::register();
 }

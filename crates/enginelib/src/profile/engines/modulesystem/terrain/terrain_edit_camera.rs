@@ -40,6 +40,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         println!("[!] Editor camera: main+{site:#x}: {e}");
     }
     if AT.give(addrs) {
+        crate::profile::engines::modulesystem::editor::camera::CAMERA.give(crate::profile::engines::modulesystem::editor::camera::Camera { state, set, drag, view, eye });
         crate::profile::game_thread::between_frames(update);
     }
 }

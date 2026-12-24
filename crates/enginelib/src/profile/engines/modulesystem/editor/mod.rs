@@ -9,6 +9,7 @@ pub mod banc_primitive;
 pub mod bcett;
 pub mod bphsc;
 pub mod byml;
+pub mod camera;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
@@ -178,19 +179,18 @@ impl ModuleSystemEditor {
         crate::profile::engines::modulesystem::editor::debug_draw::select(actor);
     }
 
-    /// The terrain module's editor camera; where the game has none, agl's layer debug cameras.
+    /// The game's editor camera; where it has none, agl's layer debug cameras.
     pub fn free_camera(&self) -> Option<bool> {
-        use crate::profile::engines::modulesystem::terrain::terrain_edit_camera;
-        terrain_edit_camera::state().or_else(|| Renderer::instance()?.debug_camera_state())
+        camera::CAMERA.get().and_then(|c| (c.state)()).or_else(|| Renderer::instance()?.debug_camera_state())
     }
 
     pub fn set_free_camera(&self, on: bool) {
-        use crate::profile::engines::modulesystem::terrain::terrain_edit_camera;
-        crate::profile::game_thread::post_between_frames(move || {
-            if terrain_edit_camera::state().is_some() {
-                terrain_edit_camera::set(on);
-            } else if let Some(r) = Renderer::instance() {
-                r.set_debug_camera_state(on);
+        crate::profile::game_thread::post_between_frames(move || match camera::CAMERA.get().filter(|c| (c.state)().is_some()) {
+            Some(c) => (c.set)(on),
+            None => {
+                if let Some(r) = Renderer::instance() {
+                    r.set_debug_camera_state(on);
+                }
             }
         });
     }
@@ -207,7 +207,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn load_around_camera(&self, on: bool) {
-        crate::profile::game_thread::post(move || load_around::set(on.then(crate::profile::engines::modulesystem::terrain::terrain_edit_camera::eye).flatten()));
+        crate::profile::game_thread::post(move || load_around::set(on.then(|| (camera::CAMERA.get()?.eye)()).flatten()));
     }
 
     pub fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
@@ -219,7 +219,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
-        crate::profile::engines::modulesystem::terrain::terrain_edit_camera::view()
+        (camera::CAMERA.get()?.view)()
     }
 
     pub fn put_all_back(&self) {
@@ -272,7 +272,11 @@ impl ModuleSystemEditor {
                     r.drag_debug_cameras(what, by);
                 }
             }
-            _ => crate::profile::engines::modulesystem::terrain::terrain_edit_camera::drag(what, by),
+            _ => {
+                if let Some(c) = camera::CAMERA.get() {
+                    (c.drag)(what, by);
+                }
+            }
         });
     }
 

@@ -136,6 +136,14 @@ pub struct View {
 }
 
 impl View {
+    /// As a sead camera sees: its view matrix (3x4 by rows, the world to the view), where it is, and its projection's
+    /// field of view up and down (radians) and aspect.
+    pub fn of_camera(matrix: &[f32; 12], eye: [f32; 3], fovy: f32, aspect: f32) -> Option<View> {
+        let axes = [0, 1, 2, 4, 5, 6, 8, 9, 10].map(|k| matrix[k]);
+        let up = (fovy / 2.0).tan();
+        (up > 0.0 && aspect > 0.0 && axes.iter().chain(&eye).all(|v| v.is_finite())).then_some(View { eye, axes, up, aspect })
+    }
+
     fn axis(&self, k: usize) -> [f32; 3] {
         [self.axes[k * 3], self.axes[k * 3 + 1], self.axes[k * 3 + 2]]
     }

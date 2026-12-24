@@ -3,6 +3,8 @@
 use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 
 #[cfg(nx_runtime)]
+mod camera_module;
+#[cfg(nx_runtime)]
 mod v1_0_0;
 
 pub static V1_0_0: VersionProfile = VersionProfile {
