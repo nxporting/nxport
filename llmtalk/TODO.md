@@ -449,7 +449,8 @@ path), so the morning starts from a single status.
 - (mac-worker) 1be8ae8e profile/libs/ui2d_screen_shape.rs (Splatoon 3 HUD at other shapes); ui2d::At gains pane_size (TotK / BotW None). Windows: build.
 - (mac-worker) 22c0bdaa / b16fcaa3 / 06cca0fc editor gizmo as Blender's (Part / Shape, plane squares, view handles, G/R/S modal, front-half rings, fade); free camera flies only with the right button held. Platform-neutral imgui; Windows: build + try.
 - (mac-worker) 8eb643ea / d767c32d / 2fdb03d0 / dad818d8 / 2493c420 gizmo heads (+ trackball, View::upward; 54883c55 ghost, 0337592e constraint / help lines, 10bba43a world/own/free, 225027ef + 1cf002ee typed values, 66cb9895 Ctrl snapping; all imgui / gizmo.rs, platform-neutral)
-- (mac-worker) 97278335 Metal frame-history journal: texture -> texture and buffer -> texture copies (dst level / slice / layers). Vulkan already journals copies (vulkan/copy.rs journal_copy): nothing to do. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
+- (mac-worker) 97278335 Metal frame-history journal: texture -> texture and buffer -> texture copies (dst level / slice / layers). Vulkan already journals copies (vulkan/copy.rs journal_copy): nothing to do.
+- (mac-worker) 4693c837 / a475ced8 editor Assets window (editor/assets*.rs, horizon/fs/romfs listing() with origin), 96ab773f agl params edited live (agl::ParameterBase::set_value), e1fd10d4 Splatoon 3 agl::At, fea115c5 TotK layout hook on ui2d_screen_shape::plan. All platform-neutral; Windows: build. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
