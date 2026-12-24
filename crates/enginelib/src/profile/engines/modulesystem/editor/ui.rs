@@ -15,7 +15,7 @@ use super::actor_panel;
 use super::objects::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
-use super::gizmo::{Gizmo, Mode};
+use super::gizmo::{Gizmo, Mode, Part, Shape};
 use super::journal::Journal;
 use super::byml::Byml;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project, DEFAULT_MOD};
@@ -252,9 +252,22 @@ fn camera_hint(ui: &Ui, [x, y, w, h]: [f32; 4], hint: &str) {
     }
 }
 
-/// The arrows' colours: x red, y green, z blue, as the game's own axes; and that of the one held.
-const ARROWS: [[f32; 4]; 3] = [[1.0, 0.25, 0.25, 1.0], [0.3, 0.9, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]];
-const ARROW_HELD: [f32; 4] = [1.0, 0.85, 0.2, 1.0];
+/// The handles' colours, Blender's: x red, y green, z blue, the view's white. One under the mouse (or dragged) is drawn
+/// lighter.
+const AXIS_COLORS: [[f32; 4]; 3] = [[1.0, 0.2, 0.32, 1.0], [0.545, 0.863, 0.0, 1.0], [0.157, 0.565, 1.0, 1.0]];
+const VIEW_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.8];
+
+fn handle_color(part: Part, held: bool) -> [f32; 4] {
+    let c = match part {
+        Part::Axis(k) | Part::Plane(k) => AXIS_COLORS[k],
+        Part::View => VIEW_COLOR,
+    };
+    if held {
+        [0, 1, 2, 3].map(|i| if i == 3 { 1.0 } else { c[i] + (1.0 - c[i]) * 0.5 })
+    } else {
+        c
+    }
+}
 
 /// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike).
 fn handles(ui: &Ui, st: &mut State) {
@@ -287,19 +300,37 @@ fn handles(ui: &Ui, st: &mut State) {
     }
     let draw = ui.get_background_draw_list();
     let over = st.game_hovered || st.gizmo.dragging();
-    let turning = st.gizmo.mode == Mode::Turn;
-    for (handle, color) in st.gizmo.handles(&view, size, &now, mouse).into_iter().zip(ARROWS) {
-        let Some(h) = handle else { continue };
-        let (color, thick) = if h.held && over { (ARROW_HELD, 5.0) } else { (color, 3.0) };
-        for l in h.line.windows(2) {
-            draw.add_line(on_screen(l[0]), on_screen(l[1]), color).thickness(thick).build();
-        }
-        if let Some(end) = h.line.last().filter(|_| !turning).map(|&e| on_screen(e)) {
-            if st.gizmo.mode == Mode::Size {
-                let corner = |by: f32| [end[0] + by, end[1] + by];
-                draw.add_rect(corner(-5.0), corner(5.0), color).filled(true).build();
-            } else {
-                draw.add_circle(end, 6.0, color).filled(true).build();
+    for h in st.gizmo.handles(&view, size, &now, mouse) {
+        let held = h.held && over;
+        let color = handle_color(h.part, held);
+        let points: Vec<[f32; 2]> = h.line.iter().map(|&p| on_screen(p)).collect();
+        let thick = if held { 4.0 } else { 2.5 };
+        match h.shape {
+            Shape::Square => {
+                let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 }];
+                draw.add_triangle(points[0], points[1], points[2], fill).filled(true).build();
+                draw.add_triangle(points[0], points[2], points[3], fill).filled(true).build();
+            }
+            Shape::Ring | Shape::Circle => {
+                for l in points.windows(2) {
+                    draw.add_line(l[0], l[1], color).thickness(thick).build();
+                }
+            }
+            Shape::Arrow | Shape::Cube => {
+                let (from, end) = (points[0], points[1]);
+                draw.add_line(from, end, color).thickness(thick).build();
+                let (dx, dy) = (end[0] - from[0], end[1] - from[1]);
+                let len = dx.hypot(dy).max(1e-3);
+                let (ux, uy) = (dx / len, dy / len);
+                if h.shape == Shape::Arrow {
+                    // A cone seen from the side: a triangle from the end outward.
+                    let (l, w) = (16.0, 6.0);
+                    let tip = [end[0] + ux * l, end[1] + uy * l];
+                    draw.add_triangle([end[0] - uy * w, end[1] + ux * w], [end[0] + uy * w, end[1] - ux * w], tip, color).filled(true).build();
+                } else {
+                    let c = [end[0] + ux * 6.0, end[1] + uy * 6.0];
+                    draw.add_rect([c[0] - 6.0, c[1] - 6.0], [c[0] + 6.0, c[1] + 6.0], color).filled(true).build();
+                }
             }
         }
     }

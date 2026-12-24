@@ -1,12 +1,14 @@
-// The handles of the selected object: three arrows, a drag of which moves it along one; three rings, which turn it about the
-// same; or three arrows of its own, which size it.
+// The handles of the selected object, as Blender's transform gizmo has them. Moving: an arrow along each axis, a square
+// in each plane between two axes (moves in that plane), and a circle in the middle (moves in the view's plane). Turning:
+// a ring about each axis and an outer ring about the view's direction. Sizing: a line with a cube along each of the
+// object's own axes, a square in each plane between two (sizes those two), and the middle circle (sizes every way).
 
 use super::objects::{rotation_angles, rotation_matrix, Transform, View};
 
 type V3 = [f32; 3];
 type V2 = [f32; 2];
 
-/// How long an arrow is in the picture (of its height), and how near the mouse takes hold of one (pixels).
+/// How long an arrow is in the picture (of its height), and how near the mouse takes hold of a handle (pixels).
 const LENGTH: f32 = 0.15;
 const REACH: f32 = 9.0;
 /// An arrow seen nearly end on can't be dragged, nor a ring from the side: how much of it must be across the view.
@@ -14,6 +16,11 @@ const ACROSS: f32 = 0.1;
 /// The sides of a ring.
 const SIDES: usize = 48;
 const SMALLEST: f32 = 0.01;
+/// The plane squares: from and to how far out along their two axes (of an arrow's length).
+const SQUARE: [f32; 2] = [0.25, 0.45];
+/// The middle circle's radius and the outer ring's (of an arrow's length in the picture).
+const MIDDLE: f32 = 0.2;
+const OUTER: f32 = 1.2;
 
 pub const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -26,11 +33,37 @@ pub enum Mode {
     Size,
 }
 
-/// A handle that is dragged: which, how the object was, and where the mouse took hold of it (along the arrow, or the angle).
+/// One handle: along (or about) an axis, in the plane across an axis (the two others), or the view's own.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Part {
+    Axis(usize),
+    Plane(usize),
+    View,
+}
+
+/// How a handle is drawn: a line ending in a cone (arrow) or a cube, a closed ring, a filled square, a circle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shape {
+    Arrow,
+    Cube,
+    Ring,
+    Square,
+    Circle,
+}
+
+/// Where the mouse took hold: along an arrow or angle on a ring, a point in a plane, or a place in the picture.
+#[derive(Clone, Copy)]
+enum Held {
+    Along(f32),
+    Point(V3),
+    Screen(V2),
+}
+
+/// A handle that is dragged: which, how the object was, and where the mouse took hold of it.
 struct Drag {
-    axis: usize,
+    part: Part,
     from: Transform,
-    held: f32,
+    held: Held,
 }
 
 #[derive(Default)]
@@ -39,9 +72,11 @@ pub struct Gizmo {
     drag: Option<Drag>,
 }
 
-/// A handle in the picture: the points of its line, and whether the mouse is on it (or drags it).
+/// A handle in the picture: which, its points, how it is drawn, and whether the mouse is on it (or drags it).
 pub struct Handle {
+    pub part: Part,
     pub line: Vec<V2>,
+    pub shape: Shape,
     pub held: bool,
 }
 
@@ -61,111 +96,217 @@ impl Gizmo {
     }
 
     /// The handles of an object at `at` in a picture of `size`, with the mouse at `mouse`.
-    pub fn handles(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> [Option<Handle>; 3] {
+    pub fn handles(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> Vec<Handle> {
         let on = match &self.drag {
-            Some(d) => Some(d.axis),
+            Some(d) => Some(d.part),
             None => self.under(view, size, at, mouse),
         };
-        [0, 1, 2].map(|k| Some(Handle { line: self.line(view, size, at, k)?, held: on == Some(k) }))
+        self.parts()
+            .into_iter()
+            .filter_map(|part| {
+                let (line, shape) = self.outline(view, size, at, part)?;
+                Some(Handle { part, line, shape, held: on == Some(part) })
+            })
+            .collect()
     }
 
     /// The mouse was pressed. Returns whether it takes hold of a handle.
     pub fn press(&mut self, view: &View, size: V2, at: &Transform, mouse: V2) -> bool {
-        self.drag = self.under(view, size, at, mouse).and_then(|axis| {
-            Some(Drag { axis, from: *at, held: self.value(view, size, at, axis, mouse)? })
-        });
+        self.drag = self.under(view, size, at, mouse).and_then(|part| Some(Drag { part, from: *at, held: self.hold(view, size, at, part, mouse)? }));
         self.drag.is_some()
     }
 
-    /// How the object is now that the mouse is there; with `all`, sized alike every way.
+    /// How the object is now that the mouse is there; with `all`, an axis or plane sizes alike every way.
     pub fn apply(&self, view: &View, size: V2, mouse: V2, all: bool) -> Option<Transform> {
         let d = self.drag.as_ref()?;
-        let (mut t, k) = (d.from, d.axis);
-        let now = self.value(view, size, &d.from, k, mouse)?;
-        match self.mode {
-            Mode::Move => t.position = add(t.position, scale(AXES[k], now - d.held)),
-            Mode::Turn => t.rotation = rotation_angles(product(turn(k, now - d.held), rotation_matrix(t.rotation))),
-            Mode::Size if d.held.abs() < 1e-3 => return None,
-            Mode::Size => {
-                let by = now / d.held;
+        let mut t = d.from;
+        let now = self.hold(view, size, &d.from, d.part, mouse)?;
+        match (self.mode, d.part, d.held, now) {
+            (Mode::Move, Part::Axis(k), Held::Along(a), Held::Along(b)) => t.position = add(t.position, scale(AXES[k], b - a)),
+            (Mode::Move, _, Held::Point(a), Held::Point(b)) => t.position = add(t.position, sub(b, a)),
+            (Mode::Turn, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
+                t.rotation = rotation_angles(product(about(AXES[k], b - a), rotation_matrix(t.rotation)));
+            }
+            (Mode::Turn, Part::View, Held::Screen(a), Held::Screen(b)) => {
+                let c = view.project(t.position, size)?;
+                let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
+                // The picture's y goes down: a turn clockwise on screen is about the view's direction.
+                t.rotation = rotation_angles(product(about(view.ahead(), angle(b) - angle(a)), rotation_matrix(t.rotation)));
+            }
+            (Mode::Size, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
+                if a.abs() < 1e-3 {
+                    return None;
+                }
                 for i in (0..3).filter(|&i| all || i == k) {
-                    t.scale[i] = (t.scale[i] * by).max(SMALLEST);
+                    t.scale[i] = (t.scale[i] * b / a).max(SMALLEST);
                 }
             }
+            (Mode::Size, Part::Plane(n), Held::Point(a), Held::Point(b)) => {
+                let m = rotation_matrix(t.rotation);
+                let own = |i: usize| [m[i], m[3 + i], m[6 + i]];
+                for i in (0..3).filter(|&i| i != n) {
+                    let (from, to) = (dot(sub(a, t.position), own(i)), dot(sub(b, t.position), own(i)));
+                    if from.abs() < 1e-3 {
+                        return None;
+                    }
+                    let by = to / from;
+                    for j in (0..3).filter(|&j| if all { true } else { j == i }) {
+                        t.scale[j] = (d.from.scale[j] * by).max(SMALLEST);
+                    }
+                }
+            }
+            (Mode::Size, Part::View, Held::Screen(a), Held::Screen(b)) => {
+                let c = view.project(t.position, size)?;
+                let (from, to) = ((a[0] - c[0]).hypot(a[1] - c[1]), (b[0] - c[0]).hypot(b[1] - c[1]));
+                if from < 1.0 {
+                    return None;
+                }
+                t.scale = t.scale.map(|s| (s * to / from).max(SMALLEST));
+            }
+            _ => return None,
         }
         Some(t)
     }
 
-    /// The handle under the mouse: the nearest.
-    fn under(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> Option<usize> {
-        let far = |k| {
-            let line = self.line(view, size, at, k)?;
-            line.windows(2).map(|l| off(mouse, l[0], l[1])).min_by(f32::total_cmp).map(|f| (f, k))
-        };
-        (0..3).filter_map(far).filter(|f| f.0 < REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+    /// The parts this mode has.
+    fn parts(&self) -> Vec<Part> {
+        let axes = (0..3).map(Part::Axis);
+        match self.mode {
+            Mode::Turn => axes.chain([Part::View]).collect(),
+            _ => axes.chain((0..3).map(Part::Plane)).chain([Part::View]).collect(),
+        }
     }
 
-    /// The way a handle goes.
-    fn way(&self, at: &Transform, axis: usize) -> V3 {
+    /// The handle under the mouse: one whose square or middle circle it is inside, else the nearest line or ring.
+    fn under(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> Option<Part> {
+        let far = |part: Part| {
+            let (line, shape) = self.outline(view, size, at, part)?;
+            let near = line.windows(2).map(|l| off(mouse, l[0], l[1])).min_by(f32::total_cmp)?;
+            let into = match shape {
+                Shape::Square => inside(mouse, &line),
+                Shape::Circle => inside(mouse, &line[..line.len() - 1]),
+                _ => false,
+            };
+            // Inside one takes it before any line that passes there (every arrow starts in the middle).
+            Some((if into { -1.0 } else { near }, part))
+        };
+        self.parts().into_iter().filter_map(far).filter(|f| f.0 < REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+    }
+
+    /// An object's own axis `k` (sizing), else the world's.
+    fn way(&self, at: &Transform, k: usize) -> V3 {
         match self.mode {
             Mode::Size => {
                 let m = rotation_matrix(at.rotation);
-                [m[axis], m[3 + axis], m[6 + axis]]
+                [m[k], m[3 + k], m[6 + k]]
             }
-            _ => AXES[axis],
+            _ => AXES[k],
         }
     }
 
-    /// A handle's line in the picture.
-    fn line(&self, view: &View, size: V2, at: &Transform, axis: usize) -> Option<Vec<V2>> {
-        let (p, way) = (at.position, self.way(at, axis));
-        let long = dot(sub(p, view.eye), view.ahead()) * view.up * 2.0 * LENGTH;
-        let facing = dot(way, normal(sub(p, view.eye)));
-        if self.mode == Mode::Turn {
-            if facing.abs() < ACROSS {
-                return None;
-            }
-            let (u, v) = (AXES[(axis + 1) % 3], AXES[(axis + 2) % 3]);
-            let point = |i: usize| {
-                let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                view.project(add(p, add(scale(u, long * cos), scale(v, long * sin))), size)
-            };
-            return (0..=SIDES).map(point).collect();
-        }
-        if 1.0 - facing * facing < ACROSS * ACROSS {
-            return None;
-        }
-        Some(vec![view.project(p, size)?, view.project(add(p, scale(way, long)), size)?])
+    /// An arrow's length in the world at the object.
+    fn long(view: &View, at: &Transform) -> f32 {
+        dot(sub(at.position, view.eye), view.ahead()) * view.up * 2.0 * LENGTH
     }
 
-    /// Where on a handle the mouse is: how far along its arrow, or at what angle of its ring.
-    fn value(&self, view: &View, size: V2, at: &Transform, axis: usize, mouse: V2) -> Option<f32> {
-        let (ray, way, between) = (view.ray(mouse, size), self.way(at, axis), sub(at.position, view.eye));
-        let (rr, rw) = (dot(ray, ray), dot(ray, way));
-        if self.mode == Mode::Turn {
-            if rw * rw < ACROSS * ACROSS * rr * 0.1 {
-                return None;
+    /// A handle's points in the picture and how it is drawn (None where it can't be dragged from here).
+    fn outline(&self, view: &View, size: V2, at: &Transform, part: Part) -> Option<(Vec<V2>, Shape)> {
+        let p = at.position;
+        let long = Self::long(view, at);
+        let toward = normal(sub(p, view.eye));
+        match (self.mode, part) {
+            (Mode::Turn, Part::Axis(k)) => {
+                if dot(AXES[k], toward).abs() < ACROSS {
+                    return None;
+                }
+                let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
+                Some((ring(view, size, p, u, v, long)?, Shape::Ring))
             }
-            let there = sub(scale(ray, dot(between, way) / rw), between);
-            return Some(dot(there, AXES[(axis + 2) % 3]).atan2(dot(there, AXES[(axis + 1) % 3])));
+            (_, Part::Axis(k)) => {
+                let way = self.way(at, k);
+                let facing = dot(way, toward);
+                if 1.0 - facing * facing < ACROSS * ACROSS {
+                    return None;
+                }
+                let shape = if self.mode == Mode::Size { Shape::Cube } else { Shape::Arrow };
+                Some((vec![view.project(p, size)?, view.project(add(p, scale(way, long)), size)?], shape))
+            }
+            (_, Part::Plane(n)) => {
+                if dot(self.way(at, n), toward).abs() < ACROSS {
+                    return None;
+                }
+                let (u, v) = (self.way(at, (n + 1) % 3), self.way(at, (n + 2) % 3));
+                let [a, b] = SQUARE.map(|s| s * long);
+                let corner = |x: f32, y: f32| view.project(add(p, add(scale(u, x), scale(v, y))), size);
+                Some((vec![corner(a, a)?, corner(b, a)?, corner(b, b)?, corner(a, b)?], Shape::Square))
+            }
+            (mode, Part::View) => {
+                let c = view.project(p, size)?;
+                let r = LENGTH * size[1] * if mode == Mode::Turn { OUTER } else { MIDDLE };
+                let point = |i: usize| {
+                    let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                    [c[0] + r * cos, c[1] + r * sin]
+                };
+                Some(((0..=SIDES).map(point).collect(), if mode == Mode::Turn { Shape::Ring } else { Shape::Circle }))
+            }
         }
-        let apart = rr - rw * rw;
-        if apart < ACROSS * ACROSS * rr * 0.1 {
-            return None;
+    }
+
+    /// Where on a handle the mouse is: along its arrow or the angle on its ring, its point in the handle's plane, or the
+    /// mouse's place.
+    fn hold(&self, view: &View, size: V2, at: &Transform, part: Part, mouse: V2) -> Option<Held> {
+        let (ray, between) = (view.ray(mouse, size), sub(at.position, view.eye));
+        let rr = dot(ray, ray);
+        let in_plane = |n: V3| {
+            let rn = dot(ray, n);
+            (rn * rn >= ACROSS * ACROSS * rr * 0.1).then(|| add(view.eye, scale(ray, dot(between, n) / rn)))
+        };
+        match (self.mode, part) {
+            (Mode::Turn, Part::Axis(k)) => {
+                let there = sub(in_plane(AXES[k])?, at.position);
+                Some(Held::Along(dot(there, AXES[(k + 2) % 3]).atan2(dot(there, AXES[(k + 1) % 3]))))
+            }
+            (_, Part::Axis(k)) => {
+                let way = self.way(at, k);
+                let rw = dot(ray, way);
+                let apart = rr - rw * rw;
+                if apart < ACROSS * ACROSS * rr * 0.1 {
+                    return None;
+                }
+                Some(Held::Along((rw * dot(ray, between) - rr * dot(way, between)) / apart))
+            }
+            (_, Part::Plane(n)) => Some(Held::Point(in_plane(self.way(at, n))?)),
+            (Mode::Move, Part::View) => Some(Held::Point(in_plane(view.ahead())?)),
+            (_, Part::View) => Some(Held::Screen(mouse)),
         }
-        Some((rw * dot(ray, between) - rr * dot(way, between)) / apart)
     }
 }
 
-/// The matrix (by rows) that turns by an angle about an axis.
-fn turn(axis: usize, by: f32) -> [f32; 9] {
-    let (sin, cos) = by.sin_cos();
-    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-    let mut m = [0.0; 9];
-    m[axis * 4] = 1.0;
-    (m[u * 4], m[v * 4]) = (cos, cos);
-    (m[u * 3 + v], m[v * 3 + u]) = (-sin, sin);
-    m
+/// A ring about `p` in the plane of `u` and `v`, of radius `r`, in the picture.
+fn ring(view: &View, size: V2, p: V3, u: V3, v: V3, r: f32) -> Option<Vec<V2>> {
+    let point = |i: usize| {
+        let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
+        view.project(add(p, add(scale(u, r * cos), scale(v, r * sin))), size)
+    };
+    (0..=SIDES).map(point).collect()
+}
+
+/// The matrix (by rows) that turns by an angle about a unit axis.
+fn about(a: V3, by: f32) -> [f32; 9] {
+    let (s, c) = by.sin_cos();
+    let t = 1.0 - c;
+    let [x, y, z] = a;
+    [
+        t * x * x + c,
+        t * x * y - s * z,
+        t * x * z + s * y,
+        t * x * y + s * z,
+        t * y * y + c,
+        t * y * z - s * x,
+        t * x * z - s * y,
+        t * y * z + s * x,
+        t * z * z + c,
+    ]
 }
 
 fn product(a: [f32; 9], b: [f32; 9]) -> [f32; 9] {
@@ -177,6 +318,13 @@ fn off(p: V2, a: V2, b: V2) -> f32 {
     let (d, e) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
     let t = ((e[0] * d[0] + e[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
     (e[0] - t * d[0]).hypot(e[1] - t * d[1])
+}
+
+/// Whether a point is inside a convex polygon (either winding).
+fn inside(p: V2, poly: &[V2]) -> bool {
+    let side = |a: V2, b: V2| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    let s: Vec<f32> = (0..poly.len()).map(|i| side(poly[i], poly[(i + 1) % poly.len()])).collect();
+    s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0)
 }
 
 fn dot(a: V3, b: V3) -> f32 {
@@ -219,6 +367,9 @@ mod tests {
         sub(a, b).iter().all(|d| d.abs() < 1e-2)
     }
 
+    /// An arrow's length here: 10 * 0.5 * 2 * LENGTH.
+    const LONG: f32 = 1.5;
+
     #[test]
     fn a_place_and_its_ray_agree() {
         let v = view();
@@ -232,30 +383,69 @@ mod tests {
     fn a_drag_moves_along_its_arrow_alone() {
         let (v, mut g) = (view(), Gizmo::default());
         assert!(!g.press(&v, SIZE, &AT, [100.0, 100.0]));
-        assert!(g.press(&v, SIZE, &AT, pixel([0.5, 0.0, 0.0])));
-        assert!(near(g.apply(&v, SIZE, pixel([0.5, 0.0, 0.0]), false).unwrap().position, [0.0; 3]), "it does not jump");
-        let to = pixel([3.0, 0.0, 0.0]);
-        let p = g.apply(&v, SIZE, to, false).unwrap().position;
+        assert!(g.press(&v, SIZE, &AT, pixel([1.2, 0.0, 0.0])));
+        assert_eq!(g.drag.as_ref().unwrap().part, Part::Axis(0));
+        assert!(near(g.apply(&v, SIZE, pixel([1.2, 0.0, 0.0]), false).unwrap().position, [0.0; 3]), "it does not jump");
+        let p = g.apply(&v, SIZE, pixel([3.7, 0.0, 0.0]), false).unwrap().position;
         assert!(near(p, [2.5, 0.0, 0.0]), "{p:?}");
-        assert!(g.line(&v, SIZE, &AT, 2).is_none(), "end on");
+        assert!(g.outline(&v, SIZE, &AT, Part::Axis(2)).is_none(), "end on");
+    }
+
+    #[test]
+    fn a_square_moves_in_its_plane() {
+        let (v, mut g) = (view(), Gizmo::default());
+        let mid = (SQUARE[0] + SQUARE[1]) / 2.0 * LONG;
+        assert!(g.press(&v, SIZE, &AT, pixel([mid, mid, 0.0])));
+        assert_eq!(g.drag.as_ref().unwrap().part, Part::Plane(2));
+        let p = g.apply(&v, SIZE, pixel([mid + 1.0, mid - 2.0, 0.0]), false).unwrap().position;
+        assert!(near(p, [1.0, -2.0, 0.0]), "{p:?}");
+    }
+
+    #[test]
+    fn the_middle_moves_in_the_views_plane() {
+        let (v, mut g) = (view(), Gizmo::default());
+        assert!(g.press(&v, SIZE, &AT, pixel([0.0; 3])));
+        assert_eq!(g.drag.as_ref().unwrap().part, Part::View);
+        let p = g.apply(&v, SIZE, pixel([0.5, 0.25, 0.0]), false).unwrap().position;
+        assert!(near(p, [0.5, 0.25, 0.0]), "{p:?}");
     }
 
     #[test]
     fn a_drag_turns_about_its_ring() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, drag: None });
-        let r = 10.0 * 0.5 * 2.0 * LENGTH;
-        assert!(g.press(&v, SIZE, &AT, pixel([r, 0.0, 0.0])));
-        let t = g.apply(&v, SIZE, pixel([0.0, r, 0.0]), false).unwrap();
+        assert!(g.press(&v, SIZE, &AT, pixel([LONG, 0.0, 0.0])));
+        let t = g.apply(&v, SIZE, pixel([0.0, LONG, 0.0]), false).unwrap();
         assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
-        assert!(g.line(&v, SIZE, &AT, 0).is_none(), "from the side");
+        assert!(g.outline(&v, SIZE, &AT, Part::Axis(0)).is_none(), "from the side");
+    }
+
+    #[test]
+    fn the_outer_ring_turns_about_the_view() {
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, drag: None });
+        let r = LENGTH * SIZE[1] * OUTER;
+        let c = pixel([0.0; 3]);
+        assert!(g.press(&v, SIZE, &AT, [c[0] + r, c[1]]));
+        assert_eq!(g.drag.as_ref().unwrap().part, Part::View);
+        // A quarter turn up the picture (counter-clockwise as seen) turns the object a quarter about +z.
+        let t = g.apply(&v, SIZE, [c[0], c[1] - r], false).unwrap();
+        assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
     }
 
     #[test]
     fn a_drag_sizes_the_way_it_goes() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Size, drag: None });
-        assert!(g.press(&v, SIZE, &AT, pixel([1.0, 0.0, 0.0])));
-        assert!(near(g.apply(&v, SIZE, pixel([2.0, 0.0, 0.0]), false).unwrap().scale, [2.0, 1.0, 1.0]));
-        assert!(near(g.apply(&v, SIZE, pixel([2.0, 0.0, 0.0]), true).unwrap().scale, [2.0, 2.0, 2.0]));
+        assert!(g.press(&v, SIZE, &AT, pixel([1.2, 0.0, 0.0])));
+        assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), false).unwrap().scale, [2.0, 1.0, 1.0]));
+        assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), true).unwrap().scale, [2.0, 2.0, 2.0]));
         assert!(g.apply(&v, SIZE, pixel([-5.0, 0.0, 0.0]), false).unwrap().scale[0] > 0.0);
+    }
+
+    #[test]
+    fn the_middle_sizes_every_way() {
+        let (v, mut g) = (view(), Gizmo { mode: Mode::Size, drag: None });
+        let c = pixel([0.0; 3]);
+        assert!(g.press(&v, SIZE, &AT, [c[0] + 10.0, c[1]]));
+        let t = g.apply(&v, SIZE, [c[0] + 20.0, c[1]], false).unwrap();
+        assert!(near(t.scale, [2.0, 2.0, 2.0]), "{:?}", t.scale);
     }
 }
