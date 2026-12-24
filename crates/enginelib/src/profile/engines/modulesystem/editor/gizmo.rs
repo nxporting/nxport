@@ -13,6 +13,13 @@ const LENGTH: f32 = 0.15;
 const REACH: f32 = 9.0;
 /// An arrow seen nearly end on can't be dragged, nor a ring from the side: how much of it must be across the view.
 const ACROSS: f32 = 0.1;
+/// Where an axis line starts (outside the middle circle), and its head: a cone (moving) of this length and radius, or
+/// a cube (sizing) of this half size, all of an arrow's length.
+const GAP: f32 = 0.25;
+const CONE: [f32; 2] = [0.22, 0.07];
+const CUBE: f32 = 0.06;
+/// The sides of a cone.
+const CONE_SIDES: usize = 16;
 /// The sides of a ring.
 const SIDES: usize = 48;
 const SMALLEST: f32 = 0.01;
@@ -93,6 +100,8 @@ pub struct Handle {
     pub front: Vec<bool>,
     /// How much it shows (1 across the view, fading to 0 as an arrow turns end on or a square edge on).
     pub fade: f32,
+    /// An axis's head, a cone or a cube, as the faces toward the eye, farthest first, each with how lit it is (0..1).
+    pub head: Vec<(Vec<V2>, f32)>,
 }
 
 impl Gizmo {
@@ -179,7 +188,8 @@ impl Gizmo {
             .filter_map(|part| {
                 let (line, shape) = self.outline(view, size, at, part)?;
                 let (front, fade) = (self.front(view, at, part), self.fade(view, at, part));
-                Some(Handle { part, line, shape, held: on == Some(part), front, fade })
+                let head = self.head(view, size, at, part);
+                Some(Handle { part, line, shape, held: on == Some(part), front, fade, head })
             })
             .collect()
     }
@@ -302,6 +312,61 @@ impl Gizmo {
         ((across - ACROSS) / ACROSS).clamp(0.0, 1.0)
     }
 
+    /// An axis's head in the picture: a cone at the end of a moving arrow, a cube at the end of a sizing line (turned
+    /// with the object), as the faces toward the eye, farthest first, each lit by how much it faces the eye.
+    fn head(&self, view: &View, size: V2, at: &Transform, part: Part) -> Vec<(Vec<V2>, f32)> {
+        let (Mode::Move | Mode::Size, Part::Axis(k)) = (self.mode, part) else { return Vec::new() };
+        let long = Self::long(view, at);
+        let way = self.way(at, k);
+        let end = add(at.position, scale(way, long));
+        // Faces as (centre, outward normal, corners).
+        let mut faces: Vec<(V3, V3, Vec<V3>)> = Vec::new();
+        if self.mode == Mode::Move {
+            let [length, radius] = CONE.map(|c| c * long);
+            let a = normal(cross(way, if way[0].abs() < 0.9 { AXES[0] } else { AXES[1] }));
+            let b = cross(way, a);
+            let tip = add(end, scale(way, length));
+            let rim = |i: usize| {
+                let (sin, cos) = (i as f32 / CONE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                add(end, add(scale(a, radius * cos), scale(b, radius * sin)))
+            };
+            for i in 0..CONE_SIDES {
+                let (sin, cos) = ((i as f32 + 0.5) / CONE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                let out = normal(add(scale(add(scale(a, cos), scale(b, sin)), length), scale(way, radius)));
+                let corners = vec![rim(i), rim(i + 1), tip];
+                faces.push((scale(add(add(corners[0], corners[1]), corners[2]), 1.0 / 3.0), out, corners));
+            }
+            faces.push((end, scale(way, -1.0), (0..CONE_SIDES).map(rim).collect()));
+        } else {
+            let h = CUBE * long;
+            let c = add(end, scale(way, h));
+            let axes = [self.way(at, 0), self.way(at, 1), self.way(at, 2)];
+            for (i, n) in axes.iter().enumerate() {
+                for side in [1.0f32, -1.0] {
+                    let n = scale(*n, side);
+                    let (u, v) = (axes[(i + 1) % 3], axes[(i + 2) % 3]);
+                    let fc = add(c, scale(n, h));
+                    let corner = |x: f32, y: f32| add(fc, add(scale(u, x * h), scale(v, y * h)));
+                    faces.push((fc, n, vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]));
+                }
+            }
+        }
+        let mut shown: Vec<(f32, Vec<V2>, f32)> = faces
+            .into_iter()
+            .filter_map(|(centre, n, corners)| {
+                let to_eye = sub(view.eye, centre);
+                let lit = dot(n, normal(to_eye));
+                if lit <= 0.0 {
+                    return None;
+                }
+                let points = corners.iter().map(|&q| view.project(q, size)).collect::<Option<Vec<V2>>>()?;
+                Some((dot(to_eye, to_eye), points, lit))
+            })
+            .collect();
+        shown.sort_by(|a, b| b.0.total_cmp(&a.0));
+        shown.into_iter().map(|(_, points, lit)| (points, lit)).collect()
+    }
+
     /// An object's own axis `k` (sizing), else the world's.
     fn way(&self, at: &Transform, k: usize) -> V3 {
         match self.mode {
@@ -338,7 +403,7 @@ impl Gizmo {
                     return None;
                 }
                 let shape = if self.mode == Mode::Size { Shape::Cube } else { Shape::Arrow };
-                Some((vec![view.project(p, size)?, view.project(add(p, scale(way, long)), size)?], shape))
+                Some((vec![view.project(add(p, scale(way, GAP * long)), size)?, view.project(add(p, scale(way, long)), size)?], shape))
             }
             (_, Part::Plane(n)) => {
                 if dot(self.way(at, n), toward).abs() < ACROSS {
@@ -449,6 +514,10 @@ fn inside(p: V2, poly: &[V2]) -> bool {
     let side = |a: V2, b: V2| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     let s: Vec<f32> = (0..poly.len()).map(|i| side(poly[i], poly[(i + 1) % poly.len()])).collect();
     s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0)
+}
+
+fn cross(a: V3, b: V3) -> V3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn dot(a: V3, b: V3) -> f32 {

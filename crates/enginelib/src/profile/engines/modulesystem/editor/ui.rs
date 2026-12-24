@@ -265,10 +265,11 @@ fn handle_color(part: Part, held: bool) -> [f32; 4] {
         Part::Axis(k) | Part::Plane(k) => AXIS_COLORS[k],
         Part::View => VIEW_COLOR,
     };
+    // As Blender's: idle handles at 60% opacity, the one under the mouse whole and lighter.
     if held {
-        [0, 1, 2, 3].map(|i| if i == 3 { 1.0 } else { c[i] + (1.0 - c[i]) * 0.5 })
+        [0, 1, 2, 3].map(|i| if i == 3 { 1.0 } else { c[i] + (1.0 - c[i]) * 0.35 })
     } else {
-        c
+        [c[0], c[1], c[2], c[3] * 0.6]
     }
 }
 
@@ -343,7 +344,7 @@ fn handles(ui: &Ui, st: &mut State) {
         let mut color = handle_color(h.part, held);
         color[3] *= h.fade;
         let points: Vec<[f32; 2]> = h.line.iter().map(|&p| on_screen(p)).collect();
-        let thick = if held { 4.0 } else { 2.5 };
+        let thick = if held { 3.0 } else { 2.0 };
         match h.shape {
             Shape::Square => {
                 let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 } * h.fade];
@@ -359,19 +360,15 @@ fn handles(ui: &Ui, st: &mut State) {
                 }
             }
             Shape::Arrow | Shape::Cube => {
-                let (from, end) = (points[0], points[1]);
-                draw.add_line(from, end, color).thickness(thick).build();
-                let (dx, dy) = (end[0] - from[0], end[1] - from[1]);
-                let len = dx.hypot(dy).max(1e-3);
-                let (ux, uy) = (dx / len, dy / len);
-                if h.shape == Shape::Arrow {
-                    // A cone seen from the side: a triangle from the end outward.
-                    let (l, w) = (16.0, 6.0);
-                    let tip = [end[0] + ux * l, end[1] + uy * l];
-                    draw.add_triangle([end[0] - uy * w, end[1] + ux * w], [end[0] + uy * w, end[1] - ux * w], tip, color).filled(true).build();
-                } else {
-                    let c = [end[0] + ux * 6.0, end[1] + uy * 6.0];
-                    draw.add_rect([c[0] - 6.0, c[1] - 6.0], [c[0] + 6.0, c[1] + 6.0], color).filled(true).build();
+                draw.add_line(points[0], points[1], color).thickness(thick).build();
+                // The head's faces, farthest first, shaded by how much each faces the eye.
+                for (face, lit) in &h.head {
+                    let shade = 0.45 + 0.55 * lit;
+                    let fill = [color[0] * shade, color[1] * shade, color[2] * shade, color[3]];
+                    let face: Vec<[f32; 2]> = face.iter().map(|&p| on_screen(p)).collect();
+                    for i in 1..face.len().saturating_sub(1) {
+                        draw.add_triangle(face[0], face[i], face[i + 1], fill).filled(true).build();
+                    }
                 }
             }
         }
