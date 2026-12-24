@@ -2,6 +2,31 @@
 
 /// Installs this version's hooks, before the game's code runs.
 pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
+    // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
+    // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
+    // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
+        slot_get_type: 0x38,
+        slot_ptr: 0x58,
+        slot_size: 0x60,
+        next: 0x10,
+        name_hash: 0x08,
+        obj_param_head: 0x08,
+        obj_param_count: 0x18,
+        obj_next: 0x20,
+        obj_name: 0x28,
+        list_obj_head: 0x08,
+        list_list_head: 0x18,
+        list_next: 0x30,
+        list_name: 0x40,
+        env_mgr_list: 0x90,
+        env_type_list_index: 0x48,
+        env_type_info_stride: 0x28,
+        env_type_info_icon: 0x18,
+        env_type_info: 0x5997c48,
+        env_icon_names: 0x57226d0,
+    });
     crate::profile::engines::modulesystem::engine::module::module_system::install(
         base,
         mem_space,
