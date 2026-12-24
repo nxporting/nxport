@@ -255,22 +255,24 @@ fn camera_hint(ui: &Ui, [x, y, w, h]: [f32; 4], hint: &str) {
     }
 }
 
-/// The handles' colours, Blender's: x red, y green, z blue, the view's white. One under the mouse (or dragged) is drawn
-/// lighter.
-const AXIS_COLORS: [[f32; 4]; 3] = [[1.0, 0.2, 0.32, 1.0], [0.545, 0.863, 0.0, 1.0], [0.157, 0.565, 1.0, 1.0]];
-const VIEW_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.8];
+/// The handles' colours: Blender 4.4's default theme (axis_x / y / z, gizmo_view_align).
+const AXIS_COLORS: [[f32; 3]; 3] = [[1.0, 0.2, 0.3216], [0.5451, 0.8627, 0.0], [0.1569, 0.5647, 1.0]];
+const VIEW_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
+/// Opacity of a handle idle and under the mouse (or dragged), Blender's.
+const ALPHA: [f32; 2] = [0.6, 1.0];
+/// Line widths (points), Blender's: axis lines and circles, plane outlines, rings.
+const LINE: f32 = 2.0;
+const PLANE_LINE: f32 = 1.0;
+const RING_LINE: f32 = 3.0;
+/// The turn's wedge colour, Blender's.
+const WEDGE: [f32; 4] = [0.8, 0.8, 0.8, 0.2];
 
 fn handle_color(part: Part, held: bool) -> [f32; 4] {
     let c = match part {
         Part::Axis(k) | Part::Plane(k) => AXIS_COLORS[k],
         Part::View => VIEW_COLOR,
     };
-    // As Blender's: idle handles at 60% opacity, the one under the mouse whole and lighter.
-    if held {
-        [0, 1, 2, 3].map(|i| if i == 3 { 1.0 } else { c[i] + (1.0 - c[i]) * 0.35 })
-    } else {
-        [c[0], c[1], c[2], c[3] * 0.6]
-    }
+    [c[0], c[1], c[2], ALPHA[held as usize]]
 }
 
 /// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike); G / R / S do the same
@@ -336,23 +338,26 @@ fn handles(ui: &Ui, st: &mut State) {
     }
     let draw = ui.get_background_draw_list();
     let over = st.game_hovered || st.gizmo.dragging();
-    // Turning, as Blender's: a faint disc inside the rings, and while a ring is dragged the angle turned so far.
-    if let Some(disc) = st.gizmo.disc(&view, size, &now) {
-        // One polygon each (imgui smooths every filled shape's edge: shapes built of triangles show their seams).
-        let disc: Vec<[f32; 2]> = disc.iter().map(|&p| on_screen(p)).collect();
-        draw.add_polyline(disc, [1.0, 1.0, 1.0, 0.06]).filled(true).build();
-    }
+    // Drawn as Blender 4.4 draws its transform gizmo (sizes in gizmo.rs, colours and widths above), each filled shape one
+    // polygon (imgui smooths every filled shape's edge: shapes built of triangles show their seams).
+    let poly = |points: &[[f32; 2]]| -> Vec<[f32; 2]> { points.iter().map(|&p| on_screen(p)).collect() };
+    // Turning: while a ring is dragged, the angle turned so far.
     if let Some((wedge, k)) = st.gizmo.wedge(&view, size, mouse) {
-        let w: Vec<[f32; 2]> = wedge.iter().map(|&p| on_screen(p)).collect();
-        let c = AXIS_COLORS[k];
+        let w = poly(&wedge);
         // In pieces of at most a quarter turn, each convex.
         let quarter = super::gizmo::SIDES / 4;
         let mut i = 1;
         while i + 1 < w.len() {
             let end = (i + quarter).min(w.len() - 1);
             let piece: Vec<[f32; 2]> = std::iter::once(w[0]).chain(w[i..=end].iter().copied()).collect();
-            draw.add_polyline(piece, [c[0], c[1], c[2], 0.3]).filled(true).build();
+            draw.add_polyline(piece, WEDGE).filled(true).build();
             i = end;
+        }
+        // The lines from the middle to where the turn began (thin) and to where it is now.
+        let c = handle_color(Part::Axis(k), true);
+        if w.len() >= 2 {
+            draw.add_line(w[0], w[1], c).thickness(1.0).build();
+            draw.add_line(w[0], w[w.len() - 1], c).thickness(3.0).build();
         }
     }
     for h in st.gizmo.handles(&view, size, &now, mouse) {
@@ -362,63 +367,40 @@ fn handles(ui: &Ui, st: &mut State) {
         }
         let mut color = handle_color(h.part, held);
         color[3] *= h.fade;
-        let points: Vec<[f32; 2]> = h.line.iter().map(|&p| on_screen(p)).collect();
-        let thick = if held { 3.0 } else { 2.0 };
+        let points = poly(&h.line);
+        let ring = |points: &[[f32; 2]], width: f32, front: &[bool]| {
+            for (i, l) in points.windows(2).enumerate() {
+                // The far half shows while the ring is dragged, as Blender's.
+                if st.gizmo.dragging() && held || front.get(i).copied().unwrap_or(true) {
+                    draw.add_line(l[0], l[1], color).thickness(width).build();
+                }
+            }
+        };
         match h.shape {
             Shape::Square => {
-                let fill = [color[0], color[1], color[2], if held { 0.8 } else { 0.45 } * h.fade];
-                draw.add_polyline(points.clone(), fill).filled(true).build();
+                draw.add_polyline(points.clone(), [color[0], color[1], color[2], color[3] * 0.5]).filled(true).build();
+                let mut closed = points.clone();
+                closed.push(points[0]);
+                draw.add_polyline(closed, color).thickness(PLANE_LINE).build();
             }
-            Shape::Ring | Shape::Circle => {
-                for (i, l) in points.windows(2).enumerate() {
-                    // The far half shows while the ring is dragged, as Blender's.
-                    if st.gizmo.dragging() && held || h.front.get(i).copied().unwrap_or(true) {
-                        draw.add_line(l[0], l[1], color).thickness(thick).build();
-                    }
-                }
+            Shape::Ring => ring(&points, if matches!(h.part, Part::Axis(_)) { RING_LINE } else { LINE }, &h.front),
+            Shape::Circle => ring(&points, LINE, &[]),
+            Shape::Annulus => {
+                ring(&points, LINE, &[]);
+                let c = points.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / points.len() as f32, a[1] + p[1] / points.len() as f32]);
+                let k = super::gizmo::ANNULUS_INNER;
+                let inner: Vec<[f32; 2]> = points.iter().map(|p| [c[0] + (p[0] - c[0]) * k, c[1] + (p[1] - c[1]) * k]).collect();
+                ring(&inner, LINE, &[]);
             }
             Shape::Arrow | Shape::Cube => {
-                draw.add_line(points[0], points[1], color).thickness(thick).build();
-                // The head: a cone as its solid outline, a cube face by face (shaded by how much each faces the eye),
-                // each one polygon.
-                let shaded = |lit: f32| {
-                    let shade = 0.55 + 0.45 * lit;
-                    [color[0] * shade, color[1] * shade, color[2] * shade, color[3]]
-                };
-                if h.shape == Shape::Arrow {
-                    let all: Vec<[f32; 2]> = h.head.iter().flat_map(|(f, _)| f.iter().map(|&p| on_screen(p))).collect();
-                    let lit = h.head.iter().map(|f| f.1).fold(0.0f32, f32::max);
-                    if all.len() >= 3 {
-                        draw.add_polyline(hull(all), shaded(lit)).filled(true).build();
-                    }
-                } else {
-                    for (face, lit) in &h.head {
-                        let face: Vec<[f32; 2]> = face.iter().map(|&p| on_screen(p)).collect();
-                        draw.add_polyline(face, shaded(*lit)).filled(true).build();
-                    }
+                draw.add_line(points[0], points[1], color).thickness(LINE).build();
+                // The head in one flat colour, as Blender's.
+                if h.head.len() >= 3 {
+                    draw.add_polyline(poly(&h.head), color).filled(true).build();
                 }
             }
         }
     }
-}
-
-/// The convex hull of points in the picture (counter-clockwise).
-fn hull(mut p: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    let turn = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    let mut out: Vec<[f32; 2]> = Vec::new();
-    for pass in 0..2 {
-        let start = out.len();
-        let iter: Box<dyn Iterator<Item = &[f32; 2]>> = if pass == 0 { Box::new(p.iter()) } else { Box::new(p.iter().rev()) };
-        for &q in iter {
-            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 {
-                out.pop();
-            }
-            out.push(q);
-        }
-        out.pop();
-    }
-    out
 }
 
 /// How far the mouse may move in a click (pixels).

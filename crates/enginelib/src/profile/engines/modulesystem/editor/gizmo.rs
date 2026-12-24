@@ -8,26 +8,38 @@ use super::objects::{rotation_angles, rotation_matrix, Transform, View};
 type V3 = [f32; 3];
 type V2 = [f32; 2];
 
-/// How long an arrow is in the picture (of its height), and how near the mouse takes hold of a handle (pixels).
-const LENGTH: f32 = 0.15;
+// Sizes are Blender 4.4's (editors/transform/transform_gizmo_3d.cc, gizmo_library arrow3d / dial3d / primitive3d), in
+// gizmo units: a unit is the gizmo size preference's 75 points on screen, wherever the object is.
+
+/// A gizmo unit on screen (points), and how near the mouse takes hold of a handle (points).
+const UNIT: f32 = 75.0;
 const REACH: f32 = 9.0;
-/// An arrow seen nearly end on can't be dragged, nor a ring from the side: how much of it must be across the view.
+/// For the ray maths: how far from edge on a line or plane must be.
 const ACROSS: f32 = 0.1;
-/// Where an axis line starts (outside the middle circle), and its head: a cone (moving) of this length and radius, or
-/// a cube (sizing) of this half size, all of an arrow's length.
-const GAP: f32 = 0.25;
-const CONE: [f32; 2] = [0.22, 0.07];
-const CUBE: f32 = 0.06;
-/// The sides of a cone.
-const CONE_SIDES: usize = 16;
+/// Blender's ranges in which an axis (1 - |cos| of its angle to the view) and a plane (|cos| of its normal's) fade out:
+/// hidden below the first, whole above the second.
+const AXIS_FADE: [f32; 2] = [0.02, 0.1];
+const PLANE_FADE: [f32; 2] = [0.175, 0.25];
+/// An axis line from and to (units); its head: a cone of this length and radius beyond the end (moving), or a cube of
+/// this half size just beyond it (sizing).
+const STEM: [f32; 2] = [0.2, 1.0];
+const CONE: [f32; 2] = [0.25, 0.06];
+const CUBE: f32 = 0.05;
+/// The sides of a cone (Blender's 8).
+const CONE_SIDES: usize = 8;
 /// The sides of a ring.
-pub const SIDES: usize = 48;
+pub const SIDES: usize = 64;
 const SMALLEST: f32 = 0.01;
-/// The plane squares: from and to how far out along their two axes (of an arrow's length).
-const SQUARE: [f32; 2] = [0.25, 0.45];
-/// The middle circle's radius and the outer ring's (of an arrow's length in the picture).
+/// The plane squares: from and to how far out along their two axes (units): Blender's diamond, of half diagonal 0.1
+/// in a frame turned 45 degrees, at 0.7 along the diagonal between them: a square of side 0.2 / sqrt 2.
+const SQUARE: [f32; 2] =
+    [0.7 * std::f32::consts::FRAC_1_SQRT_2, 0.7 * std::f32::consts::FRAC_1_SQRT_2 + 0.2 * std::f32::consts::FRAC_1_SQRT_2];
+/// The middle circle's radius (moving; sizing's inner), the rings' (turning), and the outer ring's (turning, sizing).
 const MIDDLE: f32 = 0.2;
+const RING: f32 = 1.0;
 const OUTER: f32 = 1.2;
+/// How far past the front half a ring still shows (units, Blender's DIAL_CLIP_BIAS).
+const CLIP_BIAS: f32 = 0.02;
 
 pub const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -48,7 +60,8 @@ pub enum Part {
     View,
 }
 
-/// How a handle is drawn: a line ending in a cone (arrow) or a cube, a closed ring, a filled square, a circle.
+/// How a handle is drawn: a line ending in a cone (arrow) or a cube, a closed ring, a square, a circle, or two circles
+/// (sizing's middle: the line is the outer one, the inner one is MIDDLE / OUTER of it).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Shape {
     Arrow,
@@ -56,7 +69,11 @@ pub enum Shape {
     Ring,
     Square,
     Circle,
+    Annulus,
 }
+
+/// The inner circle's share of the annulus.
+pub const ANNULUS_INNER: f32 = MIDDLE / OUTER;
 
 /// Where the mouse took hold: along an arrow or angle on a ring, a point in a plane, or a place in the picture.
 #[derive(Clone, Copy)]
@@ -100,8 +117,8 @@ pub struct Handle {
     pub front: Vec<bool>,
     /// How much it shows (1 across the view, fading to 0 as an arrow turns end on or a square edge on).
     pub fade: f32,
-    /// An axis's head, a cone or a cube, as the faces toward the eye, farthest first, each with how lit it is (0..1).
-    pub head: Vec<(Vec<V2>, f32)>,
+    /// An axis's head, a cone or a cube, as its outline in the picture (drawn in one flat colour, as Blender's).
+    pub head: Vec<V2>,
 }
 
 impl Gizmo {
@@ -187,7 +204,7 @@ impl Gizmo {
             .into_iter()
             .filter_map(|part| {
                 let (line, shape) = self.outline(view, size, at, part)?;
-                let (front, fade) = (self.front(view, at, part), self.fade(view, at, part));
+                let (front, fade) = (self.front(view, part), self.fade(view, at, part));
                 let head = self.head(view, size, at, part);
                 Some(Handle { part, line, shape, held: on == Some(part), front, fade, head })
             })
@@ -265,7 +282,7 @@ impl Gizmo {
     fn under(&self, view: &View, size: V2, at: &Transform, mouse: V2) -> Option<Part> {
         let far = |part: Part| {
             let (line, shape) = self.outline(view, size, at, part)?;
-            let front = self.front(view, at, part);
+            let front = self.front(view, part);
             let near = line
                 .windows(2)
                 .enumerate()
@@ -275,41 +292,50 @@ impl Gizmo {
             let into = match shape {
                 Shape::Square => inside(mouse, &line),
                 Shape::Circle => inside(mouse, &line[..line.len() - 1]),
+                Shape::Annulus => {
+                    let c = centre(&line);
+                    let inner: Vec<V2> = line.iter().map(|p| [c[0] + (p[0] - c[0]) * ANNULUS_INNER, c[1] + (p[1] - c[1]) * ANNULUS_INNER]).collect();
+                    inside(mouse, &inner[..inner.len() - 1])
+                }
                 _ => false,
             };
             // Inside one takes it before any line that passes there (every arrow starts in the middle).
             Some((if into { -1.0 } else { near }, part))
         };
-        self.parts().into_iter().filter_map(far).filter(|f| f.0 < REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1)
+        // Only one a drag can follow from here (a ring seen edge on is drawn, as Blender's, but not taken).
+        self.parts()
+            .into_iter()
+            .filter(|&part| self.hold(view, size, at, part, mouse).is_some())
+            .filter_map(far)
+            .filter(|f| f.0 < REACH)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|f| f.1)
     }
 
     /// For an axis ring: whether each of its pieces lies on the half toward the eye (the plane through the object across
     /// the line of sight cuts the sphere the rings lie on). Empty for the other handles.
-    fn front(&self, view: &View, at: &Transform, part: Part) -> Vec<bool> {
+    fn front(&self, view: &View, part: Part) -> Vec<bool> {
         let (Mode::Turn, Part::Axis(k)) = (self.mode, part) else { return Vec::new() };
-        let toward = normal(sub(view.eye, at.position));
+        let toward = scale(view.ahead(), -1.0);
         let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
         (0..SIDES)
             .map(|i| {
                 let (sin, cos) = ((i as f32 + 0.5) / SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                dot(add(scale(u, cos), scale(v, sin)), toward) >= 0.0
+                dot(add(scale(u, cos), scale(v, sin)), toward) * RING >= -CLIP_BIAS
             })
             .collect()
     }
 
-    /// How much a handle shows: an arrow fades as it turns end on, a square as it turns edge on (from twice the angle
-    /// at which it can no longer be taken), the rest always show.
+    /// How much a handle shows, as Blender's (by the view's direction): an axis fades out as it turns end on, a plane
+    /// as it turns edge on, in AXIS_FADE / PLANE_FADE; rings and the middle always show. 0: hidden (and not taken).
     fn fade(&self, view: &View, at: &Transform, part: Part) -> f32 {
-        let toward = normal(sub(at.position, view.eye));
-        let across = match (self.mode, part) {
+        let ahead = view.ahead();
+        let (x, [lo, hi]) = match (self.mode, part) {
             (Mode::Turn, _) | (_, Part::View) => return 1.0,
-            (_, Part::Axis(k)) => {
-                let f = dot(self.way(at, k), toward);
-                (1.0 - f * f).max(0.0).sqrt()
-            }
-            (_, Part::Plane(n)) => dot(self.way(at, n), toward).abs(),
+            (_, Part::Axis(k)) => (1.0 - dot(self.way(at, k), ahead).abs(), AXIS_FADE),
+            (_, Part::Plane(n)) => (dot(self.way(at, n), ahead).abs(), PLANE_FADE),
         };
-        ((across - ACROSS) / ACROSS).clamp(0.0, 1.0)
+        ((x - lo) / (hi - lo)).clamp(0.0, 1.0)
     }
 
     /// While a ring is dragged, the angle turned so far as Blender shows it: a wedge in the ring's plane from where the
@@ -319,7 +345,7 @@ impl Gizmo {
         let (Mode::Turn, Part::Axis(k), Held::Along(a)) = (self.mode, d.part, d.held) else { return None };
         let Held::Along(b) = self.hold(view, size, &d.from, d.part, mouse)? else { return None };
         let p = d.from.position;
-        let r = Self::long(view, &d.from);
+        let r = RING * Self::long(view, size, &d.from);
         let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
         // The short way round, as the turn applied.
         let mut by = b - a;
@@ -333,78 +359,34 @@ impl Gizmo {
         Some((points, k))
     }
 
-    /// The faint disc inside the rings (turning), as Blender's: its outline in the picture.
-    pub fn disc(&self, view: &View, size: V2, at: &Transform) -> Option<Vec<V2>> {
-        if self.mode != Mode::Turn {
-            return None;
-        }
-        let c = view.project(at.position, size)?;
-        // The rings' size in the picture where they face the view.
-        let edge = view.project(add(at.position, scale(view.right(), Self::long(view, at))), size)?;
-        let r = (edge[0] - c[0]).hypot(edge[1] - c[1]);
-        Some(
-            (0..SIDES)
-                .map(|i| {
-                    let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                    [c[0] + r * cos, c[1] + r * sin]
-                })
-                .collect(),
-        )
-    }
-
-    /// An axis's head in the picture: a cone at the end of a moving arrow, a cube at the end of a sizing line (turned
-    /// with the object), as the faces toward the eye, farthest first, each lit by how much it faces the eye.
-    fn head(&self, view: &View, size: V2, at: &Transform, part: Part) -> Vec<(Vec<V2>, f32)> {
+    /// An axis's head as its outline in the picture: Blender's cone beyond the end of a moving arrow, its cube just beyond
+    /// the end of a sizing line (turned with the object).
+    fn head(&self, view: &View, size: V2, at: &Transform, part: Part) -> Vec<V2> {
         let (Mode::Move | Mode::Size, Part::Axis(k)) = (self.mode, part) else { return Vec::new() };
-        let long = Self::long(view, at);
+        let long = Self::long(view, size, at);
         let way = self.way(at, k);
-        let end = add(at.position, scale(way, long));
-        // Faces as (centre, outward normal, corners).
-        let mut faces: Vec<(V3, V3, Vec<V3>)> = Vec::new();
-        if self.mode == Mode::Move {
+        let end = add(at.position, scale(way, STEM[1] * long));
+        let corners: Vec<V3> = if self.mode == Mode::Move {
             let [length, radius] = CONE.map(|c| c * long);
             let a = normal(cross(way, if way[0].abs() < 0.9 { AXES[0] } else { AXES[1] }));
             let b = cross(way, a);
-            let tip = add(end, scale(way, length));
-            let rim = |i: usize| {
+            let rim = (0..CONE_SIDES).map(|i| {
                 let (sin, cos) = (i as f32 / CONE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
                 add(end, add(scale(a, radius * cos), scale(b, radius * sin)))
-            };
-            for i in 0..CONE_SIDES {
-                let (sin, cos) = ((i as f32 + 0.5) / CONE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                let out = normal(add(scale(add(scale(a, cos), scale(b, sin)), length), scale(way, radius)));
-                let corners = vec![rim(i), rim(i + 1), tip];
-                faces.push((scale(add(add(corners[0], corners[1]), corners[2]), 1.0 / 3.0), out, corners));
-            }
-            faces.push((end, scale(way, -1.0), (0..CONE_SIDES).map(rim).collect()));
+            });
+            rim.chain([add(end, scale(way, length))]).collect()
         } else {
             let h = CUBE * long;
             let c = add(end, scale(way, h));
             let axes = [self.way(at, 0), self.way(at, 1), self.way(at, 2)];
-            for (i, n) in axes.iter().enumerate() {
-                for side in [1.0f32, -1.0] {
-                    let n = scale(*n, side);
-                    let (u, v) = (axes[(i + 1) % 3], axes[(i + 2) % 3]);
-                    let fc = add(c, scale(n, h));
-                    let corner = |x: f32, y: f32| add(fc, add(scale(u, x * h), scale(v, y * h)));
-                    faces.push((fc, n, vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]));
-                }
-            }
-        }
-        let mut shown: Vec<(f32, Vec<V2>, f32)> = faces
-            .into_iter()
-            .filter_map(|(centre, n, corners)| {
-                let to_eye = sub(view.eye, centre);
-                let lit = dot(n, normal(to_eye));
-                if lit <= 0.0 {
-                    return None;
-                }
-                let points = corners.iter().map(|&q| view.project(q, size)).collect::<Option<Vec<V2>>>()?;
-                Some((dot(to_eye, to_eye), points, lit))
-            })
-            .collect();
-        shown.sort_by(|a, b| b.0.total_cmp(&a.0));
-        shown.into_iter().map(|(_, points, lit)| (points, lit)).collect()
+            (0..8)
+                .map(|i| {
+                    let s = |b: usize| if i >> b & 1 == 1 { h } else { -h };
+                    add(c, add(scale(axes[0], s(0)), add(scale(axes[1], s(1)), scale(axes[2], s(2)))))
+                })
+                .collect()
+        };
+        corners.iter().map(|&q| view.project(q, size)).collect::<Option<Vec<V2>>>().map(hull).unwrap_or_default()
     }
 
     /// An object's own axis `k` (sizing), else the world's.
@@ -418,37 +400,30 @@ impl Gizmo {
         }
     }
 
-    /// An arrow's length in the world at the object.
-    fn long(view: &View, at: &Transform) -> f32 {
-        dot(sub(at.position, view.eye), view.ahead()) * view.up * 2.0 * LENGTH
+    /// A gizmo unit in the world at the object (UNIT points in a picture of `size`).
+    fn long(view: &View, size: V2, at: &Transform) -> f32 {
+        dot(sub(at.position, view.eye), view.ahead()) * view.up * 2.0 * UNIT / size[1].max(1.0)
     }
 
-    /// A handle's points in the picture and how it is drawn (None where it can't be dragged from here).
+    /// A handle's points in the picture and how it is drawn (None where it is hidden).
     fn outline(&self, view: &View, size: V2, at: &Transform, part: Part) -> Option<(Vec<V2>, Shape)> {
         let p = at.position;
-        let long = Self::long(view, at);
-        let toward = normal(sub(p, view.eye));
+        let long = Self::long(view, size, at);
+        if self.fade(view, at, part) <= 0.0 {
+            return None;
+        }
         match (self.mode, part) {
             (Mode::Turn, Part::Axis(k)) => {
-                if dot(AXES[k], toward).abs() < ACROSS {
-                    return None;
-                }
                 let (u, v) = (AXES[(k + 1) % 3], AXES[(k + 2) % 3]);
-                Some((ring(view, size, p, u, v, long)?, Shape::Ring))
+                Some((ring(view, size, p, u, v, RING * long)?, Shape::Ring))
             }
             (_, Part::Axis(k)) => {
                 let way = self.way(at, k);
-                let facing = dot(way, toward);
-                if 1.0 - facing * facing < ACROSS * ACROSS {
-                    return None;
-                }
                 let shape = if self.mode == Mode::Size { Shape::Cube } else { Shape::Arrow };
-                Some((vec![view.project(add(p, scale(way, GAP * long)), size)?, view.project(add(p, scale(way, long)), size)?], shape))
+                let [from, to] = STEM.map(|s| view.project(add(p, scale(way, s * long)), size));
+                Some((vec![from?, to?], shape))
             }
             (_, Part::Plane(n)) => {
-                if dot(self.way(at, n), toward).abs() < ACROSS {
-                    return None;
-                }
                 let (u, v) = (self.way(at, (n + 1) % 3), self.way(at, (n + 2) % 3));
                 let [a, b] = SQUARE.map(|s| s * long);
                 let corner = |x: f32, y: f32| view.project(add(p, add(scale(u, x), scale(v, y))), size);
@@ -456,12 +431,17 @@ impl Gizmo {
             }
             (mode, Part::View) => {
                 let c = view.project(p, size)?;
-                let r = LENGTH * size[1] * if mode == Mode::Turn { OUTER } else { MIDDLE };
+                let (r, shape) = match mode {
+                    Mode::Move => (MIDDLE, Shape::Circle),
+                    Mode::Turn => (OUTER, Shape::Ring),
+                    Mode::Size => (OUTER, Shape::Annulus),
+                };
+                let r = r * UNIT;
                 let point = |i: usize| {
                     let (sin, cos) = (i as f32 / SIDES as f32 * std::f32::consts::TAU).sin_cos();
                     [c[0] + r * cos, c[1] + r * sin]
                 };
-                Some(((0..=SIDES).map(point).collect(), if mode == Mode::Turn { Shape::Ring } else { Shape::Circle }))
+                Some(((0..=SIDES).map(point).collect(), shape))
             }
         }
     }
@@ -542,6 +522,31 @@ fn product(a: [f32; 9], b: [f32; 9]) -> [f32; 9] {
     std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum())
 }
 
+/// The middle of a closed outline.
+fn centre(line: &[V2]) -> V2 {
+    let n = line.len().max(1) as f32;
+    line.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
+}
+
+/// The convex hull of points in the picture.
+pub fn hull(mut p: Vec<V2>) -> Vec<V2> {
+    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let turn = |o: V2, a: V2, b: V2| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut out: Vec<V2> = Vec::new();
+    for pass in 0..2 {
+        let start = out.len();
+        let order: Vec<V2> = if pass == 0 { p.clone() } else { p.iter().rev().copied().collect() };
+        for q in order {
+            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 {
+                out.pop();
+            }
+            out.push(q);
+        }
+        out.pop();
+    }
+    out
+}
+
 /// How far a point is from a line between two.
 fn off(p: V2, a: V2, b: V2) -> f32 {
     let (d, e) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
@@ -600,8 +605,10 @@ mod tests {
         sub(a, b).iter().all(|d| d.abs() < 1e-2)
     }
 
-    /// An arrow's length here: 10 * 0.5 * 2 * LENGTH.
-    const LONG: f32 = 1.5;
+    /// A gizmo unit here: 10 * 0.5 * 2 * UNIT / 900.
+    const LONG: f32 = 10.0 * 0.5 * 2.0 * UNIT / 900.0;
+    /// A place on the x arrow's line.
+    const ON: f32 = 0.8 * LONG;
 
     #[test]
     fn a_place_and_its_ray_agree() {
@@ -616,10 +623,10 @@ mod tests {
     fn a_drag_moves_along_its_arrow_alone() {
         let (v, mut g) = (view(), Gizmo::default());
         assert!(!g.press(&v, SIZE, &AT, [100.0, 100.0]));
-        assert!(g.press(&v, SIZE, &AT, pixel([1.2, 0.0, 0.0])));
+        assert!(g.press(&v, SIZE, &AT, pixel([ON, 0.0, 0.0])));
         assert_eq!(g.drag.as_ref().unwrap().part, Part::Axis(0));
-        assert!(near(g.apply(&v, SIZE, pixel([1.2, 0.0, 0.0]), false).unwrap().position, [0.0; 3]), "it does not jump");
-        let p = g.apply(&v, SIZE, pixel([3.7, 0.0, 0.0]), false).unwrap().position;
+        assert!(near(g.apply(&v, SIZE, pixel([ON, 0.0, 0.0]), false).unwrap().position, [0.0; 3]), "it does not jump");
+        let p = g.apply(&v, SIZE, pixel([ON + 2.5, 0.0, 0.0]), false).unwrap().position;
         assert!(near(p, [2.5, 0.0, 0.0]), "{p:?}");
         assert!(g.outline(&v, SIZE, &AT, Part::Axis(2)).is_none(), "end on");
     }
@@ -646,16 +653,18 @@ mod tests {
     #[test]
     fn a_drag_turns_about_its_ring() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
-        assert!(g.press(&v, SIZE, &AT, pixel([LONG, 0.0, 0.0])));
-        let t = g.apply(&v, SIZE, pixel([0.0, LONG, 0.0]), false).unwrap();
+        assert!(g.press(&v, SIZE, &AT, pixel([RING * LONG, 0.0, 0.0])));
+        let t = g.apply(&v, SIZE, pixel([0.0, RING * LONG, 0.0]), false).unwrap();
         assert!(near(t.rotation, [0.0, 0.0, std::f32::consts::FRAC_PI_2]), "{:?}", t.rotation);
-        assert!(g.outline(&v, SIZE, &AT, Part::Axis(0)).is_none(), "from the side");
+        // Seen from the side, a ring is drawn (as Blender's) but not taken.
+        assert!(g.outline(&v, SIZE, &AT, Part::Axis(0)).is_some());
+        assert_ne!(g.under(&v, SIZE, &AT, pixel([0.0, 0.5 * LONG, 0.0])), Some(Part::Axis(0)), "from the side");
     }
 
     #[test]
     fn the_outer_ring_turns_about_the_view() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
-        let r = LENGTH * SIZE[1] * OUTER;
+        let r = UNIT * OUTER;
         let c = pixel([0.0; 3]);
         assert!(g.press(&v, SIZE, &AT, [c[0] + r, c[1]]));
         assert_eq!(g.drag.as_ref().unwrap().part, Part::View);
@@ -667,9 +676,9 @@ mod tests {
     #[test]
     fn a_drag_sizes_the_way_it_goes() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Size, ..Default::default() });
-        assert!(g.press(&v, SIZE, &AT, pixel([1.2, 0.0, 0.0])));
-        assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), false).unwrap().scale, [2.0, 1.0, 1.0]));
-        assert!(near(g.apply(&v, SIZE, pixel([2.4, 0.0, 0.0]), true).unwrap().scale, [2.0, 2.0, 2.0]));
+        assert!(g.press(&v, SIZE, &AT, pixel([ON, 0.0, 0.0])));
+        assert!(near(g.apply(&v, SIZE, pixel([2.0 * ON, 0.0, 0.0]), false).unwrap().scale, [2.0, 1.0, 1.0]));
+        assert!(near(g.apply(&v, SIZE, pixel([2.0 * ON, 0.0, 0.0]), true).unwrap().scale, [2.0, 2.0, 2.0]));
         assert!(g.apply(&v, SIZE, pixel([-5.0, 0.0, 0.0]), false).unwrap().scale[0] > 0.0);
     }
 
@@ -707,22 +716,22 @@ mod tests {
     fn the_far_half_of_a_ring_is_hidden() {
         let g = Gizmo { mode: Mode::Turn, ..Default::default() };
         // Seen from +z, the ring about x (in y and z) has its +z half toward the eye.
-        let front = g.front(&view(), &AT, Part::Axis(0));
+        let front = g.front(&view(), Part::Axis(0));
         let toward_eye = |i: usize| ((i as f32 + 0.5) / SIDES as f32 * std::f32::consts::TAU).sin() >= 0.0;
         assert!((0..SIDES).all(|i| front[i] == toward_eye(i)));
         // The ring about z faces the eye whole.
-        assert!(g.front(&view(), &AT, Part::Axis(2)).iter().all(|f| *f));
+        assert!(g.front(&view(), Part::Axis(2)).iter().all(|f| *f));
     }
 
     #[test]
     fn a_turn_shows_its_angle() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, ..Default::default() });
-        assert!(g.press(&v, SIZE, &AT, pixel([LONG, 0.0, 0.0])));
-        let (w, k) = g.wedge(&v, SIZE, pixel([0.0, LONG, 0.0])).unwrap();
+        assert!(g.press(&v, SIZE, &AT, pixel([RING * LONG, 0.0, 0.0])));
+        let (w, k) = g.wedge(&v, SIZE, pixel([0.0, RING * LONG, 0.0])).unwrap();
         assert_eq!(k, 2);
         assert_eq!(w[0], pixel([0.0; 3]), "from the middle");
         let near2 = |a: V2, b: V2| (a[0] - b[0]).abs() < 0.5 && (a[1] - b[1]).abs() < 0.5;
-        assert!(near2(w[1], pixel([LONG, 0.0, 0.0])) && near2(*w.last().unwrap(), pixel([0.0, LONG, 0.0])));
+        assert!(near2(w[1], pixel([RING * LONG, 0.0, 0.0])) && near2(*w.last().unwrap(), pixel([0.0, RING * LONG, 0.0])));
         assert_eq!(w.len(), SIDES / 4 + 2, "a quarter of the ring");
     }
 }
