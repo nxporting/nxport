@@ -195,6 +195,27 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
     });
+    // The model unit's vtable (main+0x45bd1b8): its bone and material methods (slots read in their bodies), and the
+    // material table of a unit (+0x180: entries of 0x80, each beginning with its resource).
+    crate::profile::engines::modulesystem::editor::model_view::UNIT_AT.give(crate::profile::engines::modulesystem::editor::model_view::UnitAt {
+        bone_count: 0x30,
+        bone_name: 0x48,
+        bone_parent: 0xa0,
+        bone_local: 0x68,
+        bone_world: 0x78,
+        set_bone_local: 0x50,
+        material_count: 0xc8,
+        material_name: 0xd8,
+        material_param_name: 0xe8,
+        material_param: 0x150,
+        set_material_param: 0x158,
+        materials: 0x180,
+        material_size: 0x80,
+        resource: 0x10,
+        params: 0x28,
+        descriptors: 0x20,
+        param_type: 0x12,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,

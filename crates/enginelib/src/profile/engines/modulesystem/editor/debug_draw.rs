@@ -247,7 +247,7 @@ fn refresh() {
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
-    let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty());
+    let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty() || super::model_view::drawing());
     AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || editing)
 }
 
@@ -278,6 +278,9 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     if crate::host::workspace::is_active() {
         draw_rails(d.ctx, d.camera, d.projection);
     }
+    if crate::host::workspace::is_active() {
+        draw_bones(d.ctx, d.camera, d.projection);
+    }
     if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()) {
         draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash, !selected_shown);
     }
@@ -305,6 +308,29 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         world[r * 4 + 3] = pos[r];
     }
     DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, width(), 1.0);
+}
+
+/// The bones of the actor whose model the editor shows, over everything, the selected one in the selection's colour.
+unsafe fn draw_bones(ctx: u64, camera: u64, projection: u64) {
+    use super::model_view;
+    if !model_view::drawing() {
+        return;
+    }
+    let Some(actor) = model_view::wanted() else { return };
+    let lines = model_view::lines(actor, model_view::selected());
+    if lines.is_empty() {
+        return;
+    }
+    let view = (camera + l().camera_matrix) as *const [f32; 12];
+    let proj = (projection + l().projection_matrix) as *const [f32; 16];
+    if !DevTools::apply_line_state(ctx, true) || !DevTools::begin_draw_imm(ctx, view, proj) {
+        return;
+    }
+    let width = width();
+    for (a, b, selected) in lines {
+        let color = if selected { SELECTED_COLOR } else { COLOR };
+        DevTools::draw_line_imm(ctx, &a, &b, &color, width);
+    }
 }
 
 /// The rails shown: hidden by the scene, the one selected over everything.
