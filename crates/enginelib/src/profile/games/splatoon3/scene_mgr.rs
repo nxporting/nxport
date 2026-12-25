@@ -15,8 +15,9 @@ pub struct At {
     /// The engine's scene manager (static), and its flags word whose bit 1 says a change is pending.
     pub engine_instance: usize,
     pub engine_flags: u64,
-    /// The game's settings object (static): its versus settings (writers' pointer + offset) behind the lock at + lock,
-    /// taken and given back with lock / unlock.
+    /// The game's settings object (static): the next scene's settings (the pointer at + settings_writer), which point at
+    /// their versus settings (the pointer at + versus), behind the lock at + lock, taken and given back with lock /
+    /// unlock.
     pub settings: usize,
     pub settings_writer: u64,
     pub versus: u64,
@@ -52,7 +53,9 @@ pub fn walk_stage(scene: &'static str) -> bool {
         return false;
     }
     let Some(settings) = read_u64(in_main(a.settings)).filter(|&s| s != 0) else { return false };
-    let Some(versus) = read_u64(settings + a.settings_writer).filter(|&v| v != 0).map(|v| v + a.versus) else { return false };
+    // The next scene's settings object, and in it the pointer to its versus settings.
+    let Some(next) = read_u64(settings + a.settings_writer).filter(|&v| v != 0) else { return false };
+    let Some(versus) = read_u64(next + a.versus).filter(|&v| v != 0) else { return false };
     let name = std::ffi::CString::new(scene).unwrap();
     let text = name.as_ptr() as u64;
     // SAFETY: the game's lock, settings and scene request, on its thread, with a name that outlives the call (the manager
