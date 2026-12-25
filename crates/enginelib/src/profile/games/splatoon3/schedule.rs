@@ -3,7 +3,8 @@
 // network clients: the schedule client and the fest client. With a schedule file (system.schedule_file) the clients
 // answer their requests from the file, filling what their parsers fill from the server's answers, and the boot
 // sequence runs the job as it does when connected; the fest's content (the packs the job mounts) comes from the
-// delivery cache (horizon/bcat).
+// delivery cache (horizon/bcat): <region>-default/files/ with summary.yml and the packs base / bh / wa / wb / wc as
+// <name>.pack.zs.enc, zstd-compressed SARC archives (unencrypted: the key request answers with no keys).
 //
 // The file (TOML; times in POSIX seconds):
 //   [[vs]]                     battle schedule entries, at least five, the first covering now
