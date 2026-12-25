@@ -387,7 +387,60 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             camera_position: 0x38,
             projection_matrix: 0xc,
         });
+        // Phive's draw-shape thread (main+0x3b0dddc) builds at level of detail 1.
+        crate::profile::engines::modulesystem::editor::physics_draw::install(
+            crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
+        );
     }
+    #[cfg(nx_runtime)]
+    crate::profile::libs::phive_system::AT.give(crate::profile::libs::phive_system::At {
+        instance: 0x57906f0,
+        config: 0x18,
+        dynamics_framework: 0xe8,
+        worlds: 0xb8,
+        hknp_world: 0xc0,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
+        entity_names: 0x318,
+        entity_colors: 0x458,
+        sensor_names: 0x338,
+        sensor_colors: 0x468,
+    });
+    // hknpBody and hkGeometry members from the game's own reflection data.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hknp_world::AT.give(crate::profile::libs::hknp_world::At {
+        bodies: 0x38,
+        body_count: 0x40,
+        body_size: 0xc0,
+        transform: 0x0,
+        index: 0x50,
+        flags: 0x54,
+        flags_added: 0x3,
+        shape: 0x78,
+        user_data: 0x98,
+    });
+    // As Phive's collision filters read them: bodies main+0x3b197ac, sensors main+0x3b19984.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
+        filter_info_holder: [0x180, 0x188],
+        filter_info: 0x8,
+        layer_mask: 0x1f,
+    });
+    // As Phive's draw-shape builder calls it (main+0x3c2665c).
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
+        shape_type: 0x18,
+        shape_functions: 0x577dd88,
+        shape_functions_size: 0x200,
+        build_surface_geometry: 0x118,
+        memory: 0x577aaf8,
+        geometry_size: 0x38,
+        geometry_ctor: 0x900818,
+        geometry_vertices: 0x18,
+        geometry_triangles: 0x28,
+        remove_reference: 0x8b2ac4,
+    });
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {
         crate::profile::libs::agl_renderer::install(
