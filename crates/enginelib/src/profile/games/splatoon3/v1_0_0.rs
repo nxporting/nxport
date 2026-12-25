@@ -16,6 +16,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         obj_param_count: 0x18,
         obj_next: 0x20,
         obj_name: 0x28,
+            obj_name_hash: 0x1c,
+            list_name_hash: 0x28,
         list_obj_head: 0x08,
         list_list_head: 0x18,
         list_next: 0x30,
@@ -27,6 +29,61 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         env_type_info: 0x5997c48,
         env_icon_names: 0x57226d0,
     });
+    // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::agl::install_env_apply(base, mem_space, crate::profile::libs::agl::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
+    // gsys (scene slots, a scene's environment and its env sets, render contexts), found in the code: as TotK 1.1.2's
+    // with Splatoon 3's member offsets. info_layer /
+    // info_camera follow the uniform +0x10 against Splatoon 2's agl::lyr::RenderInfo (not seen read here).
+    #[cfg(nx_runtime)]
+    crate::profile::libs::gsys::install(
+        base,
+        mem_space,
+        crate::profile::libs::gsys::At {
+            scene_env: 0x220,
+            env_unit_count: 0x840,
+            env_units: 0x848,
+            unit_set_count: 0x4c8,
+            unit_sets: 0x4d0,
+            set_size: 0x230,
+            set_name: 0x10,
+            unit_active_set: 0x520,
+            info_layer: 0x28,
+            info_camera: 0x38,
+            info_projection: 0x40,
+            info_viewport: 0x48,
+            info_draw_context: 0x58,
+            layer_name: 0xe8,
+            scene_render_context_count: 0x188,
+            scene_render_contexts: 0x190,
+            render_context_size: 0x18b8,
+            context_enabled: 0x620,
+            context_frame_buffer: 0x520,
+            render_buffer_bind: 0x48,
+            ret: 0xd65f_03c0,
+            b: 0x1400_0000,
+            draw_debug: None,
+            // gsys::Layer3D's constructor stores its step method (main+0x366b154: the dispatcher of the render steps,
+            // step 8 = DebugInfo, which calls no drawDebug here) into the delegate at layer+0xd40 (+0xd50 the method);
+            // the layer's scene +0xd00, its view a signed byte at +0xd60.
+            step_delegate: Some(crate::profile::libs::gsys::StepDelegate {
+                site: 0x366b0fc,
+                method: 0x366b154,
+                store: 0xd50,
+                debug_step: 8,
+                layer_scene: 0xd00,
+                layer_view: 0xd60,
+            }),
+            viewport_apply: 0x358b9d0,
+            barrier_targets: 0x35a80c4,
+            scene_slots: 0x59a7838,
+            slot_count: 0x40,
+            slot_array: 0x48,
+            slot_stride: 0x68,
+            scene_env_obj_mgr: 0x4bb0,
+            apply_env_set: 0x371d7d8,
+        },
+    );
     crate::profile::engines::modulesystem::engine::module::module_system::install(
         base,
         mem_space,

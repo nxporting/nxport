@@ -115,16 +115,62 @@ pub fn add_debug_drawer(drawer: Drawer) {
 }
 
 // Hooks: ModelScene::drawDebug now binds the view's default frame buffer and runs the debug drawers added with
-// add_debug_drawer.
+// add_debug_drawer. Where the render steps never call drawDebug, gsys::Layer3D's step delegate runs them after its
+// DebugInfo step instead.
 
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, addrs: At) {
-    let site = addrs.draw_debug;
+    let (site, delegate) = (addrs.draw_debug, addrs.step_delegate);
     AT.give(addrs);
+    if let Some(d) = delegate {
+        // The constructor's `adrp x8, method; add x8, x8, :lo12:method; str x8, [x19, #store]` becomes `mov x0, x19;
+        // bl step_delegate_set; nop` (x0 is not used after it).
+        let (adrp, add) = (0x9000_0008u32, 0x9100_0108u32);
+        let page = |a: usize| ((a & !0xfff) as i64 - ((base + d.site) & !0xfff) as i64) >> 12;
+        let p = page(base + d.method);
+        let words = [
+            adrp | ((p as u32 & 3) << 29) | (((p >> 2) as u32 & 0x7ffff) << 5),
+            add | (((d.method & 0xfff) as u32) << 10),
+            0xf900_0268 | (((d.store / 8) as u32) << 10),
+        ];
+        STEP_METHOD.store(base + d.method, std::sync::atomic::Ordering::Relaxed);
+        OUR_STEP.store(mem_space.make_hle_trampoline(crate::hle!(layer_step(_, _))) as usize, std::sync::atomic::Ordering::Relaxed);
+        let hook = crate::hle!(step_delegate_set(_));
+        if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, d.site, &words, vec![0xaa13_03e0, 0x9400_0000, 0xd503_201f], 1, hook) {
+            println!("[!] gsys::Layer3D step delegate: main+{:#x}: {e}", d.site);
+        }
+    }
+    let Some(site) = site else { return };
     let hook = crate::hle!(draw_debug(_, _, _));
     if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, site, &[l().ret], vec![l().b], 0, hook) {
         println!("[!] gsys::ModelScene::drawDebug: main+{site:#x}: {e}");
     }
+}
+
+/// The game's step method of gsys::Layer3D's delegate, and ours (a trampoline to layer_step).
+static STEP_METHOD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static OUR_STEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Where the constructor stored the game's step method: ours in its place.
+unsafe extern "C" fn step_delegate_set(layer: u64) {
+    let Some(d) = AT.get().and_then(|a| a.step_delegate) else { return };
+    let ours = OUR_STEP.load(std::sync::atomic::Ordering::Relaxed) as u64;
+    let at = layer + d.store as u64;
+    crate::guest::memory::write_u32(at, ours as u32);
+    crate::guest::memory::write_u32(at + 4, (ours >> 32) as u32);
+}
+
+/// gsys::Layer3D's step (layer, RenderInfo*): the game's, then after the DebugInfo step the debug drawers, with the
+/// layer's scene and view as drawDebug would have them.
+unsafe extern "C" fn layer_step(layer: u64, info: u64) {
+    crate::guest::call(STEP_METHOD.load(std::sync::atomic::Ordering::Relaxed), &[layer, info]);
+    let Some(d) = AT.get().and_then(|a| a.step_delegate) else { return };
+    if read_u32(info) != Some(d.debug_step) {
+        return;
+    }
+    let Some(scene) = read_u64(layer + d.layer_scene).filter(|&s| s != 0) else { return };
+    let view = read_u32(layer + d.layer_view).map_or(0, |v| v as u8 as i8 as i32 as u32);
+    draw_debug(scene, info, view);
 }
 
 /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view): binds the view's frame buffer as
@@ -215,8 +261,12 @@ pub struct At {
     /// drawDebug's body in retail, and the branch it is replaced with.
     pub ret: u32,
     pub b: u32,
-    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view).
-    pub draw_debug: usize,
+    /// gsys::ModelScene::drawDebug(scene, RenderInfo*, view), where a version keeps its retail `ret` to replace; None
+    /// where the render step never calls it (Splatoon 3 1.0.0: step 8 of gsys::Layer3D's dispatcher, main+0x366b154,
+    /// jumps to a shared epilogue), so the debug drawers need another site there.
+    pub draw_debug: Option<usize>,
+    /// There: gsys::Layer3D's step delegate, where its constructor stores the step method.
+    pub step_delegate: Option<StepDelegate>,
     /// sead::Viewport::apply(viewport, DrawContext*, frame buffer).
     pub viewport_apply: usize,
     /// The barrier after rendering into a frame buffer's targets: (frame buffer, DrawContext*).
@@ -227,4 +277,17 @@ pub static AT: Given<At> = Given::new();
 
 fn l() -> &'static At {
     AT.get().expect("gsys: not given")
+}
+
+/// gsys::Layer3D's step delegate (sead::Delegate at layer + store - 0x10): the constructor's store of the step method
+/// (main+`site`: adrp / add of main+`method`, then `str x8, [x19, #store]`), the step that is the DebugInfo one, and the
+/// layer's scene and view (a signed byte).
+#[derive(Clone, Copy)]
+pub struct StepDelegate {
+    pub site: usize,
+    pub method: usize,
+    pub store: usize,
+    pub debug_step: u32,
+    pub layer_scene: u64,
+    pub layer_view: u64,
 }

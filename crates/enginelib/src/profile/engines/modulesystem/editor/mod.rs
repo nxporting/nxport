@@ -305,8 +305,24 @@ impl ModuleSystemEditor {
     /// Writes a parameter of the object `id` (an agl ParameterObj: an env object's, ...) found by its name hash, on the
     /// game's thread, where the game reads it: the running game uses the value from its next read on.
     pub fn set_param(&self, id: u64, hash: u32, value: ParamValue) {
+        let scenes = self.scenes();
         crate::profile::game_thread::post(move || {
-            if let Some(p) = agl::ParameterObj(id).params().into_iter().find(|p| p.name_hash() == Some(hash)) {
+            // An env object takes its values from its manager's env-set archive whenever the set is applied: the value
+            // goes there, and the set is applied again. Else (another kind of object) into the object itself.
+            let obj = agl::ParameterObj(id);
+            let name = obj.params().into_iter().find(|p| p.name_hash() == Some(crate::profile::libs::sead_hash_crc32::calc_hash(b"name")));
+            if let Some(ParamValue::Text(name)) = name.and_then(|p| p.value()).filter(|v| matches!(v, ParamValue::Text(t) if !t.is_empty())) {
+                for (_, scene) in &scenes {
+                    let Some(mgr) = ModelScene(*scene).env_obj_mgr() else { continue };
+                    let list = mgr.list().and_then(|l| l.lists().into_iter().find(|t| t.objs().iter().any(|o| o.0 == id)));
+                    if let Some(ty) = list.and_then(|l| l.name_hash()) {
+                        if mgr.set_in_resource(ty, &name, hash, &value) {
+                            return;
+                        }
+                    }
+                }
+            }
+            if let Some(p) = obj.params().into_iter().find(|p| p.name_hash() == Some(hash)) {
                 p.set_value(&value);
             }
         });

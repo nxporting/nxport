@@ -158,6 +158,38 @@ impl ParameterBase {
 impl ParameterObj {
     // Members.
 
+    /// The crc32 of its name.
+    pub fn name_hash(&self) -> Option<u32> {
+        read_u32(self.0 + AT.get()?.obj_name_hash)
+    }
+
+    /// It as an AAMP object (see ParameterList::archive).
+    pub fn archive(&self) -> Option<super::aamp_writer::ParameterObj> {
+        use super::aamp_writer::{Parameter, ParameterValue as V};
+        let params = self
+            .params()
+            .into_iter()
+            .map(|p| {
+                let (ty, value) = (p.shape()?.ty, p.value()?);
+                let f = |c: &[f32], n: usize| (c.len() == n).then(|| c.to_vec());
+                let value = match (ty, value) {
+                    (ParamType::Bool, ParamValue::Bool(b)) => V::Bool(b),
+                    (ParamType::F32, ParamValue::F32(x)) => V::F32(x),
+                    (ParamType::Int, ParamValue::Int(i)) => V::Int(i),
+                    (ParamType::Vec2, ParamValue::Vec(c)) => V::Vec2(f(&c, 2)?.try_into().ok()?),
+                    (ParamType::Vec3, ParamValue::Vec(c)) => V::Vec3(f(&c, 3)?.try_into().ok()?),
+                    (ParamType::Vec4, ParamValue::Vec(c)) => V::Vec4(f(&c, 4)?.try_into().ok()?),
+                    (ParamType::Color, ParamValue::Vec(c)) => V::Color(f(&c, 4)?.try_into().ok()?),
+                    (ParamType::String32, ParamValue::Text(t)) => V::String32(t),
+                    (ParamType::String64, ParamValue::Text(t)) => V::String64(t),
+                    _ => return None,
+                };
+                Some(Parameter { name: p.name_hash()?, value })
+            })
+            .collect::<Option<_>>()?;
+        Some(super::aamp_writer::ParameterObj { name: self.name_hash()?, params })
+    }
+
     /// Its parameters, walked from its list's head and bounded by the list's own count.
     pub fn params(&self) -> Vec<ParameterBase> {
         let Some(at) = AT.get() else { return Vec::new() };
@@ -197,13 +229,30 @@ impl ParameterList {
     pub fn name(&self) -> Option<String> {
         read_u64(self.0 + AT.get()?.list_name).and_then(|p| read_cstr(p, 128))
     }
+
+    /// The crc32 of its name.
+    pub fn name_hash(&self) -> Option<u32> {
+        read_u32(self.0 + AT.get()?.list_name_hash)
+    }
+
+    // Added methods.
+
+    /// It as an AAMP list (its child lists and objects with their values as they are now), for writing it as a file;
+    /// None if any parameter is of a type not read here (curves, buffers, ...), which a file must not lose.
+    pub fn archive(&self) -> Option<super::aamp_writer::ParameterList> {
+        Some(super::aamp_writer::ParameterList {
+            name: self.name_hash()?,
+            lists: self.lists().iter().map(|l| l.archive()).collect::<Option<_>>()?,
+            objs: self.objs().iter().map(|o| o.archive()).collect::<Option<_>>()?,
+        })
+    }
 }
 
 impl EnvObjMgr {
     // Members.
 
     /// Its own parameter list: one child list per EnvObj type, the type's objects as that list's children.
-    fn list(&self) -> Option<ParameterList> {
+    pub fn list(&self) -> Option<ParameterList> {
         Some(ParameterList(self.0 + AT.get()?.env_mgr_list))
     }
 
@@ -396,6 +445,9 @@ pub struct At {
     /// agl::utl::IParameterObj: the next object of its parent list (+0x20) and its name (+0x28, may be null).
     pub obj_next: u64,
     pub obj_name: u64,
+    /// agl::utl::IParameterObj's and IParameterList's name hashes (crc32: +0x1c, +0x28).
+    pub obj_name_hash: u64,
+    pub list_name_hash: u64,
     /// agl::utl::IParameterList: child objects (head +8), child lists (head +0x18), next sibling list (+0x30), name (+0x40).
     pub list_obj_head: u64,
     pub list_list_head: u64,
@@ -414,3 +466,71 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// agl::env::EnvObjMgr::applyResource_(mgr, ResParameterArchive a, b, float t, int group): main+`function`; `site` the
+/// `bl` that applies a newly switched env set (a == b, t 1): the archive each manager was last given.
+pub struct EnvApply {
+    pub function: usize,
+    pub site: usize,
+}
+
+static APPLY_FN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Each EnvObjMgr's archive (its loaded AAMP bytes), as last applied.
+static APPLIED: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
+
+/// Hooks the env-set apply so the editor knows each manager's archive.
+/// # Safety
+/// `base` the running game's main.
+#[cfg(nx_runtime)]
+pub unsafe fn install_env_apply(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, e: EnvApply) {
+    APPLY_FN.store(base + e.function, std::sync::atomic::Ordering::Relaxed);
+    let bl = 0x9400_0000 | (((e.function as i64 - e.site as i64) >> 2) as u32 & 0x03ff_ffff);
+    let hook = crate::hle!(env_applied(_, _, _, _, _));
+    if let Err(err) = crate::guest::hook::replace_with_call(base, mem_space, e.site, &[bl], vec![0x9400_0000], 0, hook) {
+        println!("[!] agl::env::EnvObjMgr::applyResource_ call: main+{:#x}: {err}", e.site);
+    }
+}
+
+/// The env-set apply: the archive noted for its manager, then the game's own.
+#[cfg(nx_runtime)]
+unsafe extern "C" fn env_applied(mgr: u64, a: u64, b: u64, group: u32, t: f32) {
+    {
+        let mut applied = APPLIED.lock().unwrap();
+        applied.retain(|e| e.0 != mgr);
+        applied.push((mgr, a));
+    }
+    crate::guest::call_with_f32s(APPLY_FN.load(std::sync::atomic::Ordering::Relaxed), &[mgr, a, b, group as u64], &[t]);
+}
+
+impl EnvObjMgr {
+    // Added methods.
+
+    /// Writes a parameter of one of its env objects into the env-set archive it was last given, where the game keeps
+    /// it (the object found as the game finds it: in the type list `type_hash`, by its "name" string), then applies the
+    /// archive again as a switch to it does. False if no archive is known or the parameter is not in it (an object the
+    /// set does not describe), or the value is not of the parameter's type. On the game's thread.
+    #[cfg(nx_runtime)]
+    pub fn set_in_resource(&self, type_hash: u32, obj_name: &str, param_hash: u32, value: &ParamValue) -> bool {
+        let Some(arc) = APPLIED.lock().unwrap().iter().find(|e| e.0 == self.0).map(|e| e.1) else { return false };
+        let Some(size) = read_u32(arc + 0xc).filter(|&n| (0x30..1 << 26).contains(&n)) else { return false };
+        let bytes: Option<Vec<u8>> = (0..size as u64).step_by(4).map(|o| read_u32(arc + o)).collect::<Option<Vec<u32>>>().map(|w| w.iter().flat_map(|x| x.to_le_bytes()).collect());
+        let Some(bytes) = bytes else { return false };
+        let Some(place) = super::aamp_res::locate_by(&bytes, &[type_hash], crate::profile::libs::sead_hash_crc32::calc_hash(b"name"), obj_name, param_hash) else {
+            return false;
+        };
+        let at = arc + place.offset as u64;
+        let floats = |c: &[f32]| c.iter().enumerate().all(|(k, f)| write_u32(at + 4 * k as u64, f.to_bits()));
+        let written = match (place.type_id, value) {
+            (0, ParamValue::Bool(b)) => write_u32(at, *b as u32),
+            (1, ParamValue::F32(f)) => write_u32(at, f.to_bits()),
+            (2, ParamValue::Int(i)) => write_u32(at, *i as u32),
+            (3..=6, ParamValue::Vec(c)) if c.len() == [2, 3, 4, 4][place.type_id as usize - 3] => floats(c),
+            _ => false,
+        };
+        if written {
+            // SAFETY: the game's own apply, with the archive it was given, as at a switch (all groups: -1).
+            unsafe { crate::guest::call_with_f32s(APPLY_FN.load(std::sync::atomic::Ordering::Relaxed), &[self.0, arc, arc, u32::MAX as u64], &[1.0]) };
+        }
+        written
+    }
+}

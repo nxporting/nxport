@@ -409,7 +409,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 render_buffer_bind: 0x48,
                 ret: 0xd65f_03c0,
                 b: 0x1400_0000,
-                draw_debug: 0x222570c,
+                draw_debug: Some(0x222570c),
+                step_delegate: None,
                 viewport_apply: 0x74474c,
                 barrier_targets: 0xc26458,
                 scene_slots: 0x4722c68,
@@ -607,6 +608,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             obj_param_count: 0x18,
             obj_next: 0x20,
             obj_name: 0x28,
+            obj_name_hash: 0x1c,
+            list_name_hash: 0x28,
             list_obj_head: 0x08,
             list_list_head: 0x18,
             list_next: 0x30,
@@ -618,6 +621,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         env_type_info: 0x4714040,
         env_icon_names: 0x45b7178,
     });
+    // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::agl::install_env_apply(base, mem_space, crate::profile::libs::agl::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
     #[cfg(nx_runtime)]
     crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At {
             get_file: 0x30,
