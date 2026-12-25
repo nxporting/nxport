@@ -406,6 +406,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         entity_colors: 0x458,
         sensor_names: 0x338,
         sensor_colors: 0x468,
+        nav_mesh_material_names: None,
+        nav_mesh_material_colors: None,
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]

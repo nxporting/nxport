@@ -30,11 +30,11 @@ impl PhiveConfig {
     /// The layers of a table, in index order.
     pub fn layers(&self, which: Layers) -> Vec<Layer> {
         let Some(at) = AT.get() else { return Vec::new() };
-        let (names, colors) = match which {
-            Layers::Entity => (at.entity_names, at.entity_colors),
-            Layers::Sensor => (at.sensor_names, at.sensor_colors),
-            Layers::NavMeshMaterial => (at.nav_mesh_material_names, at.nav_mesh_material_colors),
-        };
+        let Some((names, colors)) = (match which {
+            Layers::Entity => Some((at.entity_names, at.entity_colors)),
+            Layers::Sensor => Some((at.sensor_names, at.sensor_colors)),
+            Layers::NavMeshMaterial => at.nav_mesh_material_names.zip(at.nav_mesh_material_colors),
+        }) else { return Vec::new() };
         // Each a buffer: its count, then its array (of names, of sead::Color4f).
         let (Some(count), Some(array)) = (read_u32(self.0 + names), read_u64(self.0 + names + 8)) else { return Vec::new() };
         let color_count = read_u32(self.0 + colors).unwrap_or(0);
@@ -63,8 +63,9 @@ pub struct At {
     pub entity_colors: u64,
     pub sensor_names: u64,
     pub sensor_colors: u64,
-    pub nav_mesh_material_names: u64,
-    pub nav_mesh_material_colors: u64,
+    /// The nav mesh material table, where the game has one.
+    pub nav_mesh_material_names: Option<u64>,
+    pub nav_mesh_material_colors: Option<u64>,
 }
 
 pub static AT: Given<At> = Given::new();
