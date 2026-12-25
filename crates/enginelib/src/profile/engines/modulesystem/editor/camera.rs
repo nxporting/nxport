@@ -13,6 +13,8 @@ pub struct Camera {
     pub drag: fn(Drag, [f32; 2]),
     /// How the view is seen, as of the last frame.
     pub view: fn() -> Option<View>,
+    /// The view's near and far planes (metres). On the game's thread.
+    pub depth_range: fn() -> Option<(f32, f32)>,
     /// Where the view is seen from. On the game's thread.
     pub eye: fn() -> Option<[f32; 3]>,
 }

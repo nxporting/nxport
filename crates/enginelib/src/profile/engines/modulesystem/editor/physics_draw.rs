@@ -193,13 +193,46 @@ fn refresh() {
         }
     }
     if let Some((origin, direction)) = PICK_REQUEST.lock().unwrap().take() {
-        let hit = hit_of(&placed, origin, direction, &layers);
+        // The world's own ray cast where it meets what the drawn triangles would (nothing hidden); else the triangles drawn.
+        let hit = (if hidden.is_empty() { cast_hit(origin, direction, &layers) } else { None })
+            .unwrap_or_else(|| hit_of(&placed, origin, direction, &layers));
         *PICK_RESULT.lock().unwrap() = Some(hit);
     }
     surfaces.retain(|s, _| seen.contains(&s.0));
     *LAYERS.lock().unwrap() = layers;
     // Swapped, so the old list is freed after the lock: drawing waits on it.
     let _old = std::mem::replace(&mut *LINES.lock().unwrap(), lines);
+}
+
+/// The nearest collision `direction` meets from `origin` in the shown worlds, by Havok's castRay as far as the camera sees:
+/// Some(None) for a ray that meets none; None where the world cannot cast.
+fn cast_hit(origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Option<Hit>> {
+    let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let way = direction.map(|v| v / length);
+    let (_, far) = super::camera::CAMERA.get().and_then(|c| (c.depth_range)())?;
+    let framework = PhiveSystem::instance()?.dynamics_framework()?;
+    let mut best: Option<(f32, usize, crate::profile::libs::hknp_world::RayHit)> = None;
+    for world in (0..WORLDS).filter(|&w| world_shown(w)) {
+        let hknp = framework.world(world)?.hknp_world()?;
+        if let Some(h) = hknp.cast_ray(origin, [0, 1, 2].map(|k| origin[k] + way[k] * far))? {
+            if best.map_or(true, |(f, _, _)| h.fraction < f) {
+                best = Some((h.fraction, world, h));
+            }
+        }
+    }
+    let Some((_, world, h)) = best else { return Some(None) };
+    let body = framework.world(world)?.hknp_world()?.body(h.body)?;
+    let layer = body.rigid_body().and_then(|r| r.layer(world)).and_then(|l| layers[world].get(l as usize)).map_or(String::new(), |l| l.0.name.clone());
+    // A compound's shape key has the instance's index in its high bits.
+    let instance = body.shape().and_then(|s| {
+        let compound = HknpCompoundShape::of(s)?;
+        let id = h.shape_key.checked_shr(32u32.checked_sub(s.shape_key_bits()?)?)?;
+        Some((compound, u16::try_from(id).ok()?))
+    });
+    let owner = instance.and_then(|(shape, id)| {
+        crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
+    });
+    Some(Some(Hit { point: h.point, distance: h.fraction * far, world, layer, body, instance, owner }))
 }
 
 /// A shape's surface as Havok builds it, and the sphere around it.

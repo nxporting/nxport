@@ -29,6 +29,7 @@ pub mod pack_catalog;
 pub mod physics_draw;
 pub mod picking;
 pub mod session;
+pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -278,10 +279,16 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || live_edits::add_new(&type_name, hash, &transform, &fields));
     }
 
-    /// The map file entries added in this place go to (a map file loaded near `position`), answered on `reply`.
-    pub fn map_file_near(&self, position: [f32; 3], reply: std::sync::mpsc::Sender<Result<MapEntry, String>>) {
-        crate::profile::game_thread::post(move || {
-            let _ = reply.send(live_edits::map_file_near(position));
+    /// Where the ray through the centre of the Game window meets the world, and the map file entries added there go to,
+    /// answered on `reply`.
+    pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
+        crate::profile::game_thread::post_between_frames(move || {
+            let answer = (|| {
+                let view = with(|b| b.view()).flatten().ok_or("The camera's view is not known yet.")?;
+                let at = world_ray::through_centre(&view)?.point;
+                Ok((at, live_edits::map_file_near(at)?))
+            })();
+            let _ = reply.send(answer);
         });
     }
 

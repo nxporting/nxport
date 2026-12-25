@@ -1,5 +1,6 @@
-// The New actor window: every actor type of the game's actor table, searched by name; placing one adds an entry of it in
-// front of the camera, in the Dynamic map file loaded nearest there, and selects it.
+// The New actor window: every actor type of the game's actor table, searched by name; placing one adds an entry of it
+// where the ray through the centre of the Game window meets the world, in the Dynamic map file of the area there, and
+// selects it.
 
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
@@ -8,15 +9,12 @@ use super::objects::{MapEntry, Transform};
 use crate::horizon::fs::mod_writer::Project;
 use dear_imgui_rs::{ListClipper, Ui};
 
-/// How far ahead of the camera an entry is placed (metres).
-const AHEAD: f32 = 8.0;
-
 #[derive(Default)]
 pub struct Panel {
     filter: String,
     selected: Option<String>,
-    /// The type being placed, where, and the map file the game is looking for.
-    asked: Option<(String, Transform, Receiver<Result<MapEntry, String>>)>,
+    /// The type being placed, and the place and map file the game is looking for.
+    asked: Option<(String, Receiver<Result<([f32; 3], MapEntry), String>>)>,
     message: String,
 }
 
@@ -48,7 +46,7 @@ impl Panel {
         });
         ui.text_disabled(format!("{} of {} types", shown.len(), types.len()));
         let busy = self.asked.is_some();
-        if ui.button("Place in front of the camera") {
+        if ui.button("Place at the centre of the view") {
             place = self.selected.clone();
         }
         if !self.message.is_empty() {
@@ -60,29 +58,23 @@ impl Panel {
         }
     }
 
-    /// Asks the game for the map file of the place in front of the camera.
+    /// Asks the game where the ray through the centre of the view meets the world, and for the map file of the place.
     fn place(&mut self, name: String) {
-        let Some(view) = super::with(|b| b.view()).flatten() else {
-            self.message = "The camera's view is not known yet.".to_string();
-            return;
-        };
-        let ahead = view.ahead();
-        let position = [0, 1, 2].map(|k| view.eye[k] + ahead[k] * AHEAD);
-        let at = Transform { position, rotation: [0.0; 3], scale: [1.0; 3] };
         let (reply, answer) = channel();
-        if super::with(|b| b.map_file_near(position, reply)).is_none() {
+        if super::with(|b| b.map_file_at_view_centre(reply)).is_none() {
             self.message = "The game has no map editor.".to_string();
             return;
         }
         self.message.clear();
-        self.asked = Some((name, at, answer));
+        self.asked = Some((name, answer));
     }
 
     fn take_answer(&mut self, document: &mut Document, project: &Project) {
-        let Some((name, at, answer)) = &self.asked else { return };
+        let Some((name, answer)) = &self.asked else { return };
         match answer.try_recv() {
-            Ok(Ok(file)) => {
-                self.message = match document.new_actor(name, *at, file, project) {
+            Ok(Ok((position, file))) => {
+                let at = Transform { position, rotation: [0.0; 3], scale: [1.0; 3] };
+                self.message = match document.new_actor(name, at, file, project) {
                     Some(_) => format!("Added {name}."),
                     None => format!("Could not add {name}."),
                 };

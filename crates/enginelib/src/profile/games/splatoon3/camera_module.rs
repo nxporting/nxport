@@ -55,6 +55,7 @@ pub unsafe fn install(mem_space: &mut crate::guest::loader::GuestMemorySpace, ad
             set,
             drag,
             view,
+            depth_range,
             eye,
         });
         crate::profile::game_thread::between_frames(see);
@@ -112,6 +113,11 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 
 pub fn view() -> Option<View> {
     *VIEW.lock().unwrap()
+}
+
+/// The view's near and far planes: not read from this game's camera.
+pub fn depth_range() -> Option<(f32, f32)> {
+    None
 }
 
 /// Where the main camera is. On the game's thread.

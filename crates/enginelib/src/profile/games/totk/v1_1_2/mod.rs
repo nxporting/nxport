@@ -407,6 +407,27 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         flags_added: 0x3,
         shape: 0x78,
         user_data: 0xb8,
+        ray: Some(crate::profile::libs::hknp_world::RayAt {
+            // Phive's character controller casts a ray at main+0x2bb010 (its call at main+0x2bb178), and a node of the
+            // game's logic graphs at main+0x1183c48; both build the collector and query as read here.
+            cast_ray: 0x400,
+            ray_collector: 0x461d4d8,
+            ray_collector_vtable: 0x10,
+            ray_collector_init: 0x28,
+            ray_constants: 0x46160f0,
+            ray_unit: 0x60,
+            query_ray: 0x40,
+            query_data: 0x20,
+            query_data_value: 0x00f3_0801,
+            query_data_ids: 0x10,
+            collector_hits: 0xc,
+            collector_result: 0x20,
+            result_point: 0x0,
+            result_normal: 0x10,
+            result_fraction: 0x20,
+            result_body: 0x58,
+            result_shape_key: 0x60,
+        }),
     });
     // As Phive's collision filters read them: bodies main+0xc18398, sensors main+0x895990.
     #[cfg(nx_runtime)]
@@ -418,6 +439,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_runtime)]
     crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
         shape_type: 0x18,
+        shape_key_bits: Some(0x1c),
         shape_functions: 0x461c4e0,
         shape_functions_size: 0x200,
         build_surface_geometry: 0x120,
