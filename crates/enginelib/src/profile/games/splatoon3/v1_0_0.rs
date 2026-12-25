@@ -163,6 +163,31 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::editor::picking::install();
     super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    // Rail manager: static main+0x59a9100, the same layout as TotK 1.1.2's (slots of 0x60, rails of 0x48, points of 0x50
+    // with Translate +0x10 and Control1 +0x1c, as the point parser main+0x3db8f44 stores them). Lookup by hash
+    // main+0x3db8268; the slot lock's write lock / unlock main+0x3e9c160 / main+0x3e9c170, as the builder main+0x3db85c4
+    // takes it.
+    {
+        use crate::profile::engines::modulesystem::engine::rail_mgr;
+        rail_mgr::AT.give(rail_mgr::At {
+            instance: 0x59a9100,
+            slot_count: 0x8,
+            slots: 0x10,
+            slot_size: 0x60,
+            slot_capacity: 0x0,
+            slot_rails: 0x8,
+            slot_lock: 0x30,
+            rail_size: 0x48,
+            rail_point_count: 0x10,
+            rail_points: 0x18,
+            point_size: 0x50,
+            point_translate: 0x10,
+            point_control1: 0x1c,
+            find: 0x3db8268,
+            lock_write: 0x3e9c160,
+            unlock_write: 0x3e9c170,
+        });
+    }
     // ModelBind: component 3 (read by the actor transform update main+0xf76f78 through main+0x3d4ff54, calc
     // main+0x3d50af0), vtable main+0x57605c0; bound-to link +0x70 (its handle id +0x80), offset +0x40 (seen live on plaza
     // NPCs' phones), bone name +0x90, BindType +0x1a8, flags +0x1ac. Bind main+0x3d50280 (unbinds first) and unbind
@@ -283,6 +308,16 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // matrices), as the inlined requestUpdate writes them (main+0x10fb200; taken up by Model::updateRequestDraw_
     // main+0x366e914 even while DebugPause holds the scenes, which stops Custom_GSys).
     crate::profile::libs::gsys::MODEL_AT.give(crate::profile::libs::gsys::ModelAt { matrix: 0x238, dirty: 0x280, requests: 0x281, update_request: 4, update: 0x283, update_world: 2 });
+    // Actors: state +0x24 (3 made, 4 awake; the delete main+0xf721b8 takes 4 and 5), PreActor +0x348, pause groups
+    // +0x3cc / +0x3d0 (seen live: +0x3cc held the hash of Custom_ActorCalc), delete (actor, 0) as for gear items.
+    crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
+        state: 0x24,
+        state_made: 3,
+        state_awake: 4,
+        pre_actor: 0x348,
+        pause_groups: [0x3cc, 0x3d0],
+        request_delete: 0xf721b8,
+    });
     crate::profile::engines::modulesystem::editor::freeze::EDITOR_PAUSE.give(crate::profile::engines::modulesystem::editor::freeze::EditorPause::Game(c"DebugPause"));
     // PlacementMgr and its PreActors: add / spawn / free / show as TotK 1.1.2's; let go has
     // no function of its own here (free alone), take out and ask to spawn are inline in the game (composed the same way).
@@ -406,6 +441,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         entity_colors: 0x458,
         sensor_names: 0x338,
         sensor_colors: 0x468,
+        nav_mesh_materials: None,
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
@@ -579,6 +615,24 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     );
     crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
     crate::profile::engines::modulesystem::editor::ui::register();
+    // The online schedules' two network clients (Splatoon 3 1.0.0): the fest client, vtable main+0x565bd30 (+0x88
+    // ready, +0x98 fest schedule request, +0xa8 key request), and the schedule client, vtable main+0x565ca38 (+0x38
+    // ready, +0x40 request); SplBoot's WaitSchedule enter main+0x2c79714 checks the connection at main+0x2c79724 and
+    // starts the schedule job at main+0x2c79774; the match-type values (GOT main+0x5794ba0); PosixTime to calendar
+    // time main+0x358e2ac.
+    super::schedule::AT.give(super::schedule::At {
+        fest_ready: (0x565bdb8, 0x296fee0),
+        fest_request: (0x565bdc8, 0x296ef48),
+        fest_key_request: (0x565bdd8, 0x296f35c),
+        schedule_ready: (0x565ca70, 0x2987d54),
+        schedule_request: (0x565ca78, 0x2986850),
+        wait_schedule: 0x2c79724,
+        wait_schedule_code: [0xf940_1808, 0xaa00_03f3, 0xb940_8108, 0x7100_051f, 0x5400_0421, 0xf001_58d4, 0xf940_7e94],
+        wait_schedule_start: 0x2c79774,
+        match_types: 0x5794ba0,
+        to_calendar: 0x358e2ac,
+    });
+    super::schedule::install(base, mem_space);
 }
 
 /// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.
@@ -608,6 +662,8 @@ const HUD_SCREENS: &[&std::ffi::CStr] = &[
     c"VS_MainTV_00",
     c"VS_Beat_00",
     c"VS_BeatMessage_00",
+    c"VS_Beaten_00",
+    c"VS_MapLine_00",
     c"VS_BeatenNotice_00",
     c"VS_Emote_00",
     c"VS_PointFlag_00",

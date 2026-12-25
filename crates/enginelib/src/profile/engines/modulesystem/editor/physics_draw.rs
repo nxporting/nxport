@@ -1,27 +1,34 @@
 // The collision viewer: the bodies of Phive's worlds near the camera as wireframes, run by the world layer's
-// gsys::ModelScene::drawDebug next to debug_draw's drawer. Each shape's surface, as Havok builds it, is made once into a
-// mesh of lines (a vertex buffer and index streams in one block of agl GPU memory), its lines grouped in cells as wide
-// as the viewer's distance so a large shape's far parts are left out like far bodies; each group near the camera is
-// drawn with its body's matrix, in the colour Phive's config gives its collision layer. The blocks come from sead heaps over memory the
-// engine adds (as a development unit's extra memory): each refresh that meets new shapes makes one heap of what their
-// blocks need, freed with the last of its shapes. Bodies (world 0) are shown, sensors (world 1) are not, until the
-// editor says otherwise; layers can be hidden one by one.
+// gsys::ModelScene::drawDebug next to debug_draw's drawer, in the colour Phive's config gives each collision layer; a
+// compound by its instances, each where it is. Each shape's surface, as Havok builds it, is made once into a mesh of
+// lines (a vertex buffer and index streams in one block of agl GPU memory) and drawn with its placement's matrix, its
+// lines grouped in cells as wide as the viewer's distance so a large shape's far parts are left out like far bodies.
+// The blocks come from sead heaps over memory the engine adds (as a development unit's extra memory): each refresh
+// that meets new shapes makes one heap of what their blocks need, freed with the last of its shapes. A version without
+// draw_capsule's data draws the edges as agl's immediate lines instead. A click can pick collision: the nearest
+// triangle the ray meets and the map entry that owns it. Bodies (world 0) are shown, sensors (world 1) are not, until
+// the editor says otherwise; layers can be hidden one by one.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
 use crate::profile::libs::agl_dev_tools::DevTools;
 use crate::profile::libs::agl_gpu_mem_block::GpuMemBlock;
 use crate::profile::libs::agl_index_stream::{self, IndexStream};
 use crate::profile::libs::agl_vertex_buffer::VertexBuffer;
+use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp_shape::{HknpShape, SurfaceGeometry};
+use crate::profile::libs::hknp_world::HknpBody;
 use crate::profile::libs::phive_config::{Layer, Layers, PhiveConfig};
 use crate::profile::libs::phive_system::{PhiveSystem, WORLDS};
 use crate::profile::libs::sead_exp_heap::ExpHeap;
 
 type Vec3 = [f32; 3];
+
+/// Immediate lines one pixel wide.
+const LINE_WIDTH: f32 = 1.0;
 
 /// How far from the camera collision is drawn at first (the editor's window changes it, up to debug_draw's distance).
 const DEFAULT_DISTANCE: f32 = 25.0;
@@ -38,13 +45,31 @@ static EYE: Mutex<Option<Vec3>> = Mutex::new(None);
 /// What to draw, made between frames: a body's shape, which of its line groups, its matrix (row-major 3x4) and its
 /// colour.
 static BODIES: Mutex<Vec<(HknpShape, usize, [f32; 12], [f32; 4])>> = Mutex::new(Vec::new());
+/// What to draw without draw_capsule's data: lines in the world and their colour.
+static LINES: Mutex<Vec<(Vec3, Vec3, [f32; 4])>> = Mutex::new(Vec::new());
 /// Each world's layers (names, colours) and how many of its bodies are in each.
 static LAYERS: Mutex<[Vec<(Layer, usize)>; WORLDS]> = Mutex::new([Vec::new(), Vec::new()]);
 
+/// A shape's surface: its vertices, its triangles and their edges (each once, in their groups' order), in the shape's
+/// space.
+struct Surface {
+    vertices: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
+    edges: Vec<[u32; 2]>,
+}
 
-/// A shape's surface as a mesh of lines (each edge of its triangles once), in groups with the sphere around each, in
-/// the shape's space. Shapes Havok builds no surface for, or whose memory could not be had, have no buffers.
+impl Surface {
+    /// Where its indices start in its block, and the block's bytes, with vertices of `stride` bytes.
+    fn layout(&self, stride: usize) -> (usize, usize) {
+        let index_start = (self.vertices.len() * stride).next_multiple_of(4);
+        (index_start, index_start + 8 * self.edges.len())
+    }
+}
+
+/// A shape's surface with its lines in groups and the sphere around each, and, once made, its buffers. Shapes Havok
+/// builds no surface for, or whose memory could not be had, have no buffers.
 struct Mesh {
+    surface: Arc<Surface>,
     buffers: Option<(VertexBuffer, Vec<IndexStream>, GpuMemBlock)>,
     groups: Vec<Group>,
     /// The heap its block is in.
@@ -112,9 +137,39 @@ impl Meshes {
 // draws them.
 unsafe impl Send for Meshes {}
 
-
 static MESHES: Mutex<Option<Meshes>> = Mutex::new(None);
 
+/// A shape of a body as drawn: its surface and where it is in the world (a 3x4 matrix by rows, scale included), whose
+/// it is, and, in a compound, the instance it is.
+struct Placed {
+    shape: HknpShape,
+    surface: Arc<Surface>,
+    to_world: [f32; 12],
+    body: HknpBody,
+    world: usize,
+    layer: u32,
+    instance: Option<(HknpCompoundShape, u16)>,
+}
+
+/// What a click on collision found.
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub point: Vec3,
+    pub distance: f32,
+    pub world: usize,
+    pub layer: String,
+    pub body: HknpBody,
+    /// The compound and instance it is, where the body is a compound of instances (static scenery).
+    pub instance: Option<(HknpCompoundShape, u16)>,
+    /// The map entry that owns that instance, where it has one: its PreActor.
+    pub owner: Option<u64>,
+}
+
+static PICKING: AtomicBool = AtomicBool::new(false);
+/// A ray asked for (origin, direction), and what it found once the next refresh has looked.
+static PICK_REQUEST: Mutex<Option<(Vec3, Vec3)>> = Mutex::new(None);
+static LAST_HIT: Mutex<Option<Hit>> = Mutex::new(None);
+static PICK_RESULT: Mutex<Option<Option<Hit>>> = Mutex::new(None);
 
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
@@ -175,11 +230,12 @@ pub fn set_layer_hidden(world: usize, layer: u32, hide: bool) {
 
 /// Between two frames, while shown: the bodies near the camera, from the shown worlds and layers, with a mesh made for
 /// each shape not seen before; the meshes of shapes no body has any more are freed, and the heaps none of whose meshes
-/// are left. Off: everything made is freed.
+/// are left; a pick asked for is answered. Off: everything made is freed.
 fn refresh() {
     if !SHOW.load(Ordering::Relaxed) {
-        // The list first, so nothing drawn from now on names a retired mesh.
+        // The lists first, so nothing drawn from now on names a retired mesh.
         BODIES.lock().unwrap().clear();
+        LINES.lock().unwrap().clear();
         let mut guard = MESHES.lock().unwrap();
         if let Some(meshes) = guard.as_mut() {
             let (by_shape, heaps) = (std::mem::take(&mut meshes.by_shape), std::mem::take(&mut meshes.heaps));
@@ -199,7 +255,8 @@ fn refresh() {
     let config = system.config();
     let framework = system.dynamics_framework();
     let hidden = HIDDEN.lock().unwrap().clone();
-    let mut candidates = Vec::new();
+    let meshes_drawn = DevTools::capsule_vertex_layout().is_some();
+    let mut placed: Vec<Placed> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut new = Vec::new();
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
@@ -215,6 +272,7 @@ fn refresh() {
         meshes.cell = distance;
     }
     let cell = meshes.cell;
+    let level_of_detail = at.level_of_detail;
     for world in 0..WORLDS {
         layers[world] = layer_table(config, world).into_iter().map(|l| (l, 0)).collect();
         let Some(hknp) = framework.and_then(|f| f.world(world)).and_then(|w| w.hknp_world()) else { continue };
@@ -227,32 +285,60 @@ fn refresh() {
                 continue;
             }
             let (Some(shape), Some((rot, pos))) = (body.shape(), body.transform()) else { continue };
-            if seen.insert(shape.0) && !meshes.by_shape.contains_key(&shape) {
-                let (mesh, lines) = mesh(shape, at.level_of_detail, cell);
-                meshes.by_shape.insert(shape, mesh);
-                new.extend(lines.map(|l| (shape, l)));
-            }
-            let color = layers[world].get(layer as usize).map_or([0.0, 0.0, 0.0, 1.0], |l| l.0.color);
-            candidates.push((shape, rot, pos, color));
+            let at = Where { body, world, layer, to_world: affine(rot, pos), instance: None };
+            let mut surface_of = |shape: HknpShape| {
+                seen.insert(shape.0);
+                let made = meshes.by_shape.entry(shape).or_insert_with(|| {
+                    let made = mesh(shape, level_of_detail, cell);
+                    if meshes_drawn && !made.surface.edges.is_empty() {
+                        new.push(shape);
+                    }
+                    made
+                });
+                made.surface.clone()
+            };
+            place(shape, at, &mut surface_of, &mut placed, 0);
         }
     }
     if !new.is_empty() {
         give_buffers(meshes, new);
     }
     let mut bodies = Vec::new();
-    for (shape, rot, pos, color) in candidates {
-        let Some(mesh) = meshes.by_shape.get(&shape).filter(|m| m.buffers.is_some()) else { continue };
-        let matrix: [f32; 12] = std::array::from_fn(|i| if i % 4 == 3 { pos[i / 4] } else { rot[(i / 4) * 3 + i % 4] });
-        for (i, g) in mesh.groups.iter().enumerate() {
-            let center: Vec3 = std::array::from_fn(|r| (0..3).map(|c| rot[r * 3 + c] * g.center[c]).sum::<f32>() + pos[r]);
-            let reach = distance + g.radius;
-            if dist2(center, eye) <= reach * reach {
-                bodies.push((shape, i, matrix, color));
+    let mut lines = Vec::new();
+    for p in &placed {
+        let color = layers[p.world].get(p.layer as usize).map_or([0.0, 0.0, 0.0, 1.0], |l| l.0.color);
+        let m = &p.to_world;
+        // Scaled surfaces: a radius grows with the largest scale.
+        let stretch = (0..3).map(|k| (0..3).map(|r| m[r * 4 + k] * m[r * 4 + k]).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
+        let Some(mesh) = meshes.by_shape.get(&p.shape) else { continue };
+        if meshes_drawn {
+            if mesh.buffers.is_none() {
+                continue;
+            }
+            for (i, g) in mesh.groups.iter().enumerate() {
+                if !far(apply34(m, g.center), eye, distance + g.radius * stretch) {
+                    bodies.push((p.shape, i, *m, color));
+                }
+            }
+        } else {
+            let points: Vec<Vec3> = p.surface.vertices.iter().map(|&v| apply34(m, v)).collect();
+            for g in mesh.groups.iter().filter(|g| !far(apply34(m, g.center), eye, distance + g.radius * stretch)) {
+                for &[a, b] in &p.surface.edges[g.first..g.first + g.count] {
+                    let (a, b) = (points[a as usize], points[b as usize]);
+                    if !(far(a, eye, distance) && far(b, eye, distance)) {
+                        lines.push((a, b, color));
+                    }
+                }
             }
         }
     }
-    // The list first, so nothing drawn names a mesh about to be freed.
+    if let Some((origin, direction)) = PICK_REQUEST.lock().unwrap().take() {
+        let hit = hit_of(&placed, origin, direction, &layers);
+        *PICK_RESULT.lock().unwrap() = Some(hit);
+    }
+    // The lists first, so nothing drawn names a mesh about to be retired; the old line list is freed after the lock.
     *BODIES.lock().unwrap() = bodies;
+    let _old = std::mem::replace(&mut *LINES.lock().unwrap(), lines);
     let gone: Vec<HknpShape> = meshes.by_shape.keys().filter(|s| !seen.contains(&s.0)).copied().collect();
     let gone: Vec<Mesh> = gone.iter().filter_map(|s| meshes.by_shape.remove(s)).collect();
     let used: BTreeSet<usize> = meshes.by_shape.values().filter(|m| m.buffers.is_some()).map(|m| m.heap).collect();
@@ -277,23 +363,8 @@ fn layer_table(config: Option<PhiveConfig>, world: usize) -> Vec<Layer> {
     read.as_ref().map_or(Vec::new(), |(_, t)| t[world].clone())
 }
 
-/// A shape's lines: its vertices and each edge's two indices, in their groups' order.
-struct Lines {
-    vertices: Vec<Vec3>,
-    edges: Vec<[u32; 2]>,
-}
-
-impl Lines {
-    /// Where its indices start in its block, and the block's bytes, with vertices of `stride` bytes.
-    fn layout(&self, stride: usize) -> (usize, usize) {
-        let index_start = (self.vertices.len() * stride).next_multiple_of(4);
-        (index_start, index_start + 8 * self.edges.len())
-    }
-}
-
-/// A shape's surface as Havok builds it: the mesh (no buffers yet) with its lines grouped by cells of `cell` metres,
-/// and its lines, if it has any.
-fn mesh(shape: HknpShape, level_of_detail: u32, cell: f32) -> (Mesh, Option<Lines>) {
+/// A shape's surface as Havok builds it: the mesh (no buffers yet) with its lines grouped by cells of `cell` metres.
+fn mesh(shape: HknpShape, level_of_detail: u32, cell: f32) -> Mesh {
     let SurfaceGeometry { vertices, triangles } = shape.build_surface_geometry(level_of_detail).unwrap_or_default();
     let mut edges: Vec<[u32; 2]> =
         triangles.iter().flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]]).map(|[a, b]| [a.min(b), a.max(b)]).collect();
@@ -324,13 +395,14 @@ fn mesh(shape: HknpShape, level_of_detail: u32, cell: f32) -> (Mesh, Option<Line
         groups.push(Group { first, count, center, radius });
         first += count;
     }
-    let lines = (!edges.is_empty()).then_some(Lines { vertices, edges });
-    (Mesh { buffers: None, groups, heap: 0 }, lines)
+    Mesh { surface: Arc::new(Surface { vertices, triangles, edges }), buffers: None, groups, heap: 0 }
 }
 
 /// Buffers for the new shapes' lines, in one new heap of what their blocks need.
-fn give_buffers(meshes: &mut Meshes, new: Vec<(HknpShape, Lines)>) {
+fn give_buffers(meshes: &mut Meshes, new: Vec<HknpShape>) {
     let Some((_, _, _, stride)) = DevTools::capsule_vertex_layout() else { return };
+    let new: Vec<(HknpShape, Arc<Surface>)> =
+        new.into_iter().filter_map(|s| Some((s, meshes.by_shape.get(&s)?.surface.clone()))).collect();
     let allocations =
         new.iter().enumerate().flat_map(|(i, (_, lines))| GpuMemBlock::heap_allocations(lines.layout(stride as usize).1 as u64, i == 0));
     let Some(heap) = ExpHeap::bytes_for(allocations).and_then(|size| ExpHeap::create(size, c"Collision")) else { return };
@@ -356,7 +428,7 @@ fn give_buffers(meshes: &mut Meshes, new: Vec<(HknpShape, Lines)>) {
 
 /// A mesh's vertex buffer and an index stream per group in one block from `heap`: the positions laid out as
 /// DevTools::draw_mesh's program reads vertices, then two indices per edge.
-fn buffers(heap: u64, lines: &Lines, groups: &[Group]) -> Option<(VertexBuffer, Vec<IndexStream>, GpuMemBlock)> {
+fn buffers(heap: u64, lines: &Surface, groups: &[Group]) -> Option<(VertexBuffer, Vec<IndexStream>, GpuMemBlock)> {
     // The position's format is the one draw_capsule's vertices have: half floats in TotK 1.1.2, which hold a shape's
     // own coordinates to about 0.06 m at 100 m from its origin.
     let (_, format, offset, stride) = DevTools::capsule_vertex_layout()?;
@@ -365,7 +437,7 @@ fn buffers(heap: u64, lines: &Lines, groups: &[Group]) -> Option<(VertexBuffer, 
     if components < 3 || offset + components * size > stride {
         return None;
     }
-    let Lines { vertices, edges } = lines;
+    let Surface { vertices, edges, .. } = lines;
     let (index_start, bytes) = lines.layout(stride);
     let mut memory = GpuMemBlock::alloc(heap, bytes as u64)?;
     let vp = memory.cpu_ptr()?;
@@ -403,8 +475,152 @@ fn log_memory(heaps: usize, bytes: u64) {
     }
 }
 
+/// Where a shape is being placed: whose body, and the matrix of the shape's space in the world.
+#[derive(Clone, Copy)]
+struct Where {
+    body: HknpBody,
+    world: usize,
+    layer: u32,
+    to_world: [f32; 12],
+    instance: Option<(HknpCompoundShape, u16)>,
+}
+
+/// Compounds nest this deep at most (static scenery is one level of instances).
+const NESTING: u32 = 3;
+
+/// The shapes `shape` is made of, each placed: a compound by its instances (the surface Havok builds of a compound would
+/// be stale once an instance moves), anything else as itself.
+fn place(shape: HknpShape, at: Where, surface_of: &mut dyn FnMut(HknpShape) -> Arc<Surface>, out: &mut Vec<Placed>, depth: u32) {
+    if let Some(compound) = HknpCompoundShape::of(shape).filter(|_| depth < NESTING) {
+        for i in compound.instances() {
+            let t = &i.transform;
+            let to_world = mul34(&at.to_world, &instance_matrix(t.rotation, t.translation, t.scale));
+            let instance = at.instance.or(Some((compound, i.id)));
+            place(i.shape, Where { to_world, instance, ..at }, surface_of, out, depth + 1);
+        }
+        return;
+    }
+    let surface = surface_of(shape);
+    out.push(Placed { shape, surface, to_world: at.to_world, body: at.body, world: at.world, layer: at.layer, instance: at.instance });
+}
+
+/// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
+fn affine(rot: [f32; 9], pos: Vec3) -> [f32; 12] {
+    std::array::from_fn(|k| if k % 4 == 3 { pos[k / 4] } else { rot[k / 4 * 3 + k % 4] })
+}
+
+/// An instance's transform as a matrix: scale, then the rotation (quaternion x, y, z, w), then the translation.
+fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
+    let [x, y, z, w] = q;
+    let r = [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+        2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+        2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y),
+    ];
+    std::array::from_fn(|k| if k % 4 == 3 { t[k / 4] } else { r[k / 4 * 3 + k % 4] * s[k % 4] })
+}
+
+fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+    std::array::from_fn(|k| {
+        let (r, c) = (k / 4, k % 4);
+        (0..3).map(|j| a[r * 4 + j] * b[j * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
+    })
+}
+
+fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
+    std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
+}
+
+/// The nearest collision triangle `direction` meets from `origin`, among what was placed.
+fn hit_of(placed: &[Placed], origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Hit> {
+    let mut best: Option<(f32, &Placed)> = None;
+    for p in placed {
+        let v: Vec<Vec3> = p.surface.vertices.iter().map(|&q| apply34(&p.to_world, q)).collect();
+        for &[a, b, c] in &p.surface.triangles {
+            if let Some(t) = ray_triangle(origin, direction, v[a as usize], v[b as usize], v[c as usize]) {
+                if best.map_or(true, |(d, _)| t < d) {
+                    best = Some((t, p));
+                }
+            }
+        }
+    }
+    let (t, p) = best?;
+    let distance = t * direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let layer = layers[p.world].get(p.layer as usize).map_or(String::new(), |l| l.0.name.clone());
+    let owner = p.instance.and_then(|(shape, id)| {
+        crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
+    });
+    Some(Hit {
+        point: std::array::from_fn(|k| origin[k] + direction[k] * t),
+        distance,
+        world: p.world,
+        layer,
+        body: p.body,
+        instance: p.instance,
+        owner,
+    })
+}
+
+/// Moller-Trumbore: where along the ray (direction not necessarily unit) it meets the triangle, either side.
+fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let sub = |p: Vec3, q: Vec3| -> Vec3 { [p[0] - q[0], p[1] - q[1], p[2] - q[2]] };
+    let cross = |p: Vec3, q: Vec3| -> Vec3 { [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]] };
+    let dot = |p: Vec3, q: Vec3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let f = 1.0 / det;
+    let s = sub(o, a);
+    let u = f * dot(s, h);
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = f * dot(d, q);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = f * dot(e2, q);
+    (t > 0.0).then_some(t)
+}
+
+/// Whether a click picks collision rather than what is drawn.
+pub fn picking() -> bool {
+    PICKING.load(Ordering::Relaxed)
+}
+
+pub fn set_picking(on: bool) {
+    PICKING.store(on, Ordering::Relaxed);
+}
+
+/// Asks which collision the ray meets; the answer comes with the next refresh (`take_hit`).
+pub fn pick(origin: Vec3, direction: Vec3) {
+    *PICK_RESULT.lock().unwrap() = None;
+    *PICK_REQUEST.lock().unwrap() = Some((origin, direction));
+}
+
+/// The answer to the last `pick`, once there is one: None while it is not known, Some(None) for a ray that met nothing.
+/// What it found is kept for `last_hit`.
+pub fn take_hit() -> Option<Option<Hit>> {
+    let found = PICK_RESULT.lock().unwrap().take()?;
+    *LAST_HIT.lock().unwrap() = found.clone();
+    Some(found)
+}
+
+/// What the last click on collision found.
+pub fn last_hit() -> Option<Hit> {
+    LAST_HIT.lock().unwrap().clone()
+}
+
 fn dist2(a: Vec3, b: Vec3) -> f32 {
     (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
+}
+
+fn far(p: Vec3, eye: Vec3, distance: f32) -> bool {
+    !(dist2(p, eye) <= distance * distance)
 }
 
 /// Whether there is something to draw in the layer named `layer`: in the world's, while collision is shown.
@@ -415,6 +631,14 @@ fn wants(layer: &str) -> bool {
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let Some((view, projection, eye)) = debug_draw::view(d) else { return };
     *EYE.lock().unwrap() = Some(eye);
+    {
+        let lines = LINES.lock().unwrap();
+        if !lines.is_empty() && DevTools::apply_line_state(d.ctx, false) && DevTools::begin_draw_imm(d.ctx, view, projection) {
+            for (a, b, color) in lines.iter() {
+                DevTools::draw_line_imm(d.ctx, a, b, color, LINE_WIDTH);
+            }
+        }
+    }
     // In the order refresh locks them.
     let mut meshes = MESHES.lock().unwrap();
     let bodies = BODIES.lock().unwrap();

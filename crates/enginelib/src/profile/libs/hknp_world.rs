@@ -7,11 +7,11 @@ use crate::profile::libs::hknp_shape::HknpShape;
 use crate::profile::libs::phive_rigid_body::PhiveRigidBody;
 
 /// An hknpWorld.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HknpWorld(pub u64);
 
 /// An hknpBody.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HknpBody(pub u64);
 
 /// A body id's index bits.

@@ -51,7 +51,7 @@ struct State {
     /// as a click). Applied once both are known; a drag drops it.
     press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
     /// The rail point under the mouse when it was pressed: (map file, rail, point).
-    press_point: Option<(String, u64, usize)>,
+    press_point: Option<(String, u64, usize, Option<super::document::HandleEnd>)>,
     /// Whether the rails of the map files read are drawn.
     show_rails: bool,
     /// This frame's click ended a keyboard transform (it selects nothing).
@@ -76,6 +76,8 @@ struct State {
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     /// The Assets window.
     assets: super::assets_panel::Panel,
+    /// The Actor parameters window.
+    params: super::actor_params::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -116,6 +118,7 @@ impl Default for State {
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             assets: Default::default(),
+            params: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -139,8 +142,11 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
         Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
+        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
+        Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
+        Window { id: "ed_event_flow", title: "Event flow", side: Side::Right, open: false, draw: |ui, _| super::event_flow::draw(ui) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
     ],
@@ -266,20 +272,35 @@ fn view(ui: &Ui, st: &mut State) {
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
     }
     let mut on = super::physics_draw::shown();
-    if ui.menu_item_toggle_no_shortcut("Collision", &mut on, true) {
+    if ui.menu_item_toggle_no_shortcut("Draw collision", &mut on, true) {
         super::physics_draw::show(on);
+    }
+    let mut on = super::navmesh_draw::shown();
+    if ui.menu_item_toggle_no_shortcut("Draw navmesh", &mut on, true) {
+        super::navmesh_draw::show(on);
     }
 }
 
-/// The rails of the map files read, in the world.
+/// The rails of the map files the game has loaded, in the world (a file read earlier stays read after its scene is gone).
+/// Where the version's rail manager is not known, those of every file read.
 fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
     let selected = doc.selected_rail();
+    let mgr = super::super::engine::rail_mgr::RailMgr::instance();
     let mut out = Vec::new();
     for (file, placed) in doc.rail_files() {
-        for rail in doc.rails(&file).unwrap_or_default() {
+        let rails = doc.rails(&file).unwrap_or_default();
+        let loaded = match mgr {
+            Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
+            None => true,
+        };
+        if !loaded {
+            continue;
+        }
+        for rail in rails {
             let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| objects::placed_at(&placed, p))).collect();
             let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
-            out.push(super::debug_draw::DrawnRail { pieces, selected });
+            let handle = if selected { doc.selected_handle() } else { None };
+            out.push(super::debug_draw::DrawnRail { pieces, selected, handle });
         }
     }
     out
@@ -614,7 +635,7 @@ fn visibility(ui: &Ui, st: &mut State) {
 fn collision(ui: &Ui) {
     use super::physics_draw;
     if !physics_draw::shown() {
-        ui.text_disabled("Collision is hidden (View).");
+        ui.text_disabled("Collision is hidden (View > Draw collision).");
         return;
     }
     let (mut distance, farthest) = physics_draw::distance();
@@ -626,6 +647,14 @@ fn collision(ui: &Ui) {
         if ui.checkbox(format!("{name}##col_world{world}"), &mut on) {
             physics_draw::show_world(world, on);
         }
+    }
+    let mut picking = physics_draw::picking();
+    if ui.checkbox("Click picks collision##col_pick", &mut picking) {
+        physics_draw::set_picking(picking);
+    }
+    if let Some(hit) = physics_draw::last_hit() {
+        let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::pre_actor::PreActor(o).type_name());
+        ui.text(format!("{} at {:.1} m, {}", hit.layer, hit.distance, owner.map_or("no map entry".to_string(), |n| format!("entry {n}"))));
     }
     ui.separator();
     ui.child_window("##col_layers").build(ui, || {
@@ -644,6 +673,32 @@ fn collision(ui: &Ui) {
                     physics_draw::set_layer_hidden(world, i as u32, !shown);
                 }
             }
+        }
+    });
+}
+
+/// The Navmesh window: how far faces are drawn, the sections loaded, and each material (in its colour, with how many of
+/// the drawn faces are in it).
+fn navmesh(ui: &Ui) {
+    use super::navmesh_draw;
+    if !navmesh_draw::shown() {
+        ui.text_disabled("The nav mesh is hidden (View).");
+        return;
+    }
+    let (mut distance, farthest) = navmesh_draw::distance();
+    if ui.slider("Distance (m)", 0.0, farthest, &mut distance) {
+        navmesh_draw::set_distance(distance);
+    }
+    let (sections, materials) = navmesh_draw::stats();
+    ui.text(format!("Sections loaded: {sections}"));
+    ui.separator();
+    ui.child_window("##nav_materials").build(ui, || {
+        for (name, color, count) in materials {
+            let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
+            ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
+            ui.dummy([h * 0.8, h]);
+            ui.same_line();
+            ui.text(format!("{name}  ({count})"));
         }
     });
 }
@@ -715,10 +770,13 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
 }
 
 /// Dots on the points of the rails drawn (debug_draw), as origin dots: the selected rail's in its colour, its selected point
-/// larger. The point under `mouse`, if any: (map file, rail, point).
-fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize)> {
+/// larger, and the ends of the selected point's handle. The point or handle end under `mouse`, if any: (map file, rail,
+/// point, handle end).
+fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize, Option<super::document::HandleEnd>)> {
     const POINT_SIZE: f32 = 6.0;
     const SELECTED: [f32; 4] = [1.0, 0.75, 0.1, 1.0];
+    // debug_draw's handle colour.
+    const HANDLE: [f32; 4] = [0.3, 0.8, 1.0, 1.0];
     if !st.show_rails || !crate::host::workspace::is_active() {
         return None;
     }
@@ -744,8 +802,23 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
                 draw.add_circle(c, r, if ours.is_some() { SELECTED } else { [1.0, 1.0, 1.0, 0.9] }).filled(true).build();
                 draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
                 if under.is_none() && (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r.max(POINT_SIZE / 2.0) {
-                    under = Some((file.clone(), hash, i));
+                    under = Some((file.clone(), hash, i, None));
                 }
+            }
+        }
+    }
+    // The selected point's handle ends take the click before the points.
+    if let (Some(s), Some([_, back, out])) = (selected, st.document.selected_handle()) {
+        use super::document::HandleEnd;
+        for (end, at) in [(HandleEnd::Out, out), (HandleEnd::Back, back)] {
+            let Some(at) = view.project(at, [gw, gh]) else { continue };
+            let c = [at[0] + gx, at[1] + gy];
+            let chosen = st.document.rail_handle() == Some(end);
+            let r = if chosen { POINT_SIZE } else { POINT_SIZE * 0.75 };
+            draw.add_circle(c, r, HANDLE).filled(true).build();
+            draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+            if (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r {
+                under = Some((s.file.clone(), s.hash, s.point.unwrap_or(0), Some(end)));
             }
         }
     }
@@ -753,6 +826,10 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
 }
 
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
+    // A click on collision, answered: the map entry that owns what it met is selected.
+    if let Some(hit) = super::physics_draw::take_hit() {
+        st.press_pick = Some((Some(hit.and_then(|h| h.owner).map(objects::Picked::Entry)), true));
+    }
     if let Some(found) = super::with(|b| b.picked()).flatten() {
         if let Some(p) = st.press_pick.as_mut() {
             p.0 = Some(found);
@@ -774,6 +851,12 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         } else if st.pressed.is_some() && origin.is_some() {
             // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
+        } else if st.pressed.is_some() && w > 0.0 && h > 0.0 && super::physics_draw::picking() && super::physics_draw::shown() {
+            // The ray through the pixel, against the collision drawn.
+            if let Some(view) = super::with(|b| b.view()).flatten() {
+                super::physics_draw::pick(view.eye, view.ray([at[0] - x, at[1] - y], [w, h]));
+            }
+            st.press_pick = None;
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
             super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
             st.press_pick = Some((None, false));
@@ -785,8 +868,9 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             Some(p) if click => p.1 = true,
             _ => st.press_pick = None,
         }
-        if let Some((file, rail, i)) = st.press_point.take().filter(|_| click) {
+        if let Some((file, rail, i, end)) = st.press_point.take().filter(|_| click) {
             st.document.select_rail(&file, rail, Some(i));
+            st.document.set_rail_handle(end);
             st.insp_sel = None;
             crate::host::workspace::show("ed_selected");
         }
@@ -1171,6 +1255,23 @@ fn inspector_fields(ui: &Ui, id: u64) {
                     set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
                 }
             }
+            FieldValue::Vec2(mut v) if f.hash.is_some() => {
+                if ui.drag_float2(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec4(mut v) if f.hash.is_some() => {
+                if ui.drag_float4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Color(mut v) if f.hash.is_some() => {
+                if ui.color_edit4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),
+            FieldValue::Vec4(v) | FieldValue::Color(v) => ui.text(format!("{title}: [{}, {}, {}, {}]", v[0], v[1], v[2], v[3])),
             FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
@@ -1566,7 +1667,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize
+        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
     }
 
     /// Has the game write everything changed into the mod.
@@ -1582,6 +1683,8 @@ impl State {
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
         let asset = self.assets.changed();
         self.assets.saved();
+        let params = self.params.changed();
+        self.params.saved();
         self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
@@ -1593,6 +1696,9 @@ impl State {
                 }
                 if let Some((file, doc)) = &asset {
                     super::asset_save::stage(&mut out, &project, file, doc)?;
+                }
+                for (pack, file, doc) in &params {
+                    super::asset_save::stage_in(&mut out, &project, Some(pack), file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;

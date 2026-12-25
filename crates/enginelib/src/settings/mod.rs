@@ -101,6 +101,10 @@ group! {
         /// A file holding the network-service-account ID token exported from your own Switch, for games that sign in
         /// with a Nintendo account (also turns on `online`). The token is short-lived; export a fresh one.
         nsa_token: Option<PathBuf> = None,
+        /// The game's online schedules (battle stages, Salmon Run shifts, season, Splatfest) from this file instead of
+        /// its servers, for games whose profile reads one (Splatoon 3); content the schedules name is served from
+        /// the game data directory's bcat/
+        schedule_file: Option<PathBuf> = None,
     }
 }
 
@@ -145,6 +149,9 @@ group! {
         /// System data archives from the console's firmware, one directory per archive named by its id (16 hex digits),
         /// for games that mount them (default: the data directory's system_data/)
         system_data_dir: Option<PathBuf> = None,
+        /// The delivery cache (data distribution): one directory per delivery directory, the files in <dir>/files/ and
+        /// their list in <dir>/files.meta, as the console stores it (default: the game's data directory's bcat/)
+        bcat_dir: Option<PathBuf> = None,
         /// The system's shared fonts (FontStandard.ttf, FontKorean.ttf, ...), for games that use them
         shared_fonts: Option<PathBuf> = None,
         /// Mods see a network; what they send is printed (nifm answers for the whole process, so the game sees a
@@ -532,61 +539,105 @@ group! {
         log_rt_frames: Option<Span> = None,
         /// Vertex layouts of the first draws using these vertex shaders
         log_shader_draws: Vec<String> = Vec::new(),
+        /// Each texture resolved as a view of another (root, level, slice)
         log_alias: bool = false,
+        /// Alias views created, with the views of the same shape that exist (twice every 300 frames)
         log_alias_new: bool = false,
         /// Recorded NVN commands by name, every 600 frames
         log_cmd_histogram: bool = false,
+        /// Runs of draws in one pass that differ only in per-draw resources (with log_draw_reuse)
         log_batchable: bool = false,
+        /// Why texture binding memos miss (no memo, object, view, epoch, dirty, generation, alias root)
         log_bind_miss: bool = false,
+        /// Write-tracking events, and large tracked textures whose contents changed without a tracked write
         log_dirty_track: bool = false,
+        /// How each draw plan differs from the same persistent list's previous run
         log_draw_reuse: bool = false,
+        /// Early versus full fence waits and the write guard's statistics
         log_early_fence: bool = false,
+        /// Each distinct HID read the game makes (function, npad id, count), once; stick positions when they change
         log_hid: bool = false,
+        /// Npad button and attribute states the game reads, with its call chain
         log_hid_buttons: bool = false,
+        /// Bytes a mod writes into AOT-image code that differ from the image
         log_image_mismatch: bool = false,
+        /// Movie decoding: extractor reads and the movie textures' copies
         log_movie: bool = false,
+        /// SAMPLES_PASSED reports whose draws did not all reach a counting encoder
         log_occl: bool = false,
+        /// The inputs of the game's frame-pacing decision
         log_pacing: bool = false,
         /// Per frame: start, present and on-screen times, and whether display pacing was on
         log_frame_pacing: bool = false,
+        /// Time per section of encoding a draw (textures, raster state, vertex buffers, resources, pipeline)
         log_phases: bool = false,
+        /// Texture pool registrations (slot, object, generation, size, format, storage)
         log_pool_reg: bool = false,
+        /// Each full hash of a CPU-written texture's guest memory
         log_refresh_hash: bool = false,
+        /// The most-hashed CPU-writable texture shapes
         log_refresh_stats: bool = false,
+        /// Per 100 frames: draws from lists recorded earlier and how many repeat the previous frame's inputs
         log_replay: bool = false,
+        /// SetRenderTargets call chains and which slots were null
         log_rt_callers: bool = false,
+        /// Render targets written back to guest memory
         log_rt_writeback: bool = false,
+        /// Sizes of the executor's caches and the NVN tables every 50 frames (to find what grows)
         log_sizes: bool = false,
         /// The first call of each HLE function: its name, the frame and the thread (which engine functions an action in
         /// the game reaches)
         log_hle_first: bool = false,
         /// Main's function imports and their GOT slots, at load (which SDK function a lifted PLT stub calls)
         log_imports: bool = false,
+        /// Supervisor calls and LookupSymbol requests
         log_svc: bool = false,
+        /// Each distinct texture swizzle a call sets or reads, and out-of-range SetSwizzle arguments
         log_swizzle: bool = false,
+        /// Which submit each nvnSyncWait waited for
         log_sync: bool = false,
+        /// The first wait on each system event, with its call chain
         log_sysevent_waits: bool = false,
+        /// Every 50th frame: per command buffer, commit time, GPU start and end, encoder range
         log_tail: bool = false,
+        /// Each texture initialization and Metal texture created (size, flags, storage)
         log_tex_init: bool = false,
+        /// Texture memory by kind every 600 frames
         log_tex_mem: bool = false,
+        /// Buffer copies whose destination overlaps a texture's storage
         log_texcopy: bool = false,
+        /// Texture references as recorded into command lists (generation, size, storage, level, layer)
         log_texref: bool = false,
+        /// CPU time per thread
         log_threads: bool = false,
         /// Where each frame's time goes: the game's main thread's CPU and waits by kind, our encode, the GPU (slow
         /// frames and a summary every 300 frames)
         log_frame_breakdown: bool = false,
+        /// Per frame: encode time, gaps between submits, guest waits, GPU tail
         log_timeline: bool = false,
+        /// TIMESTAMP counter reports with their submit, guest-main GPU waits and sleeps, on one clock
         log_timestamps: bool = false,
+        /// Buffers bound to draws run as tiny compute passes
         log_tiny_bufs: bool = false,
+        /// Per frame: uniform bindings and bytes read, and how many contents the previous frame also had
         log_ubo_content: bool = false,
+        /// The guest code that wrote each frame's uniform pages
         log_ubo_writers: bool = false,
+        /// Texture views that need a pixel-format-view texture
         log_view_formats: bool = false,
+        /// Jump tables found behind rewritten br x18 instructions
         log_x18_jt: bool = false,
+        /// Every import, SDK reference and interposed function bound to the engine, at load
         list_hle_imports: bool = false,
+        /// Render pass and clear statistics
         enc_stats: bool = false,
+        /// Hash write-tracked textures anyway and report changes tracking missed
         dt_verify: bool = false,
+        /// Per bound texture in the frame trace: whether the Metal contents match guest memory
         verify_tex: bool = false,
+        /// Search alias roots over 1 GiB as well and report where the result differs
         alias_check: bool = false,
+        /// Texture-backing verification failures
         tex_backing_log: bool = false,
     }
 }

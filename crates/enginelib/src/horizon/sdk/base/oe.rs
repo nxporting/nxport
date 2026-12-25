@@ -35,7 +35,7 @@ pub(super) static TABLE: &[Entry] = &[
     // Tells the system how to rotate captured screenshots (IPC to the applet manager); there is none to tell.
     Entry("_ZN2nn2oe29SetScreenShotImageOrientationENS_5album16ImageOrientationE", func!(crate::horizon::nn::noop_void())),
     // Screenshot and video capture switches (IPC to the applet manager, newer SDKs call some natively): there is no capture
-    // to switch. BotW 1.9.0 calls EnableRecording right after its first frame.
+    // to switch. Games call EnableRecording as early as their first frame.
     Entry("_ZN2nn2oe15EnableRecordingEv", func!(crate::horizon::nn::noop_void())),
     Entry("_ZN2nn2oe16DisableRecordingEv", func!(crate::horizon::nn::noop_void())),
     Entry("_ZN2nn2oe13MuteRecordingEv", func!(crate::horizon::nn::noop_void())),

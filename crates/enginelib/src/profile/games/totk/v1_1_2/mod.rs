@@ -195,6 +195,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
     });
+    // EventMgr (TotK 1.1.2): the static main+0x47223e8; a request as the sequence node SeqOneShotRequestEvent
+    // (main+0x19bafe0) builds it: 0x1b20 bytes, constructor main+0x1047430, its name at +0x1a90, handed to
+    // main+0x11ed244 (manager, request), its handles +0x1968 / +0x1950 destroyed by main+0x7611e4.
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::event::event_mgr::AT.give(crate::profile::engines::modulesystem::engine::event::event_mgr::At {
+        instance: 0x47223e8,
+        request_size: 0x1b20,
+        request_init: 0x1047430,
+        request: 0x11ed244,
+        request_name: 0x1a90,
+        request_handles: [0x1968, 0x1950],
+        handle_destroy: 0x7611e4,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
@@ -324,6 +337,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         translation: 0x10,
         scale: 0x20,
         shape: 0x30,
+        flags: 0x1c,
+        flag_enabled: 0x40,
+        vtable: 0x41f31f0,
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
@@ -377,6 +393,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entity_colors: 0x450,
         sensor_names: 0x330,
         sensor_colors: 0x460,
+        nav_mesh_materials: Some((0x3d0, 0x4c0)),
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
@@ -410,6 +427,47 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x7e3a50,
+    });
+    // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
+    // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hkai_world::AT.give(crate::profile::libs::hkai_world::At {
+        holder: 0x462ab88,
+        holder_world: 0x0,
+        streaming_collection: 0x130,
+        instances: 0x38,
+        instance_info_size: 0x110,
+        info_instance: 0x0,
+        instance_data: 0x20,
+        reference_frame: 0x60,
+        original_faces: 0x18,
+        num_original_faces: 0x20,
+        original_edges: 0x28,
+        num_original_edges: 0x30,
+        original_vertices: 0x38,
+        num_original_vertices: 0x40,
+        original_face_data: 0x48,
+        face_data_striding: 0x50,
+        original_mesh: 0x68,
+        edge_map: 0x70,
+        face_map: 0x90,
+        instanced_faces: 0xb0,
+        instanced_edges: 0xc0,
+        owned_faces: 0xd0,
+        owned_edges: 0xe0,
+        owned_vertices: 0xf0,
+        face_flags: 0x100,
+        instanced_face_data: 0x120,
+        owned_face_data: 0x140,
+        face_hidden: 0x1,
+        mesh_aabb: 0x90,
+        face_size: 0xc,
+        face_start_edge: 0x0,
+        face_num_edges: 0x8,
+        edge_size: 0x14,
+        edge_a: 0x0,
+        edge_b: 0x4,
+        edge_opposite_face: 0xc,
     });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
@@ -565,6 +623,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::engines::modulesystem::editor::physics_draw::install(
             crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
         );
+        // A face's material as the pathfinding query reads it (main+0x1b85ba0): the top bits, up to the last material.
+        crate::profile::engines::modulesystem::editor::navmesh_draw::install(
+            crate::profile::engines::modulesystem::editor::navmesh_draw::At { material_shift: 26, material_max: 0x18 },
+        );
     }
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::hud_switch::install(crate::profile::engines::modulesystem::hud_switch::At {
@@ -681,6 +743,31 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 asked_fovy: aspect::asked_fovy,
             },
         );
+    }
+    // Rail manager: static main+0x47239d8; slot count +0x8, slots +0x10 (0x60 each: rail capacity +0x0, rails +0x8,
+    // reader / writer lock +0x30); a rail (0x48) has its point count at +0x10 and its points at +0x18 (0x50 each:
+    // Translate +0x10, Control1 +0x1c). Lookup by hash main+0xb834fc; the lock's write lock / unlock main+0x2b15c80 /
+    // main+0x2b15c90, as the builder main+0xb81b28 takes it.
+    {
+        use crate::profile::engines::modulesystem::engine::rail_mgr;
+        rail_mgr::AT.give(rail_mgr::At {
+            instance: 0x47239d8,
+            slot_count: 0x8,
+            slots: 0x10,
+            slot_size: 0x60,
+            slot_capacity: 0x0,
+            slot_rails: 0x8,
+            slot_lock: 0x30,
+            rail_size: 0x48,
+            rail_point_count: 0x10,
+            rail_points: 0x18,
+            point_size: 0x50,
+            point_translate: 0x10,
+            point_control1: 0x1c,
+            find: 0xb834fc,
+            lock_write: 0x2b15c80,
+            unlock_write: 0x2b15c90,
+        });
     }
     // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
     // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40; bound-to link +0x70

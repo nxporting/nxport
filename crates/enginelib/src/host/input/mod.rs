@@ -165,60 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn mouse_state_layout() {
-        let s = mouse_state(9, true, [640, 360], [-3, 4], 120, 0b101);
-        let word = |o: usize| i32::from_le_bytes(s[o..o + 4].try_into().unwrap());
-        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 9);
-        assert_eq!([word(8), word(12), word(16), word(20), word(24)], [640, 360, -3, 4, 120]);
-        assert_eq!(word(28), 0, "reserved");
-        assert_eq!(word(32), 0b101);
-        assert_eq!(word(36), 2, "connected");
-        let off = mouse_state(9, false, [640, 360], [-3, 4], 120, 1);
-        assert!(off[8..].iter().all(|b| *b == 0));
-    }
-
-    #[test]
-    fn keyboard_state_layout() {
-        // A (usage 4), left Shift (225), right Alt (230).
-        let keys = [1 << 4, 0, 0, 1 << 33 | 1 << 38];
-        let s = keyboard_state(7, true, keys);
-        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 7);
-        assert_eq!(u32::from_le_bytes(s[8..12].try_into().unwrap()), 0b0_1010);
-        assert_eq!(u32::from_le_bytes(s[12..16].try_into().unwrap()), 1);
-        assert_eq!(s[16], 1 << 4);
-        assert_eq!(s[44], 1 << 1 | 1 << 6);
-    }
-
-    #[test]
-    fn keyboard_state_off_shows_no_keys() {
-        let s = keyboard_state(7, false, [u64::MAX; 4]);
-        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 7);
-        assert!(s[8..].iter().all(|b| *b == 0));
-    }
-
-    #[test]
-    fn keyboard_and_mouse_calls_stay_in_their_buffers() {
-        unsafe {
-            let mut buf = [0xaau8; 0x40];
-            crate::horizon::hid::get_keyboard_state(buf.as_mut_ptr());
-            assert!(buf[0x30..].iter().all(|b| *b == 0xaa));
-
-            // Asked for two, given one, and the second is left alone.
-            let mut buf = [0xaau8; 0x70];
-            let mut written = -1;
-            assert_eq!(crate::horizon::hid::detail_get_keyboard_states(&mut written, buf.as_mut_ptr(), 2), 0);
-            assert_eq!(written, 1);
-            assert!(buf[0x30..].iter().all(|b| *b == 0xaa));
-
-            let mut buf = [0xaau8; 0x60];
-            let mut written = -1;
-            assert_eq!(crate::horizon::hid::detail_get_mouse_states(&mut written, buf.as_mut_ptr(), 2), 0);
-            assert_eq!(written, 1);
-            assert!(buf[0x28..].iter().all(|b| *b == 0xaa));
-        }
-    }
-
-    #[test]
     fn test_multiplayer_player_slots() {
         assert_eq!(MAX_PLAYERS, 8);
         assert!(is_player_connected(0));

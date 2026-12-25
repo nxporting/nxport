@@ -403,6 +403,11 @@ impl Gfx {
             if !since.is_empty() {
                 self.upload_layers(&tex, t, Some(&since));
             }
+        } else if stale_rt {
+            // Not made from guest memory: the new Metal texture would hold whatever memory the driver reuses for it
+            // (a game reading a target before drawing it, as a history, then read garbage: NaN in float formats);
+            // zero is what memory nothing wrote holds.
+            fill_new(&tex, t, tt, levels, array_len, 0);
         }
         tc.textures.insert(nvn_tex, tex.clone());
         tc.tex_gens.insert(nvn_tex, gen);
