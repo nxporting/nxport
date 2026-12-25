@@ -425,6 +425,11 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) ae0004a8 Metal: draws sampling their own pass's DEPTH attachment get a copy taken before the pass
+  (Apple's compressed depth read 0 in tiles; Splatoon 3 Yagara sea blocks). Vulkan: check whether the same pattern
+  (depth attachment sampled in its own pass) is handled (feedback loop layout / copy). 1a4ddf9f editor (links, controls,
+  outline main-view timing, attached drags, removed stay removed). b3e28f13 S3 aspect at projection vtable matrix
+  entries, TotK ModelBind + reset. Guest-side otherwise: Windows build only.
 - (mac-worker) 94af5c94 editor: free camera moves while frozen (S3 camera_module), Reset to placement (S3
   sequence_interrupt, TotK game_data). Guest-side; Windows: build only.
 - (mac-worker) f37ba9a5 pack catalog through the game's resource system (libs/sarc.rs deleted); 73f48012 HUD switch
