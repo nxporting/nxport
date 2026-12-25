@@ -15,6 +15,7 @@ pub mod agl_labels;
 pub mod agl_renderer;
 pub mod byaml;
 pub mod byaml_writer;
+pub mod evfl;
 #[cfg(nx_runtime)]
 pub mod gsys;
 #[cfg(nx_runtime)]
