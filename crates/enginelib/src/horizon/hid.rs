@@ -396,9 +396,53 @@ pub(crate) unsafe extern "C" fn initialize_touch_screen() -> i32 {
     0
 }
 
+/// MouseState reads so far (the sampling number of the next).
+static MOUSE_SAMPLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// KeyboardState reads so far.
+static KEYBOARD_SAMPLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// nn::hid::MouseState: sampling number, x, y, the deltas and wheel since the last state, 4 reserved bytes, buttons,
+/// attributes (bit 1: connected).
+fn mouse_state(sample: u64, mouse: Option<crate::host::input::MouseInput>) -> [u8; 0x28] {
+    let mut state = [0u8; 0x28];
+    state[0..8].copy_from_slice(&sample.to_le_bytes());
+    if let Some(m) = mouse {
+        for (i, v) in [m.xy[0], m.xy[1], m.delta[0], m.delta[1], m.wheel].iter().enumerate() {
+            state[8 + i * 4..12 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        state[32..36].copy_from_slice(&m.buttons.to_le_bytes());
+        state[36..40].copy_from_slice(&2u32.to_le_bytes());
+    }
+    state
+}
+
+/// nn::hid::KeyboardState: sampling number, modifier bits, attributes (bit 0: connected), then a bit per USB HID usage.
+/// Caps, Scroll and Num Lock (modifier bits 8..10) are not reported.
+fn keyboard_state(sample: u64, keys: Option<[u64; 4]>) -> [u8; 0x30] {
+    let mut state = [0u8; 0x30];
+    state[0..8].copy_from_slice(&sample.to_le_bytes());
+    if let Some(keys) = keys {
+        // Usages 224..231 are left Control, Shift, Alt, GUI, then right Control, Shift, Alt, GUI.
+        let held = |usage: u32| (keys[3] >> (usage - 192)) as u32 & 1;
+        let modifiers = (held(224) | held(228))
+            | (held(225) | held(229)) << 1
+            | held(226) << 2
+            | held(230) << 3
+            | (held(227) | held(231)) << 4;
+        state[8..12].copy_from_slice(&modifiers.to_le_bytes());
+        state[12..16].copy_from_slice(&1u32.to_le_bytes());
+        for (i, word) in keys.iter().enumerate() {
+            state[16 + i * 8..24 + i * 8].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+    state
+}
+
+/// What a game reading the mouse sees now: nothing connected unless direct mouse access is on.
 pub(crate) unsafe extern "C" fn get_mouse_state(state: *mut u8) {
     if !state.is_null() {
-        let bytes = crate::host::input::next_mouse_state();
+        let sample = MOUSE_SAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let bytes = mouse_state(sample, crate::host::input::take_mouse());
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), state, bytes.len());
     }
 }
@@ -421,9 +465,11 @@ pub(crate) unsafe extern "C" fn detail_get_mouse_states(written: *mut i32, state
     0
 }
 
+/// What a game reading the keyboard sees now: nothing connected unless direct keyboard access is on.
 pub(crate) unsafe extern "C" fn get_keyboard_state(state: *mut u8) {
     if !state.is_null() {
-        let bytes = crate::host::input::next_keyboard_state();
+        let sample = KEYBOARD_SAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let bytes = keyboard_state(sample, crate::host::input::keyboard_keys());
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), state, bytes.len());
     }
 }
@@ -851,6 +897,61 @@ pub(crate) unsafe extern "C" fn set_npad_joy_assignment_mode_single_out(_other: 
 #[cfg(test)]
 mod more_hid_tests {
     use super::*;
+
+    #[test]
+    fn mouse_state_layout() {
+        let s = mouse_state(9, Some(crate::host::input::MouseInput { xy: [640, 360], delta: [-3, 4], wheel: 120, buttons: 0b101 }));
+        let word = |o: usize| i32::from_le_bytes(s[o..o + 4].try_into().unwrap());
+        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 9);
+        assert_eq!([word(8), word(12), word(16), word(20), word(24)], [640, 360, -3, 4, 120]);
+        assert_eq!(word(28), 0, "reserved");
+        assert_eq!(word(32), 0b101);
+        assert_eq!(word(36), 2, "connected");
+        let off = mouse_state(9, None);
+        assert!(off[8..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn keyboard_state_layout() {
+        // A (usage 4), left Shift (225), right Alt (230).
+        let keys = [1 << 4, 0, 0, 1 << 33 | 1 << 38];
+        let s = keyboard_state(7, Some(keys));
+        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 7);
+        assert_eq!(u32::from_le_bytes(s[8..12].try_into().unwrap()), 0b0_1010);
+        assert_eq!(u32::from_le_bytes(s[12..16].try_into().unwrap()), 1);
+        assert_eq!(s[16], 1 << 4);
+        assert_eq!(s[44], 1 << 1 | 1 << 6);
+    }
+
+    #[test]
+    fn keyboard_state_off_shows_no_keys() {
+        let s = keyboard_state(7, None);
+        assert_eq!(u64::from_le_bytes(s[0..8].try_into().unwrap()), 7);
+        assert!(s[8..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn keyboard_and_mouse_calls_stay_in_their_buffers() {
+        unsafe {
+            let mut buf = [0xaau8; 0x40];
+            crate::horizon::hid::get_keyboard_state(buf.as_mut_ptr());
+            assert!(buf[0x30..].iter().all(|b| *b == 0xaa));
+
+            // Asked for two, given one, and the second is left alone.
+            let mut buf = [0xaau8; 0x70];
+            let mut written = -1;
+            assert_eq!(crate::horizon::hid::detail_get_keyboard_states(&mut written, buf.as_mut_ptr(), 2), 0);
+            assert_eq!(written, 1);
+            assert!(buf[0x30..].iter().all(|b| *b == 0xaa));
+
+            let mut buf = [0xaau8; 0x60];
+            let mut written = -1;
+            assert_eq!(crate::horizon::hid::detail_get_mouse_states(&mut written, buf.as_mut_ptr(), 2), 0);
+            assert_eq!(written, 1);
+            assert!(buf[0x28..].iter().all(|b| *b == 0xaa));
+        }
+    }
+
 
     #[test]
     fn fusion_settings_and_debug_pad() {

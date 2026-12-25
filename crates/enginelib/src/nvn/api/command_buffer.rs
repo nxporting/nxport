@@ -1227,6 +1227,11 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetLineWidth(cmd: *mut NvnCommandBu
     record_generic("nvnCommandBufferSetLineWidth", cmd, width.to_bits() as u64, 0, 0, 0, 0);
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnCommandBufferSetConservativeRasterDilate(cmd: *mut NvnCommandBuffer, dilate: f32) {
+    record_generic("nvnCommandBufferSetConservativeRasterDilate", cmd, dilate.to_bits() as u64, 0, 0, 0, 0);
+}
+
 // Memory callbacks are never invoked here (command memory does not run out), and SetMemoryCallback / Data are not
 // kept: the getters answer null.
 #[no_mangle]

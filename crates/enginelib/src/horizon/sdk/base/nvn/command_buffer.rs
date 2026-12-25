@@ -134,7 +134,7 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnCommandBufferSetColorReductionEnable", func!(crate::nvn::api::hle_nvnCommandBufferSetColorReductionEnable(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetColorReductionThresholds", func!(crate::nvn::api::hle_nvnCommandBufferSetColorReductionThresholds(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetCommandMemoryCallbackEnabled", func!(crate::nvn::api::hle_nvnCommandBufferSetCommandMemoryCallbackEnabled(_, _, _, _, _, _))),
-    Entry("nvnCommandBufferSetConservativeRasterDilate", func!(crate::nvn::api::hle_nvnCommandBufferSetConservativeRasterDilate(_, _, _, _, _, _))),
+    Entry("nvnCommandBufferSetConservativeRasterDilate", func!(crate::nvn::api::hle_nvnCommandBufferSetConservativeRasterDilate(_, _))),
     Entry("nvnCommandBufferSetConservativeRasterEnable", func!(crate::nvn::api::hle_nvnCommandBufferSetConservativeRasterEnable(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetControlMemoryCallbackEnabled", func!(crate::nvn::api::hle_nvnCommandBufferSetControlMemoryCallbackEnabled(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetDebugLabel", func!(crate::nvn::api::hle_nvnCommandBufferSetDebugLabel(_, _, _, _, _, _))),

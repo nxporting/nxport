@@ -27,7 +27,9 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         return rail(ui, doc, project);
     }
     if let Some(actor) = doc.runtime() {
-        runtime(ui, actor);
+        if let Some(go) = runtime(ui, actor) {
+            doc.select_runtime(go);
+        }
         return None;
     }
     let Some((hash, item)) = doc.selected() else {
@@ -105,7 +107,9 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         doc.set_parameter(hash, &name, to);
     }
     if let Some(a) = crate::profile::engines::modulesystem::pre_actor::PreActor(id).actor().filter(|_| actor.as_ref().is_some_and(|a| a.spawned)) {
-        components(ui, a);
+        if let Some(go) = components(ui, a) {
+            doc.select_runtime(go);
+        }
     }
     selected
 }
@@ -279,7 +283,7 @@ fn rail(ui: &Ui, doc: &mut Document, project: &Project) -> Option<u64> {
     ui.text_disabled(format!("Hash  {:#018x}  {}", sel.hash, if rails::closed(&rail) { "closed" } else { "open" }));
     ui.separator();
     let points = rails::points(&rail);
-    ui.text_disabled(format!("Points ({}, take effect when the area is loaded again)", points.len()));
+    ui.text_disabled(format!("Points ({}; moved points and handles apply at once, added or removed ones when the area is loaded again)", points.len()));
     let mut picked = None;
     for (i, p) in points.iter().enumerate() {
         let at = rails::position(p).map(|p| super::objects::placed_at(&placed, p));
@@ -291,9 +295,25 @@ fn rail(ui: &Ui, doc: &mut Document, project: &Project) -> Option<u64> {
     if let Some(i) = picked {
         doc.select_rail(&sel.file, sel.hash, Some(i));
     }
+    if let Some(i) = sel.point.filter(|&i| i < points.len()) {
+        let has_handle = rails::handle(&points[i]).is_some();
+        if has_handle {
+            ui.text_disabled("Click a handle end in the world to move it; the other end mirrors it.");
+            if ui.button("Remove handle") {
+                doc.set_point_handle(false);
+            }
+        } else if ui.button("Add handle") {
+            doc.set_point_handle(true);
+        }
+    }
     if let Some(mut at) = doc.selected_point() {
         let _width = ui.push_item_width(-90.0);
-        if ui.drag_config("Translate").speed(0.05).build_array(ui, &mut at) {
+        let label = match doc.rail_handle() {
+            None => "Translate",
+            Some(super::document::HandleEnd::Out) => "Control1",
+            Some(super::document::HandleEnd::Back) => "Control1 mirrored",
+        };
+        if ui.drag_config(label).speed(0.05).build_array(ui, &mut at) {
             doc.move_point(at, true);
         }
         if ui.button("Duplicate point") {
@@ -353,7 +373,7 @@ fn entry_combo(ui: &Ui, label: &str, entries: &[(u64, String)], now: Option<u64>
 }
 
 /// An actor the game spawned at run time: what it is and where, to look at (it has no map entry to edit).
-fn runtime(ui: &Ui, actor: u64) {
+fn runtime(ui: &Ui, actor: u64) -> Option<u64> {
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     let a = Actor(actor);
     ui.text(a.name().unwrap_or_else(|| "Actor".to_string()));
@@ -367,11 +387,12 @@ fn runtime(ui: &Ui, actor: u64) {
         Some([x, y, z]) => ui.text_disabled(format!("Position  {x:.2}, {y:.2}, {z:.2}")),
         None => ui.text_disabled("Position  unknown"),
     }
-    components(ui, actor);
+    components(ui, actor)
 }
 
-/// The actor's components the editor knows, with their fields (shown, not edited yet).
-fn components(ui: &Ui, actor: u64) {
+/// The actor's components the editor knows, with their fields (shown, not edited yet), and the actors whose components
+/// hold it or are held by it (a phone whose ModelBind names its owner); a click on one the game spawned selects it.
+fn components(ui: &Ui, actor: u64) -> Option<u64> {
     use super::component_view::Value;
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     for view in super::component_view::views(actor) {
@@ -395,4 +416,18 @@ fn components(ui: &Ui, actor: u64) {
             }
         }
     }
+    let bound = super::component_view::bound_to(actor);
+    if bound.is_empty() {
+        return None;
+    }
+    ui.separator();
+    ui.text(format!("Bound here ({})", bound.len()));
+    let mut go = None;
+    for (i, (other, component)) in bound.iter().enumerate() {
+        let name = Actor(*other).name().unwrap_or_else(|| format!("{other:#x}"));
+        if ui.selectable(format!("{name}  ({component})###bound{i}")) {
+            go = Some(*other);
+        }
+    }
+    go
 }

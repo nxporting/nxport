@@ -46,6 +46,11 @@ impl RailMgr {
         Some(unsafe { crate::guest::call(in_main(a.find) as usize, &[self.0, hash]) }).filter(|&r| r != 0)
     }
 
+    /// Whether the rail `hash` is loaded. On the game's thread.
+    pub fn has(&self, hash: u64) -> bool {
+        self.find(hash).is_some()
+    }
+
     /// The slot whose rails `rail` is one of.
     fn slot_of(&self, rail: u64) -> Option<u64> {
         let a = AT.get()?;

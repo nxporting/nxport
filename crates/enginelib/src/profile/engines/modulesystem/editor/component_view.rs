@@ -90,6 +90,23 @@ pub fn undo() -> Result<Change, String> {
     Ok(c)
 }
 
+/// The live actors one of whose components is held by `actor`, with that component's name. On the game's thread.
+pub fn bound_to(actor: u64) -> Vec<(u64, &'static str)> {
+    let mut out = Vec::new();
+    let Some(mgr) = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance() else { return out };
+    // SAFETY: the editor draws on the game's main thread.
+    unsafe {
+        mgr.each(|a| {
+            if a.0 != actor {
+                for v in views(a.0).into_iter().filter(|v| v.held_by == Some(actor)) {
+                    out.push((a.0, v.component));
+                }
+            }
+        });
+    }
+    out
+}
+
 /// Which of `actors` each is shown under in the object tree: the one a component of its own is held by, or the one whose
 /// component holds it.
 pub fn shown_under(actors: &[u64]) -> std::collections::BTreeMap<u64, u64> {

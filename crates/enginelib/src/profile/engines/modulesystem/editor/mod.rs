@@ -6,6 +6,7 @@
 
 mod actor_pack;
 pub mod actor_types;
+pub mod actor_params;
 pub mod banc_primitive;
 pub mod asset_save;
 pub mod bcett;
@@ -23,7 +24,9 @@ pub mod main_view;
 mod model_bind_view;
 pub mod assets;
 pub mod objects;
+pub mod navmesh_draw;
 pub mod pack_catalog;
+pub mod physics_draw;
 pub mod picking;
 pub mod session;
 
@@ -34,6 +37,8 @@ pub mod ui;
 mod actor_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod assets_panel;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+pub mod event_flow;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -158,7 +163,7 @@ impl ModuleSystemEditor {
             // SAFETY: the editor lists objects on the game's main thread.
             unsafe {
                 mgr.each(|a| {
-                    if a.map_entry().is_none() {
+                    if a.map_entry().is_none() && !Actor(a.0).is_going() {
                         spawned.push((Actor(a.0).name().unwrap_or_else(|| "?".to_string()), a.0, Actor(a.0).position().unwrap_or_default()));
                     }
                 })
@@ -455,7 +460,7 @@ fn is_entry(id: u64) -> bool {
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
 fn param_field(n: agl::ParameterBase) -> Option<Field> {
-    let v = n.value()?;
+    let (ty, v) = (n.shape()?.ty, n.value()?);
     let hash = n.name_hash();
     let name = hash.map(|h| agl::ParameterBase::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
     let text = hash.map(crate::profile::libs::agl_labels::lookup).unwrap_or_default();
@@ -463,7 +468,10 @@ fn param_field(n: agl::ParameterBase) -> Option<Field> {
         ParamValue::Bool(b) => FieldValue::Bool(b),
         ParamValue::F32(f) => FieldValue::Float(f),
         ParamValue::Int(i) => FieldValue::Int(i as i64),
+        ParamValue::Vec(c) if c.len() == 2 => FieldValue::Vec2([c[0], c[1]]),
         ParamValue::Vec(c) if c.len() == 3 => FieldValue::Vec3([c[0], c[1], c[2]]),
+        ParamValue::Vec(c) if c.len() == 4 && ty == agl::ParamType::Color => FieldValue::Color([c[0], c[1], c[2], c[3]]),
+        ParamValue::Vec(c) if c.len() == 4 => FieldValue::Vec4([c[0], c[1], c[2], c[3]]),
         ParamValue::Vec(c) => FieldValue::Text(c.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(", ")),
         ParamValue::Text(s) => FieldValue::Text(s),
         ParamValue::Other(e) => FieldValue::Opaque(format!("type {e:#x}")),
