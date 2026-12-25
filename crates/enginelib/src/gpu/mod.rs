@@ -16,6 +16,19 @@ pub mod restart;
 pub mod scale;
 pub mod vulkan;
 
+
+/// How wide the editor's selection outline is, in pixels of the picture shown.
+pub const OUTLINE_WIDTH: f32 = 2.5;
+static PICTURE_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The width of the picture last shown with an outline, in pixels.
+pub fn picture_width() -> Option<u32> {
+    Some(PICTURE_WIDTH.load(std::sync::atomic::Ordering::Relaxed)).filter(|&w| w != 0)
+}
+
+pub fn set_picture_width(width: u32) {
+    PICTURE_WIDTH.store(width, std::sync::atomic::Ordering::Relaxed);
+}
 #[cfg(not(nx_native))]
 #[path = "report_guard_lifted.rs"]
 pub mod report_guard;

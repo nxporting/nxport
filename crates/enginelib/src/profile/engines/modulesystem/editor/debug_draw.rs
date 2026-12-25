@@ -27,9 +27,9 @@ const HANDLE_TIP: f32 = 0.5;
 /// the scene they are drawn into.
 fn width() -> f32 {
     let scene = super::main_view::viewport().map(|(_, _, w, _)| w as f32);
-    match (scene, crate::gpu::metal::picture_width()) {
-        (Some(scene), Some(picture)) if scene > 0.0 => crate::gpu::metal::OUTLINE_WIDTH * scene / picture as f32,
-        _ => crate::gpu::metal::OUTLINE_WIDTH,
+    match (scene, crate::gpu::picture_width()) {
+        (Some(scene), Some(picture)) if scene > 0.0 => crate::gpu::OUTLINE_WIDTH * scene / picture as f32,
+        _ => crate::gpu::OUTLINE_WIDTH,
     }
 }
 /// Segments of a drawn circle, and of a bent piece of a rail.

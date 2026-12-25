@@ -50,7 +50,7 @@ fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer
     int2 size = int2(k.xy);
     int2 c = int2(in.at.xy * scale);
     if (c.x >= size.x || c.y >= size.y || drawn(mask, c)) discard_fragment();
-    // About OUTLINE_WIDTH (2.5) pixels of the picture, in marks.
+    // About gpu::OUTLINE_WIDTH (2.5) pixels of the picture, in marks.
     int r = max(1, int(ceil(2.5 * max(scale.x, scale.y))));
     for (int y = -r; y <= r; y++) {
         for (int x = -r; x <= r; x++) {
@@ -66,15 +66,7 @@ fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer
 /// NVN depth state: the test on, always passing, writing nothing; no stencil test.
 const DEPTH_ALWAYS: u64 = 1 | 8 << 2;
 
-/// How wide the outline is, in pixels of the picture shown (the radius its stage paints in).
-pub const OUTLINE_WIDTH: f32 = 2.5;
-/// The width of the picture last shown, in pixels.
-static PICTURE_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-/// The width of the picture last shown with an outline pass, in pixels.
-pub fn picture_width() -> Option<u32> {
-    Some(PICTURE_WIDTH.load(std::sync::atomic::Ordering::Relaxed)).filter(|&w| w != 0)
-}
 
 /// A depth target the draws were made against: its key (translated::root_id), the texture, level and layer, its size, and
 /// the storage of the game's texture it is.
@@ -182,7 +174,7 @@ impl Gfx {
     /// view to mark in then.
     pub(super) fn outline_paint(&self, st: &mut State, picture: &Tex) {
         let Some(o) = st.outline.as_mut() else { return };
-        PICTURE_WIDTH.store(picture.width() as u32, std::sync::atomic::Ordering::Relaxed);
+        crate::gpu::set_picture_width(picture.width() as u32);
         let (main, marked, color) = (o.main.take(), o.marked.take(), o.color);
         let targets = std::mem::take(&mut o.targets);
         // (Smaller targets made over the same memory at other times of the frame share its storage: the largest is it.)
