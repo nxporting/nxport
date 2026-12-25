@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 2ef01134 editor rails drawn as the game's curve (Control0 unread) + engine::rail_mgr: moved rail points
+  written into the game's loaded rails (TotK 1.1.2 data). Guest-side only: Windows build only. 8b1b5845 pacing:
+  frames held past the limit only for games that stretch their time step (nvn/api/window.rs, backend-neutral).
 - (mac-worker) be2f2ce5 editor rails + collision of unloaded areas + gone runtime selection; 2e43ab48 component
   views (S3 gear holder, ModelBind), gsys Model::request_update, guest memory read_u8/write_u8. Guest-side: Windows
   build only.
