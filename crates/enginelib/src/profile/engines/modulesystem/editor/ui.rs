@@ -632,6 +632,14 @@ fn collision(ui: &Ui) {
             physics_draw::show_world(world, on);
         }
     }
+    let mut picking = physics_draw::picking();
+    if ui.checkbox("Click picks collision##col_pick", &mut picking) {
+        physics_draw::set_picking(picking);
+    }
+    if let Some(hit) = physics_draw::last_hit() {
+        let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::pre_actor::PreActor(o).type_name());
+        ui.text(format!("{} at {:.1} m, {}", hit.layer, hit.distance, owner.map_or("no map entry".to_string(), |n| format!("entry {n}"))));
+    }
     ui.separator();
     ui.child_window("##col_layers").build(ui, || {
         for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
@@ -784,6 +792,10 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
 }
 
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
+    // A click on collision, answered: the map entry that owns what it met is selected.
+    if let Some(hit) = super::physics_draw::take_hit() {
+        st.press_pick = Some((Some(hit.and_then(|h| h.owner).map(objects::Picked::Entry)), true));
+    }
     if let Some(found) = super::with(|b| b.picked()).flatten() {
         if let Some(p) = st.press_pick.as_mut() {
             p.0 = Some(found);
@@ -805,6 +817,12 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         } else if st.pressed.is_some() && origin.is_some() {
             // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
+        } else if st.pressed.is_some() && w > 0.0 && h > 0.0 && super::physics_draw::picking() && super::physics_draw::shown() {
+            // The ray through the pixel, against the collision drawn.
+            if let Some(view) = super::with(|b| b.view()).flatten() {
+                super::physics_draw::pick(view.eye, view.ray([at[0] - x, at[1] - y], [w, h]));
+            }
+            st.press_pick = None;
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
             super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
             st.press_pick = Some((None, false));
