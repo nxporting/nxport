@@ -46,7 +46,11 @@ pub enum FieldValue {
     Bool(bool),
     Int(i64),
     Float(f32),
+    Vec2([f32; 2]),
     Vec3([f32; 3]),
+    Vec4([f32; 4]),
+    /// Red, green, blue and alpha.
+    Color([f32; 4]),
     Text(String),
     /// A value of another type, shown as text.
     Opaque(String),

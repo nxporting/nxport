@@ -1132,6 +1132,23 @@ fn inspector_fields(ui: &Ui, id: u64) {
                     set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
                 }
             }
+            FieldValue::Vec2(mut v) if f.hash.is_some() => {
+                if ui.drag_float2(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec4(mut v) if f.hash.is_some() => {
+                if ui.drag_float4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Color(mut v) if f.hash.is_some() => {
+                if ui.color_edit4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),
+            FieldValue::Vec4(v) | FieldValue::Color(v) => ui.text(format!("{title}: [{}, {}, {}, {}]", v[0], v[1], v[2], v[3])),
             FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
