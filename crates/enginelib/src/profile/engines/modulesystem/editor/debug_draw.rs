@@ -13,16 +13,25 @@ use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
 /// How far from the camera primitive models (and collision) are drawn.
 pub const DRAW_DISTANCE: f32 = 200.0;
 const COLOR: dev::Color = [0.7, 0.7, 0.7, 1.0];
-/// Wide enough to click (boxes are selected by their edges).
-pub const LINE_WIDTH: f32 = 3.0;
+/// How near an edge a click selects its box (boxes are selected by their edges), in pixels of the picture.
+pub const LINE_WIDTH: f32 = 5.0;
 /// The selected actor's axes.
 const AXIS_LENGTH: f32 = 2.0;
-const AXIS_WIDTH: f32 = 3.0;
 /// And its box.
 const SELECTED_COLOR: dev::Color = [1.0, 0.75, 0.1, 1.0];
-const SELECTED_WIDTH: f32 = 2.5;
-/// Rails, a little heavier than the shapes' edges.
-const RAIL_WIDTH: f32 = 5.0;
+/// A rail point's handle, and the size of the mark at its outgoing end.
+const HANDLE_COLOR: dev::Color = [0.3, 0.8, 1.0, 1.0];
+const HANDLE_TIP: f32 = 0.5;
+
+/// Shapes' edges, rails and axes are drawn as wide as the selection outline: its width in the picture shown, in pixels of
+/// the scene they are drawn into.
+fn width() -> f32 {
+    let scene = super::main_view::viewport().map(|(_, _, w, _)| w as f32);
+    match (scene, crate::gpu::metal::picture_width()) {
+        (Some(scene), Some(picture)) if scene > 0.0 => crate::gpu::metal::OUTLINE_WIDTH * scene / picture as f32,
+        _ => crate::gpu::metal::OUTLINE_WIDTH,
+    }
+}
 /// Segments of a drawn circle, and of a bent piece of a rail.
 const CIRCLE: usize = 24;
 
@@ -30,6 +39,8 @@ const CIRCLE: usize = 24;
 pub struct DrawnRail {
     pub pieces: Vec<[Vec3; 4]>,
     pub selected: bool,
+    /// The selected point's handle: the point and the handle's two ends.
+    pub handle: Option<[Vec3; 3]>,
 }
 
 static RAILS: Mutex<Vec<DrawnRail>> = Mutex::new(Vec::new());
@@ -285,7 +296,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
     }
     // A box where the one selected has no outline (metal/outline.rs): a handle, or a GPU backend without outlines.
     if let Some(b) = bounds.filter(|_| with_box && !crate::profile::engines::modulesystem::editor::picking::outlined()) {
-        DevTools::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
+        DevTools::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, width());
     }
     let Some((pos, rot, _)) = placed else { return };
     let mut world = [0.0f32; 12];
@@ -293,7 +304,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         world[r * 4..r * 4 + 3].copy_from_slice(&rot[r * 3..r * 3 + 3]);
         world[r * 4 + 3] = pos[r];
     }
-    DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
+    DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, width(), 1.0);
 }
 
 /// The rails shown: hidden by the scene, the one selected over everything.
@@ -309,7 +320,7 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
             return;
         }
         let color = if on_top { SELECTED_COLOR } else { COLOR };
-        let width = RAIL_WIDTH;
+        let width = width();
         for piece in rails.iter().filter(|r| r.selected == on_top).flat_map(|r| &r.pieces) {
             let [a, b, c, e] = *piece;
             // Straight where it has no handles.
@@ -323,6 +334,14 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
                 let next: Vec3 = at(i as f32 / steps as f32);
                 DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
                 prev = next;
+            }
+        }
+        // The selected point's handle, through the point, over everything.
+        if on_top {
+            for [at, back, out] in rails.iter().filter_map(|r| r.handle) {
+                DevTools::draw_line_imm(ctx, &back, &out, &HANDLE_COLOR, width);
+                DevTools::draw_axis_imm(ctx, &[1.0, 0.0, 0.0, out[0], 0.0, 1.0, 0.0, out[1], 0.0, 0.0, 1.0, out[2]], HANDLE_TIP, width, 1.0);
+                let _ = at;
             }
         }
     }
@@ -359,9 +378,9 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         // No shape known (a type without a model and without a stand-in shape): its axes, as the selected one's.
         if shapes.is_empty() {
             const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-            DevTools::draw_axis_imm(ctx, &IDENTITY, AXIS_LENGTH, LINE_WIDTH, 1.0);
+            DevTools::draw_axis_imm(ctx, &IDENTITY, AXIS_LENGTH, width(), 1.0);
         }
-        let pen = if selected == Some(*pre_actor) { (SELECTED_COLOR, SELECTED_WIDTH) } else { (COLOR, LINE_WIDTH) };
+        let pen = (if selected == Some(*pre_actor) { SELECTED_COLOR } else { COLOR }, width());
         for shape in shapes {
             draw_shape(ctx, shape, pen);
         }

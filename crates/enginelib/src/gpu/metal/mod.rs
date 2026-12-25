@@ -41,6 +41,7 @@ mod inflight;
 pub use inflight::*;
 mod occlusion;
 mod outline;
+pub use outline::{picture_width, OUTLINE_WIDTH};
 mod pick;
 pub(crate) use occlusion::*;
 mod submit;

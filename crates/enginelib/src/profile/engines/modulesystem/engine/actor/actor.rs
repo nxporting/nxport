@@ -21,6 +21,12 @@ impl Actor {
         AT.get().is_some_and(|at| self.state() == Some(at.state_made))
     }
 
+    /// In one of its last states (being deleted), as the game's actor links see it.
+    pub fn is_going(&self) -> bool {
+        let Some(going) = super::actor_link::AT.get().map(|a| a.going.clone()) else { return false };
+        self.state().is_some_and(|s| going.contains(&s))
+    }
+
     pub fn is_awake(&self) -> bool {
         AT.get().is_some_and(|at| self.state() == Some(at.state_awake))
     }

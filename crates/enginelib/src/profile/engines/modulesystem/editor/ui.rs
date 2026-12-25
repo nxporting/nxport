@@ -51,7 +51,7 @@ struct State {
     /// as a click). Applied once both are known; a drag drops it.
     press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
     /// The rail point under the mouse when it was pressed: (map file, rail, point).
-    press_point: Option<(String, u64, usize)>,
+    press_point: Option<(String, u64, usize, Option<super::document::HandleEnd>)>,
     /// Whether the rails of the map files read are drawn.
     show_rails: bool,
     /// This frame's click ended a keyboard transform (it selects nothing).
@@ -267,24 +267,35 @@ fn view(ui: &Ui, st: &mut State) {
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
     }
     let mut on = super::physics_draw::shown();
-    if ui.menu_item_toggle_no_shortcut("Collision", &mut on, true) {
+    if ui.menu_item_toggle_no_shortcut("Draw collision", &mut on, true) {
         super::physics_draw::show(on);
     }
     let mut on = super::navmesh_draw::shown();
-    if ui.menu_item_toggle_no_shortcut("Navmesh", &mut on, true) {
+    if ui.menu_item_toggle_no_shortcut("Draw navmesh", &mut on, true) {
         super::navmesh_draw::show(on);
     }
 }
 
-/// The rails of the map files read, in the world.
+/// The rails of the map files the game has loaded, in the world (a file read earlier stays read after its scene is gone).
+/// Where the version's rail manager is not known, those of every file read.
 fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
     let selected = doc.selected_rail();
+    let mgr = super::super::engine::rail_mgr::RailMgr::instance();
     let mut out = Vec::new();
     for (file, placed) in doc.rail_files() {
-        for rail in doc.rails(&file).unwrap_or_default() {
+        let rails = doc.rails(&file).unwrap_or_default();
+        let loaded = match mgr {
+            Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
+            None => true,
+        };
+        if !loaded {
+            continue;
+        }
+        for rail in rails {
             let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| objects::placed_at(&placed, p))).collect();
             let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
-            out.push(super::debug_draw::DrawnRail { pieces, selected });
+            let handle = if selected { doc.selected_handle() } else { None };
+            out.push(super::debug_draw::DrawnRail { pieces, selected, handle });
         }
     }
     out
@@ -619,7 +630,7 @@ fn visibility(ui: &Ui, st: &mut State) {
 fn collision(ui: &Ui) {
     use super::physics_draw;
     if !physics_draw::shown() {
-        ui.text_disabled("Collision is hidden (View).");
+        ui.text_disabled("Collision is hidden (View > Draw collision).");
         return;
     }
     let (mut distance, farthest) = physics_draw::distance();
@@ -746,10 +757,13 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
 }
 
 /// Dots on the points of the rails drawn (debug_draw), as origin dots: the selected rail's in its colour, its selected point
-/// larger. The point under `mouse`, if any: (map file, rail, point).
-fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize)> {
+/// larger, and the ends of the selected point's handle. The point or handle end under `mouse`, if any: (map file, rail,
+/// point, handle end).
+fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize, Option<super::document::HandleEnd>)> {
     const POINT_SIZE: f32 = 6.0;
     const SELECTED: [f32; 4] = [1.0, 0.75, 0.1, 1.0];
+    // debug_draw's handle colour.
+    const HANDLE: [f32; 4] = [0.3, 0.8, 1.0, 1.0];
     if !st.show_rails || !crate::host::workspace::is_active() {
         return None;
     }
@@ -775,8 +789,23 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
                 draw.add_circle(c, r, if ours.is_some() { SELECTED } else { [1.0, 1.0, 1.0, 0.9] }).filled(true).build();
                 draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
                 if under.is_none() && (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r.max(POINT_SIZE / 2.0) {
-                    under = Some((file.clone(), hash, i));
+                    under = Some((file.clone(), hash, i, None));
                 }
+            }
+        }
+    }
+    // The selected point's handle ends take the click before the points.
+    if let (Some(s), Some([_, back, out])) = (selected, st.document.selected_handle()) {
+        use super::document::HandleEnd;
+        for (end, at) in [(HandleEnd::Out, out), (HandleEnd::Back, back)] {
+            let Some(at) = view.project(at, [gw, gh]) else { continue };
+            let c = [at[0] + gx, at[1] + gy];
+            let chosen = st.document.rail_handle() == Some(end);
+            let r = if chosen { POINT_SIZE } else { POINT_SIZE * 0.75 };
+            draw.add_circle(c, r, HANDLE).filled(true).build();
+            draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+            if (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r {
+                under = Some((s.file.clone(), s.hash, s.point.unwrap_or(0), Some(end)));
             }
         }
     }
@@ -816,8 +845,9 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             Some(p) if click => p.1 = true,
             _ => st.press_pick = None,
         }
-        if let Some((file, rail, i)) = st.press_point.take().filter(|_| click) {
+        if let Some((file, rail, i, end)) = st.press_point.take().filter(|_| click) {
             st.document.select_rail(&file, rail, Some(i));
+            st.document.set_rail_handle(end);
             st.insp_sel = None;
             crate::host::workspace::show("ed_selected");
         }

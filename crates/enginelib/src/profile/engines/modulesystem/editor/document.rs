@@ -96,6 +96,13 @@ struct RailsItem {
     now: Vec<Byml>,
 }
 
+/// An end of a rail point's handle: its outgoing one (Control1), or the incoming one (Control1 mirrored through the point).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HandleEnd {
+    Out,
+    Back,
+}
+
 /// A rail: its map file and hash, and the point selected on it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct RailSelection {
@@ -126,6 +133,8 @@ pub struct Document {
     rails: BTreeMap<String, RailsItem>,
     /// The selected rail.
     rail: Option<RailSelection>,
+    /// The end of the selected point's handle that is moved instead of the point.
+    rail_handle: Option<HandleEnd>,
 }
 
 impl Document {
@@ -570,16 +579,58 @@ impl Document {
     /// Selects the rail `hash` of the map file `file`, and its point `point`.
     pub fn select_rail(&mut self, file: &str, hash: u64, point: Option<usize>) {
         self.finish_drag();
+        self.rail_handle = None;
         self.rail = Some(RailSelection { file: file.to_string(), hash, point });
         self.selected = None;
         self.runtime = None;
     }
 
-    /// Where the selected point is in the world.
+    /// Where the selected point is in the world, or its handle while the handle is what is moved.
     pub fn selected_point(&self) -> Option<[f32; 3]> {
         let RailSelection { file, hash, point } = self.rail.as_ref()?;
-        let at = rails::position(rails::points(self.rail(file, *hash)?).get((*point)?)?)?;
+        let p = rails::points(self.rail(file, *hash)?).get((*point)?)?;
+        let at = rails::position(p)?;
+        let at = match self.rail_handle {
+            None => at,
+            Some(HandleEnd::Out) => rails::handle(p)?,
+            Some(HandleEnd::Back) => {
+                let out = rails::handle(p)?;
+                std::array::from_fn(|k| 2.0 * at[k] - out[k])
+            }
+        };
         Some(objects::placed_at(&self.placement(file), at))
+    }
+
+    pub fn rail_handle(&self) -> Option<HandleEnd> {
+        self.rail_handle
+    }
+
+    /// Makes an end of the selected point's handle what is moved, or the point (None).
+    pub fn set_rail_handle(&mut self, end: Option<HandleEnd>) {
+        self.finish_drag();
+        self.rail_handle = end;
+    }
+
+    /// Gives the selected point a handle (Some) or takes it away (None, then the point is what is moved).
+    pub fn set_point_handle(&mut self, add: bool) {
+        let Some(RailSelection { file, hash, point: Some(i) }) = self.rail.clone() else { return };
+        let Some(now) = self.rails(&file) else { return };
+        let to = now.iter().map(|r| match rails::hash(r) == Some(hash) {
+            true => rails::with_handle_at(r, i, if add { rails::new_handle(r, i) } else { None }),
+            false => r.clone(),
+        }).collect();
+        self.set_rails(&file, hash, to, false);
+        self.rail_handle = None;
+    }
+
+    /// The selected point and its handle's two ends (the incoming one mirrored), in the world, where it has a handle.
+    pub fn selected_handle(&self) -> Option<[[f32; 3]; 3]> {
+        let RailSelection { file, hash, point } = self.rail.as_ref()?;
+        let p = rails::points(self.rail(file, *hash)?).get((*point)?)?;
+        let (at, out) = (rails::position(p)?, rails::handle(p)?);
+        let back: [f32; 3] = std::array::from_fn(|k| 2.0 * at[k] - out[k]);
+        let placed = self.placement(file);
+        Some([at, back, out].map(|v| objects::placed_at(&placed, v)))
     }
 
     /// Moves the selected point to `to` (in the world). With `drag`, calls until finish_drag are one change.
@@ -588,7 +639,17 @@ impl Document {
         let place = Transform { position: to, rotation: [0.0; 3], scale: [1.0; 3] };
         let Some(at) = place.relative_to(&self.placement(&file)) else { return };
         let Some(now) = self.rails(&file) else { return };
-        let to = now.iter().map(|r| if rails::hash(r) == Some(hash) { rails::with_point_at(r, i, at.position) } else { r.clone() }).collect();
+        let handle = self.rail_handle;
+        let to = now.iter().map(|r| match (rails::hash(r) == Some(hash), handle) {
+            (false, _) => r.clone(),
+            (true, None) => rails::with_point_at(r, i, at.position),
+            (true, Some(HandleEnd::Out)) => rails::with_handle_at(r, i, Some(at.position)),
+            // The incoming end moved: the outgoing one is its mirror.
+            (true, Some(HandleEnd::Back)) => match rails::points(r).get(i).and_then(rails::position) {
+                Some(p) => rails::with_handle_at(r, i, Some(std::array::from_fn(|k| 2.0 * p[k] - at.position[k]))),
+                None => r.clone(),
+            },
+        }).collect();
         self.set_rails(&file, hash, to, drag);
     }
 

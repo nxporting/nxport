@@ -82,6 +82,41 @@ pub fn with_point_at(rail: &Byml, i: usize, to: Vec3) -> Byml {
     rail
 }
 
+/// The point's outgoing handle (Control1), where it has one.
+pub fn handle(point: &Byml) -> Option<Vec3> {
+    vec3(point.get("Control1"))
+}
+
+/// `rail` with its point `i`'s outgoing handle at `to` (the incoming one is its mirror), or without one.
+pub fn with_handle_at(rail: &Byml, i: usize, to: Option<Vec3>) -> Byml {
+    let mut rail = rail.clone();
+    let Some(Byml::Dict(point)) = points_mut(&mut rail).and_then(|p| p.get_mut(i)) else { return rail };
+    match to {
+        Some(to) => point.insert("Control1".to_string(), vec3_byml(to)),
+        None => point.remove("Control1"),
+    };
+    rail
+}
+
+/// Where a new handle of point `i` goes: a third of the way to the next point (the previous one for the last of an open
+/// rail, mirrored), which keeps a straight piece straight.
+pub fn new_handle(rail: &Byml, i: usize) -> Option<Vec3> {
+    let points = points(rail);
+    let p = position(points.get(i)?)?;
+    let n = points.len();
+    let next = if i + 1 < n { Some(i + 1) } else if closed(rail) && n > 1 { Some(0) } else { None };
+    match next {
+        Some(j) => {
+            let q = position(&points[j])?;
+            Some(std::array::from_fn(|k| p[k] + (q[k] - p[k]) / 3.0))
+        }
+        None => {
+            let q = position(points.get(i.checked_sub(1)?)?)?;
+            Some(std::array::from_fn(|k| p[k] - (q[k] - p[k]) / 3.0))
+        }
+    }
+}
+
 fn points_mut(rail: &mut Byml) -> Option<&mut Vec<Byml>> {
     match rail {
         Byml::Dict(d) => match d.get_mut("Points") {

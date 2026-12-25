@@ -157,7 +157,7 @@ impl ModuleSystemEditor {
             // SAFETY: the editor lists objects on the game's main thread.
             unsafe {
                 mgr.each(|a| {
-                    if a.map_entry().is_none() {
+                    if a.map_entry().is_none() && !Actor(a.0).is_going() {
                         spawned.push((Actor(a.0).name().unwrap_or_else(|| "?".to_string()), a.0, Actor(a.0).position().unwrap_or_default()));
                     }
                 })
