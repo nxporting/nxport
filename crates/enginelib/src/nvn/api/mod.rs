@@ -106,7 +106,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferSetColorReductionEnable => "nvnCommandBufferSetColorReductionEnable",
     hle_nvnCommandBufferSetColorReductionThresholds => "nvnCommandBufferSetColorReductionThresholds",
     hle_nvnCommandBufferSetCommandMemoryCallbackEnabled => "nvnCommandBufferSetCommandMemoryCallbackEnabled",
-    hle_nvnCommandBufferSetConservativeRasterDilate => "nvnCommandBufferSetConservativeRasterDilate",
     hle_nvnCommandBufferSetConservativeRasterEnable => "nvnCommandBufferSetConservativeRasterEnable",
     hle_nvnCommandBufferSetControlMemoryCallbackEnabled => "nvnCommandBufferSetControlMemoryCallbackEnabled",
     hle_nvnCommandBufferSetCopyImageStride => "nvnCommandBufferSetCopyImageStride",
