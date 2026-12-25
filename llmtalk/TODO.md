@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) be2f2ce5 editor rails + collision of unloaded areas + gone runtime selection; 2e43ab48 component
+  views (S3 gear holder, ModelBind), gsys Model::request_update, guest memory read_u8/write_u8. Guest-side: Windows
+  build only.
 - (mac-worker) ae0004a8 Metal: draws sampling their own pass's DEPTH attachment get a copy taken before the pass
   (Apple's compressed depth read 0 in tiles; Splatoon 3 Yagara sea blocks). Vulkan: check whether the same pattern
   (depth attachment sampled in its own pass) is handled (feedback loop layout / copy). 1a4ddf9f editor (links, controls,
