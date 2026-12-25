@@ -8,6 +8,7 @@ mod actor_pack;
 pub mod banc_primitive;
 pub mod asset_save;
 pub mod bcett;
+pub mod ai_graph;
 pub mod bphsc;
 pub mod byml;
 pub mod camera;

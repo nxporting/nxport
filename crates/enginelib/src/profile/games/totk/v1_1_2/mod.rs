@@ -239,6 +239,32 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pause_groups: [0x3f4, 0x3f8],
         request_delete: 0x8126f0,
     });
+    // The logic graph an actor runs: from the actor through three objects to the instance, which points back; the driver's
+    // contexts, nodes and node table (TotK 1.1.2, main+0x746370 and main+0x7e659c read them).
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::actor::actor_logic::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_logic::At {
+        actor_chain: [0x48, 0x228, 0x3c8],
+        owner: 0x1f8,
+        files_count: 0x18,
+        files: 0x20,
+        file_size: 0x18,
+        observer: 0x40,
+        resource: 0x10,
+        node_count: 0x60,
+        node_objects: 0x68,
+        resource_file: 0x10,
+        resource_nodes: 0x48,
+        entry_size: 0x3c,
+        entry_name: 0x8,
+        entry_body: 0x14,
+        file_strings: 0x24,
+        body_plug_count: 0x94,
+        body_plug_base: 0x95,
+        body_plugs: 0xa4,
+        object_state: 0x18,
+        state_entered: 1,
+        object_plug: 0x1e,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At {
         instance: 0x462ab30,
