@@ -5,6 +5,7 @@ pub mod blood_moon;
 pub mod camera_angles;
 pub mod camera_ease;
 pub mod frame_time;
+pub mod game_data;
 pub mod hud;
 #[cfg(nx_runtime)]
 pub mod npc_names;

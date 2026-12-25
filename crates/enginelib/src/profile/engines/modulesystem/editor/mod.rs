@@ -14,6 +14,7 @@ pub mod camera;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
+pub mod reset;
 pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
@@ -290,6 +291,22 @@ impl ModuleSystemEditor {
     pub fn frozen(&self) -> Option<bool> {
         crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.get()?;
         Some(freeze::frozen())
+    }
+
+    /// Whether the game has a reset to as placed.
+    pub fn can_reset(&self) -> bool {
+        reset::RESET.get().is_some()
+    }
+
+    /// Puts the world back as placed, with the game's own reset.
+    pub fn reset_to_placement(&self) {
+        crate::profile::game_thread::post(|| {
+            if let Some(f) = reset::RESET.get() {
+                if !f() {
+                    println!("[!] Editor: the game cannot reset now");
+                }
+            }
+        });
     }
 
     pub fn freeze(&self, on: bool) {

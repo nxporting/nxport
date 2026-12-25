@@ -552,6 +552,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
+    // GameDataMgr: static main+0x471e6b8 (GOT main+0x462b038); its Bool setter queues (main+0xac1434), the getter
+    // main+0x11aefa8 reads; names hash with main+0x688b3c. DebugParam.IsRequestedResetGimmick is read by the Main sequence's
+    // selector (main+0x1087d6c), which picks its ResetGimmick transition.
+    super::game_data::AT.give(super::game_data::At { instance: 0x471e6b8, hash: 0x688b3c, set_bool: 0xac1434, get_bool: 0x11aefa8 });
+    crate::profile::engines::modulesystem::editor::reset::RESET.give(super::game_data::reset_gimmick);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::placement_mgr::AT.give(crate::profile::engines::modulesystem::placement_mgr::At {
         instance: 0x471f4a8,

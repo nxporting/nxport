@@ -862,6 +862,15 @@ fn tools(ui: &Ui, st: &mut State) {
         ui.checkbox("Freeze time", &mut st.camera.freeze);
         ui.same_line();
     }
+    if super::with(|b| b.can_reset()) == Some(true) {
+        if ui.small_button("Reset to placement") {
+            super::with(|b| b.reset_to_placement());
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text("Every placed object back where its map puts it (the game's own reset)");
+        }
+        ui.same_line();
+    }
     if let Some(mut on) = super::with(|b| b.primitives_shown()).flatten() {
         if ui.checkbox("Show areas", &mut on) {
             super::with(|b| b.show_primitives(on));

@@ -163,6 +163,9 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::editor::picking::install();
     super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    // The scene's interrupts as the versus replay pause menu asks for DebugReset (main+0x30a1b70..0x30a1bac).
+    super::sequence_interrupt::AT.give(super::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
+    crate::profile::engines::modulesystem::editor::reset::RESET.give(super::sequence_interrupt::debug_reset);
     // The screen manager as TotK 1.1.2's (screen +0x170: drawn), and the HUD's screens (in-match and in-field layouts:
     // versus, Salmon Run, hero mode, the hub's; not menus, talk windows, fades or results).
     #[cfg(nx_runtime)]

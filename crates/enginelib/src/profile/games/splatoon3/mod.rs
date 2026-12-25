@@ -6,6 +6,7 @@ use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 mod camera_module;
 pub mod hud;
 pub mod locator_info;
+pub mod sequence_interrupt;
 pub mod scene_mgr;
 #[cfg(nx_runtime)]
 mod v1_0_0;

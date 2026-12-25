@@ -1,0 +1,4 @@
+// Back to as placed: the game's own reset of the world to its maps (its developers' reset), where a version gives one.
+
+/// The version's reset: asks for it on the game's thread; whether it was taken.
+pub static RESET: crate::profile::given::Given<fn() -> bool> = crate::profile::given::Given::new();

@@ -120,8 +120,22 @@ pub fn eye() -> Option<[f32; 3]> {
     Some([read_f32(at)?, read_f32(at + 4)?, read_f32(at + 8)?])
 }
 
-/// Between two frames: how the main camera sees.
+/// Whether the camera asked the editor's controller for where it is since the last frame.
+static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Between two frames: a camera the module did not update (a pause stopping it: the world stands still for the editor)
+/// still goes where the editor flies it, its look-at camera made as the module would; then how the main camera sees.
 fn see() {
+    if !ASKED.swap(false, Ordering::Relaxed) && state() == Some(true) {
+        if let Some(camera) = main_camera() {
+            // SAFETY: the controller's own update, then the flown look-at camera into the camera's, between two frames.
+            unsafe {
+                update(controller());
+                let flown = FLOWN.lock().unwrap();
+                std::ptr::copy_nonoverlapping(flown.0.as_ptr(), (camera + l().look_at) as *mut u8, LOOK_AT_SIZE);
+            }
+        }
+    }
     *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
 }
 
@@ -149,6 +163,7 @@ unsafe extern "C" fn update(_controller: u64) {
 
 /// Where the camera is: the state it had when taken, at the flown camera's place.
 unsafe extern "C" fn state_of(_controller: u64, out: u64) {
+    ASKED.store(true, Ordering::Relaxed);
     let mut state = [0f32; STATE_SIZE / 4];
     std::ptr::copy_nonoverlapping(TAKEN.lock().unwrap().0.as_ptr(), state.as_mut_ptr() as *mut u8, STATE_SIZE);
     let look_at = FLOWN.lock().unwrap().0.as_ptr() as u64;
