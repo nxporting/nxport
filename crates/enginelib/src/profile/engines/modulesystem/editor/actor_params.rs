@@ -84,6 +84,7 @@ impl Panel {
         let unsaved = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter())).filter(|f| f.edited).count();
         ui.text(&p.name);
         ui.text_disabled(&p.pack);
+        ui.text_disabled("Not shown live: Save, and the game uses the changes when it loads this actor type again.");
         if unsaved > 0 {
             ui.text_colored([1.0, 0.8, 0.3, 1.0], format!("{unsaved} changed: Save keeps them in the project's copy of the pack"));
         }
