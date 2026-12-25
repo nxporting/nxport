@@ -1,5 +1,5 @@
 // The AI graph window: the logic graph the selected actor runs (its .ainb files as the game's driver holds them), each
-// node with its plugs, whether the driver has made it, and its state word. Read between frames, as the driver left them.
+// node with its plugs, whether the driver has made it, its state word, and the nodes it is running marked. Read between frames, as the driver left them.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -59,8 +59,9 @@ pub fn draw(ui: &Ui, actor: Option<u64>) {
     }
     for (i, nodes) in s.files.iter().enumerate() {
         let made = nodes.iter().filter(|n| n.created).count();
+        let running = nodes.iter().filter(|n| n.running).count();
         ui.separator();
-        ui.text(format!("Logic file {i}: {} nodes, {made} made", nodes.len()));
+        ui.text(format!("Logic file {i}: {} nodes, {made} made, {running} running", nodes.len()));
         let mut shown = BTreeSet::new();
         for root in roots(nodes) {
             line(ui, nodes, root, 0, &mut shown);
@@ -85,7 +86,9 @@ fn line(ui: &Ui, nodes: &[Node], at: usize, depth: usize, shown: &mut BTreeSet<u
     }
     let pad = "    ".repeat(depth);
     let label = format!("{}  #{}", if n.name.is_empty() { "(unnamed)" } else { &n.name }, n.index);
-    if n.created {
+    if n.running {
+        ui.text_colored([0.4, 1.0, 0.5, 1.0], format!("{pad}> {label}  state {:#x}", n.state));
+    } else if n.created {
         ui.text(format!("{pad}  {label}  state {:#x}", n.state));
     } else {
         ui.text_disabled(format!("{pad}  {label}"));

@@ -22,8 +22,9 @@ pub struct Node {
     pub name: String,
     /// Whether the driver has made its object yet (nodes are made the first time a plug leads to them).
     pub created: bool,
-    /// Its state word as of now (0 until created).
+    /// Its state word as of now (0 until created), and whether the driver has entered it and not yet left it.
     pub state: u32,
+    pub running: bool,
     /// The plug it is passing through to a child, if any.
     pub current_plug: Option<u8>,
     /// Where each of its child plugs leads (a node index of the file).
@@ -97,7 +98,7 @@ impl LogicContext {
             }
             None => (0, None),
         };
-        Some(Node { index: index as u16, name, created: object.is_some(), state, current_plug, plugs })
+        Some(Node { index: index as u16, name, created: object.is_some(), state, running: state & at.state_entered != 0, current_plug, plugs })
     }
 
     /// All its nodes.
@@ -133,8 +134,9 @@ pub struct At {
     pub body_plug_count: u64,
     pub body_plug_base: u64,
     pub body_plugs: u64,
-    /// A node object's state word and its current child plug.
+    /// A node object's state word, the bit set on entering and cleared on leaving, and its current child plug.
     pub object_state: u64,
+    pub state_entered: u32,
     pub object_plug: u64,
 }
 
