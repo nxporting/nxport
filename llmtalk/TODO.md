@@ -425,6 +425,11 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) c9d62063 merge: collision viewer (Phive bodies, agl immediate lines) + navmesh viewer (hkai) + 5e764888
+  Metal inline uniform updates drop only the copies over the bytes written: check the Vulkan uniform path does the same
+  (or keeps the old wipe). 93aa36b2 Metal: re-created compressible render targets zero-filled when not uploaded
+  (stale_rt): Vulkan should start such images cleared too. 73d09715 editor (rail handles, loaded rails only, Bound here,
+  outline-width lines: gpu::metal::picture_width / OUTLINE_WIDTH are Metal-only, Vulkan needs its own picture width).
 - (mac-worker) 2ef01134 editor rails drawn as the game's curve (Control0 unread) + engine::rail_mgr: moved rail points
   written into the game's loaded rails (TotK 1.1.2 data). Guest-side only: Windows build only. 8b1b5845 pacing:
   frames held past the limit only for games that stretch their time step (nvn/api/window.rs, backend-neutral).
