@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
 use crate::profile::libs::agl_dev_tools::DevTools;
+use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp_shape::{HknpShape, SurfaceGeometry};
+use crate::profile::libs::hknp_world::HknpBody;
 use crate::profile::libs::phive_config::{Layer, Layers};
 use crate::profile::libs::phive_system::{PhiveSystem, WORLDS};
 
@@ -40,10 +42,42 @@ static LAYERS: Mutex<[Vec<(Layer, usize)>; WORLDS]> = Mutex::new([Vec::new(), Ve
 /// space.
 struct Surface {
     vertices: Vec<Vec3>,
+    triangles: Vec<[u32; 3]>,
     edges: Vec<[u32; 2]>,
     center: Vec3,
     radius: f32,
 }
+
+/// A shape of a body as drawn: its surface and where it is in the world (a 3x4 matrix by rows, scale included), whose
+/// it is, and, in a compound, the instance it is.
+struct Placed {
+    surface: Arc<Surface>,
+    to_world: [f32; 12],
+    body: HknpBody,
+    world: usize,
+    layer: u32,
+    instance: Option<(HknpCompoundShape, u16)>,
+}
+
+/// What a click on collision found.
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub point: Vec3,
+    pub distance: f32,
+    pub world: usize,
+    pub layer: String,
+    pub body: HknpBody,
+    /// The compound and instance it is, where the body is a compound of instances (static scenery).
+    pub instance: Option<(HknpCompoundShape, u16)>,
+    /// The map entry that owns that instance, where it has one: its PreActor.
+    pub owner: Option<u64>,
+}
+
+static PICKING: AtomicBool = AtomicBool::new(false);
+/// A ray asked for (origin, direction), and what it found once the next refresh has looked.
+static PICK_REQUEST: Mutex<Option<(Vec3, Vec3)>> = Mutex::new(None);
+static LAST_HIT: Mutex<Option<Hit>> = Mutex::new(None);
+static PICK_RESULT: Mutex<Option<Option<Hit>>> = Mutex::new(None);
 
 /// Surfaces built, by shape; only the game's main thread touches them.
 static SURFACES: Mutex<Option<HashMap<HknpShape, Arc<Surface>>>> = Mutex::new(None);
@@ -120,6 +154,8 @@ fn refresh() {
     let surfaces = surfaces.get_or_insert_with(HashMap::new);
     let mut seen = BTreeSet::new();
     let mut lines = Vec::new();
+    let mut placed: Vec<Placed> = Vec::new();
+    let at_level = at.level_of_detail;
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
     for (world, table) in [(0, Layers::Entity), (1, Layers::Sensor)] {
         layers[world] = config.map(|c| c.layers(table)).unwrap_or_default().into_iter().map(|l| (l, 0)).collect();
@@ -133,21 +169,32 @@ fn refresh() {
                 continue;
             }
             let (Some(shape), Some((rot, pos))) = (body.shape(), body.transform()) else { continue };
-            seen.insert(shape.0);
-            let surface = surfaces.entry(shape).or_insert_with(|| Arc::new(surface(shape, at.level_of_detail))).clone();
-            let to_world = |p: Vec3| -> Vec3 { std::array::from_fn(|r| (0..3).map(|c| rot[r * 3 + c] * p[c]).sum::<f32>() + pos[r]) };
-            if far(to_world(surface.center), eye, distance + surface.radius) {
-                continue;
-            }
             let color = layers[world].get(layer as usize).map_or([0.0, 0.0, 0.0, 1.0], |l| l.0.color);
-            let points: Vec<Vec3> = surface.vertices.iter().map(|&p| to_world(p)).collect();
-            for &[a, b] in &surface.edges {
-                let (a, b) = (points[a as usize], points[b as usize]);
-                if !(far(a, eye, distance) && far(b, eye, distance)) {
-                    lines.push((a, b, color));
+            let at = Where { body, world, layer, to_world: affine(rot, pos), instance: None };
+            let mut found = Vec::new();
+            place(shape, at, at_level, &mut *surfaces, &mut seen, &mut found, 0);
+            for p in found {
+                let m = &p.to_world;
+                let centre = apply34(m, p.surface.center);
+                // Scaled surfaces: the radius grows with the largest scale.
+                let stretch = (0..3).map(|k| (0..3).map(|r| m[r * 4 + k] * m[r * 4 + k]).sum::<f32>().sqrt()).fold(0.0f32, f32::max);
+                if far(centre, eye, distance + p.surface.radius * stretch) {
+                    continue;
                 }
+                let points: Vec<Vec3> = p.surface.vertices.iter().map(|&v| apply34(m, v)).collect();
+                for &[a, b] in &p.surface.edges {
+                    let (a, b) = (points[a as usize], points[b as usize]);
+                    if !(far(a, eye, distance) && far(b, eye, distance)) {
+                        lines.push((a, b, color));
+                    }
+                }
+                placed.push(p);
             }
         }
+    }
+    if let Some((origin, direction)) = PICK_REQUEST.lock().unwrap().take() {
+        let hit = hit_of(&placed, origin, direction, &layers);
+        *PICK_RESULT.lock().unwrap() = Some(hit);
     }
     surfaces.retain(|s, _| seen.contains(&s.0));
     *LAYERS.lock().unwrap() = layers;
@@ -169,11 +216,160 @@ fn surface(shape: HknpShape, level_of_detail: u32) -> Surface {
         }
     }
     if vertices.is_empty() {
-        return Surface { vertices, edges, center: [0.0; 3], radius: 0.0 };
+        return Surface { vertices, triangles, edges, center: [0.0; 3], radius: 0.0 };
     }
     let center: Vec3 = std::array::from_fn(|k| (min[k] + max[k]) * 0.5);
     let radius = vertices.iter().map(|p| dist2(*p, center)).fold(0.0f32, f32::max).sqrt();
-    Surface { vertices, edges, center, radius }
+    Surface { vertices, triangles, edges, center, radius }
+}
+
+/// Where a shape is being placed: whose body, and the matrix of the shape's space in the world.
+#[derive(Clone, Copy)]
+struct Where {
+    body: HknpBody,
+    world: usize,
+    layer: u32,
+    to_world: [f32; 12],
+    instance: Option<(HknpCompoundShape, u16)>,
+}
+
+/// Compounds nest this deep at most (static scenery is one level of instances).
+const NESTING: u32 = 3;
+
+/// The shapes `shape` is made of, each placed: a compound by its instances (the surface Havok builds of a compound would
+/// be stale once an instance moves), anything else as itself.
+fn place(
+    shape: HknpShape,
+    at: Where,
+    level_of_detail: u32,
+    surfaces: &mut HashMap<HknpShape, Arc<Surface>>,
+    seen: &mut BTreeSet<u64>,
+    out: &mut Vec<Placed>,
+    depth: u32,
+) {
+    if let Some(compound) = HknpCompoundShape::of(shape).filter(|_| depth < NESTING) {
+        for i in compound.instances() {
+            let t = &i.transform;
+            let to_world = mul34(&at.to_world, &instance_matrix(t.rotation, t.translation, t.scale));
+            let instance = at.instance.or(Some((compound, i.id)));
+            place(i.shape, Where { to_world, instance, ..at }, level_of_detail, surfaces, seen, out, depth + 1);
+        }
+        return;
+    }
+    seen.insert(shape.0);
+    let surface = surfaces.entry(shape).or_insert_with(|| Arc::new(surface(shape, level_of_detail))).clone();
+    out.push(Placed { surface, to_world: at.to_world, body: at.body, world: at.world, layer: at.layer, instance: at.instance });
+}
+
+/// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
+fn affine(rot: [f32; 9], pos: Vec3) -> [f32; 12] {
+    std::array::from_fn(|k| if k % 4 == 3 { pos[k / 4] } else { rot[k / 4 * 3 + k % 4] })
+}
+
+/// An instance's transform as a matrix: scale, then the rotation (quaternion x, y, z, w), then the translation.
+fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
+    let [x, y, z, w] = q;
+    let r = [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+        2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+        2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y),
+    ];
+    std::array::from_fn(|k| if k % 4 == 3 { t[k / 4] } else { r[k / 4 * 3 + k % 4] * s[k % 4] })
+}
+
+fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+    std::array::from_fn(|k| {
+        let (r, c) = (k / 4, k % 4);
+        (0..3).map(|j| a[r * 4 + j] * b[j * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
+    })
+}
+
+fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
+    std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
+}
+
+/// The nearest collision triangle `direction` meets from `origin`, among what was placed.
+fn hit_of(placed: &[Placed], origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Hit> {
+    let mut best: Option<(f32, &Placed)> = None;
+    for p in placed {
+        let v: Vec<Vec3> = p.surface.vertices.iter().map(|&q| apply34(&p.to_world, q)).collect();
+        for &[a, b, c] in &p.surface.triangles {
+            if let Some(t) = ray_triangle(origin, direction, v[a as usize], v[b as usize], v[c as usize]) {
+                if best.map_or(true, |(d, _)| t < d) {
+                    best = Some((t, p));
+                }
+            }
+        }
+    }
+    let (t, p) = best?;
+    let distance = t * direction.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let layer = layers[p.world].get(p.layer as usize).map_or(String::new(), |l| l.0.name.clone());
+    let owner = p.instance.and_then(|(shape, id)| {
+        crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
+    });
+    Some(Hit {
+        point: std::array::from_fn(|k| origin[k] + direction[k] * t),
+        distance,
+        world: p.world,
+        layer,
+        body: p.body,
+        instance: p.instance,
+        owner,
+    })
+}
+
+/// Moller-Trumbore: where along the ray (direction not necessarily unit) it meets the triangle, either side.
+fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+    let sub = |p: Vec3, q: Vec3| -> Vec3 { [p[0] - q[0], p[1] - q[1], p[2] - q[2]] };
+    let cross = |p: Vec3, q: Vec3| -> Vec3 { [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]] };
+    let dot = |p: Vec3, q: Vec3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let (e1, e2) = (sub(b, a), sub(c, a));
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let f = 1.0 / det;
+    let s = sub(o, a);
+    let u = f * dot(s, h);
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = f * dot(d, q);
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = f * dot(e2, q);
+    (t > 0.0).then_some(t)
+}
+
+/// Whether a click picks collision rather than what is drawn.
+pub fn picking() -> bool {
+    PICKING.load(Ordering::Relaxed)
+}
+
+pub fn set_picking(on: bool) {
+    PICKING.store(on, Ordering::Relaxed);
+}
+
+/// Asks which collision the ray meets; the answer comes with the next refresh (`take_hit`).
+pub fn pick(origin: Vec3, direction: Vec3) {
+    *PICK_RESULT.lock().unwrap() = None;
+    *PICK_REQUEST.lock().unwrap() = Some((origin, direction));
+}
+
+/// The answer to the last `pick`, once there is one: None while it is not known, Some(None) for a ray that met nothing.
+/// What it found is kept for `last_hit`.
+pub fn take_hit() -> Option<Option<Hit>> {
+    let found = PICK_RESULT.lock().unwrap().take()?;
+    *LAST_HIT.lock().unwrap() = found.clone();
+    Some(found)
+}
+
+/// What the last click on collision found.
+pub fn last_hit() -> Option<Hit> {
+    LAST_HIT.lock().unwrap().clone()
 }
 
 fn dist2(a: Vec3, b: Vec3) -> f32 {

@@ -337,6 +337,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         translation: 0x10,
         scale: 0x20,
         shape: 0x30,
+        flags: 0x1c,
+        flag_enabled: 0x40,
+        vtable: 0x41f31f0,
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {

@@ -3,9 +3,10 @@
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::Given;
+use crate::profile::libs::hknp_shape::HknpShape;
 
 /// An hknpCompoundShape.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HknpCompoundShape(pub u64);
 
 /// An instance's transform: rotation (quaternion x, y, z, w), translation, scale.
@@ -16,8 +17,39 @@ pub struct InstanceTransform {
     pub scale: [f32; 3],
 }
 
+/// A compound's instance: where it is among the compound's instances, its transform and the shape it places.
+#[derive(Clone, Copy)]
+pub struct Instance {
+    pub id: u16,
+    pub transform: InstanceTransform,
+    pub shape: HknpShape,
+}
+
 impl HknpCompoundShape {
     // Members.
+
+    /// The compound `shape` is, by its class (the vtable every hknpCompoundShape of the version's builds shares).
+    pub fn of(shape: HknpShape) -> Option<Self> {
+        let at = AT.get()?;
+        let main = crate::guest::loader::main_base() as u64;
+        (read_u64(shape.0)? == main + at.vtable).then_some(Self(shape.0))
+    }
+
+    /// Its instances in use: those with a shape that are switched on.
+    pub fn instances(&self) -> Vec<Instance> {
+        let Some(at) = AT.get() else { return Vec::new() };
+        let count = self.instance_count().unwrap_or(0).min(0x10000);
+        (0..count as u16)
+            .filter_map(|id| {
+                let r = self.instance(id)?;
+                (read_u32(r + at.flags)? & at.flag_enabled != 0).then_some(())?;
+                let rel = read_u64(r + at.shape)? as i64;
+                (rel != 0).then_some(())?;
+                let shape = HknpShape((r + at.shape).wrapping_add(rel as u64));
+                Some(Instance { id, transform: self.instance_transform(id)?, shape })
+            })
+            .collect()
+    }
 
     /// How many instances it has room for (ids are below it).
     pub fn instance_count(&self) -> Option<u32> {
@@ -95,6 +127,11 @@ pub struct At {
     pub translation: u64,
     pub scale: u64,
     pub shape: u64,
+    /// An instance's flags, and the one that says it is switched on.
+    pub flags: u64,
+    pub flag_enabled: u32,
+    /// What every hknpCompoundShape's first word is (main + offset).
+    pub vtable: u64,
 }
 
 pub static AT: Given<At> = Given::new();

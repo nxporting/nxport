@@ -72,6 +72,23 @@ impl PlacementMgr {
         }
     }
 
+    // Added methods.
+
+    /// The PreActor of the map entry whose static collision has instance `id` of `shape`. On the game's thread.
+    pub fn of_static_collision(&self, shape: crate::profile::libs::hknp_compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
+        use crate::profile::libs::phive_static_compound::StaticCompoundSet;
+        let mut found = None;
+        self.each(|p, _| {
+            let Some((set, entry)) = p.static_compound().and_then(StaticCompoundSet::of) else { return false };
+            let has = set.entry_instances(entry).iter().any(|&(s, i)| s == shape && i == id);
+            if has {
+                found = Some(p);
+            }
+            has
+        });
+        found
+    }
+
     /// The PreActor of the entry `hash` of a loaded map file.
     pub fn find(&self, hash: u64) -> Option<PreActor> {
         let mut found = None;
