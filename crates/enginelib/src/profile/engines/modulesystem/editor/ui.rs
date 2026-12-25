@@ -76,6 +76,8 @@ struct State {
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     /// The Assets window.
     assets: super::assets_panel::Panel,
+    /// The Actor parameters window.
+    params: super::actor_params::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -116,6 +118,7 @@ impl Default for State {
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             assets: Default::default(),
+            params: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -141,6 +144,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
+        Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_event_flow", title: "Event flow", side: Side::Right, open: false, draw: |ui, _| super::event_flow::draw(ui) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
@@ -1251,6 +1255,23 @@ fn inspector_fields(ui: &Ui, id: u64) {
                     set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
                 }
             }
+            FieldValue::Vec2(mut v) if f.hash.is_some() => {
+                if ui.drag_float2(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec4(mut v) if f.hash.is_some() => {
+                if ui.drag_float4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Color(mut v) if f.hash.is_some() => {
+                if ui.color_edit4(&label, &mut v) {
+                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                }
+            }
+            FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),
+            FieldValue::Vec4(v) | FieldValue::Color(v) => ui.text(format!("{title}: [{}, {}, {}, {}]", v[0], v[1], v[2], v[3])),
             FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
             FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
@@ -1646,7 +1667,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize
+        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
     }
 
     /// Has the game write everything changed into the mod.
@@ -1662,6 +1683,8 @@ impl State {
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
         let asset = self.assets.changed();
         self.assets.saved();
+        let params = self.params.changed();
+        self.params.saved();
         self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
@@ -1673,6 +1696,9 @@ impl State {
                 }
                 if let Some((file, doc)) = &asset {
                     super::asset_save::stage(&mut out, &project, file, doc)?;
+                }
+                for (pack, file, doc) in &params {
+                    super::asset_save::stage_in(&mut out, &project, Some(pack), file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;
