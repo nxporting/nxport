@@ -19,8 +19,10 @@ pub struct Panel {
     /// The file opened (its load path) and what it holds, and whether it was changed since it was opened or saved.
     viewing: Option<(String, Result<super::byml::Byml, String>)>,
     edited: bool,
-    /// The catalog shown, and each of its packs' files (indices into its files, in path order).
-    held: Option<(std::sync::Arc<super::pack_catalog::Catalog>, Vec<Vec<String>>)>,
+    /// The catalog generation shown, and each of its packs' files.
+    held: Option<(u64, Vec<Vec<String>>)>,
+    /// A file asked of the game for viewing, answered on its thread.
+    asked: Option<std::sync::mpsc::Receiver<(String, Result<super::byml::Byml, String>)>>,
 }
 
 /// What the window asks of the editor this frame.
@@ -57,22 +59,24 @@ impl Panel {
     }
 
     fn folder(&mut self, ui: &Ui, rel: &str, filter: &str, ask: &mut Option<Ask>) {
-        // With the packs read, their files join the folders they load from (read again once they are).
-        let catalog = super::pack_catalog::get();
-        if rel.is_empty() && catalog.is_some() != self.with_packs {
-            self.with_packs = catalog.is_some();
+        // The packs' files join the folders they load from once every pack is read (read again then).
+        let complete = super::pack_catalog::complete();
+        if rel.is_empty() && complete != self.with_packs {
+            self.with_packs = complete;
             self.folders.clear();
         }
         let entries = self
             .folders
             .entry(rel.to_string())
-            .or_insert_with(|| match &catalog {
-                Some(c) => {
+            .or_insert_with(|| {
+                if !complete {
+                    return assets::folder(rel);
+                }
+                super::pack_catalog::with(|c| {
                     let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
                     let packed = c.files.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| (k.as_str(), v.len() as u32));
                     assets::loaded_folder(rel, packed)
-                }
-                None => assets::folder(rel),
+                })
             })
             .clone();
         for a in entries {
@@ -122,24 +126,28 @@ impl Panel {
 impl Panel {
     /// Each pack under Pack/ as a folder of the files it holds, by the paths the game loads them by.
     fn packs(&mut self, ui: &Ui, filter: &str) {
-        let Some(catalog) = super::pack_catalog::get() else {
-            ui.text_disabled("Reading the packs...");
-            return;
-        };
-        if !catalog.unreadable.is_empty() {
-            ui.text_disabled(format!("{} packs could not be read", catalog.unreadable.len()));
-        }
-        if self.held.as_ref().is_none_or(|(c, _)| !std::sync::Arc::ptr_eq(c, &catalog)) {
-            let mut held: Vec<Vec<String>> = vec![Vec::new(); catalog.packs.len()];
-            for (path, packs) in &catalog.files {
-                for &p in packs {
-                    held[p as usize].push(path.clone());
+        let generation = super::pack_catalog::generation();
+        let (packs, total, unreadable, counts) = super::pack_catalog::with(|c| {
+            if self.held.as_ref().is_none_or(|h| h.0 != generation) {
+                let mut held: Vec<Vec<String>> = vec![Vec::new(); c.packs.len()];
+                for (path, packs) in &c.files {
+                    for &p in packs {
+                        held[p as usize].push(path.clone());
+                    }
                 }
+                self.held = Some((generation, held));
             }
-            self.held = Some((catalog.clone(), held));
+            let counts: std::collections::HashMap<String, usize> = c.files.iter().filter(|f| f.1.len() > 1).map(|(k, v)| (k.clone(), v.len())).collect();
+            (c.packs.clone(), c.total, c.unreadable.len(), counts)
+        });
+        if packs.len() + unreadable < total {
+            ui.text_disabled(format!("Reading the packs through the game: {} of {total}", packs.len() + unreadable));
+        }
+        if unreadable > 0 {
+            ui.text_disabled(format!("{unreadable} packs could not be read"));
         }
         let held = &self.held.as_ref().unwrap().1;
-        for (i, pack) in catalog.packs.iter().enumerate() {
+        for (i, pack) in packs.iter().enumerate() {
             let files: Vec<&str> =
                 held[i].iter().map(String::as_str).filter(|f| filter.is_empty() || f.to_lowercase().contains(filter)).collect();
             if !filter.is_empty() && files.is_empty() {
@@ -152,7 +160,7 @@ impl Panel {
                         self.selected = Some((f.to_string(), Kind::of(f)));
                     }
                     if ui.is_item_hovered() {
-                        let n = catalog.files.get(f).map_or(0, |v| v.len());
+                        let n = counts.get(f).copied().unwrap_or(1);
                         ui.tooltip_text(format!("{}{}", Kind::of(f).label(), if n > 1 { format!(" - in {n} packs") } else { String::new() }));
                     }
                 }
@@ -164,12 +172,15 @@ impl Panel {
 impl Panel {
     /// Reads the file the game loads by `path` (loose or from its pack) for viewing.
     fn open(&mut self, path: &str) {
-        let path = path.strip_suffix(".zs").unwrap_or(path);
-        let parsed = super::pack_catalog::read_file(path)
-            .ok_or_else(|| "not found".to_string())
-            .and_then(|bytes| super::byml::parse(&bytes).map_err(|e| format!("{e:?}")));
-        self.viewing = Some((path.to_string(), parsed));
-        self.edited = false;
+        let path = path.strip_suffix(".zs").unwrap_or(path).to_string();
+        let (done, answer) = std::sync::mpsc::channel();
+        crate::profile::game_thread::post(move || {
+            let parsed = super::pack_catalog::read_file(&path)
+                .ok_or_else(|| "not found".to_string())
+                .and_then(|bytes| super::byml::parse(&bytes).map_err(|e| format!("{e:?}")));
+            let _ = done.send((path, parsed));
+        });
+        self.asked = Some(answer);
     }
 
     /// The opened file, changed: (its load path, what it holds now), for Save.
@@ -185,6 +196,15 @@ impl Panel {
 
     /// The opened file, as a tree whose values can be changed (Save writes it into the project).
     pub fn view(&mut self, ui: &Ui) {
+        if let Some(got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
+            self.viewing = Some(got);
+            self.edited = false;
+            self.asked = None;
+        }
+        if self.asked.is_some() {
+            ui.text_disabled("Loading through the game...");
+            return;
+        }
         let Some((path, parsed)) = &mut self.viewing else {
             ui.text_disabled("Double-click a data file in Assets to look inside it.");
             return;

@@ -33,8 +33,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
         let size = source.len() as u32 + 0x1000;
         sizes.set(file, sizes.get(file).map_or(size, |now| now.max(size)));
     } else {
-        let catalog = super::pack_catalog::get().ok_or("the packs are still being read")?;
-        let pack = catalog.files.get(file).and_then(|p| p.first()).map(|&i| catalog.packs[i as usize].clone()).ok_or_else(|| format!("{file}: in no pack"))?;
+        let pack = super::pack_catalog::pack_of(file).ok_or_else(|| format!("{file}: in no pack read yet"))?;
         let pack_zs = format!("{pack}.zs");
         let was = super::bcett::base(staged, project, &pack_zs).ok_or_else(|| format!("{pack_zs} not found"))?;
         let now = crate::profile::libs::sarc_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;
