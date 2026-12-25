@@ -501,6 +501,13 @@ pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
     }
 }
 
+/// Whether the game stretches its time step to the frames it shows (its own pacer scales the step by the present
+/// interval: totk/frame_time.rs, which BotW's game time follows): only then may frames be held longer than the
+/// frame-rate limit asks for evenness; any other game would run slower.
+pub fn stretches_game_step() -> bool {
+    matches!(active().kind, GameKind::TotK | GameKind::BotW)
+}
+
 /// Whether the game will render at the screen's shape (known before its code is patched: the window opens at that
 /// shape).
 pub fn renders_screen_shape() -> bool {

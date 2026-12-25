@@ -529,7 +529,10 @@ mod divisor {
             recent.sort_by(|a, b| a.total_cmp(b));
             recent.get(recent.len() / 2).copied().unwrap_or(0.0)
         };
-        let raise = s.late.len() >= 120
+        // A game that does not stretch its step runs slower in held frames: there, as on the Switch, only the frames that
+        // are late wait for the next refresh.
+        let raise = crate::profile::stretches_game_step()
+            && s.late.len() >= 120
             && s.late.iter().filter(|&&l| l).count() >= 30
             && typical_spare < period / 4.0
             && n < 2 * min;
