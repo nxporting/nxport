@@ -1,7 +1,7 @@
 // Phive's rigid bodies: what an hknpBody's user data points to. A body of the first world keeps its collision filter
 // info in one holder, a sensor of the second world in another; in the info the low bits are the collision layer.
 
-use crate::guest::memory::{read_u32, read_u64};
+use crate::guest::memory::load;
 use crate::profile::given::Given;
 use crate::profile::libs::phive_system::WORLDS;
 
@@ -12,11 +12,12 @@ pub struct PhiveRigidBody(pub u64);
 impl PhiveRigidBody {
     // Members.
 
-    /// Its collision filter info, as Phive's filter of world `world` reads it.
+    /// Its collision filter info, as Phive's filter of world `world` reads it (a rigid body is reached from its live
+    /// hknpBody, and read as the game reads it).
     pub fn collision_filter_info(&self, world: usize) -> Option<u32> {
         let at = AT.get()?;
-        let holder = read_u64(self.0 + *at.filter_info_holder.get(world)?).filter(|&h| h != 0)?;
-        read_u32(holder + at.filter_info)
+        let holder: u64 = unsafe { load(self.0 + *at.filter_info_holder.get(world)?) };
+        (holder != 0).then(|| unsafe { load(holder + at.filter_info) })
     }
 
     /// Its collision layer (in its world's layer table).

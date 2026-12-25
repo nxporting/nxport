@@ -234,6 +234,109 @@ impl DevTools {
     }
 }
 
+/// What draw_capsule draws with and how: agl's program table (a global pointer to it) and draw_capsule's place in
+/// it, the program's apply; PrimitiveShape (a global pointer to it) and its vertex attribute and stream states; the
+/// program's uniform setters (4x4 matrix, vector, float); the line width (the graphics driver, a global pointer to it);
+/// sead's matrix products (3x4 * 3x4, 4x4 * 3x4); the NVN functions it binds vertex state and buffers with (global
+/// pointers to them) and nvnBufferGetAddress.
+pub struct Capsule {
+    pub programs: usize,
+    pub program_array: u64,
+    pub program_count: u64,
+    pub program: u64,
+    pub apply: usize,
+    pub primitive_shape: usize,
+    pub attrib_state: u64,
+    pub stream_state: u64,
+    pub set_matrix44: usize,
+    pub set_vector4: usize,
+    pub set_float: usize,
+    pub set_line_width: usize,
+    pub graphics_driver: usize,
+    pub mul_matrix34: usize,
+    pub mul_matrix44_34: usize,
+    pub bind_vertex_attrib_state: usize,
+    pub bind_vertex_stream_state: usize,
+    pub bind_vertex_buffer: usize,
+    pub buffer_get_address: usize,
+    /// A draw context's command buffer.
+    pub command_buffer: u64,
+}
+
+pub static CAPSULE: Given<Capsule> = Given::new();
+
+/// NVN's vertex attributes (and streams) a state binds at most.
+const VERTEX_STATES: u64 = 16;
+
+impl DevTools {
+    // Added methods.
+
+    /// The vertex layout draw_capsule's position is read with: its stream, its format (an NVNformat), its offset in a
+    /// vertex and the stride.
+    pub fn capsule_vertex_layout() -> Option<(u32, u32, u32, u32)> {
+        let c = CAPSULE.get()?;
+        let shape = crate::guest::memory::read_u64(in_main(c.primitive_shape)).and_then(crate::guest::memory::read_u64)?;
+        let (stream, format, offset) = crate::nvn::state::vertex_attrib_decode(crate::guest::memory::read_u32(shape + c.attrib_state)?);
+        let stride = crate::nvn::state::vertex_stream_stride(crate::guest::memory::read_u64(shape + c.stream_state + 8 * stream as u64)?);
+        Some((stream as u32, format, offset, stride))
+    }
+
+    /// A mesh of lines: `indices` (pairs) of `vertices` in `buffer` laid out as draw_capsule's vertices, placed by
+    /// `world` (row-major 3x4) and seen through `view` and `projection`, in one colour. Drawn as drawCapsule draws: its
+    /// program with both of its matrices the same and no hemisphere offset, so every vertex goes through that one
+    /// matrix.
+    pub unsafe fn draw_mesh(
+        ctx: u64,
+        buffer: &mut crate::profile::libs::agl_vertex_buffer::VertexBuffer,
+        indices: &mut crate::profile::libs::agl_index_stream::IndexStream,
+        world: &[f32; 12],
+        view: *const [f32; 12],
+        projection: *const [f32; 16],
+        color: &Color,
+    ) -> bool {
+        let Some(c) = CAPSULE.get() else { return false };
+        let read = |a: u64| crate::guest::memory::read_u64(a);
+        let Some(programs) = read(in_main(c.programs)).and_then(read) else { return false };
+        if crate::guest::memory::read_u32(programs + c.program_count).is_none_or(|n| u64::from(n) <= c.program / 8) {
+            return false;
+        }
+        let (Some(program), Some(shape), Some((stream, _, _, _))) = (
+            read(programs + c.program_array).and_then(|a| read(a + c.program)),
+            read(in_main(c.primitive_shape)).and_then(read),
+            Self::capsule_vertex_layout(),
+        ) else {
+            return false;
+        };
+        let (Some(cmd), Some((nvn_buffer, size))) = (read(ctx + c.command_buffer), buffer.nvn_buffer()) else { return false };
+        let f = |o: usize| in_main(o) as usize;
+        let pfn = |o: usize| read(in_main(o)).and_then(read).map(|p| p as usize);
+        let (Some(bind_attribs), Some(bind_streams), Some(bind_buffer), Some(get_address)) =
+            (pfn(c.bind_vertex_attrib_state), pfn(c.bind_vertex_stream_state), pfn(c.bind_vertex_buffer), pfn(c.buffer_get_address))
+        else {
+            return false;
+        };
+        let mut view_world = [0.0f32; 12];
+        let mut pvw = [0.0f32; 16];
+        crate::guest::call(f(c.mul_matrix34), &[view_world.as_mut_ptr() as u64, view as u64, world.as_ptr() as u64]);
+        crate::guest::call(f(c.mul_matrix44_34), &[pvw.as_mut_ptr() as u64, projection as u64, view_world.as_ptr() as u64]);
+        crate::guest::call(f(c.apply), &[program, ctx]);
+        crate::guest::call(bind_attribs, &[cmd, VERTEX_STATES, shape + c.attrib_state]);
+        crate::guest::call(bind_streams, &[cmd, VERTEX_STATES, shape + c.stream_state]);
+        let address = crate::guest::call(get_address, &[nvn_buffer]);
+        crate::guest::call(bind_buffer, &[cmd, u64::from(stream), address, size]);
+        for slot in [0, 1] {
+            crate::guest::call(f(c.set_matrix44), &[program, ctx, slot, pvw.as_ptr() as u64]);
+        }
+        crate::guest::call(f(c.set_vector4), &[program, ctx, 2, color.as_ptr() as u64]);
+        crate::guest::call_with_f32s(f(c.set_float), &[program, ctx, 3], &[0.0]);
+        if let Some(driver) = read(in_main(c.graphics_driver)).and_then(read) {
+            crate::guest::call_with_f32s(f(c.set_line_width), &[driver, ctx], &[1.0]);
+        }
+        indices.draw(ctx);
+        true
+    }
+}
+
 /// The function at main + the offset `offset` picks from this version's At.
 fn func(offset: impl Fn(&At) -> usize) -> Option<usize> {
     AT.get().map(|a| in_main(offset(a)) as usize)

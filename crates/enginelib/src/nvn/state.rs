@@ -862,3 +862,70 @@ mod tests {
         }
     }
 }
+
+/// An NVNvertexAttribState: the stream it reads, its format and its offset in the stream's vertex.
+pub fn vertex_attrib_decode(bits: u32) -> (usize, u32, u32) {
+    ((bits & 31) as usize, (bits >> 5) & 0x1ff, bits >> 14)
+}
+
+/// A float vertex attribute's components and their size in bytes, by NVNformat (R..RGBA 16F and 32F); None for other
+/// formats.
+pub fn vertex_float_format(format: u32) -> Option<(usize, usize)> {
+    match format {
+        5 | 17 | 29 | 41 => Some((format as usize / 12 + 1, 2)),
+        10 | 22 | 34 | 46 => Some(((format as usize - 10) / 12 + 1, 4)),
+        _ => None,
+    }
+}
+
+/// Writes `value` into `out` as a float vertex attribute of `format` (vertex_float_format); false for other formats.
+pub fn vertex_float_encode(format: u32, value: [f32; 4], out: &mut [u8]) -> bool {
+    let Some((components, size)) = vertex_float_format(format) else { return false };
+    for (k, x) in value.iter().take(components).enumerate() {
+        match size {
+            2 => out[2 * k..2 * k + 2].copy_from_slice(&f32_to_f16(*x).to_le_bytes()),
+            _ => out[4 * k..4 * k + 4].copy_from_slice(&x.to_le_bytes()),
+        }
+    }
+    true
+}
+
+/// IEEE half precision of `x`, rounded to nearest even.
+fn f32_to_f16(x: f32) -> u16 {
+    let b = x.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32;
+    let man = b & 0x7f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if man != 0 { 0x200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 0x1f {
+        return sign | 0x7c00;
+    }
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = man | 0x80_0000;
+        let shift = (14 - e) as u32;
+        let half = 1u32 << (shift - 1);
+        let rest = m & ((1 << shift) - 1);
+        let mut h = m >> shift;
+        if rest > half || (rest == half && h & 1 != 0) {
+            h += 1;
+        }
+        return sign | h as u16;
+    }
+    let mut h = ((e as u32) << 10) | (man >> 13);
+    let rest = man & 0x1fff;
+    if rest > 0x1000 || (rest == 0x1000 && h & 1 != 0) {
+        h += 1;
+    }
+    sign | h as u16
+}
+
+/// An NVNvertexStreamState's stride.
+pub fn vertex_stream_stride(bits: u64) -> u32 {
+    bits as u32
+}

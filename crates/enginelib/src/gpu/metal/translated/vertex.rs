@@ -299,11 +299,8 @@ pub(crate) struct VAttr {
 }
 
 pub(crate) fn decode_attr(bits: u32) -> VAttr {
-    VAttr {
-        stream: (bits & 31) as usize,
-        format: (bits >> 5) & 0x1FF,
-        offset: bits >> 14,
-    }
+    let (stream, format, offset) = crate::nvn::state::vertex_attrib_decode(bits);
+    VAttr { stream, format, offset }
 }
 
 /// A draw's vertex attribute descriptors and stream layout (the vertex half of LayoutMemo).
