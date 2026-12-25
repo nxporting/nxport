@@ -22,6 +22,7 @@
 //   FestId, FestInfo, Revision (as the delivery cache's summary.yml has them)
 //   AnnounceTime, StartTime, IntermediateTime, EndTime, ResultTime
 //   WinPoints = [4 x i32], Results = [[5 x f32] x 3] (per team, in the order the server sends them; optional)
+//   IntermediateResult = { WinTeam = n }, FinalResult = { WinTeam = n }   (0, 1, 2: team A, B, C; optional)
 
 use serde::Deserialize;
 
@@ -110,6 +111,14 @@ struct Fest {
     WinPoints: [i32; 4],
     #[serde(default)]
     Results: [[f32; 5]; 3],
+    IntermediateResult: Option<FestResult>,
+    FinalResult: Option<FestResult>,
+}
+
+#[derive(Deserialize)]
+#[allow(non_snake_case)]
+struct FestResult {
+    WinTeam: i32,
 }
 
 fn file() -> Option<&'static File> {
@@ -178,8 +187,12 @@ unsafe extern "C" fn fest_request(client: usize) -> bool {
     true
 }
 
-/// The fest's decryption keys: none (the delivery cache's packs are not encrypted).
+/// The fest's decryption keys: none (the delivery cache's packs are not encrypted); with them come the winning teams
+/// (+0x154 at the intermediate, +0x158 at the end; -1 none), which pick the result pack when there is no key.
 unsafe extern "C" fn fest_key_request(client: usize, _fest_id: usize) -> bool {
+    let f = file().and_then(|f| f.fest.as_ref());
+    w(client + 0x154, f.and_then(|f| f.IntermediateResult.as_ref()).map_or(-1, |r| r.WinTeam));
+    w(client + 0x158, f.and_then(|f| f.FinalResult.as_ref()).map_or(-1, |r| r.WinTeam));
     w(client + 0x60, 1u32);
     true
 }
