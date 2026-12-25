@@ -336,6 +336,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
                 entry_scale: 0x18,
                 entry_hash: 0x38,
                 fill_in: 0x3d01298,
+                // Its loader's entry record has not been read.
+                new: None,
             },
         );
     }

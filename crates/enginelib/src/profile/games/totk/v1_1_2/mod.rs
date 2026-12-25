@@ -657,6 +657,17 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             entry_scale: 0x18,
             entry_hash: 0x38,
             fill_in: 0x245e8f8,
+            // The map loader's delegate (main+0xb78cbc) and the entry record of main+0xb7d014; main+0x245e8f8 reads them.
+            new: Some(crate::profile::engines::modulesystem::editor::live_edits::NewAt {
+                vtable: 0x45fd140,
+                delegate_size: 0x30,
+                delegate_next: 0x8,
+                entry_size: 0x80,
+                entry_name: 0x30,
+                entry_dynamic: 0x50,
+                entry_phive: 0x60,
+                entry_read_well: 0x75,
+            }),
         },
     );
     #[cfg(nx_runtime)]

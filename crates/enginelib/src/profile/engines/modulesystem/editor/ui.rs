@@ -76,6 +76,8 @@ struct State {
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     /// The Assets window.
     assets: super::assets_panel::Panel,
+    /// The New actor window.
+    palette: super::palette::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -116,6 +118,7 @@ impl Default for State {
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             assets: Default::default(),
+            palette: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -135,6 +138,7 @@ static TOOLS: Tools = Tools {
     windows: &[
         Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
         Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
+        Window { id: "ed_palette", title: "New actor", side: Side::Left, open: false, draw: |ui, _| with(|st| new_actor(ui, st)) },
         Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
@@ -149,6 +153,12 @@ static TOOLS: Tools = Tools {
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
 };
+
+/// The New actor window.
+fn new_actor(ui: &Ui, st: &mut State) {
+    let project = Project::current(&st.mod_name);
+    st.palette.draw(ui, &mut st.document, &project);
+}
 
 /// The Selected window; a link's entry it selects is selected in World too.
 fn selected_window(ui: &Ui, st: &mut State) {

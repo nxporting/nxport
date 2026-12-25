@@ -228,6 +228,11 @@ impl<'a> ByamlIter<'a> {
         self.node != 0
     }
 
+    /// Where its node is in the document.
+    pub fn node(&self) -> usize {
+        self.node
+    }
+
     pub fn get_type(&self) -> R<u8> {
         ByamlContainerHeader { bytes: self.bytes, at: self.node }.get_type()
     }

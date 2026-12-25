@@ -8,8 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::profile::engines::modulesystem::banc_module::BancModule;
+use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
 use crate::profile::engines::modulesystem::editor::freeze;
-use crate::profile::engines::modulesystem::editor::objects::{rotation_matrix, Transform};
+use crate::profile::engines::modulesystem::editor::objects::{self, rotation_matrix, MapEntry, Transform};
+use crate::profile::libs::byaml::ByamlIter;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::pre_actor_renderer;
@@ -20,8 +23,8 @@ use crate::profile::given::Given;
 struct Added {
     pre_actor: PreActor,
     hash: u64,
-    from: PreActor,
-    from_hash: u64,
+    /// The entry it is a copy of, and its hash; none for one made from a type alone.
+    from: Option<(PreActor, u64)>,
 }
 
 impl Added {
@@ -56,6 +59,13 @@ static WORLD: Mutex<World> = Mutex::new(World { added: Vec::new(), edits: BTreeM
 #[cfg(nx_runtime)]
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, fill_in_slot: usize, at: At) {
     FILL_IN.store(mem_space.make_hle_trampoline(crate::hle!(fill_in(_, _))) as usize, Ordering::Relaxed);
+    if let Some(new) = &at.new {
+        let nothing = mem_space.make_hle_trampoline(crate::hle!(fill_in_nothing(_, _, _, _))) as usize;
+        let vtable: &'static [usize; 1] = Box::leak(Box::new([nothing]));
+        // A delegate (an object that is its vtable's address) whose only method does nothing.
+        NOTHING.store(Box::leak(Box::new([vtable.as_ptr() as usize])).as_ptr() as usize, Ordering::Relaxed);
+        NEW_VTABLE.store(base + new.vtable, Ordering::Relaxed);
+    }
     let fill_in = at.fill_in;
     AT.give(at);
     match crate::guest::hook::Override::new(base, mem_space, fill_in_slot, fill_in, crate::hle!(load(_, _))) {
@@ -105,7 +115,7 @@ fn make(from_hash: u64, hash: u64, t: &Transform) {
     let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform: *t };
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init` outlives the call.
     match unsafe { mgr.add(name, &raw const init as u64) } {
-        Some(pre_actor) => WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from, from_hash }),
+        Some(pre_actor) => WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: Some((from, from_hash)) }),
         None => println!("[!] Editor: the game would not make a copy of {from_hash:#x}"),
     }
 }
@@ -128,6 +138,95 @@ unsafe extern "C" fn fill_in(this: u64, pre_actor: u64) {
     p.copy_entry_from(*from);
     p.write_placement(t.position, rotation_matrix(t.rotation), t.scale, *hash);
 }
+
+
+/// The game's vtable of the map loader's delegate (its method 0 is the one `load` stands in for), and a delegate whose only
+/// method does nothing.
+static NEW_VTABLE: AtomicUsize = AtomicUsize::new(0);
+static NOTHING: AtomicUsize = AtomicUsize::new(0);
+
+/// What the loader's fill-in calls last with the PreActor: an entry made here has nothing more to be given.
+unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _extra: u32) {}
+
+/// Adds an entry of the type `type_name` as the map loader adds one it has read: its own delegate fills the PreActor in from
+/// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
+/// fields besides its name, hash and place.
+pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<String, Byml>) {
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, copy_of: None });
+    let Some(mgr) = PlacementMgr::instance() else { return };
+    if mgr.find(hash).is_some() {
+        // Saved since, and loaded from its map file.
+        return show(hash);
+    }
+    if added(hash).is_some() {
+        return;
+    }
+    let (vtable, nothing) = (NEW_VTABLE.load(Ordering::Relaxed), NOTHING.load(Ordering::Relaxed));
+    let Some((at, new)) = AT.get().and_then(|at| Some((at, at.new.as_ref()?))).filter(|_| vtable != 0 && nothing != 0) else { return };
+    let Ok(name) = std::ffi::CString::new(type_name) else { return };
+    // The name and the document the entry's nodes point into stay as long as the PreActor can: they are not freed.
+    let name: &'static std::ffi::CStr = Box::leak(name.into_boxed_c_str());
+    let mut entry_fields = fields.clone();
+    entry_fields.insert("Gyaml".to_string(), Byml::String(type_name.to_string()));
+    entry_fields.insert("Hash".to_string(), Byml::U64(hash));
+    let document: &'static [u8] = Box::leak(byml::write(&Byml::Dict(entry_fields)).into_boxed_slice());
+    let node = |key: &str| {
+        let iter = ByamlIter::new(document).ok()?.try_get_iter_by_key(key).ok()??;
+        Some((iter.node() as u32, iter.get_type().ok()?))
+    };
+    // The record the loader's parser makes of an entry, and the delegate that fills a PreActor in from it.
+    let mut entry = vec![0u8; new.entry_size];
+    let mut init = vec![0u8; new.delegate_size];
+    let put = |buf: &mut Vec<u8>, offset: u64, bytes: &[u8]| buf[offset as usize..offset as usize + bytes.len()].copy_from_slice(bytes);
+    for (offset, values) in [(at.entry_position, t.position), (at.entry_rotation, t.rotation), (at.entry_scale, t.scale)] {
+        put(&mut entry, offset, &values.map(f32::to_le_bytes).concat());
+    }
+    put(&mut entry, new.entry_name, &(name.as_ptr() as u64).to_le_bytes());
+    put(&mut entry, at.entry_hash, &hash.to_le_bytes());
+    for (offset, key) in [(new.entry_dynamic, "Dynamic"), (new.entry_phive, "Phive")] {
+        // A node as the parser keeps one: the document, the node's offset in it and its type; all zero for an entry without it.
+        if let Some((at_node, ty)) = node(key) {
+            put(&mut entry, offset, &(document.as_ptr() as u64).to_le_bytes());
+            put(&mut entry, offset + 8, &at_node.to_le_bytes());
+            put(&mut entry, offset + 12, &[ty]);
+        }
+    }
+    put(&mut entry, new.entry_read_well, &[1]);
+    let placed = objects::IDENTITY;
+    put(&mut init, 0, &(vtable as u64).to_le_bytes());
+    put(&mut init, new.delegate_next, &(nothing as u64).to_le_bytes());
+    put(&mut init, at.delegate_entry, &(entry.as_ptr() as u64).to_le_bytes());
+    put(&mut init, at.delegate_placed, &(placed.as_ptr() as u64).to_le_bytes());
+    // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init`, `entry` and `placed`
+    // outlive the call.
+    match unsafe { mgr.add(name.as_ptr() as u64, init.as_ptr() as u64) } {
+        Some(pre_actor) => WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: None }),
+        None => println!("[!] Editor: the game would not make an entry of {type_name}"),
+    }
+}
+
+/// The map file a new entry at `position` goes to: the Dynamic file of the loaded map file whose entries are nearest.
+pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
+    let (Some(mgr), Some(banc)) = (PlacementMgr::instance(), BancModule::instance()) else {
+        return Err("no map file is loaded".to_string());
+    };
+    let mut near = Vec::new();
+    mgr.each(|p, hash| {
+        if let Some(t) = p.transform() {
+            near.push(((0..3).map(|k| (t.position[k] - position[k]).powi(2)).sum::<f32>(), hash));
+        }
+        false
+    });
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The entries of the Static files hold scenery; actors are in the Dynamic ones.
+    near.iter()
+        .take(NEAREST)
+        .find_map(|&(_, hash)| banc.map_entry(hash).filter(|m| m.file.ends_with("_Dynamic.bcett.byml")))
+        .ok_or_else(|| "no Dynamic map file is loaded near there".to_string())
+}
+
+/// How many of the nearest entries are asked for their map file.
+const NEAREST: usize = 256;
 
 /// Takes the entry `hash` out of the world.
 pub fn take_out(hash: u64) {
@@ -283,7 +382,7 @@ pub fn update() {
     }
     let mut gone = Vec::new();
     WORLD.lock().unwrap().added.retain(|x| {
-        let keep = x.lives() && x.from.hash() == Some(x.from_hash);
+        let keep = x.lives() && x.from.is_none_or(|(p, h)| p.hash() == Some(h));
         if !keep && x.lives() {
             gone.push(x.pre_actor);
         }
@@ -307,6 +406,24 @@ pub struct At {
     pub entry_hash: u64,
     /// The delegate's own function, which `load` calls.
     pub fill_in: usize,
+    /// What making an entry from a type alone needs, where the version's loader is known well enough.
+    pub new: Option<NewAt>,
+}
+
+/// How the loader's delegate and entry record are laid out, for entries made here (offsets in each; the delegate's vtable
+/// is main + `vtable`).
+pub struct NewAt {
+    pub vtable: usize,
+    /// The delegate's size, and the delegate it calls last (a pointer to an object with a vtable).
+    pub delegate_size: usize,
+    pub delegate_next: u64,
+    /// The record's size, its Gyaml name (a char*), the nodes of its Dynamic and Phive (document, offset, type) and the byte
+    /// that says it was read well.
+    pub entry_size: usize,
+    pub entry_name: u64,
+    pub entry_dynamic: u64,
+    pub entry_phive: u64,
+    pub entry_read_well: u64,
 }
 
 pub static AT: Given<At> = Given::new();

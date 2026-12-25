@@ -25,6 +25,13 @@ pub fn has_model(name: &str) -> Option<bool> {
     rows().get(name)?.has_model
 }
 
+/// The names of all actor types, in order. Loads the table the first time: on the game's main thread.
+pub fn names() -> Vec<&'static str> {
+    let mut names: Vec<&'static str> = rows().keys().map(String::as_str).collect();
+    names.sort_unstable();
+    names
+}
+
 fn rows() -> &'static HashMap<String, Row> {
     static ROWS: OnceLock<HashMap<String, Row>> = OnceLock::new();
     ROWS.get_or_init(read)
