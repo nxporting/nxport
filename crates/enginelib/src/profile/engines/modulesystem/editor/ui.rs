@@ -138,6 +138,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
+        Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
@@ -263,6 +264,10 @@ fn view(ui: &Ui, st: &mut State) {
             super::with(|b| b.show_primitives(on));
         }
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
+    }
+    let mut on = super::physics_draw::shown();
+    if ui.menu_item_toggle_no_shortcut("Collision", &mut on, true) {
+        super::physics_draw::show(on);
     }
 }
 
@@ -600,6 +605,44 @@ fn visibility(ui: &Ui, st: &mut State) {
             let mut shown = !hidden;
             if ui.checkbox(format!("{name}  ({count})##vis_{name}"), &mut shown) {
                 super::debug_draw::set_hidden(name, !shown);
+            }
+        }
+    });
+}
+
+/// The Collision window: which worlds' bodies are drawn, and each layer (in its colour, with how many bodies are in it).
+fn collision(ui: &Ui) {
+    use super::physics_draw;
+    if !physics_draw::shown() {
+        ui.text_disabled("Collision is hidden (View).");
+        return;
+    }
+    let (mut distance, farthest) = physics_draw::distance();
+    if ui.slider("Distance (m)", 0.0, farthest, &mut distance) {
+        physics_draw::set_distance(distance);
+    }
+    for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
+        let mut on = physics_draw::world_shown(world);
+        if ui.checkbox(format!("{name}##col_world{world}"), &mut on) {
+            physics_draw::show_world(world, on);
+        }
+    }
+    ui.separator();
+    ui.child_window("##col_layers").build(ui, || {
+        for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
+            if !physics_draw::world_shown(world) {
+                continue;
+            }
+            ui.text_disabled(name);
+            for (i, (layer, color, count, hidden)) in physics_draw::layers(world).into_iter().enumerate() {
+                let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
+                ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
+                ui.dummy([h * 0.8, h]);
+                ui.same_line();
+                let mut shown = !hidden;
+                if ui.checkbox(format!("{layer}  ({count})##col_{world}_{i}"), &mut shown) {
+                    physics_draw::set_layer_hidden(world, i as u32, !shown);
+                }
             }
         }
     });

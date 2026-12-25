@@ -364,6 +364,54 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         part_shape: 0x10,
     });
     #[cfg(nx_runtime)]
+    crate::profile::libs::phive_system::AT.give(crate::profile::libs::phive_system::At {
+        instance: 0x462ac90,
+        config: 0x18,
+        dynamics_framework: 0xc8,
+        worlds: 0xc0,
+        hknp_world: 0xe0,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
+        entity_names: 0x310,
+        entity_colors: 0x450,
+        sensor_names: 0x330,
+        sensor_colors: 0x460,
+    });
+    // hknpBody and hkGeometry members from the game's own reflection data.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hknp_world::AT.give(crate::profile::libs::hknp_world::At {
+        bodies: 0x38,
+        body_count: 0x40,
+        body_size: 0xc0,
+        transform: 0x0,
+        index: 0x50,
+        flags: 0x54,
+        flags_added: 0x3,
+        shape: 0x78,
+        user_data: 0xb8,
+    });
+    // As Phive's collision filters read them: bodies main+0xc18398, sensors main+0x895990.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
+        filter_info_holder: [0x140, 0x148],
+        filter_info: 0x8,
+        layer_mask: 0x1f,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
+        shape_type: 0x18,
+        shape_functions: 0x461c4e0,
+        shape_functions_size: 0x200,
+        build_surface_geometry: 0x120,
+        memory: 0x4615330,
+        geometry_size: 0x38,
+        geometry_ctor: 0xf354f4,
+        geometry_vertices: 0x18,
+        geometry_triangles: 0x28,
+        remove_reference: 0x7e3a50,
+    });
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
     crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
         instance: 0x471f6e0,
@@ -449,6 +497,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 camera_position: 0x38,
                 projection_matrix: 0xc,
             },
+        );
+        // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.
+        crate::profile::engines::modulesystem::editor::physics_draw::install(
+            crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
         );
     }
     #[cfg(nx_runtime)]

@@ -23,6 +23,7 @@ mod model_bind_view;
 pub mod assets;
 pub mod objects;
 pub mod pack_catalog;
+pub mod physics_draw;
 pub mod picking;
 pub mod session;
 
