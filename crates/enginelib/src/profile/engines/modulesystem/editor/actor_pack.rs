@@ -30,6 +30,13 @@ impl ActorPack {
         byml::parse(self.pack.archive()?.get_file(path)?).ok()
     }
 
+    /// A file the pack does not hold, as the resource system finds it in the packs it keeps loaded (Splatoon 3 keeps the
+    /// shared parents, Work/Actor/ObjParent and the like, in its Bootup pack).
+    pub fn resident_doc(path: &str) -> Option<Byml> {
+        let handle = Handle::load(path)?;
+        byml::parse(handle.data()).ok()
+    }
+
     /// The path of the actor type's own parameters.
     pub fn actor(&self) -> String {
         format!("Actor/{}.engine__actor__ActorParam.bgyml", self.name)
@@ -37,9 +44,11 @@ impl ActorPack {
 
     /// The first value of `key` along the $parent chain of the file `start`.
     pub fn inherited(&self, start: String, key: &dyn Fn(&Byml) -> Option<Byml>) -> Option<Byml> {
-        let mut path = start;
-        for _ in 0..8 {
-            let d = self.doc(&path)?;
+        let (mut path, mut seen) = (start, Vec::new());
+        // A chain that comes back to a file it read ends there.
+        while !seen.contains(&path) {
+            seen.push(path.clone());
+            let d = self.doc(&path).or_else(|| Self::resident_doc(&path))?;
             if let Some(v) = key(&d) {
                 return Some(v);
             }
