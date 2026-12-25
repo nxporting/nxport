@@ -163,6 +163,25 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::editor::picking::install();
     super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    // ModelBind: component 3 (read by the actor transform update main+0xf76f78 through main+0x3d4ff54, calc
+    // main+0x3d50af0), vtable main+0x57605c0; bound-to handle +0x80, offset +0x40 (seen live on plaza NPCs' phones).
+    {
+        use crate::profile::engines::modulesystem::engine::component::model_bind;
+        model_bind::AT.give(model_bind::At { components: 0x208, component_count: 0x200, slot: 3, vtable: 0x57605c0, bound_to: 0x80, offset: 0x40 });
+    }
+    // Gear: spl::PlayerCustomPart behind the gear component (slot 24); a hat's bind matrix +0x380 (read by
+    // PlayerCustomHead's placement main+0x26e613c) and model +0x3f0 (world matrix +0x238).
+    super::player_custom_part::AT.give(super::player_custom_part::At {
+        components: 0x208,
+        component_count: 0x200,
+        gear_component: 0xc0,
+        part: 0x20,
+        head_vtable: 0x5641998,
+        bind: 0x380,
+        model: 0x3f0,
+        model_world: 0x238,
+    });
+    crate::profile::engines::modulesystem::editor::live_edits::ATTACHED.give(super::player_custom_part::attached);
     // The scene's interrupts as the versus replay pause menu asks for DebugReset (main+0x30a1b70..0x30a1bac).
     super::sequence_interrupt::AT.give(super::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
     crate::profile::engines::modulesystem::editor::reset::RESET.give(super::sequence_interrupt::debug_reset);

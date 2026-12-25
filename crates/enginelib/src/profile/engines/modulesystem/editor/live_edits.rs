@@ -323,7 +323,91 @@ pub struct RuntimePlaced {
     pub world: Transform,
     frame: ([f32; 9], [f32; 3]),
     pub set_by_game: bool,
+    /// Attached to another: moved through the matrix placing it in what it hangs from instead of a placement.
+    attached: bool,
 }
+
+/// An actor attached to another (held, worn, carried): the matrix placing it in what it hangs from (3x4 by rows: world =
+/// what it hangs from * this), and where it is in the world now (3x4).
+#[derive(Clone, Copy)]
+pub struct Attached {
+    pub offset: u64,
+    pub world: [f32; 12],
+}
+
+/// A version's own ways of attaching (beyond the engine's ModelBind): what an actor is attached by, if anything.
+pub static ATTACHED: Given<fn(u64) -> Option<Attached>> = Given::new();
+
+/// What `actor` is attached by: the engine's ModelBind while it is bound, else the version's own.
+fn attached(actor: u64) -> Option<Attached> {
+    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    use crate::profile::engines::modulesystem::engine::component::model_bind;
+    if let Some(offset) = model_bind::bound(actor).and_then(model_bind::offset) {
+        let (p, r) = (Actor(actor).position()?, Actor(actor).rotation()?);
+        let world = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
+        return Some(Attached { offset, world });
+    }
+    ATTACHED.get()?(actor)
+}
+
+/// A 3x4 matrix of guest memory (by rows), if finite.
+pub fn read34(at: u64) -> Option<[f32; 12]> {
+    let mut m = [0.0f32; 12];
+    for (k, v) in m.iter_mut().enumerate() {
+        *v = crate::guest::memory::read_f32(at + 4 * k as u64)?;
+    }
+    m.iter().all(|v| v.is_finite()).then_some(m)
+}
+
+/// a * b, 3x4 affine by rows.
+fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+    std::array::from_fn(|i| {
+        let (r, c) = (i / 4, i % 4);
+        (0..3).map(|k| a[r * 4 + k] * b[k * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
+    })
+}
+
+/// The inverse of a 3x4 affine matrix (None if singular).
+fn inverse34(m: &[f32; 12]) -> Option<[f32; 12]> {
+    let a = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
+    let det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+    if det.abs() < f32::EPSILON {
+        return None;
+    }
+    let inv = [
+        (a[4] * a[8] - a[5] * a[7]) / det,
+        (a[2] * a[7] - a[1] * a[8]) / det,
+        (a[1] * a[5] - a[2] * a[4]) / det,
+        (a[5] * a[6] - a[3] * a[8]) / det,
+        (a[0] * a[8] - a[2] * a[6]) / det,
+        (a[2] * a[3] - a[0] * a[5]) / det,
+        (a[3] * a[7] - a[4] * a[6]) / det,
+        (a[1] * a[6] - a[0] * a[7]) / det,
+        (a[0] * a[4] - a[1] * a[3]) / det,
+    ];
+    let t = [m[3], m[7], m[11]];
+    let it: [f32; 3] = std::array::from_fn(|r| -(0..3).map(|k| inv[r * 3 + k] * t[k]).sum::<f32>());
+    Some([inv[0], inv[1], inv[2], it[0], inv[3], inv[4], inv[5], it[1], inv[6], inv[7], inv[8], it[2]])
+}
+
+/// A transform as a 3x4 matrix by rows (rotation times scale per axis, then the position).
+fn matrix_of(t: &Transform) -> [f32; 12] {
+    let r = rotation_matrix(t.rotation);
+    std::array::from_fn(|i| {
+        let (row, c) = (i / 4, i % 4);
+        if c == 3 { t.position[row] } else { r[row * 3 + c] * t.scale[c] }
+    })
+}
+
+/// A 3x4 matrix as a transform (scale from the columns' lengths).
+fn transform_of(m: &[f32; 12]) -> Transform {
+    let scale: [f32; 3] = std::array::from_fn(|c| (0..3).map(|r| m[r * 4 + c] * m[r * 4 + c]).sum::<f32>().sqrt());
+    let rot: [f32; 9] = std::array::from_fn(|i| m[(i / 3) * 4 + i % 3] / scale[i % 3].max(f32::MIN_POSITIVE));
+    Transform { position: [m[3], m[7], m[11]], rotation: super::objects::rotation_angles(rot), scale }
+}
+
+/// The offset the editor last wrote for the selected attached actor.
+static ATTACHED_WRITTEN: Mutex<Option<(u64, [f32; 12])>> = Mutex::new(None);
 
 static RUNTIME_PLACED: Mutex<Option<RuntimePlaced>> = Mutex::new(None);
 /// The placement the editor last wrote for the selected runtime actor.
@@ -344,6 +428,16 @@ fn apply(m: &[f32; 9], v: [f32; 3]) -> [f32; 3] {
 /// Each frame, on the game's thread: the selected runtime actor.
 pub fn track_runtime(actor: Option<u64>) {
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    // Attached: where it is in the world, moved through its offset.
+    if let Some((a, at)) = actor.and_then(|a| Some((a, attached(a)?))) {
+        let written = ATTACHED_WRITTEN.lock().unwrap().filter(|x| x.0 == a).map(|x| x.1);
+        let set_by_game = written.zip(read34(at.offset)).is_some_and(|(x, o)| x.iter().zip(&o).any(|(p, q)| (p - q).abs() > 1e-4));
+        let now = RuntimePlaced { actor: a, world: transform_of(&at.world), frame: ([0.0; 9], [0.0; 3]), set_by_game, attached: true };
+        let mut placed = RUNTIME_PLACED.lock().unwrap();
+        let was = placed.filter(|p| p.actor == a).is_some_and(|p| p.set_by_game);
+        *placed = Some(RuntimePlaced { set_by_game: now.set_by_game || was, ..now });
+        return;
+    }
     let now = actor.and_then(|a| {
         let p = runtime_placement(a)?;
         let (local_position, local_rotation, scale) = p.matrices()?;
@@ -365,6 +459,7 @@ pub fn track_runtime(actor: Option<u64>) {
             world: Transform { position, rotation: super::objects::rotation_angles(rotation), scale },
             frame: (r, t),
             set_by_game,
+            attached: false,
         })
     });
     // Once the game has set it back, that stays known while it is selected.
@@ -383,6 +478,17 @@ pub fn runtime_placed(actor: u64) -> Option<RuntimePlaced> {
 /// Moves a runtime actor to `to` in the world: its placement in its own frame, then the actor takes it again, as a
 /// moved map entry's does. Not kept: it has no map entry. On the game's thread.
 pub fn place_runtime(actor: u64, to: &Transform) {
+    // Attached: world = what it hangs from * offset, so the offset that puts it at `to` is offset * world^-1 * to.
+    if runtime_placed(actor).is_some_and(|p| p.attached) {
+        let Some(at) = attached(actor) else { return };
+        let (Some(offset), Some(back)) = (read34(at.offset), inverse34(&at.world)) else { return };
+        let new = mul34(&mul34(&offset, &back), &matrix_of(to));
+        for (k, v) in new.iter().enumerate() {
+            crate::guest::memory::write_u32(at.offset + 4 * k as u64, v.to_bits());
+        }
+        *ATTACHED_WRITTEN.lock().unwrap() = Some((actor, new));
+        return;
+    }
     let (Some(p), Some(placed)) = (runtime_placement(actor), runtime_placed(actor)) else { return };
     let (r, t) = placed.frame;
     let back = transposed(&r);
@@ -392,4 +498,21 @@ pub fn place_runtime(actor: u64, to: &Transform) {
     p.set_transform(&local);
     freeze::moved(p.0);
     *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, local_position));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_offset_puts_an_attached_actor_where_asked() {
+        let parent = matrix_of(&Transform { position: [3.0, 1.5, -2.0], rotation: [0.3, -0.8, 0.2], scale: [1.0; 3] });
+        let offset = matrix_of(&Transform { position: [0.0, 0.2, 0.05], rotation: [0.0, 0.4, 0.0], scale: [1.0; 3] });
+        let world = mul34(&parent, &offset);
+        let to = Transform { position: [3.5, 2.0, -1.0], rotation: [0.1, 0.2, 0.3], scale: [1.0; 3] };
+        let new = mul34(&mul34(&offset, &inverse34(&world).unwrap()), &matrix_of(&to));
+        let got = mul34(&parent, &new);
+        let want = matrix_of(&to);
+        assert!(got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-4), "{got:?} vs {want:?}");
+    }
 }
