@@ -35,6 +35,7 @@ mod enc_cache;
 mod diag;
 mod draw_texture;
 pub(crate) use binding::*;
+pub(crate) use plan::forget_ubo_decisions;
 pub(crate) use tiny::*;
 pub(crate) use pipelines::*;
 pub(crate) use shaders::*;

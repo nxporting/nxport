@@ -1235,11 +1235,16 @@ pub(crate) unsafe fn update_uniform(st: &mut State, addr: u64, offset: isize, da
     if addr > 0x10000 && !data.is_empty() {
         let dest = (addr as isize + offset) as *mut u8;
         std::ptr::copy_nonoverlapping(data.as_ptr(), dest, data.len());
-        // Plan-side copies and encode-side copies overlapping the written range are stale now.
+        // Plan-side copies, encode-side copies and plan decisions overlapping the written range are stale now. Only
+        // those: every binding over memory an inline update of this submit writes is copied at plan time (ubo_updated),
+        // so the encode threads' copies never hold these bytes, and the other cached copies and decisions stay valid.
         let (lo, hi) = (dest as u64, dest as u64 + data.len() as u64);
         st.plan_ubo.invalidate(lo, hi);
         st.cx.ubo_copies.invalidate(lo, hi);
-        st.ubo_plan_epoch += 1;
-        GUEST_WRITES.fetch_add(1, Ordering::Relaxed);
+        translated::forget_ubo_decisions(st, lo, hi);
+        if crate::settings::get().replay.replay_ab_ubo_wipe && replay_b() {
+            st.ubo_plan_epoch += 1;
+            GUEST_WRITES.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
