@@ -1,6 +1,6 @@
 // An actor's logic: the AI graph it runs (engine::actor::ActorLogic files, .ainb, used in place), as the module system
 // drives it. An actor owns an instance of its graph (the files its logic names, each with a context holding the nodes
-// made so far); a node has a state word the driver sets as it enters and leaves it. The binary does not name these
+// made so far); a node object has a state word the driver updates as it enters and leaves it. The binary does not name these
 // classes. Read only, as the driver reads them.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64, read_u8};
@@ -22,9 +22,8 @@ pub struct Node {
     pub name: String,
     /// Whether the driver has made its object yet (nodes are made the first time a plug leads to them).
     pub created: bool,
-    /// Its state word as of now (0 until created), and whether it is entered: running.
+    /// Its state word as of now (0 until created).
     pub state: u32,
-    pub running: bool,
     /// The plug it is passing through to a child, if any.
     pub current_plug: Option<u8>,
     /// Where each of its child plugs leads (a node index of the file).
@@ -47,7 +46,7 @@ impl ActorLogic {
     pub fn contexts(&self) -> Vec<LogicContext> {
         let Some(at) = AT.get() else { return Vec::new() };
         let (Some(count), Some(array)) = (read_u32(self.0 + at.files_count), read_u64(self.0 + at.files)) else { return Vec::new() };
-        (0..u64::from(count.min(64))).filter_map(|i| read_u64(array + i * at.file_size).filter(|&c| c != 0).map(LogicContext)).collect()
+        (0..u64::from(count)).filter_map(|i| read_u64(array + i * at.file_size).filter(|&c| c != 0).map(LogicContext)).collect()
     }
 
     /// The observer object the driver tells of each enter / update / leave, if one is set (none in the shipped game).
@@ -98,7 +97,7 @@ impl LogicContext {
             }
             None => (0, None),
         };
-        Some(Node { index: index as u16, name, created: object.is_some(), state, running: state & at.state_entered != 0, current_plug, plugs })
+        Some(Node { index: index as u16, name, created: object.is_some(), state, current_plug, plugs })
     }
 
     /// All its nodes.
@@ -134,9 +133,8 @@ pub struct At {
     pub body_plug_count: u64,
     pub body_plug_base: u64,
     pub body_plugs: u64,
-    /// A node object's state word, the bit that says it is entered, and its current child plug.
+    /// A node object's state word and its current child plug.
     pub object_state: u64,
-    pub state_entered: u32,
     pub object_plug: u64,
 }
 

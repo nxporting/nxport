@@ -262,7 +262,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         body_plug_base: 0x95,
         body_plugs: 0xa4,
         object_state: 0x18,
-        state_entered: 1,
         object_plug: 0x1e,
     });
     #[cfg(nx_runtime)]
