@@ -456,7 +456,7 @@ pub(crate) fn save(b: &Bindings) -> std::io::Result<()> {
     }
     let app_name = crate::profile::app_title();
     let editor = if cfg!(windows) { "Input > Controls in the menu bar" } else { "the Controls window (Cmd-,)" };
-    let mut out = format!("# {app_name} (native) controls, edited by {editor}.\n");
+    let mut out = format!("# {app_name} controls, edited by {editor}.\n");
     out.push_str("# <input> key=<macOS virtual key code | none> pad=<controller element | none>\n");
     for s in SWITCH_INPUTS {
         let bd = b[s.index()];
