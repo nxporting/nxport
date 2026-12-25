@@ -195,6 +195,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
     });
+    // EventMgr (TotK 1.1.2): the static main+0x47223e8; a request as the sequence node SeqOneShotRequestEvent
+    // (main+0x19bafe0) builds it: 0x1b20 bytes, constructor main+0x1047430, its name at +0x1a90, handed to
+    // main+0x11ed244 (manager, request), its handles +0x1968 / +0x1950 destroyed by main+0x7611e4.
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::event::event_mgr::AT.give(crate::profile::engines::modulesystem::engine::event::event_mgr::At {
+        instance: 0x47223e8,
+        request_size: 0x1b20,
+        request_init: 0x1047430,
+        request: 0x11ed244,
+        request_name: 0x1a90,
+        request_handles: [0x1968, 0x1950],
+        handle_destroy: 0x7611e4,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
