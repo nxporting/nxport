@@ -1,0 +1,192 @@
+// The Actor parameters window: the selected actor type's parameter files as its pack holds them, the actor's own
+// (ActorParam) and each of its components', each with the files it takes values from ($parent), editable; Save writes
+// the changed files into that pack in the project.
+
+use std::sync::mpsc::Receiver;
+
+use dear_imgui_rs::Ui;
+
+use super::actor_pack::{file, ActorPack};
+use super::byml::Byml;
+use super::document::Document;
+use super::ui::field_widget;
+
+/// One parameter file of the pack.
+pub struct ParamFile {
+    pub path: String,
+    pub doc: Result<Byml, String>,
+    pub edited: bool,
+}
+
+/// What was read of an actor type's pack.
+pub struct Params {
+    pub name: String,
+    pub pack: String,
+    /// The actor's own file and the files it takes values from, nearest first.
+    pub actor: Vec<ParamFile>,
+    /// Each component (by its name in Components), the file that names it, and its file chain, nearest first.
+    pub components: Vec<(String, String, Vec<ParamFile>)>,
+}
+
+#[derive(Default)]
+pub struct Panel {
+    /// The selection the window shows (map entry hash or runtime actor).
+    shown: Option<u64>,
+    asked: Option<Receiver<Result<Params, String>>>,
+    params: Option<Result<Params, String>>,
+}
+
+impl Panel {
+    /// The changed files: (pack, file path, what it holds now), for Save.
+    pub fn changed(&self) -> Vec<(String, String, Byml)> {
+        let Some(Ok(p)) = &self.params else { return Vec::new() };
+        let files = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter()));
+        files.filter(|f| f.edited).filter_map(|f| Some((p.pack.clone(), f.path.clone(), f.doc.as_ref().ok()?.clone()))).collect()
+    }
+
+    /// Save took the changes.
+    pub fn saved(&mut self) {
+        if let Some(Ok(p)) = &mut self.params {
+            for f in p.actor.iter_mut().chain(p.components.iter_mut().flat_map(|(_, _, f)| f.iter_mut())) {
+                f.edited = false;
+            }
+        }
+    }
+
+    pub fn draw(&mut self, ui: &Ui, doc: &Document) {
+        let selection = doc.selected().map(|(hash, item)| (hash, Source::Entry(item.id))).or_else(|| doc.runtime().map(|a| (a, Source::Actor(a))));
+        let key = selection.as_ref().map(|(k, _)| *k);
+        // A change of selection reads the other actor type, unless this one has unsaved changes.
+        if key.is_some() && key != self.shown && self.changed().is_empty() {
+            self.shown = key;
+            self.params = None;
+            self.asked = selection.map(|(_, s)| read(s));
+        }
+        if let Some(got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
+            self.params = Some(got);
+            self.asked = None;
+        }
+        if self.asked.is_some() {
+            ui.text_disabled("Reading the actor's pack through the game...");
+            return;
+        }
+        let Some(params) = &mut self.params else {
+            ui.text_disabled("Select an actor to see its parameters.");
+            return;
+        };
+        let p = match params {
+            Ok(p) => p,
+            Err(e) => {
+                ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str());
+                return;
+            }
+        };
+        let unsaved = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter())).filter(|f| f.edited).count();
+        ui.text(&p.name);
+        ui.text_disabled(&p.pack);
+        if unsaved > 0 {
+            ui.text_colored([1.0, 0.8, 0.3, 1.0], format!("{unsaved} changed: Save keeps them in the project's copy of the pack"));
+        }
+        ui.separator();
+        ui.child_window("##actor_params").build(ui, || {
+            if let Some(_open) = ui.tree_node_config("Actor").default_open(true).push() {
+                chain(ui, &mut p.actor);
+            }
+            if let Some(_open) = ui.tree_node_config(format!("Components ({})###components", p.components.len())).default_open(true).push() {
+                for (name, from, files) in &mut p.components {
+                    let _id = ui.push_id(name.as_str());
+                    let open = ui.tree_node(name.as_str());
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text(format!("Named in {from}"));
+                    }
+                    if open.is_some() {
+                        chain(ui, files);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// A file and the files it takes values from: each a node with its fields.
+fn chain(ui: &Ui, files: &mut [ParamFile]) {
+    for (i, f) in files.iter_mut().enumerate() {
+        let _id = ui.push_id(f.path.as_str());
+        let label = format!("{}{}{}", if i == 0 { "" } else { "$parent: " }, f.path, if f.edited { " *" } else { "" });
+        let Some(_open) = ui.tree_node_config(&label).default_open(i == 0).push() else { continue };
+        match &mut f.doc {
+            Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str()),
+            Ok(Byml::Dict(d)) => {
+                let mut to = Vec::new();
+                for (k, v) in d.iter() {
+                    if let Some(v) = field_widget(ui, k, v) {
+                        to.push((k.clone(), v));
+                    }
+                }
+                f.edited |= !to.is_empty();
+                d.extend(to);
+            }
+            Ok(other) => {
+                if let Some(v) = field_widget(ui, "root", other) {
+                    *other = v;
+                    f.edited = true;
+                }
+            }
+        }
+    }
+}
+
+/// Where the selected actor's type is named.
+#[derive(Clone, Copy)]
+enum Source {
+    /// A map entry, by its PreActor.
+    Entry(u64),
+    /// An actor the game spawned.
+    Actor(u64),
+}
+
+/// Reads the actor type's parameter files on the game's thread.
+fn read(source: Source) -> Receiver<Result<Params, String>> {
+    let (done, answer) = std::sync::mpsc::channel();
+    crate::profile::game_thread::post(move || {
+        let name = match source {
+            Source::Entry(p) => crate::profile::engines::modulesystem::pre_actor::PreActor(p).type_name(),
+            Source::Actor(a) => crate::profile::engines::modulesystem::engine::actor::actor::Actor(a).name(),
+        };
+        let _ = done.send(name.ok_or_else(|| "Its actor type is not known.".to_string()).and_then(|n| params(&n)));
+    });
+    answer
+}
+
+fn params(name: &str) -> Result<Params, String> {
+    let pack = ActorPack::open(name).ok_or_else(|| format!("{name}: the game has no pack for this actor type."))?;
+    let actor = files(&pack, pack.actor());
+    // A component named nearer the actor takes the place of one of the same name further up.
+    let mut components: Vec<(String, String, Vec<ParamFile>)> = Vec::new();
+    for f in &actor {
+        let Ok(d) = &f.doc else { continue };
+        let Some(Byml::Dict(named)) = d.get("Components") else { continue };
+        for (component, reference) in named {
+            let Byml::String(reference) = reference else { continue };
+            if !components.iter().any(|(c, _, _)| c == component) {
+                components.push((component.clone(), f.path.clone(), files(&pack, file(reference))));
+            }
+        }
+    }
+    Ok(Params { name: name.to_string(), pack: format!("Pack/Actor/{name}.pack"), actor, components })
+}
+
+/// The file `start` of the pack and the files it takes values from.
+fn files(pack: &ActorPack, start: String) -> Vec<ParamFile> {
+    let mut out = Vec::new();
+    let mut path = Some(start);
+    // A chain that comes back to a file it holds ends there.
+    while let Some(p) = path.take().filter(|p| !out.iter().any(|f: &ParamFile| &f.path == p)) {
+        let doc = pack.doc(&p).ok_or_else(|| "Not in the pack.".to_string());
+        if let Ok(Byml::String(parent)) = doc.as_ref().map(|d| d.get("$parent").cloned().unwrap_or(Byml::Null)) {
+            path = Some(file(&parent));
+        }
+        out.push(ParamFile { path: p, doc, edited: false });
+    }
+    out
+}

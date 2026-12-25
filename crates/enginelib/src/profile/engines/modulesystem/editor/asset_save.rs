@@ -21,19 +21,29 @@ fn compress(data: &[u8], dictionary: &str) -> Result<Vec<u8>, String> {
 
 /// Adds the data file `path` (the path the game loads it by), changed to `doc`, to `staged`.
 pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml) -> Result<(), String> {
+    stage_in(staged, project, None, path, doc)
+}
+
+/// Adds the data file `path`, changed to `doc`, to `staged`: inside `pack` (a RomFS path without ".zs") where given, as
+/// one pack's copy of a file other packs hold too; else where the game finds it.
+pub fn stage_in(staged: &mut ModBuilder, project: &Project, pack: Option<&str>, path: &str, doc: &Byml) -> Result<(), String> {
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
     let sizes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&sizes)?;
     let source = byml::write(doc);
     let file = game_path(path);
-    let loose = super::bcett::base(staged, project, &format!("{file}.zs")).is_some() || super::bcett::base(staged, project, file).is_some();
+    let loose = pack.is_none()
+        && (super::bcett::base(staged, project, &format!("{file}.zs")).is_some() || super::bcett::base(staged, project, file).is_some());
     if loose {
         staged.set(format!("romfs/{file}.zs"), compress(&source, FILE_DICTIONARY)?);
         // The file and some room; never less than the game gives it.
         let size = source.len() as u32 + 0x1000;
         sizes.set(file, sizes.get(file).map_or(size, |now| now.max(size)));
     } else {
-        let pack = super::pack_catalog::pack_of(file).ok_or_else(|| format!("{file}: in no pack read yet"))?;
+        let pack = match pack {
+            Some(p) => p.to_string(),
+            None => super::pack_catalog::pack_of(file).ok_or_else(|| format!("{file}: in no pack read yet"))?,
+        };
         let pack_zs = format!("{pack}.zs");
         let was = super::bcett::base(staged, project, &pack_zs).ok_or_else(|| format!("{pack_zs} not found"))?;
         let now = crate::profile::libs::sarc_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;

@@ -5,6 +5,7 @@
 // profile gives the addresses (`Addrs`).
 
 mod actor_pack;
+pub mod actor_params;
 pub mod banc_primitive;
 pub mod asset_save;
 pub mod bcett;
