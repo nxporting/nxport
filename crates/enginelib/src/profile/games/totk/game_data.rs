@@ -46,8 +46,8 @@ pub fn set_bool(name: &CStr, value: bool) -> bool {
     true
 }
 
-/// The developers' reset of what is around the player to as placed: Main.module sees the request at its next update,
-/// clears it and runs ResetGimmickImpl (moved and taken objects back, live actors made again; what is gone for good,
+/// The developers' reset of what is around the player to as placed: the Main sequence's selector picks ResetGimmick when it
+/// sees the request, and Main.module runs ResetGimmickImpl, then clears it (moved and taken objects back, live actors made again; what is gone for good,
 /// such as killed enemies, stays gone, as with the developers' reset).
 pub fn reset_gimmick() -> bool {
     bool(c"DebugParam.IsRequestedResetGimmick").is_some() && set_bool(c"DebugParam.IsRequestedResetGimmick", true)

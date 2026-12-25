@@ -64,6 +64,9 @@ pub struct Sites {
     /// dirty check: the view's own field of view with the aspect of the target it is drawn into, written straight into
     /// a view's matrices. Each takes the screen's shape on the way (direct_update).
     pub direct: &'static [usize],
+    /// The dirty check is inlined wherever a matrix is read (too many places to patch), each calling the matrix function
+    /// through the vtable: the vtables' matrix entries take the screen's shape on the way instead.
+    pub matrix_entries: bool,
 }
 
 /// One dirty-flag check: the code the game has at `at` (the flag's `ldrb w8, [xN, #8]`, the moves around it, `cbz w8,
@@ -370,8 +373,23 @@ pub unsafe extern "C" fn direct_update(p: usize, out: usize) {
     crate::guest::call(PERSPECTIVE_MATRIX.load(Ordering::Relaxed), &[p as u64, out as u64]);
 }
 
-/// The perspective matrix function (main + Sites::perspective.1).
+/// The perspective matrix function (main + Sites::perspective.1), and the frustum's.
 static PERSPECTIVE_MATRIX: AtomicUsize = AtomicUsize::new(0);
+static FRUSTUM_MATRIX: AtomicUsize = AtomicUsize::new(0);
+
+/// The perspective projection's matrix entry (Sites::matrix_entries; x0 the projection, x1 where the matrix goes),
+/// reached from a dirty check: the projection takes the screen's shape as projection_update gives it, then the game's
+/// matrix function runs.
+pub unsafe extern "C" fn perspective_matrix(p: usize, out: usize) {
+    projection_update(p);
+    crate::guest::call(PERSPECTIVE_MATRIX.load(Ordering::Relaxed), &[p as u64, out as u64]);
+}
+
+/// The frustum projection's, the same.
+pub unsafe extern "C" fn frustum_matrix(p: usize, out: usize) {
+    projection_update(p);
+    crate::guest::call(FRUSTUM_MATRIX.load(Ordering::Relaxed), &[p as u64, out as u64]);
+}
 
 /// Installs the hook and, with the dynamic aspect ratio setting on, starts at the launch aspect (--launch-aspect, else
 /// 16:9). With it off the game keeps its own shape until set_aspect is called.
@@ -388,6 +406,15 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         }
     }
     PERSPECTIVE_MATRIX.store(base + s.perspective.1, Ordering::Relaxed);
+    FRUSTUM_MATRIX.store(base + s.frustum.1, Ordering::Relaxed);
+    if s.matrix_entries {
+        for ((vt, matrix), hle) in [(s.perspective, crate::hle!(perspective_matrix(_, _))), (s.frustum, crate::hle!(frustum_matrix(_, _)))] {
+            match crate::guest::hook::Override::new(base, mem_space, vt + 0x58, matrix, hle) {
+                Ok(o) => o.set(true),
+                Err(e) => return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", vt + 0x58),
+            }
+        }
+    }
     for &at in s.direct {
         let bl = 0x9400_0000 | (((base + s.perspective.1) as i64 - (base + at) as i64) >> 2) as u32 & 0x03ff_ffff;
         let hle = crate::hle!(direct_update(_, _));

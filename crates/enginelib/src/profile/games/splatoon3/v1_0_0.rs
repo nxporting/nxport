@@ -167,7 +167,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // main+0x3d50af0), vtable main+0x57605c0; bound-to handle +0x80, offset +0x40 (seen live on plaza NPCs' phones).
     {
         use crate::profile::engines::modulesystem::engine::component::model_bind;
-        model_bind::AT.give(model_bind::At { components: 0x208, component_count: 0x200, slot: 3, vtable: 0x57605c0, bound_to: 0x80, offset: 0x40 });
+        model_bind::AT.give(model_bind::At { components: 0x208, component_count: Some(0x200), slot: 3, vtable: 0x57605c0, bound_to: 0x80, offset: 0x40 });
     }
     // Gear: spl::PlayerCustomPart behind the gear component (slot 24); a hat's bind matrix +0x380 (read by
     // PlayerCustomHead's placement main+0x26e613c) and model +0x3f0 (world matrix +0x238).
@@ -475,6 +475,9 @@ static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::prof
     // Two views built from their own field of view and their target's shape (main+0x379e3b0 when its +0x223 flag is
     // clear, and the one calling at main+0x36e99a4), written straight into a view's matrices.
     direct: &[0x36e99a4, 0x379e51c],
+    // The dirty check is inlined at 44 places (each ends in the vtable's matrix entry and `strh #0x100` into the
+    // flags); the one patched above is a point projection's.
+    matrix_entries: true,
 };
 
 /// The HUD's screens (layout names).

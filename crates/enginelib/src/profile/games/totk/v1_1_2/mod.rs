@@ -552,9 +552,16 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
+    // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
+    // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40.
+    {
+        use crate::profile::engines::modulesystem::engine::component::model_bind;
+        model_bind::AT.give(model_bind::At { components: 0x228, component_count: None, slot: 3, vtable: 0x4600708, bound_to: 0x80, offset: 0x40 });
+    }
     // GameDataMgr: static main+0x471e6b8 (GOT main+0x462b038); its Bool setter queues (main+0xac1434), the getter
     // main+0x11aefa8 reads; names hash with main+0x688b3c. DebugParam.IsRequestedResetGimmick is read by the Main sequence's
-    // selector (main+0x1087d6c), which picks its ResetGimmick transition.
+    // selector (main+0x1087d6c) each frame in play, which runs ResetGimmickImpl and clears it after (test save, Hateno:
+    // the ResetGimmick pause held about 140 frames, then the flag read false).
     super::game_data::AT.give(super::game_data::At { instance: 0x471e6b8, hash: 0x688b3c, set_bool: 0xac1434, get_bool: 0x11aefa8 });
     crate::profile::engines::modulesystem::editor::reset::RESET.give(super::game_data::reset_gimmick);
     #[cfg(nx_runtime)]
