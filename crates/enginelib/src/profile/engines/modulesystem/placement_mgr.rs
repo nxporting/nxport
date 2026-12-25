@@ -120,7 +120,9 @@ impl PlacementMgr {
     /// As `add`.
     pub unsafe fn free(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        crate::guest::call(in_main(at.let_go) as usize, &[p.0]);
+        if let Some(let_go) = at.let_go {
+            crate::guest::call(in_main(let_go) as usize, &[p.0]);
+        }
         crate::guest::call(in_main(at.free) as usize, &[self.0, p.0]);
     }
 
@@ -129,8 +131,17 @@ impl PlacementMgr {
     /// As `add`.
     pub unsafe fn ask_spawn(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        let how = [0u32; 2];
-        crate::guest::call(in_main(at.ask_spawn) as usize, &[p.0, how.as_ptr() as u64]);
+        match at.ask_spawn {
+            AskSpawn::Call(f) => {
+                let how = [0u32; 2];
+                crate::guest::call(in_main(f) as usize, &[p.0, how.as_ptr() as u64]);
+            }
+            // Where the game asks inline (it clears the bits that keep the actor from being made, then has it made), the
+            // request spawn takes, which refuses one whose actor exists or is being made.
+            AskSpawn::Spawn => {
+                crate::guest::call(in_main(at.spawn) as usize, &[p.0, REQUEST.as_ptr() as u64]);
+            }
+        }
     }
 
     /// Takes a PreActor out of the world, or shows it again.
@@ -138,7 +149,19 @@ impl PlacementMgr {
     /// As `add`.
     pub unsafe fn take_out(&self, p: PreActor) {
         let Some(at) = AT.get() else { return };
-        crate::guest::call(in_main(at.take_out) as usize, &[p.0]);
+        match at.take_out {
+            TakeOut::Call(f) => {
+                crate::guest::call(in_main(f) as usize, &[p.0]);
+            }
+            // As the game's inline form: the taken-out bit set atomically; hidden only if nothing hid it before.
+            TakeOut::Inline { flags, taken_out, hidden, hide } => {
+                let word = &*((p.0 + flags) as *const std::sync::atomic::AtomicU32);
+                let old = word.fetch_or(taken_out, std::sync::atomic::Ordering::AcqRel);
+                if old & hidden == 0 {
+                    crate::guest::call(in_main(hide) as usize, &[p.0]);
+                }
+            }
+        }
     }
 
     pub unsafe fn show(&self, p: PreActor) {
@@ -152,15 +175,16 @@ pub struct At {
     pub instance: usize,
     /// add: (mgr, group, const SafeString& type, delegate that fills it in, int* index, ready)
     pub add: usize,
-    /// Lets go of an added PreActor that has no actor: (PreActor), then (mgr, PreActor).
-    pub let_go: usize,
+    /// Lets go of an added PreActor that has no actor: (PreActor), then free (mgr, PreActor). Where the game frees alone,
+    /// none.
+    pub let_go: Option<usize>,
     pub free: usize,
     /// Makes a PreActor's actor: (PreActor, const request&)
     pub spawn: usize,
-    /// Asks it to make the actor of a map file's PreActor: (PreActor, const int& how)
-    pub ask_spawn: usize,
-    /// Takes a PreActor out of the world, and shows it again: (PreActor)
-    pub take_out: usize,
+    /// Asks it to make the actor of a map file's PreActor.
+    pub ask_spawn: AskSpawn,
+    /// Takes a PreActor out of the world; shows it again: (PreActor)
+    pub take_out: TakeOut,
     pub show: usize,
     /// Its groups (count, array; one per loaded map file), and a group's room and PreActors.
     pub group_count: u64,
@@ -173,6 +197,21 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+pub enum AskSpawn {
+    /// The game's function: (PreActor, const int& how).
+    Call(usize),
+    /// None: spawn with the plain request.
+    Spawn,
+}
+
+pub enum TakeOut {
+    /// The game's function: (PreActor).
+    Call(usize),
+    /// Inline in the game: in the PreActor's flags word at `flags`, `taken_out` set; if none of `hidden` was set
+    /// before, `hide` (PreActor) takes it out of the world.
+    Inline { flags: u64, taken_out: u32, hidden: u32, hide: usize },
+}
 
 /// Where a version whose PlacementMgr keeps a record per map entity (not PreActors) has them: the record a live actor
 /// made from one points at, and in a record the loaded map document and the entity's node in it.

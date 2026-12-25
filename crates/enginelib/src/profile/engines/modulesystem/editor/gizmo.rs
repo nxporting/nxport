@@ -103,6 +103,8 @@ pub struct Modal {
     pub axis: Option<usize>,
     /// Held to the object's own axis rather than the world's (the axis key pressed twice).
     pub local: bool,
+    /// Held to the plane across the axis instead (Shift with the axis key): every way but that one.
+    pub plane: bool,
     /// A value typed in (Blender's numeric input): distance (moving, along the held axis, else the world's x), degrees
     /// (turning, about the held axis, else the view's direction), factor (sizing); it replaces the mouse while it reads as a
     /// number.
@@ -111,7 +113,8 @@ pub struct Modal {
     start: V2,
 }
 
-/// Snapping while transforming (Blender's with Ctrl): turns in steps of SNAP_TURN, sizes in steps of SNAP_SIZE; fine
+/// Snapping while transforming (Blender's with Ctrl): moves in steps of SNAP_MOVE (its grid increment), turns in steps of
+/// SNAP_TURN, sizes in steps of SNAP_SIZE; fine
 /// (with Shift too) in a tenth or a fifth of them, as Blender's precision increments.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Snap {
@@ -122,6 +125,7 @@ pub enum Snap {
 }
 
 /// Blender's increments: the scene's snap angle (5 degrees, 1 with precision) and resize's 0.1 (0.01).
+const SNAP_MOVE: [f32; 2] = [1.0, 0.1];
 const SNAP_TURN: [f32; 2] = [5.0, 1.0];
 const SNAP_SIZE: [f32; 2] = [0.1, 0.01];
 
@@ -135,6 +139,15 @@ impl Snap {
     }
 
     /// An angle (radians) to the snap's degree steps.
+    /// A distance moved, to the snap's steps.
+    fn distance(self, d: f32) -> f32 {
+        self.step(SNAP_MOVE).map_or(d, |s| (d / s).round() * s)
+    }
+
+    fn offset(self, v: V3) -> V3 {
+        v.map(|d| self.distance(d))
+    }
+
     fn angle(self, a: f32) -> f32 {
         self.step(SNAP_TURN).map_or(a, |d| ((a.to_degrees() / d).round() * d).to_radians())
     }
@@ -179,7 +192,8 @@ impl Gizmo {
     /// the picture, and the axis (Blender draws the constraint as a line across the view).
     pub fn modal_line(&self, view: &View, size: V2) -> Option<([V2; 2], usize)> {
         let m = self.modal.as_ref()?;
-        let k = m.axis?;
+        // (Held to a plane: no one line.)
+        let k = m.axis.filter(|_| !m.plane)?;
         let way = Self::modal_way(m, k);
         // Far along the axis both ways, within what the view can project (in front of the eye).
         let reach = 1000.0 * Self::long(view, size, &m.from);
@@ -222,18 +236,46 @@ impl Gizmo {
     /// Begins a transform from the keyboard: the object at `at`, the mouse at `mouse`.
     pub fn begin_modal(&mut self, mode: Mode, at: &Transform, mouse: V2) {
         self.drag = None;
-        self.modal = Some(Modal { mode, axis: None, local: false, typed: String::new(), from: *at, start: mouse });
+        self.modal = Some(Modal { mode, axis: None, local: false, plane: false, typed: String::new(), from: *at, start: mouse });
     }
 
     /// Holds the keyboard transform to an axis, as Blender's: the world's first, the same key again the object's own,
     /// a third time free. (Sizing is always along the object's own axes.)
-    pub fn modal_axis(&mut self, k: usize) {
+    /// The axis key `k` pressed (with Shift: `plane`, the plane across it): the world's axis, again the object's own, a
+    /// third time none, as Blender's.
+    pub fn modal_axis(&mut self, k: usize, plane: bool) {
         if let Some(m) = &mut self.modal {
-            (m.axis, m.local) = match (m.axis, m.local) {
-                (Some(a), false) if a == k && m.mode != Mode::Size => (Some(k), true),
-                (Some(a), _) if a == k => (None, false),
+            let same = m.axis == Some(k) && m.plane == plane;
+            (m.axis, m.local) = match (same, m.local) {
+                (true, false) if m.mode != Mode::Size => (Some(k), true),
+                (true, _) => (None, false),
                 _ => (Some(k), m.mode == Mode::Size),
             };
+            m.plane = plane && m.axis.is_some();
+        }
+    }
+
+    /// The middle button dragged from `from` to `mouse` during a keyboard transform: held to the world axis whose direction
+    /// in the picture is nearest the drag's, as Blender's (from the first movement on).
+    pub fn modal_pick(&mut self, view: &View, size: V2, from: V2, mouse: V2) {
+        let Some(m) = &mut self.modal else { return };
+        let drag = [mouse[0] - from[0], mouse[1] - from[1]];
+        let length = drag[0].hypot(drag[1]);
+        let Some(c) = view.project(m.from.position, size) else { return };
+        if length == 0.0 {
+            return;
+        }
+        let reach = Self::long(view, size, &m.from);
+        let best = (0..3)
+            .filter_map(|k| {
+                let p = view.project(add(m.from.position, scale(AXES[k], reach)), size)?;
+                let d = [p[0] - c[0], p[1] - c[1]];
+                let l = d[0].hypot(d[1]);
+                (l > 1e-3).then(|| (k, (d[0] * drag[0] + d[1] * drag[1]).abs() / (l * length)))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((k, _)) = best {
+            (m.axis, m.local, m.plane) = (Some(k), false, false);
         }
     }
 
@@ -283,7 +325,11 @@ impl Gizmo {
             match m.mode {
                 Mode::Move => {
                     // Unheld, along the world's x: Blender's numeric input fills x first.
-                    let way = m.axis.map_or(AXES[0], |k| Self::modal_way(m, k));
+                    let way = match m.axis {
+                        Some(k) if m.plane => Self::modal_way(m, (k + 1) % 3),
+                        Some(k) => Self::modal_way(m, k),
+                        None => AXES[0],
+                    };
                     t.position = add(t.position, scale(way, v));
                 }
                 Mode::Turn => {
@@ -301,14 +347,19 @@ impl Gizmo {
         }
         let c = view.project(t.position, size)?;
         match (m.mode, m.axis) {
+            (Mode::Move, Some(k)) if m.plane => {
+                let n = Self::modal_way(m, k);
+                let (a, b) = (in_plane(view, size, &t, n, m.start)?, in_plane(view, size, &t, n, mouse)?);
+                t.position = add(t.position, self.snap.offset(sub(b, a)));
+            }
             (Mode::Move, Some(k)) => {
                 let way = Self::modal_way(m, k);
                 let (a, b) = (along(view, size, &t, way, m.start)?, along(view, size, &t, way, mouse)?);
-                t.position = add(t.position, scale(way, b - a));
+                t.position = add(t.position, scale(way, self.snap.distance(b - a)));
             }
             (Mode::Move, None) => {
                 let (a, b) = (in_plane(view, size, &t, view.ahead(), m.start)?, in_plane(view, size, &t, view.ahead(), mouse)?);
-                t.position = add(t.position, sub(b, a));
+                t.position = add(t.position, self.snap.offset(sub(b, a)));
             }
             (Mode::Turn, axis) => {
                 let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
@@ -369,8 +420,10 @@ impl Gizmo {
         let mut t = d.from;
         let now = self.hold(view, size, &d.from, d.part, mouse)?;
         match (self.mode, d.part, d.held, now) {
-            (Mode::Move, Part::Axis(k), Held::Along(a), Held::Along(b)) => t.position = add(t.position, scale(AXES[k], b - a)),
-            (Mode::Move, _, Held::Point(a), Held::Point(b)) => t.position = add(t.position, sub(b, a)),
+            (Mode::Move, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
+                t.position = add(t.position, scale(AXES[k], self.snap.distance(b - a)))
+            }
+            (Mode::Move, _, Held::Point(a), Held::Point(b)) => t.position = add(t.position, self.snap.offset(sub(b, a))),
             (Mode::Turn, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
                 t.rotation = rotation_angles(product(about(AXES[k], self.snap.angle(b - a)), rotation_matrix(t.rotation)));
             }
@@ -868,14 +921,14 @@ mod tests {
         g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
         let p = g.apply_modal(&v, SIZE, pixel([1.0, 2.0, 0.0])).unwrap().position;
         assert!(near(p, [1.0, 2.0, 0.0]), "free: {p:?}");
-        g.modal_axis(0);
+        g.modal_axis(0, false);
         let p = g.apply_modal(&v, SIZE, pixel([1.0, 2.0, 0.0])).unwrap().position;
         // Along x alone, to where the mouse's ray passes nearest the axis.
         assert!(p[1] == 0.0 && p[2] == 0.0 && p[0] > 0.9 && p[0] <= 1.0, "held to x: {p:?}");
         assert!(near(g.end_modal().unwrap().position, [0.0; 3]), "cancel gives back where it was");
         let c = pixel([0.0; 3]);
         g.begin_modal(Mode::Size, &AT, [c[0] + 50.0, c[1]]);
-        g.modal_axis(1);
+        g.modal_axis(1, false);
         assert!(near(g.apply_modal(&v, SIZE, [c[0] + 100.0, c[1]]).unwrap().scale, [1.0, 2.0, 1.0]));
         g.begin_modal(Mode::Turn, &AT, [c[0] + 50.0, c[1]]);
         let t = g.apply_modal(&v, SIZE, [c[0], c[1] - 50.0]).unwrap();
@@ -924,14 +977,42 @@ mod tests {
         // Turned a quarter about z: its own x is the world's y.
         let at = Transform { rotation: [0.0, 0.0, std::f32::consts::FRAC_PI_2], ..AT };
         g.begin_modal(Mode::Move, &at, pixel([0.0; 3]));
-        g.modal_axis(0);
+        g.modal_axis(0, false);
         let p = g.apply_modal(&v, SIZE, pixel([1.0, 1.0, 0.0])).unwrap().position;
         assert!(p[1].abs() < 1e-3 && p[0] > 0.5, "world x: {p:?}");
-        g.modal_axis(0);
+        g.modal_axis(0, false);
         let p = g.apply_modal(&v, SIZE, pixel([1.0, 1.0, 0.0])).unwrap().position;
         assert!(p[0].abs() < 1e-3 && p[1] > 0.5, "own x (world y): {p:?}");
-        g.modal_axis(0);
+        g.modal_axis(0, false);
         assert_eq!(g.modal.as_ref().unwrap().axis, None, "free");
+    }
+
+    #[test]
+    fn shift_axis_holds_the_plane_and_ctrl_steps_moves() {
+        let v = view();
+        let mut g = Gizmo::default();
+        g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
+        g.modal_axis(2, true);
+        let p = g.apply_modal(&v, SIZE, pixel([1.3, 0.7, 0.0])).unwrap().position;
+        assert!(p[2].abs() < 1e-3 && p[0] > 0.5 && p[1] > 0.3, "every way but z: {p:?}");
+        assert!(g.modal_line(&v, SIZE).is_none());
+        g.snap = Snap::On;
+        let p = g.apply_modal(&v, SIZE, pixel([1.3, 0.7, 0.0])).unwrap().position;
+        assert!(near(p, [1.0, 1.0, 0.0]), "whole steps: {p:?}");
+        g.modal_axis(0, false);
+        g.snap = Snap::Fine;
+        let p = g.apply_modal(&v, SIZE, pixel([1.34, 0.0, 0.0])).unwrap().position;
+        assert!(near(p, [1.3, 0.0, 0.0]), "tenths along x: {p:?}");
+    }
+
+    #[test]
+    fn the_middle_button_picks_the_axis_dragged_toward() {
+        let v = view();
+        let mut g = Gizmo::default();
+        g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
+        let (c, y) = (pixel([0.0; 3]), pixel([0.0, 1.0, 0.0]));
+        g.modal_pick(&v, SIZE, c, [c[0] + 0.2 * (y[0] - c[0]), c[1] + 0.2 * (y[1] - c[1]) + 0.5]);
+        assert_eq!(g.modal.as_ref().unwrap().axis, Some(1));
     }
 
     #[test]
@@ -939,7 +1020,7 @@ mod tests {
         let v = view();
         let mut g = Gizmo::default();
         g.begin_modal(Mode::Move, &AT, pixel([0.0; 3]));
-        g.modal_axis(1);
+        g.modal_axis(1, false);
         for c in "2.5".chars() {
             g.modal_type(c);
         }
@@ -948,7 +1029,7 @@ mod tests {
         g.modal_type('-');
         assert!(near(g.apply_modal(&v, SIZE, pixel([7.0, 7.0, 0.0])).unwrap().position, [0.0, -2.5, 0.0]));
         g.begin_modal(Mode::Turn, &AT, pixel([0.0; 3]));
-        g.modal_axis(2);
+        g.modal_axis(2, false);
         for c in "90".chars() {
             g.modal_type(c);
         }
@@ -960,7 +1041,7 @@ mod tests {
     fn snapping_steps_turns_and_sizes() {
         let (v, mut g) = (view(), Gizmo { mode: Mode::Turn, snap: Snap::On, ..Default::default() });
         g.begin_modal(Mode::Turn, &AT, [800.0 + 50.0, 450.0]);
-        g.modal_axis(2);
+        g.modal_axis(2, false);
         // About 37 degrees on screen: 35 with 5-degree steps.
         let a = 37f32.to_radians();
         let t = g.apply_modal(&v, SIZE, [800.0 + 50.0 * a.cos(), 450.0 + 50.0 * a.sin()]).unwrap();

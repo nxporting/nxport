@@ -12,6 +12,15 @@ pub struct Panel {
     filter: String,
     /// The file last clicked, and what it is.
     selected: Option<(String, Kind)>,
+    /// Packs as folders of what they hold, instead of the RomFS's folders.
+    by_pack: bool,
+    /// The folders were read with the packs' files in them.
+    with_packs: bool,
+    /// The file opened (its load path) and what it holds, and whether it was changed since it was opened or saved.
+    viewing: Option<(String, Result<super::byml::Byml, String>)>,
+    edited: bool,
+    /// The catalog shown, and each of its packs' files (indices into its files, in path order).
+    held: Option<(std::sync::Arc<super::pack_catalog::Catalog>, Vec<Vec<String>>)>,
 }
 
 /// What the window asks of the editor this frame.
@@ -27,12 +36,18 @@ impl Panel {
         ui.same_line();
         if ui.button("Reload") {
             self.folders.clear();
+            super::pack_catalog::reset();
         }
+        ui.checkbox("By pack", &mut self.by_pack);
         let filter = self.filter.to_lowercase();
         let mut ask = None;
         let footer = ui.frame_height_with_spacing() * if self.selected.is_some() { 2.0 } else { 0.0 };
         ui.child_window("##assets_tree").size([0.0, -footer]).build(ui, || {
-            self.folder(ui, "", &filter, &mut ask);
+            if self.by_pack {
+                self.packs(ui, &filter);
+            } else {
+                self.folder(ui, "", &filter, &mut ask);
+            }
         });
         if let Some((path, kind)) = &self.selected {
             ui.separator();
@@ -42,7 +57,24 @@ impl Panel {
     }
 
     fn folder(&mut self, ui: &Ui, rel: &str, filter: &str, ask: &mut Option<Ask>) {
-        let entries = self.folders.entry(rel.to_string()).or_insert_with(|| assets::folder(rel)).clone();
+        // With the packs read, their files join the folders they load from (read again once they are).
+        let catalog = super::pack_catalog::get();
+        if rel.is_empty() && catalog.is_some() != self.with_packs {
+            self.with_packs = catalog.is_some();
+            self.folders.clear();
+        }
+        let entries = self
+            .folders
+            .entry(rel.to_string())
+            .or_insert_with(|| match &catalog {
+                Some(c) => {
+                    let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
+                    let packed = c.files.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| (k.as_str(), v.len() as u32));
+                    assets::loaded_folder(rel, packed)
+                }
+                None => assets::folder(rel),
+            })
+            .clone();
         for a in entries {
             let path = if rel.is_empty() { a.name.clone() } else { format!("{rel}/{}", a.name) };
             if a.kind == Kind::Folder {
@@ -59,19 +91,169 @@ impl Panel {
             let chosen = self.selected.as_ref().is_some_and(|(p, _)| *p == path);
             if ui.selectable_config(&label).selected(chosen).allow_double_click(true).build() {
                 self.selected = Some((path.clone(), a.kind));
-                if ui.is_mouse_double_clicked(dear_imgui_rs::MouseButton::Left) && a.kind == Kind::Map {
-                    *ask = Some(Ask::OpenMap(path.clone()));
+                if ui.is_mouse_double_clicked(dear_imgui_rs::MouseButton::Left) {
+                    match a.kind {
+                        Kind::Map => *ask = Some(Ask::OpenMap(path.clone())),
+                        Kind::Byml => {
+                            self.open(&path);
+                            crate::host::workspace::show("ed_asset_view");
+                        }
+                        _ => {}
+                    }
                 }
             }
             if ui.is_item_hovered() {
+                let place = match (a.loose, a.packs) {
+                    (true, 0) => String::new(),
+                    (true, n) => format!(" - loose, and in {n} pack{}", if n > 1 { "s" } else { "" }),
+                    (false, n) => format!(" - in {n} pack{}", if n > 1 { "s" } else { "" }),
+                };
                 ui.tooltip_text(format!(
-                    "{} - {}{}",
+                    "{}{}{place}{}",
                     a.kind.label(),
-                    size(a.size),
+                    if a.size > 0 { format!(" - {}", size(a.size)) } else { String::new() },
                     if a.changed { " - the project provides it" } else { "" }
                 ));
             }
         }
+    }
+}
+
+impl Panel {
+    /// Each pack under Pack/ as a folder of the files it holds, by the paths the game loads them by.
+    fn packs(&mut self, ui: &Ui, filter: &str) {
+        let Some(catalog) = super::pack_catalog::get() else {
+            ui.text_disabled("Reading the packs...");
+            return;
+        };
+        if !catalog.unreadable.is_empty() {
+            ui.text_disabled(format!("{} packs could not be read", catalog.unreadable.len()));
+        }
+        if self.held.as_ref().is_none_or(|(c, _)| !std::sync::Arc::ptr_eq(c, &catalog)) {
+            let mut held: Vec<Vec<String>> = vec![Vec::new(); catalog.packs.len()];
+            for (path, packs) in &catalog.files {
+                for &p in packs {
+                    held[p as usize].push(path.clone());
+                }
+            }
+            self.held = Some((catalog.clone(), held));
+        }
+        let held = &self.held.as_ref().unwrap().1;
+        for (i, pack) in catalog.packs.iter().enumerate() {
+            let files: Vec<&str> =
+                held[i].iter().map(String::as_str).filter(|f| filter.is_empty() || f.to_lowercase().contains(filter)).collect();
+            if !filter.is_empty() && files.is_empty() {
+                continue;
+            }
+            if let Some(_open) = ui.tree_node(format!("{pack} ({})##{pack}", held[i].len())) {
+                for f in files {
+                    let chosen = self.selected.as_ref().is_some_and(|(p, _)| p == f);
+                    if ui.selectable_config(format!("{f}##{pack}/{f}")).selected(chosen).build() {
+                        self.selected = Some((f.to_string(), Kind::of(f)));
+                    }
+                    if ui.is_item_hovered() {
+                        let n = catalog.files.get(f).map_or(0, |v| v.len());
+                        ui.tooltip_text(format!("{}{}", Kind::of(f).label(), if n > 1 { format!(" - in {n} packs") } else { String::new() }));
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Panel {
+    /// Reads the file the game loads by `path` (loose or from its pack) for viewing.
+    fn open(&mut self, path: &str) {
+        let path = path.strip_suffix(".zs").unwrap_or(path);
+        let parsed = super::pack_catalog::read_file(path)
+            .ok_or_else(|| "not found".to_string())
+            .and_then(|bytes| super::byml::parse(&bytes).map_err(|e| format!("{e:?}")));
+        self.viewing = Some((path.to_string(), parsed));
+        self.edited = false;
+    }
+
+    /// The opened file, changed: (its load path, what it holds now), for Save.
+    pub fn changed(&self) -> Option<(String, super::byml::Byml)> {
+        let (path, doc) = self.viewing.as_ref().filter(|_| self.edited)?;
+        Some((path.clone(), doc.as_ref().ok()?.clone()))
+    }
+
+    /// Save took the change.
+    pub fn saved(&mut self) {
+        self.edited = false;
+    }
+
+    /// The opened file, as a tree whose values can be changed (Save writes it into the project).
+    pub fn view(&mut self, ui: &Ui) {
+        let Some((path, parsed)) = &mut self.viewing else {
+            ui.text_disabled("Double-click a data file in Assets to look inside it.");
+            return;
+        };
+        ui.text(format!("{path}{}", if self.edited { "  (changed: Save keeps it in the project)" } else { "" }));
+        ui.separator();
+        let mut changed = false;
+        match parsed {
+            Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], format!("Not readable: {e}")),
+            Ok(doc) => {
+                let id = path.clone();
+                ui.child_window("##asset_tree").build(ui, || changed = node(ui, "root", doc, &id));
+            }
+        }
+        self.edited |= changed;
+    }
+}
+
+/// One node of a BYML document: containers as tree nodes, values as fields (numbers, booleans, text); whether it changed.
+fn node(ui: &Ui, key: &str, v: &mut super::byml::Byml, id: &str) -> bool {
+    use super::byml::Byml;
+    let id = format!("{id}/{key}");
+    let label = format!("{key}##{id}");
+    match v {
+        Byml::Dict(d) => {
+            let mut changed = false;
+            if let Some(_open) = ui.tree_node(format!("{key}  {{{}}}##{id}", d.len())) {
+                for (k, child) in d.iter_mut() {
+                    changed |= node(ui, k, child, &id);
+                }
+            }
+            changed
+        }
+        Byml::Array(a) => {
+            let mut changed = false;
+            if let Some(_open) = ui.tree_node(format!("{key}  [{}]##{id}", a.len())) {
+                for (i, child) in a.iter_mut().enumerate() {
+                    changed |= node(ui, &i.to_string(), child, &id);
+                }
+            }
+            changed
+        }
+        Byml::F32(x) => ui.drag_config(&label).speed(0.01).build(ui, x),
+        Byml::I32(x) => ui.drag_config(&label).build(ui, x),
+        Byml::Bool(b) => ui.checkbox(&label, b),
+        Byml::String(s) => ui.input_text(&label, s).build(),
+        Byml::Binary(b) => {
+            ui.text(format!("{key}: {} bytes", b.len()));
+            false
+        }
+        other => {
+            ui.text(format!("{key}: {}", scalar(other)));
+            false
+        }
+    }
+}
+
+fn scalar(v: &super::byml::Byml) -> String {
+    use super::byml::Byml;
+    match v {
+        Byml::Null => "null".into(),
+        Byml::Bool(b) => b.to_string(),
+        Byml::I32(x) => x.to_string(),
+        Byml::U32(x) => format!("{x} ({x:#x})"),
+        Byml::I64(x) => x.to_string(),
+        Byml::U64(x) => format!("{x} ({x:#x})"),
+        Byml::F32(x) => x.to_string(),
+        Byml::F64(x) => x.to_string(),
+        _ => String::new(),
     }
 }
 

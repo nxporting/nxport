@@ -87,7 +87,12 @@ fn runtime(ui: &Ui, actor: u64) {
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     let a = Actor(actor);
     ui.text(a.name().unwrap_or_else(|| "Actor".to_string()));
-    ui.text_disabled("Spawned by the game: not in a map file, so it can be looked at, not edited.");
+    let placed = super::with(|b| b.runtime_placed(actor)).flatten();
+    ui.text_disabled(match placed {
+        Some(p) if p.set_by_game => "Spawned by the game, and placed anew by it every frame (worn, carried, ...): move what it follows.",
+        Some(_) => "Spawned by the game: not in a map file. It can be moved while the game runs; that is not saved.",
+        None => "Spawned by the game: not in a map file, and not made from a placement, so it can be looked at, not edited.",
+    });
     match a.position() {
         Some([x, y, z]) => ui.text_disabled(format!("Position  {x:.2}, {y:.2}, {z:.2}")),
         None => ui.text_disabled("Position  unknown"),

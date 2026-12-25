@@ -418,6 +418,29 @@ pub fn debug_switches() -> &'static [Switch] {
     }
 }
 
+/// The scenes the title can be sent to from the Debug menu (versus stages to walk), where its profile knows how.
+pub fn debug_scenes() -> &'static [&'static str] {
+    match active().kind {
+        #[cfg(nx_runtime)]
+        GameKind::Splatoon3 => games::splatoon3::scene_mgr::stages(),
+        _ => &[],
+    }
+}
+
+/// Sends the title to scene `name` (one of debug_scenes), on the game's thread.
+pub fn load_debug_scene(name: &'static str) {
+    #[cfg(nx_runtime)]
+    if active().kind == GameKind::Splatoon3 {
+        game_thread::post(move || {
+            if !games::splatoon3::scene_mgr::walk_stage(name) {
+                println!("[!] Scene: {name} not loaded (a scene change is under way, or the game is not ready)");
+            }
+        });
+    }
+    #[cfg(not(nx_runtime))]
+    let _ = name;
+}
+
 /// Whether the game is drawn from agl's debug camera; None where the game has none.
 pub fn debug_camera() -> Option<bool> {
     #[cfg(nx_runtime)]

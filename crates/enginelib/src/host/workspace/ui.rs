@@ -184,13 +184,34 @@ pub fn apply_input(io: &mut Io) {
     }
 }
 
-/// macOS virtual key codes for the keys Dear ImGui's widgets use (as host/ui/window.rs maps them).
+/// macOS virtual key codes for the keys Dear ImGui's widgets and the editor use (as host/ui/window.rs maps them).
 fn key_for(code: u16) -> Option<Key> {
     Some(match code {
         48 => Key::Tab,
+        29 => Key::Key0,
         18 => Key::Key1,
         19 => Key::Key2,
         20 => Key::Key3,
+        21 => Key::Key4,
+        23 => Key::Key5,
+        22 => Key::Key6,
+        26 => Key::Key7,
+        28 => Key::Key8,
+        25 => Key::Key9,
+        82 => Key::Keypad0,
+        83 => Key::Keypad1,
+        84 => Key::Keypad2,
+        85 => Key::Keypad3,
+        86 => Key::Keypad4,
+        87 => Key::Keypad5,
+        88 => Key::Keypad6,
+        89 => Key::Keypad7,
+        91 => Key::Keypad8,
+        92 => Key::Keypad9,
+        65 => Key::KeypadDecimal,
+        78 => Key::KeypadSubtract,
+        47 => Key::Period,
+        27 => Key::Minus,
         123 => Key::LeftArrow,
         124 => Key::RightArrow,
         125 => Key::DownArrow,
@@ -213,6 +234,8 @@ fn key_for(code: u16) -> Option<Key> {
         8 => Key::C,
         9 => Key::V,
         1 => Key::S,
+        5 => Key::G,
+        15 => Key::R,
         7 => Key::X,
         16 => Key::Y,
         6 => Key::Z,

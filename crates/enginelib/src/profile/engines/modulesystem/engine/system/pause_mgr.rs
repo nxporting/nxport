@@ -11,14 +11,13 @@ use crate::profile::given::{in_main, Given};
 #[derive(Clone, Copy)]
 pub struct PauseMgr(u64);
 
-/// One of its types (0x20 bytes): its name's hash, what it stops (a bit for each thing), and how many ask for it.
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Type {
-    name: u64,
-    hash: u32,
-    stops: [u32; 4],
-    asked: u32,
+/// One of its types (TYPE_SIZE bytes, kept sorted by hash): its name's hash, what it stops (a bit for each thing), and how
+/// many ask for it, where the version keeps them (At).
+const TYPE_SIZE: usize = 0x20;
+type Type = [u8; TYPE_SIZE];
+
+fn type_hash(t: &Type) -> u32 {
+    u32::from_le_bytes(t[8..12].try_into().unwrap())
 }
 
 impl PauseMgr {
@@ -34,13 +33,6 @@ impl PauseMgr {
         let (count, first) = (read_u32(self.0 + m.type_count)?.min(256) as usize, read_u64(self.0 + m.types)?);
         // SAFETY: the game's array of `count` types.
         Some(unsafe { std::slice::from_raw_parts(first as *const Type, count) })
-    }
-
-    /// The things there are to stop: the hashes of their names, and the bit of each in what a type stops.
-    fn things(&self) -> Option<(u64, u64, u64)> {
-        let m = AT.get()?;
-        let size = read_u32(self.0 + m.things_size)?.min(0x1000) as u64;
-        Some((read_u64(self.0 + m.things)?, read_u64(self.0 + m.thing_bits)?, size))
     }
 
     /// What it tells when a type is asked for or released: (delegate, its function).
@@ -60,7 +52,9 @@ impl PauseMgr {
 
     /// Whether anyone asks for the type `hash` now.
     pub fn is_asked(&self, hash: u32) -> bool {
-        self.types().is_some_and(|t| t.iter().any(|t| t.hash == hash && t.asked as i32 > 0))
+        let Some(m) = AT.get() else { return false };
+        let asked = |t: &Type| i32::from_le_bytes(t[m.type_asked..m.type_asked + 4].try_into().unwrap());
+        self.types().is_some_and(|t| t.iter().any(|t| type_hash(t) == hash && asked(t) > 0))
     }
 
     /// Asks no more for the type `hash`.
@@ -76,13 +70,17 @@ impl PauseMgr {
     /// its types once at boot from PauseConfig, which has none for editing the map; the new one goes into the table
     /// built from it, kept sorted by hash as the game keeps it.
     pub fn add_type(&self, hash: u32, stops: &[u32]) -> Option<()> {
+        let m = AT.get()?;
         let types = self.types()?;
-        let Err(at) = types.binary_search_by_key(&hash, |t| t.hash) else { return Some(()) };
+        let Err(at) = types.binary_search_by_key(&hash, type_hash) else { return Some(()) };
+        let mut t: Type = [0; TYPE_SIZE];
+        t[8..12].copy_from_slice(&hash.to_le_bytes());
+        let bits = self.bits(stops)?;
+        t[m.type_stops..m.type_stops + 8 * m.stop_words].copy_from_slice(&bits[..8 * m.stop_words]);
         let mut more = types.to_vec();
-        more.insert(at, Type { name: 0, hash, stops: self.bits(stops)?, asked: 0 });
+        more.insert(at, t);
         // The game looks through them on other threads: never past the end of either.
         let more = more.leak();
-        let m = AT.get()?;
         // SAFETY: the game's own fields, written whole.
         unsafe {
             (*((self.0 + m.types) as *const AtomicU64)).store(more.as_ptr() as u64, Ordering::SeqCst);
@@ -91,31 +89,49 @@ impl PauseMgr {
         Some(())
     }
 
-    /// Asks for the type `hash`, as the game's script node does (retail has it only inlined there). On the thread that
-    /// runs its scripts.
+    /// Asks for the type `hash`, as the game's script node does. On the thread that runs its scripts.
     pub fn request(&self, hash: u32) -> Option<()> {
-        let found = self.types()?.iter().find(|t| t.hash == hash)?;
+        let m = AT.get()?;
+        let found = self.types()?.iter().find(|t| type_hash(t) == hash)?;
         let (delegate, told) = self.told()?;
         // SAFETY: the type's count of askers, and the game's delegate, as the script node uses them.
         unsafe {
-            (*(&found.asked as *const u32 as *const AtomicU32)).fetch_add(1, Ordering::SeqCst);
+            (*(found.as_ptr().add(m.type_asked) as *const AtomicU32)).fetch_add(1, Ordering::SeqCst);
             crate::guest::call(told, &[delegate, hash as u64, 1]);
         }
         Some(())
     }
 
-    /// What a type that stops these things has in its bits.
-    fn bits(&self, things: &[u32]) -> Option<[u32; 4]> {
-        let (hashes, bits, size) = self.things()?;
-        let mut out = [0u32; 4];
+    /// What a type that stops these things has in its bits (little-endian, up to 16 bytes).
+    fn bits(&self, things: &[u32]) -> Option<[u8; 16]> {
+        let m = AT.get()?;
+        let size = read_u32(self.0 + m.things_size)?.min(0x1000) as u64;
+        let first = read_u64(self.0 + m.things)?;
+        let mut out = [0u8; 16];
         for &thing in things {
-            let at = (0..size).find(|i| read_u32(hashes + i * 4) == Some(thing))?;
-            // SAFETY: the game's byte for that thing.
-            let bit = unsafe { *((bits + at) as *const u8) };
-            *out.get_mut(bit as usize / 32)? |= 1 << (bit % 32);
+            let bit = match m.things_kind {
+                // A table of name hashes and, beside it, a byte per entry: the thing's bit.
+                Things::Table { bits } => {
+                    let at = (0..size).find(|i| read_u32(first + i * 4) == Some(thing))?;
+                    let table = read_u64(self.0 + bits)?;
+                    // SAFETY: the game's byte for that thing.
+                    unsafe { *((table + at) as *const u8) as usize }
+                }
+                // Records (name, hash at +8) sorted by hash: the thing's bit is its place.
+                Things::Records { stride } => (0..size).position(|i| read_u32(first + i * stride + 8) == Some(thing))?,
+            };
+            *out.get_mut(bit / 8)? |= 1 << (bit % 8);
         }
         Some(out)
     }
+}
+
+/// How a version lists the things a pause can stop.
+pub enum Things {
+    /// An open table of name hashes (things_size entries) and a table of each one's bit (the pointer at mgr + bits).
+    Table { bits: u64 },
+    /// Records of `stride` bytes (a name, its hash at +8), sorted by hash; a thing's bit is its index.
+    Records { stride: u64 },
 }
 
 /// Where a version keeps it (main + offset) and its members.
@@ -126,9 +142,13 @@ pub struct At {
     pub type_count: u64,
     pub types: u64,
     pub things: u64,
-    pub thing_bits: u64,
+    pub things_kind: Things,
     pub things_size: u64,
     pub told: u64,
+    /// In a type: what it stops (stop_words 64-bit words) and its count of askers (u32).
+    pub type_stops: usize,
+    pub stop_words: usize,
+    pub type_asked: usize,
 }
 
 pub static AT: Given<At> = Given::new();

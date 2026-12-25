@@ -305,6 +305,14 @@ pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
     // The game's values: those kept when the projection still holds what was written, else its own.
     let game = match map.get(&p) {
         Some(c) if c.vtable == vt && c.wrote == cur => c.set,
+        // Only the aspect changed from what was written: the layer's reshape multiplied it (agl::lyr::Layer::calc_,
+        // main+0x36191e8 in Splatoon 3 1.0.0): the game's value multiplied the same.
+        Some(c) if n == PERSPECTIVE_FIELDS && c.vtable == vt && (0..n).all(|k| k == 4 || c.wrote[k] == cur[k]) => {
+            let k = f32::from_bits(cur[4]) / f32::from_bits(c.wrote[4]);
+            let mut g = c.set;
+            g[4] = (f32::from_bits(c.set[4]) * k).to_bits();
+            g
+        }
         _ => cur,
     };
     // The field of view first (the world camera in play), then the screen's shape.

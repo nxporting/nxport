@@ -288,9 +288,14 @@ pub(crate) struct TexCache {
     /// A compressible texture was made since the last present: textures on its memory may be gone
     /// (textures.rs release_overtaken).
     pub(super) overtake_pending: bool,
-    /// Guest memory ranges the render-target write-back filled with a texture's output (textures.rs writeback_pass):
-    /// their bytes are that output, not older data.
-    pub(super) written_back: Vec<(usize, usize)>,
+    /// Guest memory ranges the render-target write-back filled with a texture's output (textures.rs writeback_pass),
+    /// with when (nvn::api::next_order): their bytes are that output, not older data, while that memory's pool is the one
+    /// it was written back into.
+    pub(super) written_back: Vec<(usize, usize, u64)>,
+    /// Guest memory ranges of GPU-written textures the sweep freed without their output reaching guest memory, each with
+    /// the texture's last GPU write (gpu_write_seq): as Ryujinx keeps such a texture with its pending output given up,
+    /// a render target made there later still overlaps it (repooled_render). One entry per range.
+    pub(super) given_up: Vec<(usize, usize, u64)>,
     /// Overlapping pairs (a compressible one among them) last used in the same frame: decided at a later present, once
     /// one of them is used after the other.
     pub(super) overtake_watch: rustc_hash::FxHashSet<(TexDesc, TexDesc)>,
@@ -338,6 +343,7 @@ impl Default for TexCache {
             lens: HashMap::default(),
             overtake_pending: false,
             written_back: Vec::new(),
+            given_up: Vec::new(),
             overtake_watch: Default::default(),
             downscale_pending: Vec::new(),
             twin_uses: 0,

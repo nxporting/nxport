@@ -395,6 +395,14 @@ impl Gfx {
             fill_new(&tex, t, tt, levels, array_len, 0xFF);
         } else if zero_start {
             fill_new(&tex, t, tt, levels, array_len, 0);
+            // Layers lying in memory the write-back filled since this pool was made hold that output: from guest memory.
+            let pooled = crate::nvn::api::pool_init_order(desc_key.storage).unwrap_or(0);
+            let (start, end) = (desc_key.storage, desc_key.storage + desc_len(&desc_key));
+            let since: Vec<(usize, usize)> =
+                tc.written_back.iter().filter(|&&(s, e, when)| s < end && e > start && when >= pooled).map(|&(s, e, _)| (s, e)).collect();
+            if !since.is_empty() {
+                self.upload_layers(&tex, t, Some(&since));
+            }
         }
         tc.textures.insert(nvn_tex, tex.clone());
         tc.tex_gens.insert(nvn_tex, gen);
@@ -973,6 +981,12 @@ impl Gfx {
     }
 
     pub(super) unsafe fn upload_texture(&self, tex: &Tex, t: &NvnTexture) {
+        self.upload_layers(tex, t, None);
+    }
+
+    /// upload_texture, of only the array layers whose guest bytes lie wholly inside one of `only` (guest address ranges);
+    /// all with None. (Volume textures: whole.)
+    pub(super) unsafe fn upload_layers(&self, tex: &Tex, t: &NvnTexture, only: Option<&[(usize, usize)]>) {
         TEXSTAT[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         journal(|| {
             format!(
@@ -1082,6 +1096,10 @@ impl Gfx {
         let mut scratch: Vec<u8> = Vec::new();
         for layer in 0..layers {
             let slice_off = layer * layout.layer_stride as usize;
+            let (from, to) = (t.storage + slice_off, t.storage + slice_off + layout.layer_stride as usize);
+            if only.is_some_and(|r| !r.iter().any(|&(s, e)| s <= from && to <= e)) {
+                continue;
+            }
             for level in 0..levels {
                 let (lw, lh) = (
                     ((t.width as usize) >> level).max(1),
@@ -1171,15 +1189,17 @@ pub(crate) fn demote_scaled(tc: &mut TexCache, tex: &Tex, guest_storage: usize, 
 }
 
 /// A texture is about to be made from guest memory in a pool the CPU cannot access. Cached textures the GPU wrote on its
-/// bytes before that pool was initialized had their memory released and pooled again since: the guest bytes there are
-/// older data (their output stayed in Metal), not what the Switch's memory holds. Then the new texture starts at zero
-/// (true). Over output written since the pool was initialized nothing changes: the texture is made from guest memory.
+/// bytes before that pool was initialized (or such textures the sweep has freed since: given_up) had their memory
+/// released and pooled again since: the guest bytes there are older data (their output stayed in Metal), not what the
+/// Switch's memory holds. Then the new texture starts at zero (true). Over output written since the pool was initialized
+/// nothing changes: the texture is made from guest memory.
 fn repooled_render(tc: &mut TexCache, new: &TexDesc) -> bool {
     let (start, end) = (new.storage, new.storage + desc_len(new));
     let pooled = crate::nvn::api::pool_init_order(new.storage).unwrap_or(0);
-    // Memory the write-back filled holds that output already.
-    if tc.written_back.iter().any(|&(s, e)| s < end && e > start) {
-        return false;
+    // (Ranges the write-back filled since this pool was made hold that output: their layers are taken from guest memory
+    // after the zero start, see written_back_since.)
+    if tc.given_up.iter().any(|&(s, e, seq)| s < end && e > start && seq < pooled) {
+        return true;
     }
     let TexCache { tex_by_desc, lens, gpu_written, gpu_write_seq, .. } = &mut *tc;
     tex_by_desc.iter().any(|(k, (t, _))| {
@@ -1329,6 +1349,15 @@ fn release_overtaken(tc: &mut TexCache, active: &rustc_hash::FxHashSet<usize>) {
         let Some((tex, _)) = tc.tex_by_desc.remove(&k) else { continue };
         let id = storage_id(&tex);
         let len = tc.lens.remove(&k).unwrap_or_else(|| desc_len(&k));
+        // Its output, given up with it (repooled_render still sees it, as for the sweep).
+        if tc.gpu_written.contains(&id) && !in_guest_memory(&k, &tex) {
+            let seq = tc.gpu_write_seq.get(&id).copied().unwrap_or(0);
+            let range = (k.storage, k.storage + len);
+            match tc.given_up.iter_mut().find(|g| (g.0, g.1) == range) {
+                Some(g) => g.2 = g.2.max(seq),
+                None => tc.given_up.push((range.0, range.1, seq)),
+            }
+        }
         watch_log(k.storage, k.storage + 1, || {
             format!("overtaken: released metal {:x} storage {:#x} ({}x{} fmt {})", id, k.storage, k.width, k.height, k.format)
         });
@@ -1474,8 +1503,17 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         if live.contains(&id) && !copy_alone {
             continue;
         }
+        // Output that stays only in Metal is given up with it (repooled_render still sees it).
+        let given_up = tc.gpu_written.contains(&id) && !in_guest_memory(&k, tex);
         if tc.tex_by_desc.remove(&k).is_none() {
             continue;
+        }
+        if given_up {
+            let (seq, range) = (tc.gpu_write_seq.get(&id).copied().unwrap_or(0), (k.storage, k.storage + desc_len(&k)));
+            match tc.given_up.iter_mut().find(|g| (g.0, g.1) == range) {
+                Some(g) => g.2 = g.2.max(seq),
+                None => tc.given_up.push((range.0, range.1, seq)),
+            }
         }
         watch_log(k.storage, k.storage + 1, || {
             format!(
@@ -1641,10 +1679,9 @@ pub(super) unsafe fn writeback_pass(g: &Gfx, st: &mut State) {
         }
         let len = layout_of(&job.t).total as usize;
         let range = (job.t.storage, job.t.storage + len);
-        if !st.tc.written_back.contains(&range) {
-            st.tc.written_back.retain(|&(s, e)| crate::nvn::api::containing_pool(s, e - s).is_some());
-            st.tc.written_back.push(range);
-        }
+        let when = crate::nvn::api::next_order();
+        st.tc.written_back.retain(|&(s, e, _)| (s, e) != range && crate::nvn::api::containing_pool(s, e - s).is_some());
+        st.tc.written_back.push((range.0, range.1, when));
         // Guest memory now holds what the GPU wrote, as on the Switch: unless the GPU wrote the texture again since the
         // copy, the Metal texture is a copy of guest data like any other (made again from guest memory once swept).
         if let Some((id, seq)) = job.whole {

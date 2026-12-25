@@ -49,7 +49,8 @@ impl PreActor {
         if hash == NO_HASH || actor_type == 0 {
             return None;
         }
-        let name = std::ffi::CStr::from_ptr((actor_type + at.type_name) as *const std::ffi::c_char);
+        let text = if at.type_name_held { load::<u64>(actor_type + at.type_name) } else { actor_type + at.type_name };
+        let name = std::ffi::CStr::from_ptr(text as *const std::ffi::c_char);
         Some(Spawned {
             pre_actor: p,
             hash,
@@ -113,14 +114,14 @@ impl PreActor {
 
     /// Its actor type's name.
     pub fn type_name(&self) -> Option<String> {
-        let at = AT.get()?;
-        read_u64(self.0 + at.actor_type).filter(|&t| t != 0).and_then(|t| read_cstr(t + at.type_name, 64))
+        read_cstr(self.type_name_ptr()?, 64)
     }
 
     /// Where its actor type's name is (what the game passes as the type's SafeString).
     pub fn type_name_ptr(&self) -> Option<u64> {
         let at = AT.get()?;
-        read_u64(self.0 + at.actor_type).filter(|&t| t != 0).map(|t| t + at.type_name)
+        let t = read_u64(self.0 + at.actor_type).filter(|&t| t != 0)?;
+        if at.type_name_held { read_u64(t + at.type_name).filter(|&p| p != 0) } else { Some(t + at.type_name) }
     }
 
     /// Whether the game holds it: one of no map file's group is in the list of those in use until it lets go of it.
@@ -151,7 +152,10 @@ impl PreActor {
 
     /// Where it is placed, the rotation as the game keeps it (3x3, by rows), while it is the entry `hash` and spawned.
     pub fn placement(&self, hash: u64) -> Option<([f32; 3], [f32; 9], [f32; 3])> {
-        (self.hash()? == hash).then_some(())?;
+        // (The record form keeps no hash of its own: its actor's link to it is the check.)
+        if AT.get().is_some() {
+            (self.hash()? == hash).then_some(())?;
+        }
         self.actor()?;
         self.matrices()
     }
@@ -199,7 +203,7 @@ impl PreActor {
     }
 
     /// Fills a new PreActor in as a copy of `from`'s entry: its SRTHash, its parameters and physics in the map file, its
-    /// group, its type's name, and the flags the loader gives it of its entry.
+    /// group, its entry's Name, and the flags the loader gives it of its entry.
     /// # Safety
     /// Both are PreActors; this one is being filled in.
     pub unsafe fn copy_entry_from(&self, from: PreActor) {
@@ -301,8 +305,9 @@ pub struct At {
     pub actor_type: u64,
     pub actor: u64,
     pub hash: u64,
-    /// An actor type's name.
+    /// An actor type's name: its characters there, or with `type_name_held` a pointer to them there (the SafeString's).
     pub type_name: u64,
+    pub type_name_held: bool,
     /// Its flags: taken out; any reason it is not shown for; the ones the loader gives it of its entry.
     pub flags: u64,
     pub flag_taken_out: u32,

@@ -301,3 +301,95 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// The placement an actor the game spawned at run time was made from (the same kind of PreActor or record a map entry's
+/// actor has, pointed at by the actor), if it has one that is a placement: a position, a rotation with a determinant of 1
+/// and a scale, all finite. On the game's thread.
+pub fn runtime_placement(actor: u64) -> Option<PreActor> {
+    let link = crate::profile::engines::modulesystem::pre_actor::PLACEMENT_AT.get()?.actor_pre_actor;
+    let p = PreActor(crate::guest::memory::read_u64(actor + link).filter(|&p| p != 0)?);
+    let (position, r, scale) = p.matrices()?;
+    let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
+    let finite = position.iter().chain(&r).chain(&scale).all(|v| v.is_finite());
+    (finite && (det - 1.0).abs() < 1e-3 && scale.iter().all(|&s| s != 0.0) && p.actor() == Some(actor)).then_some(p)
+}
+
+/// The selected runtime actor: where it is in the world (its own position and rotation, the placement's scale), the
+/// frame its placement is given in (the world, or what it is attached to: world = frame * placement), and whether the
+/// game set its placement back since the editor moved it (it is placed anew every frame: worn, carried, ...).
+#[derive(Clone, Copy)]
+pub struct RuntimePlaced {
+    pub actor: u64,
+    pub world: Transform,
+    frame: ([f32; 9], [f32; 3]),
+    pub set_by_game: bool,
+}
+
+static RUNTIME_PLACED: Mutex<Option<RuntimePlaced>> = Mutex::new(None);
+/// The placement the editor last wrote for the selected runtime actor.
+static RUNTIME_WRITTEN: Mutex<Option<(u64, [f32; 3])>> = Mutex::new(None);
+
+fn mul(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
+    std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
+}
+
+fn transposed(a: &[f32; 9]) -> [f32; 9] {
+    std::array::from_fn(|k| a[k % 3 * 3 + k / 3])
+}
+
+fn apply(m: &[f32; 9], v: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| (0..3).map(|j| m[k * 3 + j] * v[j]).sum())
+}
+
+/// Each frame, on the game's thread: the selected runtime actor.
+pub fn track_runtime(actor: Option<u64>) {
+    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    let now = actor.and_then(|a| {
+        let p = runtime_placement(a)?;
+        let (local_position, local_rotation, scale) = p.matrices()?;
+        let (position, rotation) = (Actor(a).position()?, Actor(a).rotation()?);
+        // Only a rotation (finite, determinant 1) and a finite position: else no handles.
+        let r = &rotation;
+        let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
+        if !(det - 1.0).abs().lt(&1e-3) || !position.iter().chain(r).all(|v| v.is_finite()) {
+            return None;
+        }
+        // The frame: rotation R = W * L^T, origin t = w - R * l (rotations without scale).
+        let r = mul(&rotation, &transposed(&local_rotation));
+        let turned = apply(&r, local_position);
+        let t = std::array::from_fn(|k| position[k] - turned[k]);
+        let written = RUNTIME_WRITTEN.lock().unwrap().filter(|w| w.0 == a).map(|w| w.1);
+        let set_by_game = written.is_some_and(|w| (0..3).any(|k| (w[k] - local_position[k]).abs() > 1e-3));
+        Some(RuntimePlaced {
+            actor: a,
+            world: Transform { position, rotation: super::objects::rotation_angles(rotation), scale },
+            frame: (r, t),
+            set_by_game,
+        })
+    });
+    // Once the game has set it back, that stays known while it is selected.
+    let mut placed = RUNTIME_PLACED.lock().unwrap();
+    let was = placed.filter(|p| Some(p.actor) == actor).is_some_and(|p| p.set_by_game);
+    *placed = now.map(|mut n| {
+        n.set_by_game |= was;
+        n
+    });
+}
+
+pub fn runtime_placed(actor: u64) -> Option<RuntimePlaced> {
+    RUNTIME_PLACED.lock().unwrap().filter(|r| r.actor == actor)
+}
+
+/// Moves a runtime actor to `to` in the world: its placement in its own frame, then the actor takes it again, as a
+/// moved map entry's does. Not kept: it has no map entry. On the game's thread.
+pub fn place_runtime(actor: u64, to: &Transform) {
+    let (Some(p), Some(placed)) = (runtime_placement(actor), runtime_placed(actor)) else { return };
+    let (r, t) = placed.frame;
+    let back = transposed(&r);
+    let local_position = apply(&back, std::array::from_fn(|k| to.position[k] - t[k]));
+    let local_rotation = mul(&back, &rotation_matrix(to.rotation));
+    let local = Transform { position: local_position, rotation: super::objects::rotation_angles(local_rotation), scale: to.scale };
+    p.set_transform(&local);
+    freeze::moved(p.0);
+    *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, local_position));
+}

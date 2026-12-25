@@ -203,15 +203,20 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         type_count: 0x0,
         types: 0x8,
         things: 0x10,
-        thing_bits: 0x18,
+        things_kind: crate::profile::engines::modulesystem::engine::system::pause_mgr::Things::Table { bits: 0x18 },
         things_size: 0x24,
         told: 0x48,
+        type_stops: 0xc,
+        stop_words: 2,
+        type_asked: 0x1c,
     });
     #[cfg(nx_runtime)]
     // The actor's type name (a C string) and its position (read as floats ~1800 times in main).
     crate::profile::engines::modulesystem::engine::actor::actor::IDENTITY_AT.give(crate::profile::engines::modulesystem::engine::actor::actor::IdentityAt {
         name: 0x218,
         position: 0x2b4,
+        // The actor takes its placement into position +0x2b4 and rotation +0x2c0 (vtable slot 41, main+0x2450734).
+        rotation: 0x2c0,
     });
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
         state: 0x24,
@@ -300,6 +305,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         actor: 0x20,
         hash: 0x88,
         type_name: 0x14,
+        type_name_held: false,
         flags: 0x98,
         flag_taken_out: 1 << 23,
         flags_hidden: 0x80_0783,
@@ -423,6 +429,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
         crate::profile::engines::modulesystem::editor::debug_draw::install(
             crate::profile::engines::modulesystem::editor::debug_draw::At {
+                world_layer: "Main_3D_0",
                 camera_matrix: 0x8,
                 camera_position: 0x38,
                 projection_matrix: 0xc,
@@ -548,11 +555,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     crate::profile::engines::modulesystem::placement_mgr::AT.give(crate::profile::engines::modulesystem::placement_mgr::At {
         instance: 0x471f4a8,
         add: 0xad9714,
-        let_go: 0xadca58,
+        let_go: Some(0xadca58),
         free: 0xadb6ec,
         spawn: 0xabb534,
-        ask_spawn: 0x124fb20,
-        take_out: 0x78cff0,
+        ask_spawn: crate::profile::engines::modulesystem::placement_mgr::AskSpawn::Call(0x124fb20),
+        take_out: crate::profile::engines::modulesystem::placement_mgr::TakeOut::Call(0x78cff0),
         show: 0xabe4bc,
         group_count: 0xa8,
         groups: 0xb0,

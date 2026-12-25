@@ -63,6 +63,16 @@ impl Actor {
         Some([f(0)?, f(1)?, f(2)?])
     }
 
+    /// Its rotation now, a 3x3 matrix by rows.
+    pub fn rotation(&self) -> Option<[f32; 9]> {
+        let at = self.0 + IDENTITY_AT.get()?.rotation;
+        let mut m = [0.0; 9];
+        for (k, v) in m.iter_mut().enumerate() {
+            *v = crate::guest::memory::read_f32(at + 4 * k as u64)?;
+        }
+        Some(m)
+    }
+
     /// Its pause groups (hashes of their names). A pause that stops either stops the actor; 0 is in none.
     pub fn pause_groups(&self) -> Option<[u32; 2]> {
         let at = AT.get()?;
@@ -107,6 +117,8 @@ pub static AT: Given<At> = Given::new();
 pub struct IdentityAt {
     pub name: u64,
     pub position: u64,
+    /// Its rotation now, a 3x3 matrix by rows (what the placement's rotation is taken into).
+    pub rotation: u64,
 }
 
 pub static IDENTITY_AT: Given<IdentityAt> = Given::new();

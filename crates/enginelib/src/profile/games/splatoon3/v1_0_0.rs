@@ -158,8 +158,132 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     crate::profile::engines::modulesystem::engine::actor::actor::IDENTITY_AT.give(crate::profile::engines::modulesystem::engine::actor::actor::IdentityAt {
         name: 0x1f8,
         position: 0x28c,
+        // TotK 1.1.2's layout 0x28 lower (position +0x2b4 there); the code reads floats through +0x2ac.
+        rotation: 0x298,
     });
     crate::profile::engines::modulesystem::editor::picking::install();
+    super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    // engine::system::PauseMgr (types of 0x20 bytes: stops a u64 at +0x10, askers +0x18; things are records sorted by
+    // hash, a thing's bit its index), and the editor's freeze through the game's own DebugPause (PauseConfig).
+    crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
+        instance: 0x59aadd8,
+        hash: 0xf7694c,
+        release: 0x3e0a60c,
+        type_count: 0x0,
+        types: 0x8,
+        things: 0x18,
+        things_kind: crate::profile::engines::modulesystem::engine::system::pause_mgr::Things::Records { stride: 0x10 },
+        things_size: 0x10,
+        told: 0x38,
+        type_stops: 0x10,
+        stop_words: 1,
+        type_asked: 0x18,
+    });
+    crate::profile::engines::modulesystem::editor::freeze::EDITOR_PAUSE.give(crate::profile::engines::modulesystem::editor::freeze::EditorPause::Game(c"DebugPause"));
+    // PlacementMgr and its PreActors: add / spawn / free / show as TotK 1.1.2's; let go has
+    // no function of its own here (free alone), take out and ask to spawn are inline in the game (composed the same way).
+    // Checked live: groups step 0x50, PreActors 0x110, hash +0x98, actor +0x88 pointing back through actor +0x348.
+    #[cfg(nx_runtime)]
+    {
+        use crate::profile::engines::modulesystem::{placement_mgr, pre_actor};
+        placement_mgr::AT.give(placement_mgr::At {
+            instance: 0x59a3ea0,
+            add: 0x3ce87dc,
+            let_go: None,
+            free: 0x3ce76a0,
+            spawn: 0x3ce4870,
+            ask_spawn: placement_mgr::AskSpawn::Spawn,
+            take_out: placement_mgr::TakeOut::Inline { flags: 0xa8, taken_out: 1 << 23, hidden: 0x80_0700, hide: 0x3ce4ec0 },
+            show: 0x3ce4ba0,
+            group_count: 0x78,
+            groups: 0x80,
+            group_stride: 0x50,
+            group_capacity: 0,
+            group_pre_actors: 8,
+            no_group: 0xffff_ffff,
+        });
+        pre_actor::AT.give(pre_actor::At {
+            size: 0x110,
+            actor_type: 0x80,
+            actor: 0x88,
+            hash: 0x98,
+            type_name: 0x10,
+            type_name_held: true,
+            flags: 0xa8,
+            flag_taken_out: 1 << 23,
+            flags_hidden: 0x80_0700,
+            flag_of_entry: 1 << 28,
+            in_use: 0x110,
+            // SRTHash, the entry's Dynamic and Phive (document, node), its GroupGUID index, its Name.
+            copied: [(0xa0, 4), (0xb0, 16), (0xc0, 16), (0x10c, 2), (0xf8, 8)],
+            static_compound: 0x108,
+        });
+        // The scene file loader's delegate that fills a PreActor in from its entry (vtable main+0x575cdf0, its method
+        // main+0x3d01298; entry: Translate +0, Rotate +0xc, Scale +0x18, Hash +0x38).
+        crate::profile::engines::modulesystem::editor::live_edits::install(
+            base,
+            mem_space,
+            0x575cdf0,
+            crate::profile::engines::modulesystem::editor::live_edits::At {
+                delegate_entry: 0x18,
+                delegate_placed: 0x20,
+                entry_position: 0x0,
+                entry_rotation: 0xc,
+                entry_scale: 0x18,
+                entry_hash: 0x38,
+                fill_in: 0x3d01298,
+            },
+        );
+    }
+    crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
+        .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.100.rstbl.byml" });
+    // SplSceneMgr (static main+0x582d908, change request main+0x3028c04 as the sequences' SplSeqChangeScene and the
+    // Plaza's walk-through call it), the engine scene manager's pending flag, and the versus settings the Plaza's
+    // walk-through sets (main+0x2ff1c00: mode 2, Turf War, 3600 s) under its lock.
+    super::scene_mgr::AT.give(super::scene_mgr::At {
+        instance: 0x582d908,
+        change: 0x3028c04,
+        busy: 0x2a9,
+        engine_instance: 0x59aab20,
+        engine_flags: 0x2f0,
+        settings: 0x58e42f8,
+        settings_writer: 0xd0,
+        versus: 0x6548,
+        lock: 0xf8,
+        lock_fn: 0x3e99fd0,
+        unlock_fn: 0x3e99ff0,
+        mode: 0x38,
+        rule: 0x3c,
+        time: 0xa0,
+        walk_single: 2,
+        turf_war: 0,
+        walk_time: 3600,
+        stages: &["Vss_Yunohana", "Vss_District00", "Vss_Yagara", "Vss_Temple00", "Vss_Scrap00", "Vss_Kaisou03", "Vss_Upland03", "Vss_Carousel"],
+    });
+    // The editor's stand-in shapes for model-less actors: the game's locator table (no primitive models named here).
+    crate::profile::engines::modulesystem::editor::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
+    // agl's DevTools and sead::GraphicsContext as TotK 1.1.2's (the same constructor and apply; beginDrawImm takes agl's
+    // draw_imm program at index 58 of its shader table, TotK's 60); the editor's debug drawing into the world layer "Main".
+    #[cfg(nx_runtime)]
+    {
+        crate::profile::libs::agl_dev_tools::AT.give(crate::profile::libs::agl_dev_tools::At {
+            context_size: 0x80,
+            depth_test: 0x0,
+            depth_write: 0x1,
+            cull_face: 0x65,
+            graphics_context_new: 0x3588f30,
+            graphics_context_apply: 0x3588fcc,
+            begin_draw_imm: 0x35edf6c,
+            draw_line_imm: 0x35edd34,
+            draw_axis_imm: 0x35eed94,
+        });
+        crate::profile::engines::modulesystem::editor::debug_draw::install(crate::profile::engines::modulesystem::editor::debug_draw::At {
+            world_layer: "Main",
+            camera_matrix: 0x8,
+            camera_position: 0x38,
+            projection_matrix: 0xc,
+        });
+    }
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {
         crate::profile::libs::agl_renderer::install(

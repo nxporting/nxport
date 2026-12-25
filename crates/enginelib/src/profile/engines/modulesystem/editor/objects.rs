@@ -174,11 +174,13 @@ impl View {
         let d = [0, 1, 2].map(|k| at[k] - self.eye[k]);
         let on = |a: [f32; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
         let away = on(self.ahead());
-        if away < 0.1 {
+        // (Also a point that is not a number: no place in the picture.)
+        if !(away >= 0.1) {
             return None;
         }
         let (x, y) = (on(self.axis(0)) / (away * self.up * self.aspect), on(self.axis(1)) / (away * self.up));
-        Some([(x + 1.0) / 2.0 * w, (1.0 - y) / 2.0 * h])
+        let p = [(x + 1.0) / 2.0 * w, (1.0 - y) / 2.0 * h];
+        p.iter().all(|v| v.is_finite()).then_some(p)
     }
 }
 

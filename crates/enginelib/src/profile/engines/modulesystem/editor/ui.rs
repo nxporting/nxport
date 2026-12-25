@@ -52,6 +52,10 @@ struct State {
     press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
     /// This frame's click ended a keyboard transform (it selects nothing).
     modal_click: bool,
+    /// Where the middle button went down during a keyboard transform (it picks the axis while held).
+    pick_from: Option<[f32; 2]>,
+    /// The Visibility window's search.
+    vis_filter: String,
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
@@ -94,6 +98,8 @@ impl Default for State {
             pressed: None,
             press_pick: None,
             modal_click: false,
+            pick_from: None,
+            vis_filter: String::new(),
             insp_split: 0.6,
             document: Document::default(),
             pending: None,
@@ -121,6 +127,8 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
         Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
         Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
+        Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
+        Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| actor_panel::draw(ui, &mut st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
@@ -174,7 +182,9 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
         }
     }
     super::session::update();
-    st.camera.update(ui, st.game, st.game_hovered);
+    // (Not during a keyboard transform, as Blender's: there the middle button picks the axis.)
+    let steer = st.game_hovered && st.gizmo.modal.is_none();
+    st.camera.update(ui, st.game, steer);
     handles(ui, st);
     click_select(ui, st, &project);
 }
@@ -282,12 +292,26 @@ fn handle_color(part: Part, held: bool) -> [f32; 4] {
     [c[0], c[1], c[2], ALPHA[held as usize]]
 }
 
+/// Puts the selected object at `to`: a map entry through the document (undoable, saved), a runtime actor live only.
+fn place(st: &mut State, hash: u64, runtime: bool, to: objects::Transform) {
+    if runtime {
+        super::with(|b| b.place_runtime(hash, to));
+    } else {
+        st.document.set(hash, to, true);
+    }
+}
+
 /// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike); G / R / S do the same
-/// from the keyboard.
+/// from the keyboard; Shift+D copies it.
 fn handles(ui: &Ui, st: &mut State) {
     let view = super::with(|b| b.view()).flatten();
-    let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now));
-    let (Some(view), Some((hash, mut now))) = (view, selected) else { return st.gizmo.let_go() };
+    // A map entry, or an actor the game spawned at run time that was made from a placement (moved live, not kept).
+    let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now, false)).or_else(|| {
+        let actor = st.document.runtime()?;
+        // Not one the game places anew every frame (worn, carried): handles there would move nothing.
+        super::with(|b| b.runtime_placed(actor)).flatten().filter(|p| !p.set_by_game).map(|p| (actor, p.world, true))
+    });
+    let (Some(view), Some((hash, mut now, runtime))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();
     // In the Game window's picture (none yet before the window's first frame).
     let [gx, gy, gw, gh] = st.game;
@@ -319,6 +343,13 @@ fn handles(ui: &Ui, st: &mut State) {
     // held, so S is free.)
     st.modal_click = false;
     if !io.want_text_input() && st.game_hovered && st.gizmo.modal.is_none() && !ui.is_mouse_down(MouseButton::Right) {
+        // Shift+D: a copy, moved from the keyboard right away, as Blender's (Esc leaves it where the original is).
+        if io.key_shift() && ui.is_key_pressed(Key::D) {
+            if !runtime && st.document.duplicate(hash).is_some() {
+                st.gizmo.begin_modal(Mode::Move, &now, mouse);
+            }
+            return;
+        }
         for (key, mode) in [(Key::G, Mode::Move), (Key::R, Mode::Turn), (Key::S, Mode::Size)] {
             if ui.is_key_pressed(key) {
                 st.gizmo.begin_modal(mode, &now, mouse);
@@ -328,8 +359,18 @@ fn handles(ui: &Ui, st: &mut State) {
     if st.gizmo.modal.is_some() {
         for (key, k) in [(Key::X, 0), (Key::Y, 1), (Key::Z, 2)] {
             if !io.want_text_input() && ui.is_key_pressed(key) {
-                st.gizmo.modal_axis(k);
+                st.gizmo.modal_axis(k, io.key_shift());
             }
+        }
+        // The middle button dragged toward an axis holds it, as Blender's.
+        if ui.is_mouse_clicked(MouseButton::Middle) {
+            st.pick_from = Some(mouse);
+        }
+        if !ui.is_mouse_down(MouseButton::Middle) {
+            st.pick_from = None;
+        }
+        if let Some(from) = st.pick_from {
+            st.gizmo.modal_pick(&view, size, from, mouse);
         }
         // A value typed in, as Blender's numeric input.
         if !io.want_text_input() {
@@ -347,13 +388,13 @@ fn handles(ui: &Ui, st: &mut State) {
             }
         }
         if let Some(to) = st.gizmo.apply_modal(&view, size, mouse) {
-            st.document.set(hash, to, true);
+            place(st, hash, runtime, to);
             // Drawn where the object is going this frame, so the handles stay with the mouse.
             now = to;
         }
         if ui.is_key_pressed(Key::Escape) || ui.is_mouse_clicked(MouseButton::Right) {
             if let Some(from) = st.gizmo.end_modal() {
-                st.document.set(hash, from, true);
+                place(st, hash, runtime, from);
                 now = from;
             }
             st.document.finish_drag();
@@ -367,7 +408,7 @@ fn handles(ui: &Ui, st: &mut State) {
         st.gizmo.press(&view, size, &now, mouse);
     }
     if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
-        st.document.set(hash, to, true);
+        place(st, hash, runtime, to);
         now = to;
     }
     let draw = ui.get_background_draw_list();
@@ -478,6 +519,37 @@ fn handles(ui: &Ui, st: &mut State) {
 }
 
 /// The Assets window; a map double-clicked there opens in the Map file window.
+/// The actor types shown as primitive models (things without a model of their own), each with how many are spawned and
+/// whether it is drawn; a search narrows the list.
+fn visibility(ui: &Ui, st: &mut State) {
+    if super::with(|b| b.primitives_shown()).flatten() != Some(true) {
+        ui.text_disabled("Primitive models are hidden (View).");
+        return;
+    }
+    ui.set_next_item_width(-160.0);
+    ui.input_text("##vis_filter", &mut st.vis_filter).hint("search types").build();
+    let filter = st.vis_filter.to_lowercase();
+    let types: Vec<(String, usize, bool)> =
+        super::debug_draw::types().into_iter().filter(|t| filter.is_empty() || t.0.to_lowercase().contains(&filter)).collect();
+    ui.same_line();
+    if ui.button("Show all") {
+        types.iter().for_each(|t| super::debug_draw::set_hidden(&t.0, false));
+    }
+    ui.same_line();
+    if ui.button("Hide all") {
+        types.iter().for_each(|t| super::debug_draw::set_hidden(&t.0, true));
+    }
+    ui.separator();
+    ui.child_window("##vis_list").build(ui, || {
+        for (name, count, hidden) in &types {
+            let mut shown = !hidden;
+            if ui.checkbox(format!("{name}  ({count})##vis_{name}"), &mut shown) {
+                super::debug_draw::set_hidden(name, !shown);
+            }
+        }
+    });
+}
+
 fn assets(ui: &Ui, st: &mut State) {
     if let Some(super::assets_panel::Ask::OpenMap(path)) = st.assets.draw(ui) {
         st.path = path;
@@ -491,6 +563,59 @@ const CLICK: f32 = 4.0;
 
 /// A click in the game's picture selects what is there; where there is nothing, nothing any more. What is there is
 /// looked for from the press on, so it is known by the time the button is let go.
+/// Origin dots of the shown primitive models (actors without a model of their own), as Blender draws object origins
+/// (its theme's "Object Origin Size", 6 points): drawn over the Game window; the one under `mouse` (its dot, or a box's
+/// edge within the drawn line's width), if any.
+fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
+    const ORIGIN_SIZE: f32 = 6.0;
+    // The wireframe's colour (debug_draw), faint.
+    const AREA_FACE: [f32; 4] = [0.7, 0.7, 0.7, 0.04];
+    let origins = super::debug_draw::origins();
+    if origins.is_empty() || !crate::host::workspace::is_active() {
+        return None;
+    }
+    let near_edge = |a: [f32; 2], b: [f32; 2]| {
+        let (d, m) = ([b[0] - a[0], b[1] - a[1]], [mouse[0] - a[0], mouse[1] - a[1]]);
+        let t = ((m[0] * d[0] + m[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
+        (m[0] - t * d[0]).hypot(m[1] - t * d[1]) <= super::debug_draw::LINE_WIDTH
+    };
+    let view = super::with(|b| b.view()).flatten()?;
+    let [gx, gy, gw, gh] = st.game;
+    if gw <= 0.0 || gh <= 0.0 {
+        return None;
+    }
+    let draw = ui.get_background_draw_list();
+    let r = ORIGIN_SIZE / 2.0;
+    let mut under = None;
+    for shown in origins.iter() {
+        let (pre_actor, at) = (shown.pre_actor, shown.origin);
+        // Faint faces, so a volume reads as one (each face whole on screen or not at all).
+        for face in &shown.faces {
+            let pts: Option<Vec<[f32; 2]>> = face.iter().map(|w| view.project(*w, [gw, gh]).map(|p| [p[0] + gx, p[1] + gy])).collect();
+            if let Some(pts) = pts {
+                draw.add_polyline(pts, AREA_FACE).filled(true).build();
+            }
+        }
+        if under.is_none() {
+            let on = |w: [f32; 3]| view.project(w, [gw, gh]).map(|p| [p[0] + gx, p[1] + gy]);
+            if shown.edges.iter().any(|[a, b]| on(*a).zip(on(*b)).is_some_and(|(a, b)| near_edge(a, b))) {
+                under = Some(pre_actor);
+            }
+        }
+        let Some(p) = view.project(at, [gw, gh]) else { continue };
+        let c = [p[0] + gx, p[1] + gy];
+        if c[0] < gx || c[1] < gy || c[0] > gx + gw || c[1] > gy + gh {
+            continue;
+        }
+        draw.add_circle(c, r, [1.0, 1.0, 1.0, 0.9]).filled(true).build();
+        draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+        if (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r {
+            under = Some(pre_actor);
+        }
+    }
+    under
+}
+
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     if let Some(found) = super::with(|b| b.picked()).flatten() {
         if let Some(p) = st.press_pick.as_mut() {
@@ -499,11 +624,15 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     }
     let io = ui.io();
     let at = io.mouse_pos();
+    let origin = origin_under(ui, st, at);
     if ui.is_mouse_clicked(MouseButton::Left) {
         // With Option held a drag moves a camera; the click that keeps a keyboard transform selects nothing.
         st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging() && !st.modal_click).then_some(at);
         let [x, y, w, h] = st.game;
-        if st.pressed.is_some() && w > 0.0 && h > 0.0 {
+        if st.pressed.is_some() && origin.is_some() {
+            // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
+            st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
+        } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
             super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
             st.press_pick = Some((None, false));
         }
@@ -573,19 +702,28 @@ impl Camera {
 
     /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
     fn flown(&mut self, ui: &Ui, dragged: [f32; 2], hovered: bool) -> &'static str {
+        // The right button pressed on the picture takes the keyboard from any text field, so the keys fly at once.
+        if hovered && ui.is_mouse_clicked(MouseButton::Right) {
+            ui.set_window_focus(None);
+        }
         let io = ui.io();
+        let held = ui.is_mouse_down(MouseButton::Right);
         let mut flight = objects::Flight::default();
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
             let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
             flight.fast = io.key_shift();
-            // As Blender's walk: the keys fly while the right button is held (G / R / S edit otherwise).
-            if ui.is_mouse_down(MouseButton::Right) {
+            // As Blender's walk: the keys fly while the right button is held (G / R / S edit otherwise); the arrows and
+            // Page Up / Down, which no editing key uses, at any time.
+            if held {
                 flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
                 flight.rise = axis(Key::E, Key::Q);
+            } else if !ui.is_any_item_active() {
+                flight.go = [axis(Key::RightArrow, Key::LeftArrow), axis(Key::UpArrow, Key::DownArrow)];
+                flight.rise = axis(Key::PageUp, Key::PageDown);
             }
         }
         if hovered {
-            if ui.is_mouse_down(MouseButton::Right) {
+            if held {
                 let [x, y] = dragged;
                 flight.turn = [x * TURN, -y * TURN];
             }
@@ -595,7 +733,7 @@ impl Camera {
         }
         flight.speed = self.speed;
         super::with(|b| b.fly_camera(Some(flight)));
-        "Free camera: hold the right button to look around and fly (W A S D, Q E down and up, Shift faster); scroll sets the speed; G R S move, turn, size the selected (X Y Z for an axis)"
+        "Free camera: hold the right button to look around and fly (W A S D, Q E down and up, Shift faster), or fly with the arrows (Page Up / Down); scroll sets the speed; G R S move, turn, size the selected (X Y Z for an axis)"
     }
 
     /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for
@@ -795,7 +933,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     let shown: Vec<&objects::EditorObject> = st.insp.iter().filter(named).collect();
     let before = st.insp_sel;
     // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
-    let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor");
+    let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor" && o.kind != "Runtime");
     let height = ui.content_region_avail()[1];
     let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
     ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &shown, 0, !needle.is_empty(), &mut st.insp_sel));
@@ -803,6 +941,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
         st.document.select(selected.id, kind, &Project::current(&st.mod_name));
+        crate::host::workspace::show("ed_selected");
+    }
+    // An actor the game spawned: selected as a click on it in the world selects it.
+    if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Runtime") {
+        st.document.select_runtime(selected.id);
         crate::host::workspace::show("ed_selected");
     }
     if !details {
@@ -1228,7 +1371,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + self.doc_changed as usize + self.out.len()
+        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize
     }
 
     /// Has the game write everything changed into the mod.
@@ -1242,6 +1385,8 @@ impl State {
             return;
         }
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
+        let asset = self.assets.changed();
+        self.assets.saved();
         self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
@@ -1250,6 +1395,9 @@ impl State {
                 // The map file first: the actors' changes go into it where it is theirs.
                 if let Some((file, doc)) = &changed {
                     bcett::stage(&mut out, &project, file, doc)?;
+                }
+                if let Some((file, doc)) = &asset {
+                    super::asset_save::stage(&mut out, &project, file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;

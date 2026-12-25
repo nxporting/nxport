@@ -25,11 +25,15 @@ pub(super) struct InFlight {
 /// start time if no GPU work precedes them in it, else its end time (nanoseconds, host clock). Until then they hold the
 /// CPU time at encode. Games' dynamic resolution (a start / end pair per frame, read frames later) measures the GPU
 /// through them.
-pub(super) fn resolve_timestamps(cb: &ProtocolObject<dyn MTLCommandBuffer>, reports: &[(u64, bool)]) {
+pub(super) fn resolve_timestamps(serial: u64, cb: &ProtocolObject<dyn MTLCommandBuffer>, reports: &[(u64, bool)]) {
     let (start, end) = (cb.GPUStartTime(), cb.GPUEndTime());
     if !(end > 0.0 && start > 0.0) {
         return; // no GPU timing (error): the provisional CPU times stay
     }
+    // On the GPU's clock without the gaps where it waited for us to encode (see note_gpu_times).
+    note_gpu_times(serial, cb);
+    let idle = idle_before(serial);
+    let (start, end) = (start - idle, end - idle);
     static LOG: OnceLock<bool> = OnceLock::new();
     let log = *LOG.get_or_init(|| crate::settings::get().log.log_timestamps);
     for &(addr, at_start) in reports {
@@ -55,6 +59,50 @@ pub(super) fn resolve_timestamps(cb: &ProtocolObject<dyn MTLCommandBuffer>, repo
             p.add(1).write_unaligned(v);
         }
     }
+}
+
+/// The GPU's clock as the game sees it: on the Switch the game submits faster than the GPU runs, so a span between two
+/// of its timestamps is GPU work (games size their dynamic resolution by it); here the GPU idles between command
+/// buffers while the next one is still being translated. Each completed command buffer, in serial order, adds the gap
+/// before it to the idle left out; timestamps in it are read with the idle as of that buffer.
+struct GpuClock {
+    last_serial: u64,
+    last_end: f64,
+    idle: f64,
+    /// The idle as of recent serials.
+    at: std::collections::VecDeque<(u64, f64)>,
+}
+
+static GPU_CLOCK: std::sync::Mutex<GpuClock> =
+    std::sync::Mutex::new(GpuClock { last_serial: 0, last_end: 0.0, idle: 0.0, at: std::collections::VecDeque::new() });
+
+/// A command buffer completed: its GPU times join the clock (once per serial, in order: the fence watcher and the
+/// retirer both see every buffer, whichever first).
+pub(super) fn note_gpu_times(serial: u64, cb: &ProtocolObject<dyn MTLCommandBuffer>) {
+    let (start, end) = (cb.GPUStartTime(), cb.GPUEndTime());
+    if !(end > 0.0 && start > 0.0) {
+        return;
+    }
+    let mut c = GPU_CLOCK.lock().unwrap();
+    if serial <= c.last_serial {
+        return;
+    }
+    if c.last_end > 0.0 && start > c.last_end {
+        c.idle += start - c.last_end;
+    }
+    c.last_end = c.last_end.max(end);
+    c.last_serial = serial;
+    let idle = c.idle;
+    c.at.push_back((serial, idle));
+    // As many as can be in flight and waiting for their reports to be written.
+    while c.at.len() > 64 {
+        c.at.pop_front();
+    }
+}
+
+fn idle_before(serial: u64) -> f64 {
+    let c = GPU_CLOCK.lock().unwrap();
+    c.at.iter().find(|e| e.0 == serial).map_or(c.idle, |e| e.1)
 }
 
 /// Serial of the last committed command buffer and of the last one known complete (Metal runs a queue's command buffers
@@ -119,8 +167,9 @@ pub(super) fn retire_oldest(g: &Gfx, only_if_done: bool) -> bool {
     };
     let prev = entry.cb.clone();
     wait_or_abort(&prev, &entry.labels);
+    note_gpu_times(entry.serial, &prev);
     if let Some(list) = entry.ts.lock().unwrap().take() {
-        resolve_timestamps(&prev, &list);
+        resolve_timestamps(entry.serial, &prev, &list);
     }
     if journal_on() && (!entry.occl.is_empty() || entry.occl_watched.is_some()) {
         let (s0, e0) = (prev.GPUStartTime(), prev.GPUEndTime());
@@ -274,11 +323,16 @@ pub(super) fn push_inflight(st: &mut State, cb: Retained<ProtocolObject<dyn MTLC
                 }
             }
             if let Some(list) = ts.lock().unwrap().take() {
-                resolve_timestamps(&cbs.0, &list);
+                resolve_timestamps(serial, &cbs.0, &list);
             }
         }))
     } else {
-        None
+        // The GPU clock sees this buffer complete too (it may carry no reports of its own).
+        let cbs = SendCb(cb.clone());
+        Some(Box::new(move || {
+            let cbs = cbs;
+            note_gpu_times(serial, &cbs.0);
+        }))
     };
     if fence_guard::watch(serial, &cb, on_done) {
         occl.clear();

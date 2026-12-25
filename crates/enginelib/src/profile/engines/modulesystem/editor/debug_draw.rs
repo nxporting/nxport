@@ -9,13 +9,11 @@ use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primit
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
 
-/// The world's layer (others: the inventory's 3D models, ...).
-const WORLD_LAYER: &str = "Main_3D_0";
-
 /// How far from the camera primitive models are drawn.
 const DRAW_DISTANCE: f32 = 200.0;
-const COLOR: dev::Color = [0.2, 0.9, 1.0, 1.0];
-const LINE_WIDTH: f32 = 1.5;
+const COLOR: dev::Color = [0.7, 0.7, 0.7, 1.0];
+/// Wide enough to click (boxes are selected by their edges).
+pub const LINE_WIDTH: f32 = 3.0;
 /// The selected actor's axes.
 const AXIS_LENGTH: f32 = 2.0;
 const AXIS_WIDTH: f32 = 3.0;
@@ -61,6 +59,25 @@ pub fn show(on: bool) {
     SHOW.store(on, Ordering::Relaxed);
 }
 
+/// The types of the spawned actors with a primitive model (and how many), and those the editor hides.
+static TYPES: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+static HIDDEN: Mutex<std::collections::BTreeSet<String>> = Mutex::new(std::collections::BTreeSet::new());
+
+/// The shown types with their counts and whether each is hidden.
+pub fn types() -> Vec<(String, usize, bool)> {
+    let hidden = HIDDEN.lock().unwrap();
+    TYPES.lock().unwrap().iter().map(|(t, n)| (t.clone(), *n, hidden.contains(t))).collect()
+}
+
+/// Hides or shows the primitive models of actor type `name` (listed again at the next frame).
+pub fn set_hidden(name: &str, hide: bool) {
+    let mut hidden = HIDDEN.lock().unwrap();
+    let changed = if hide { hidden.insert(name.to_string()) } else { hidden.remove(name) };
+    if changed {
+        LISTED_AT.store(u64::MAX, Ordering::Relaxed);
+    }
+}
+
 /// The actor registry's change count the shown list was made at.
 static LISTED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
 
@@ -72,21 +89,130 @@ fn start_refresh() {
     }
 }
 
+/// Each shown primitive model's actor (its PreActor), where it is placed, and its boxes' edges in the world, each frame
+/// while they are shown: the editor draws their origins and selects by them and by the edges.
+pub struct Shown {
+    pub pre_actor: u64,
+    pub origin: [f32; 3],
+    /// Every line drawn for it, in the world.
+    pub edges: Vec<[[f32; 3]; 2]>,
+    /// Its boxes' faces (corner quads), in the world.
+    pub faces: Vec<[[f32; 3]; 4]>,
+}
+
+static ORIGINS: Mutex<Vec<Shown>> = Mutex::new(Vec::new());
+
+/// The shown primitive models.
+pub fn origins() -> std::sync::MutexGuard<'static, Vec<Shown>> {
+    if !SHOW.load(Ordering::Relaxed) {
+        ORIGINS.lock().unwrap().clear();
+    }
+    ORIGINS.lock().unwrap()
+}
+
+/// The lines drawn for a primitive (as draw_shape draws them) and its boxes' faces, in the world, placed at (position,
+/// rotation by rows, scale) as drawn.
+fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9], [f32; 3])) -> (Vec<[Vec3; 2]>, Vec<[Vec3; 4]>) {
+    let sized = primitive.sized.map(|(f, k)| f(scale, k));
+    let shapes = sized.as_deref().unwrap_or(&primitive.shapes);
+    let s = if primitive.sized.is_some() { [1.0; 3] } else { scale };
+    let world = |p: Vec3| -> Vec3 { std::array::from_fn(|r| (0..3).map(|c| rot[r * 3 + c] * p[c] * s[c]).sum::<f32>() + pos[r]) };
+    let (mut lines, mut faces) = (Vec::new(), Vec::new());
+    let arc = |lines: &mut Vec<[Vec3; 2]>, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32| {
+        let at = |t: f32| world(add(c, add(scale_v(u, r * t.cos()), scale_v(v, r * t.sin()))));
+        for i in 0..CIRCLE {
+            let (a, b) = (from + (to - from) * i as f32 / CIRCLE as f32, from + (to - from) * (i + 1) as f32 / CIRCLE as f32);
+            lines.push([at(a), at(b)]);
+        }
+    };
+    let tau = std::f32::consts::TAU;
+    for shape in shapes {
+        match *shape {
+            Shape::Box { min, max } => {
+                let c = |i: usize| world([if i & 1 != 0 { max[0] } else { min[0] }, if i & 2 != 0 { max[1] } else { min[1] }, if i & 4 != 0 { max[2] } else { min[2] }]);
+                for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+                    lines.push([c(a), c(b)]);
+                }
+                for q in [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]] {
+                    faces.push(q.map(c));
+                }
+            }
+            Shape::Sphere { center, radius } => {
+                for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
+                    arc(&mut lines, center, u, v, radius, 0.0, tau);
+                }
+            }
+            Shape::Cylinder { a, b, radius } | Shape::Capsule { a, b, radius } => {
+                let (u, v) = perpendicular(sub(b, a));
+                for c in [a, b] {
+                    arc(&mut lines, c, u, v, radius, 0.0, tau);
+                }
+                for k in 0..4 {
+                    let t = k as f32 * std::f32::consts::FRAC_PI_2;
+                    let off = add(scale_v(u, radius * t.cos()), scale_v(v, radius * t.sin()));
+                    lines.push([world(add(a, off)), world(add(b, off))]);
+                }
+            }
+            Shape::Cone { base, apex, radius } => {
+                let (u, v) = perpendicular(sub(apex, base));
+                arc(&mut lines, base, u, v, radius, 0.0, tau);
+                for k in 0..4 {
+                    let t = k as f32 * std::f32::consts::FRAC_PI_2;
+                    lines.push([world(add(base, add(scale_v(u, radius * t.cos()), scale_v(v, radius * t.sin())))), world(apex)]);
+                }
+            }
+            Shape::Hemisphere { center, up, radius } => {
+                let (u, v) = perpendicular(up);
+                let up = normalize(up);
+                arc(&mut lines, center, u, v, radius, 0.0, tau);
+                for side in [u, v] {
+                    arc(&mut lines, center, side, up, radius, 0.0, std::f32::consts::PI);
+                }
+            }
+        }
+    }
+    (lines, faces)
+}
+
+fn scale_v(a: Vec3, s: f32) -> Vec3 {
+    scale(a, s)
+}
+
 fn refresh() {
     use crate::profile::engines::modulesystem::engine::actor::actor_mgr::{self, ActorMgr};
     if !SHOW.load(Ordering::Relaxed) {
         return;
+    }
+    {
+        let now: Vec<Shown> = SHOWN
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(p, h, primitive)| {
+                let placed = PreActor(*p).placement(*h)?;
+                let (edges, faces) = shape_geometry(primitive, placed);
+                Some(Shown { pre_actor: *p, origin: placed.0, edges, faces })
+            })
+            .collect();
+        *ORIGINS.lock().unwrap() = now;
     }
     let now = actor_mgr::changes();
     if LISTED_AT.swap(now, Ordering::Relaxed) == now {
         return;
     }
     let Some(mgr) = ActorMgr::instance() else { return };
+    let hidden = HIDDEN.lock().unwrap().clone();
+    let mut types: std::collections::BTreeMap<String, usize> = Default::default();
     // SAFETY: as part of the game's frame, on its thread.
     let list: Vec<(u64, u64, Arc<Primitive>)> = unsafe { mgr.placed() }
         .into_iter()
-        .filter_map(|s| Some((s.pre_actor, s.hash, banc_primitive::lookup(&s.type_name)?)))
+        .filter_map(|s| {
+            let primitive = banc_primitive::lookup(&s.type_name)?;
+            *types.entry(s.type_name.clone()).or_default() += 1;
+            (!hidden.contains(&s.type_name)).then_some((s.pre_actor, s.hash, primitive))
+        })
         .collect();
+    *TYPES.lock().unwrap() = types.into_iter().collect();
     // Swapped, so the old list is freed after the lock: drawing waits on it.
     let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
 }
@@ -94,21 +220,24 @@ fn refresh() {
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
-    layer == WORLD_LAYER && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::host::workspace::is_active())
+    AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::host::workspace::is_active())
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let list = SHOWN.lock().unwrap();
+    let selected = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()).map(|s| s.0);
+    // A selected primitive model is shown in the selection's colour (no box of its own then).
+    let selected_shown = SHOW.load(Ordering::Relaxed) && selected.is_some_and(|p| list.iter().any(|e| e.0 == p));
     if SHOW.load(Ordering::Relaxed) && !list.is_empty() {
-        draw_primitives(d.ctx, d.camera, d.projection, &list);
+        draw_primitives(d.ctx, d.camera, d.projection, &list, selected);
     }
     drop(list);
     if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()) {
-        draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash);
+        draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash, !selected_shown);
     }
 }
 
-unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64) {
+unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash: u64, with_box: bool) {
     let placed = PreActor(pre_actor).placement(hash);
     let bounds = crate::profile::engines::modulesystem::editor::picking::selected_bounds(hash);
     if placed.is_none() && bounds.is_none() {
@@ -120,7 +249,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         return;
     }
     // A box where the one selected has no outline (metal/outline.rs): a handle, or a GPU backend without outlines.
-    if let Some(b) = bounds.filter(|_| !crate::profile::engines::modulesystem::editor::picking::outlined()) {
+    if let Some(b) = bounds.filter(|_| with_box && !crate::profile::engines::modulesystem::editor::picking::outlined()) {
         DevTools::draw_bound_box_imm(ctx, &b.min, &b.max, &SELECTED_COLOR, SELECTED_WIDTH);
     }
     let Some((pos, rot, _)) = placed else { return };
@@ -132,7 +261,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
     DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
 }
 
-unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)]) {
+unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)], selected: Option<u64>) {
     let view_mtx = *((camera + l().camera_matrix) as *const [f32; 12]);
     let eye = *((camera + l().camera_position) as *const Vec3);
     let proj = (projection + l().projection_matrix) as *const [f32; 16];
@@ -145,11 +274,12 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         if !(d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= DRAW_DISTANCE * DRAW_DISTANCE) {
             continue;
         }
-        // The actor's local space seen from the camera: view * (translate * rotate * scale).
+        // The actor's local space seen from the camera: view * (translate * rotate * scale), or without the scale where
+        // the shapes are sized from it.
         let mut world = [0.0f32; 12];
         for r in 0..3 {
             for c in 0..3 {
-                world[r * 4 + c] = rot[r * 3 + c] * scale[c];
+                world[r * 4 + c] = rot[r * 3 + c] * if primitive.sized.is_some() { 1.0 } else { scale[c] };
             }
             world[r * 4 + 3] = pos[r];
         }
@@ -157,8 +287,16 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         if !DevTools::begin_draw_imm(ctx, &model_view, proj) {
             return;
         }
-        for shape in &primitive.shapes {
-            draw_shape(ctx, shape);
+        let sized = primitive.sized.map(|(f, k)| f(scale, k));
+        let shapes = sized.as_deref().unwrap_or(&primitive.shapes);
+        // No shape known (a type without a model and without a stand-in shape): its axes, as the selected one's.
+        if shapes.is_empty() {
+            const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+            DevTools::draw_axis_imm(ctx, &IDENTITY, AXIS_LENGTH, LINE_WIDTH, 1.0);
+        }
+        let pen = if selected == Some(*pre_actor) { (SELECTED_COLOR, SELECTED_WIDTH) } else { (COLOR, LINE_WIDTH) };
+        for shape in shapes {
+            draw_shape(ctx, shape, pen);
         }
     }
 }
@@ -174,44 +312,61 @@ fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
     m
 }
 
-unsafe fn draw_shape(ctx: u64, shape: &Shape) {
+unsafe fn draw_shape(ctx: u64, shape: &Shape, (color, width): (dev::Color, f32)) {
     match *shape {
-        Shape::Box { min, max } => DevTools::draw_bound_box_imm(ctx, &min, &max, &COLOR, LINE_WIDTH),
+        Shape::Box { min, max } => DevTools::draw_bound_box_imm(ctx, &min, &max, &color, width),
         Shape::Sphere { center, radius } => {
             for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
-                circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU);
+                circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
             }
         }
         Shape::Cylinder { a, b, radius } | Shape::Capsule { a, b, radius } => {
             let (u, v) = perpendicular(sub(b, a));
             for c in [a, b] {
-                circle(ctx, c, u, v, radius, 0.0, std::f32::consts::TAU);
+                circle(ctx, c, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
             }
             for k in 0..4 {
                 let t = k as f32 * std::f32::consts::FRAC_PI_2;
                 let off = add(scale(u, radius * t.cos()), scale(v, radius * t.sin()));
-                DevTools::draw_line_imm(ctx, &add(a, off), &add(b, off), &COLOR, LINE_WIDTH);
+                DevTools::draw_line_imm(ctx, &add(a, off), &add(b, off), &color, width);
             }
-            if let Shape::Capsule { .. } = shape {
+            if let Shape::Capsule { .. } = *shape {
                 // The half-spheres: two arcs over each end.
                 let axis = normalize(sub(b, a));
                 for (c, dir) in [(b, axis), (a, scale(axis, -1.0))] {
                     for side in [u, v] {
-                        circle(ctx, c, side, dir, radius, 0.0, std::f32::consts::PI);
+                        circle(ctx, c, side, dir, radius, 0.0, std::f32::consts::PI, (color, width));
                     }
                 }
+            }
+        }
+        Shape::Cone { base, apex, radius } => {
+            let (u, v) = perpendicular(sub(apex, base));
+            circle(ctx, base, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
+            for k in 0..4 {
+                let t = k as f32 * std::f32::consts::FRAC_PI_2;
+                let rim = add(base, add(scale(u, radius * t.cos()), scale(v, radius * t.sin())));
+                DevTools::draw_line_imm(ctx, &rim, &apex, &color, width);
+            }
+        }
+        Shape::Hemisphere { center, up, radius } => {
+            let (u, v) = perpendicular(up);
+            let up = normalize(up);
+            circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
+            for side in [u, v] {
+                circle(ctx, center, side, up, radius, 0.0, std::f32::consts::PI, (color, width));
             }
         }
     }
 }
 
 /// An arc of radius `r` around `c` in the plane of unit vectors `u`, `v`, from angle `from` to `to`.
-unsafe fn circle(ctx: u64, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32) {
+unsafe fn circle(ctx: u64, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32, (color, width): (dev::Color, f32)) {
     let at = |t: f32| add(c, add(scale(u, r * t.cos()), scale(v, r * t.sin())));
     let mut prev = at(from);
     for i in 1..=CIRCLE {
         let next = at(from + (to - from) * i as f32 / CIRCLE as f32);
-        DevTools::draw_line_imm(ctx, &prev, &next, &COLOR, LINE_WIDTH);
+        DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
         prev = next;
     }
 }
@@ -247,6 +402,8 @@ fn perpendicular(axis: Vec3) -> (Vec3, Vec3) {
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
+    /// The world's layer (others: the inventory's 3D models, ...).
+    pub world_layer: &'static str,
     /// sead::LookAtCamera: its view matrix (row-major 3x4) and position.
     pub camera_matrix: u64,
     pub camera_position: u64,

@@ -15,6 +15,14 @@ use crate::profile::engines::modulesystem::engine::framework::sp_step_rate;
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 
+/// Where a version's game has a pause type for its developers (Splatoon 3 1.0.0's DebugPause in its PauseConfig), the
+/// editor freezes the world with it; else (none given) with a type of its own (PAUSE, what it stops: STOPS).
+pub enum EditorPause {
+    Game(&'static CStr),
+}
+
+pub static EDITOR_PAUSE: crate::profile::given::Given<EditorPause> = crate::profile::given::Given::new();
+
 /// The editor's pause type, and what it stops.
 const PAUSE: &CStr = c"MapEditPause";
 const STOPS: [&CStr; 18] = [
@@ -66,12 +74,24 @@ pub fn apply() {
     if frozen() == on {
         return;
     }
-    let (Some(mgr), Some(hash)) = (PauseMgr::instance(), PauseMgr::hash(PAUSE)) else { return };
+    let pause = match EDITOR_PAUSE.get() {
+        Some(EditorPause::Game(name)) => *name,
+        _ => PAUSE,
+    };
+    let (Some(mgr), Some(hash)) = (PauseMgr::instance(), PauseMgr::hash(pause)) else { return };
     // The pause first: the slower steps are asked for only once it holds, so a pause that cannot be had leaves the game
     // as it was.
     if on {
-        let Some(stops) = STOPS.iter().map(|t| PauseMgr::hash(t)).collect::<Option<Vec<_>>>() else { return };
-        if mgr.add_type(hash, &stops).is_none() || mgr.request(hash).is_none() {
+        // A pause type of the game's (its developers'): asked for as it is; else the editor's own, added with what it
+        // stops.
+        let own = !matches!(EDITOR_PAUSE.get(), Some(EditorPause::Game(_)));
+        if own {
+            let Some(stops) = STOPS.iter().map(|t| PauseMgr::hash(t)).collect::<Option<Vec<_>>>() else { return };
+            if mgr.add_type(hash, &stops).is_none() {
+                return;
+            }
+        }
+        if mgr.request(hash).is_none() {
             return;
         }
     } else {

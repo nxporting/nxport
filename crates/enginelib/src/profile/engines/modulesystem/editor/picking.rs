@@ -57,6 +57,8 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 
 /// Each frame: what is looked for, and the selected one's bounds, as it may move.
 fn update() {
+    let runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0);
+    super::live_edits::track_runtime(runtime);
     // The depth target the view of the world is drawn against, as the game's view record names it.
     if let Some(b) = crate::gpu::try_backend() {
         use crate::profile::engines::modulesystem::editor::main_view;

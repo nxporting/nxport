@@ -6,6 +6,7 @@
 
 mod actor_pack;
 pub mod banc_primitive;
+pub mod asset_save;
 pub mod bcett;
 pub mod bphsc;
 pub mod byml;
@@ -18,6 +19,7 @@ pub mod load_around;
 pub mod main_view;
 pub mod assets;
 pub mod objects;
+pub mod pack_catalog;
 pub mod picking;
 pub mod session;
 
@@ -136,6 +138,30 @@ impl ModuleSystemEditor {
                 icon: None,
             });
         }
+        // The actors the game spawned at run time (the player, effects, ...): no map entry, by their type.
+        let runtime = Folder { name: "runtime".to_string(), icon: None, known_as: None };
+        use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+        let mut spawned: Vec<(String, u64, [f32; 3])> = Vec::new();
+        if let Some(mgr) = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance() {
+            // SAFETY: the editor lists objects on the game's main thread.
+            unsafe {
+                mgr.each(|a| {
+                    if a.map_entry().is_none() {
+                        spawned.push((Actor(a.0).name().unwrap_or_else(|| "?".to_string()), a.0, Actor(a.0).position().unwrap_or_default()));
+                    }
+                })
+            };
+        }
+        spawned.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (name, actor, [x, y, z]) in spawned {
+            out.push(EditorObject {
+                id: actor,
+                kind: "Runtime",
+                label: format!("{x:.0}, {y:.0}, {z:.0}"),
+                path: vec![runtime.clone(), Folder { name, icon: None, known_as: None }],
+                icon: None,
+            });
+        }
         out
     }
 
@@ -225,6 +251,15 @@ impl ModuleSystemEditor {
     /// camera's live state.
     pub fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
         main_view::drawn_view().or_else(|| (camera::CAMERA.get()?.view)())
+    }
+
+    /// Where the selected runtime actor is placed, if it was made from a placement (see live_edits::runtime_placement).
+    pub fn runtime_placed(&self, actor: u64) -> Option<live_edits::RuntimePlaced> {
+        live_edits::runtime_placed(actor)
+    }
+
+    pub fn place_runtime(&self, actor: u64, transform: Transform) {
+        crate::profile::game_thread::post(move || live_edits::place_runtime(actor, &transform));
     }
 
     pub fn put_all_back(&self) {

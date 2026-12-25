@@ -19,6 +19,10 @@ pub enum Shape {
     Cylinder { a: Vec3, b: Vec3, radius: f32 },
     /// A capsule between the centres of its two half-spheres.
     Capsule { a: Vec3, b: Vec3, radius: f32 },
+    /// A cone: the disc of `radius` around `base`, narrowing to `apex`.
+    Cone { base: Vec3, apex: Vec3, radius: f32 },
+    /// The half of a sphere on the side of `up`.
+    Hemisphere { center: Vec3, up: Vec3, radius: f32 },
 }
 
 /// An actor type's primitive model: the model the editor named and the physics shape it stands for.
@@ -26,7 +30,14 @@ pub enum Shape {
 pub struct Primitive {
     pub model: String,
     pub shapes: Vec<Shape>,
+    /// Where the shapes are given in the actor's own space before its placement scale: none. Where a version sizes them
+    /// from the placement scale itself: (the placement scale and this factor -> the shapes in the unscaled space, factor).
+    pub sized: Option<(fn(Vec3, f32) -> Vec<Shape>, f32)>,
 }
+
+/// A version's own stand-in shapes for actor types (in place of the primitive models named in actor parameters): the
+/// actor type's name -> its primitive.
+pub static STAND_IN: crate::profile::given::Given<fn(&str) -> Option<Primitive>> = crate::profile::given::Given::new();
 
 /// The actor parameters' key naming the editor's primitive model.
 const PRIMITIVE_KEY: &str = "BancPrimitiveModelComponentRef";
@@ -40,7 +51,11 @@ pub fn lookup(name: &str) -> Option<Arc<Primitive>> {
     if let Some(p) = cache.lock().unwrap().get(name) {
         return p.clone();
     }
-    let p = read(name).map(Arc::new);
+    let p = match STAND_IN.get() {
+        Some(f) => f(name),
+        None => read(name),
+    }
+    .map(Arc::new);
     cache.lock().unwrap().insert(name.to_string(), p.clone());
     p
 }
@@ -74,7 +89,7 @@ fn read(name: &str) -> Option<Primitive> {
         Some(shapes)
     })()
     .unwrap_or_default();
-    Some(Primitive { model, shapes })
+    Some(Primitive { model, shapes, sized: None })
 }
 
 fn vec3(v: Option<&Byml>) -> Option<Vec3> {

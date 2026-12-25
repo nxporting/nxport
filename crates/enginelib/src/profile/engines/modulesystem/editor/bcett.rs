@@ -22,7 +22,7 @@ pub static STORAGE: crate::profile::given::Given<Storage> = crate::profile::give
 
 /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
 /// loads it (a mod's, else its own). The game's load is on its main thread.
-fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
+pub(super) fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
     project.saved_source(staged, path).or_else(|| super::with(|b| b.file(game_path(path))).flatten())
 }
 

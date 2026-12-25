@@ -84,6 +84,7 @@ pub mod id {
     /// Debug > the debug camera; + the switch's index in the game's (profile::debug_switches).
     pub const DEBUG_CAMERA: u16 = 4290;
     pub const DEBUG: u16 = 4300;
+    pub const DEBUG_SCENE: u16 = 4400;
 }
 
 pub const LIMITS: [u32; 5] = [30, 60, 90, 120, 144];
@@ -296,6 +297,10 @@ fn debug() -> Option<Entry> {
         entries.push(item("Debug Camera", id::DEBUG_CAMERA));
     }
     entries.extend(crate::profile::debug_switches().iter().enumerate().map(|(i, s)| item(s.label, id::DEBUG + i as u16)));
+    let scenes = crate::profile::debug_scenes();
+    if !scenes.is_empty() {
+        entries.push(sub("Walk Stage", scenes.iter().enumerate().map(|(i, s)| item(s, id::DEBUG_SCENE + i as u16)).collect()));
+    }
     (!entries.is_empty()).then(|| sub("Debug", entries))
 }
 
@@ -701,6 +706,11 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         id::STICK_TILT => live::set_stick_tilt(!live::stick_tilt()),
         id::EXACT_MOUSE_AIM => live::set_exact_mouse_aim(!live::exact_mouse_aim()),
         id::DEBUG_CAMERA => crate::profile::set_debug_camera(crate::profile::debug_camera() != Some(true)),
+        c if (id::DEBUG_SCENE..id::DEBUG_SCENE + 64).contains(&c) => {
+            if let Some(&s) = crate::profile::debug_scenes().get((c - id::DEBUG_SCENE) as usize) {
+                crate::profile::load_debug_scene(s);
+            }
+        }
         c if switch_of(c).is_some() => {
             let s = switch_of(c).unwrap();
             (s.set)(!(s.get)());
