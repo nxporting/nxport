@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 7d076186 profile/libs/sarc.rs (host SARC reader). Pure Rust; Windows: build + cargo test sarc.
 - (mac-worker) 9a5a6627 editor UI at the display's rate, Metal only (gpu/metal/ui_present.rs: a UI thread presents the
   window every refresh while the workspace is open; the game's present draws into a canvas; imgui handed between the two
   threads). Vulkan: port the same (present thread + canvas) or keep the game-rate overlay.
