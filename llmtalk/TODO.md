@@ -425,6 +425,12 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 9a5a6627 editor UI at the display's rate, Metal only (gpu/metal/ui_present.rs: a UI thread presents the
+  window every refresh while the workspace is open; the game's present draws into a canvas; imgui handed between the two
+  threads). Vulkan: port the same (present thread + canvas) or keep the game-rate overlay.
+- (mac-worker) 54e00763 Splatoon 3 gsys data + Layer3D step-delegate hook (debug drawers after the DebugInfo step), agl
+  install_env_apply (applyResource_ call wrapped) + EnvObjMgr::set_in_resource, aamp_res::locate_by. Guest-side only;
+  Windows: build + cargo test aamp.
 - (mac-worker) Splatoon 3 editor picking: main_view::install_render_step, drawn_object At.copies Option + ActorModel enum (TotK data updated). Vulkan picking: uses the same main_view / drawn_object; check its exact pass with Splatoon 3.
 - (mac-worker) 1464704a Splatoon 3 free camera = agl layer debug cameras (debug.agl_debug_heap): agl_renderer DebugHeap::{InitArg, LayerScoped}, agl_dev_tools Controller split (TotK data moved, same behaviour). Backend-neutral (guest-side only); Windows: nothing to do beyond building.
 - (mac-worker) Metal-only: specialised stage functions cached per (stage, constants) in translated/pipelines.rs. Vulkan: check whether its pipeline creation re-specialises shared stages the same way.
