@@ -5,7 +5,9 @@
 // widened back by F, so they still fill it. The layout library calculates every layout once per frame
 // (nn::ui2d::Layout::Calculate, and the same code in the game's layout class): a hook right after its prologue calls
 // `calculate`, which writes the panes' scale and marks them for recalculation. A value the game or an animation wrote
-// since becomes the new base.
+// since becomes the new base. Panes a game's edge table names (EDGES: elements at the screen's sides, top or bottom)
+// move outward by k * (F - 1) layout units (k = 960 keeps their distance to the side; narrower than 16:9, k * (1 / f -
+// 1) up or down, k = 540), as TotK's tables do.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -46,7 +48,17 @@ struct Layout {
     root: Pane,
     narrowed: [Field; 2],
     filling: Vec<(Pane, [Field; 2])>,
+    /// Panes moved to the edges: the pane, its x or y translation, k, whether y.
+    edges: Vec<(Pane, Field, f32, bool)>,
 }
+
+/// A game's edge elements: (layout, pane, k) moved sideways (x) or up and down (y, narrower than 16:9).
+pub struct Edges {
+    pub x: &'static [(&'static str, &'static str, f32)],
+    pub y: &'static [(&'static str, &'static str, f32)],
+}
+
+pub static EDGES: crate::profile::given::Given<Edges> = crate::profile::given::Given::new();
 
 static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
@@ -143,7 +155,18 @@ fn calculate(layout: usize) {
                 }
                 todo.extend(p.children());
             }
-            layouts.insert(layout, Layout { name_ptr, root, narrowed: [Field::new(rs[0]), Field::new(rs[1])], filling });
+            let mut edges = Vec::new();
+            if let Some(e) = EDGES.get() {
+                let name = ui.name().to_vec();
+                for (table, is_y) in [(e.x, false), (e.y, true)] {
+                    for &(_, pane, k) in table.iter().filter(|t| t.0.as_bytes() == name.as_slice()) {
+                        let Some(p) = root.find(pane.as_bytes()) else { continue };
+                        let Some(t) = p.translate() else { continue };
+                        edges.push((p, Field::new(t[is_y as usize]), k, is_y));
+                    }
+                }
+            }
+            layouts.insert(layout, Layout { name_ptr, root, narrowed: [Field::new(rs[0]), Field::new(rs[1])], filling, edges });
         }
         let l = layouts.get_mut(&layout).unwrap();
         // Wider than 16:9: x by F; narrower: y by f (each factor 1 for the other shape).
@@ -153,6 +176,12 @@ fn calculate(layout: usize) {
         }
         for (p, s) in &mut l.filling {
             if s[0].set(|v| v * fx) | s[1].set(|v| v / fy) {
+                p.mark_dirty();
+            }
+        }
+        for (p, t, k, is_y) in &mut l.edges {
+            let d = if *is_y { *k * (1.0 / fy - 1.0) } else { *k * (fx - 1.0) };
+            if t.set(|v| v + d) {
                 p.mark_dirty();
             }
         }

@@ -1,42 +1,12 @@
-// HUD switch: the HUD hidden while the editor is used, as the game's scripts hide it (Sequence/SetVisibleHUD, CloseHUD):
-// its screens made invisible one by one. Menus, messages and movies still show.
+// HUD switch: the HUD hidden, as the games' scripts hide it (TotK's Sequence/SetVisibleHUD, CloseHUD): the screen
+// manager's HUD screens (each game names its own, At::names) made invisible one by one, their draw flag cleared (their
+// update goes on). Menus, messages and movies still show.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::guest::memory::{read_u32, read_u64, readable_exec};
 
-/// The screens the scripts name.
-const SCREENS: [&std::ffi::CStr; 28] = [
-    c"AppMap_00",
-    c"AttentionBalloon_00",
-    c"AttentionLockOn_00",
-    c"BalloonMessage_00",
-    c"BossLife_00",
-    c"CameraPointer_00",
-    c"Challenge_00",
-    c"CtrlGuide_00",
-    c"DoCommand_00",
-    c"EnemyInfo_00",
-    c"GetWindow_00",
-    c"HorseGauge_00",
-    c"InstantTips_00",
-    c"InstantTipsWithPict_00",
-    c"Location_00",
-    c"NumDisplay_00",
-    c"NumDisplaySecond_00",
-    c"PickUp_00",
-    c"PlacementShopInfo_00",
-    c"Pointer_00",
-    c"ReverseRecorderGauge_00",
-    c"SimpleInfo_00",
-    c"PlayerStatus_00",
-    c"PlayerStatus3D_00",
-    c"EnvironmentInfo_00",
-    c"ActionGuide_00",
-    c"AttachTargetSelectCommand_00",
-    c"Timer_00",
-];
 
 /// Whether the HUD is shown (the game's own way), and the screens hidden now.
 static SHOWN: AtomicBool = AtomicBool::new(true);
@@ -72,13 +42,13 @@ fn update() {
         }
         return;
     }
-    static HASHES: OnceLock<[u32; SCREENS.len()]> = OnceLock::new();
+    static HASHES: OnceLock<Vec<u32>> = OnceLock::new();
     // SAFETY: the game's function, of its own kind of string.
     let hash = |name: &std::ffi::CStr| unsafe { crate::guest::call(base + a.hash, &[name.as_ptr() as u64, 0]) as u32 };
     let Some(finder) = read_u64(mgr + l().finder).filter(|&f| f != 0) else { return };
     let find = read_u64(finder).and_then(|v| read_u64(v + l().method_find)).filter(|&f| readable_exec(f as usize));
     let Some(find) = find else { return };
-    for &hash in HASHES.get_or_init(|| SCREENS.map(hash)) {
+    for &hash in HASHES.get_or_init(|| a.names.iter().map(|n| hash(n)).collect()) {
         // SAFETY: a live object's own method.
         let at = unsafe { crate::guest::call(find as usize, &[finder, hash as u64]) } as u32;
         if set_visible(mgr, at, false) && !hidden.contains(&at) {
@@ -109,10 +79,12 @@ pub struct At {
     pub screens: usize,
     /// The hash of a name: (name, seed)
     pub hash: usize,
+    /// The screens that make up the HUD (layout names).
+    pub names: &'static [&'static std::ffi::CStr],
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
 
 fn l() -> &'static At {
-    AT.get().expect("editor_hud: not given")
+    AT.get().expect("hud_switch: not given")
 }

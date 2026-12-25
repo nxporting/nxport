@@ -4,6 +4,7 @@ use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 
 #[cfg(nx_runtime)]
 mod camera_module;
+pub mod hud;
 pub mod locator_info;
 pub mod scene_mgr;
 #[cfg(nx_runtime)]
@@ -48,3 +49,12 @@ pub static PROFILE: GameProfile = GameProfile {
     main_thread_tick: None,
     mods: &[],
 };
+
+/// The title's development switches (the menu bar's Debug menu).
+#[cfg(nx_runtime)]
+pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch {
+    label: "HUD",
+    get: crate::profile::engines::modulesystem::hud_switch::shown,
+    set: crate::profile::engines::modulesystem::hud_switch::show,
+    editing: false,
+}];

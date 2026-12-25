@@ -437,7 +437,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     #[cfg(nx_runtime)]
-    super::editor_hud::install(super::editor_hud::At {
+    crate::profile::engines::modulesystem::hud_switch::install(crate::profile::engines::modulesystem::hud_switch::At {
         count: 0x8,
         array: 0x10,
         finder: 0x28,
@@ -445,6 +445,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         visible: 0x170,
         screens: 0x462cb20,
         hash: 0x688b3c,
+        names: HUD_SCREENS,
     });
     #[cfg(nx_runtime)]
     super::npc_names::install(super::npc_names::At { name_of: 0xcfe800 });
@@ -761,3 +762,36 @@ unsafe fn install_native_hooks(base: usize, mem_space: &mut crate::guest::loader
         model::install(base, mem_space);
     }
 }
+
+/// The HUD's screens, as the game's scripts name them (Sequence/SetVisibleHUD, CloseHUD).
+#[cfg(nx_runtime)]
+const HUD_SCREENS: &[&std::ffi::CStr] = &[
+    c"AppMap_00",
+    c"AttentionBalloon_00",
+    c"AttentionLockOn_00",
+    c"BalloonMessage_00",
+    c"BossLife_00",
+    c"CameraPointer_00",
+    c"Challenge_00",
+    c"CtrlGuide_00",
+    c"DoCommand_00",
+    c"EnemyInfo_00",
+    c"GetWindow_00",
+    c"HorseGauge_00",
+    c"InstantTips_00",
+    c"InstantTipsWithPict_00",
+    c"Location_00",
+    c"NumDisplay_00",
+    c"NumDisplaySecond_00",
+    c"PickUp_00",
+    c"PlacementShopInfo_00",
+    c"Pointer_00",
+    c"ReverseRecorderGauge_00",
+    c"SimpleInfo_00",
+    c"PlayerStatus_00",
+    c"PlayerStatus3D_00",
+    c"EnvironmentInfo_00",
+    c"ActionGuide_00",
+    c"AttachTargetSelectCommand_00",
+    c"Timer_00",
+];

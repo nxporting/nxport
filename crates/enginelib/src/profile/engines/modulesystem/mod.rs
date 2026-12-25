@@ -9,6 +9,8 @@ pub mod banc_module;
 #[cfg(nx_runtime)]
 pub mod editor;
 #[cfg(nx_runtime)]
+pub mod hud_switch;
+#[cfg(nx_runtime)]
 pub mod engine;
 #[cfg(nx_runtime)]
 pub mod placement_mgr;

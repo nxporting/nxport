@@ -414,6 +414,8 @@ pub fn debug_switches() -> &'static [Switch] {
     match active().kind {
         #[cfg(nx_runtime)]
         GameKind::TotK => totk::DEBUG_SWITCHES,
+        #[cfg(nx_runtime)]
+        GameKind::Splatoon3 => games::splatoon3::DEBUG_SWITCHES,
         _ => &[],
     }
 }

@@ -4,8 +4,6 @@ pub mod aspect;
 pub mod blood_moon;
 pub mod camera_angles;
 pub mod camera_ease;
-#[cfg(nx_runtime)]
-pub mod editor_hud;
 pub mod frame_time;
 pub mod hud;
 #[cfg(nx_runtime)]
@@ -42,7 +40,7 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
 /// The development switches: the HUD, the weather and blood moons as the game's own would have them.
 #[cfg(nx_runtime)]
 pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
-    crate::profile::Switch { label: "HUD", get: editor_hud::shown, set: editor_hud::show, editing: false },
+    crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::hud_switch::shown, set: crate::profile::engines::modulesystem::hud_switch::show, editing: false },
     crate::profile::Switch { label: "Weather", get: weather::own, set: weather::set_own, editing: false },
     crate::profile::Switch { label: "Blood moons", get: blood_moon::allowed, set: blood_moon::allow, editing: false },
 ];

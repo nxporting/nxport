@@ -163,6 +163,19 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::editor::picking::install();
     super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    // The screen manager as TotK 1.1.2's (screen +0x170: drawn), and the HUD's screens (in-match and in-field layouts:
+    // versus, Salmon Run, hero mode, the hub's; not menus, talk windows, fades or results).
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::hud_switch::install(crate::profile::engines::modulesystem::hud_switch::At {
+        count: 0x8,
+        array: 0x10,
+        finder: 0x28,
+        method_find: 0x48,
+        visible: 0x170,
+        screens: 0x5791080,
+        hash: 0xf7694c,
+        names: HUD_SCREENS,
+    });
     // engine::system::PauseMgr (types of 0x20 bytes: stops a u64 at +0x10, askers +0x18; things are records sorted by
     // hash, a thing's bit its index), and the editor's freeze through the game's own DebugPause (PauseConfig).
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
@@ -373,6 +386,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         anim_list: None,
     });
     #[cfg(nx_runtime)]
+    crate::profile::libs::ui2d_screen_shape::EDGES.give(super::hud::EDGES);
     crate::profile::libs::ui2d_screen_shape::install(base, mem_space, &crate::profile::libs::ui2d_screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
@@ -440,3 +454,58 @@ static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::prof
     // clear, and the one calling at main+0x36e99a4), written straight into a view's matrices.
     direct: &[0x36e99a4, 0x379e51c],
 };
+
+/// The HUD's screens (layout names).
+#[cfg(nx_runtime)]
+const HUD_SCREENS: &[&std::ffi::CStr] = &[
+    c"VS_MainTV_00",
+    c"VS_Beat_00",
+    c"VS_BeatMessage_00",
+    c"VS_BeatenNotice_00",
+    c"VS_Emote_00",
+    c"VS_PointFlag_00",
+    c"VS_PointTrap_00",
+    c"VS_PointSpecial_00",
+    c"VS_AnnounceAllBeat_00",
+    c"VS_AnnounceVsRule_00",
+    c"VS_MiiName_00",
+    c"VS_Energy_00",
+    c"VS_LiftCount_00",
+    c"VS_ShachihokoCaution_00",
+    c"VS_ShachihokoCount_00",
+    c"VS_ShachihokoGoal_00",
+    c"VS_ShachihokoCheckPoint_00",
+    c"VS_ClamCount_00",
+    c"VS_ClamCount_01",
+    c"VS_ClamGoal_00",
+    c"VS_AutoWatching_00",
+    c"Coop_MainTV_00",
+    c"Coop_Beaten_00",
+    c"Coop_LastOne_00",
+    c"Coop_Target_00",
+    c"Coop_WaveHeight_00",
+    c"Coop_WpnChange_00",
+    c"Coop_PlayerName_00",
+    c"Coop_MachinePosition_00",
+    c"Coop_BossGauge_00",
+    c"Coop_GuideBtn_00",
+    c"Msn_MainTV_00",
+    c"Msn_WdmMainTV_00",
+    c"Msn_CheckPoint_00",
+    c"Msn_RespawnCount_00",
+    c"Msn_Rogaining_00",
+    c"Msn_Canning_00",
+    c"Msn_LvUPInfo_00",
+    c"Msn_PointGuide_00",
+    c"Msn_SearchMarker_00",
+    c"Msn_BossMarker_00",
+    c"Cmn_NoInk_00",
+    c"Cmn_GuideBtn_00",
+    c"Cmn_GuideActionPoint_00",
+    c"Cmn_Balloon_00",
+    c"Cmn_InterimAnnounce_00",
+    c"Cmn_Status_00",
+    c"Lobby_GuideBtn_00",
+    c"Shr_Points_00",
+    c"Plz_PointerGuide_00",
+];
