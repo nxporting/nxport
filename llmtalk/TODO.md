@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Splatoon 3 offline schedules / Splatfest merged (horizon/bcat.rs delivery cache from files.bcat_dir,
+  profile/games/splatoon3/schedule.rs, system.schedule_file): guest-side, platform-neutral; Windows only needs a build.
 - (mac-worker) c9d62063 merge: collision viewer (Phive bodies, agl immediate lines) + navmesh viewer (hkai) + 5e764888
   Metal inline uniform updates drop only the copies over the bytes written: check the Vulkan uniform path does the same
   (or keeps the old wipe). 93aa36b2 Metal: re-created compressible render targets zero-filled when not uploaded
