@@ -1,6 +1,7 @@
 // A map entry's links: the records of its Links field, each naming another entry of the same map file (Dst) from the
 // entry itself (Src), by the link's name (Name) and the class of its record (Gyaml: Reference for a link known by its
 // name alone, else a class of its own, which the link is named after). The map file's entries are what links can name.
+// An entry's references to rails (rails.rs) are records of the same shape, kinds alike.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,12 +21,15 @@ pub struct Entry {
     /// The name events find it by, if it has one.
     pub name: Option<String>,
     pub links: Vec<Byml>,
+    /// The records of the rails it goes by (rails::FIELD).
+    pub rails: Vec<Byml>,
 }
 
-/// The entries of a map file.
+/// The entries of a map file, and its rails (rails.rs).
 #[derive(Clone, Default)]
 pub struct Area {
     pub entries: BTreeMap<u64, Entry>,
+    pub rails: Vec<Byml>,
 }
 
 impl Area {
@@ -39,16 +43,23 @@ impl Area {
                     gyaml: a.get("Gyaml").and_then(Byml::as_str).unwrap_or_default().to_string(),
                     name: a.get("Name").and_then(Byml::as_str).map(str::to_string),
                     links: a.get(FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
+                    rails: a.get(super::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
                 };
                 Some((hash, entry))
             })
             .collect();
-        Area { entries }
+        let rails = doc.get(super::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec();
+        Area { entries, rails }
     }
 
     /// The kinds of link its entries have.
     pub fn kinds(&self) -> BTreeSet<Kind> {
         self.entries.values().flat_map(|e| e.links.iter().map(kind)).collect()
+    }
+
+    /// The kinds of reference to a rail its entries have.
+    pub fn rail_kinds(&self) -> BTreeSet<Kind> {
+        self.entries.values().flat_map(|e| e.rails.iter().map(kind)).collect()
     }
 }
 

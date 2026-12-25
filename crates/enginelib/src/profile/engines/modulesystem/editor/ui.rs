@@ -50,6 +50,10 @@ struct State {
     /// What is at the place pressed, looked for from the press on: (what was found once it is known, the press ended
     /// as a click). Applied once both are known; a drag drops it.
     press_pick: Option<(Option<Option<objects::Picked>>, bool)>,
+    /// The rail point under the mouse when it was pressed: (map file, rail, point).
+    press_point: Option<(String, u64, usize)>,
+    /// Whether the rails of the map files read are drawn.
+    show_rails: bool,
     /// This frame's click ended a keyboard transform (it selects nothing).
     modal_click: bool,
     /// Where the middle button went down during a keyboard transform (it picks the axis while held).
@@ -99,6 +103,8 @@ impl Default for State {
             insp_filter: String::new(),
             pressed: None,
             press_pick: None,
+            press_point: None,
+            show_rails: true,
             modal_click: false,
             pick_from: None,
             vis_filter: String::new(),
@@ -178,6 +184,10 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     }
     let selected = st.document.selected().map(|(hash, item)| (item.id, hash));
     super::with(|b| b.mark_selected(selected));
+    super::debug_draw::show_rails(if st.show_rails { drawn_rails(&st.document) } else { Vec::new() });
+    if let Some(gone) = super::picking::take_gone() {
+        st.document.forget_runtime(gone);
+    }
     super::with(|b| b.mark_runtime(st.document.runtime()));
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
@@ -252,7 +262,22 @@ fn view(ui: &Ui, st: &mut State) {
         if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
             super::with(|b| b.show_primitives(on));
         }
+        ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
     }
+}
+
+/// The rails of the map files read, in the world.
+fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
+    let selected = doc.selected_rail();
+    let mut out = Vec::new();
+    for (file, placed) in doc.rail_files() {
+        for rail in doc.rails(&file).unwrap_or_default() {
+            let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| objects::placed_at(&placed, p))).collect();
+            let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
+            out.push(super::debug_draw::DrawnRail { pieces, selected });
+        }
+    }
+    out
 }
 
 /// How much is unsaved, and what was done last, at the end of the menu bar.
@@ -303,12 +328,25 @@ fn handle_color(part: Part, held: bool) -> [f32; 4] {
     [c[0], c[1], c[2], ALPHA[held as usize]]
 }
 
-/// Puts the selected object at `to`: a map entry through the document (undoable, saved), a runtime actor live only.
-fn place(st: &mut State, hash: u64, runtime: bool, to: objects::Transform) {
-    if runtime {
-        super::with(|b| b.place_runtime(hash, to));
-    } else {
-        st.document.set(hash, to, true);
+/// What the handles move.
+#[derive(Clone, Copy, PartialEq)]
+enum Handled {
+    Entry,
+    /// An actor the game spawned at run time.
+    Runtime,
+    /// The selected point of a rail.
+    Point,
+}
+
+/// Puts the selected object at `to`: a map entry or a rail's point through the document (undoable, saved), a runtime actor
+/// live only.
+fn place(st: &mut State, hash: u64, what: Handled, to: objects::Transform) {
+    match what {
+        Handled::Runtime => {
+            super::with(|b| b.place_runtime(hash, to));
+        }
+        Handled::Entry => st.document.set(hash, to, true),
+        Handled::Point => st.document.move_point(to.position, true),
     }
 }
 
@@ -316,13 +354,15 @@ fn place(st: &mut State, hash: u64, runtime: bool, to: objects::Transform) {
 /// from the keyboard; Shift+D copies it.
 fn handles(ui: &Ui, st: &mut State) {
     let view = super::with(|b| b.view()).flatten();
-    // A map entry, or an actor the game spawned at run time that was made from a placement (moved live, not kept).
-    let selected = st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now, false)).or_else(|| {
+    // A rail's point, a map entry, or an actor the game spawned at run time that was made from a placement (moved live, not
+    // kept).
+    let point = st.document.selected_point().map(|p| (0, objects::Transform { position: p, rotation: [0.0; 3], scale: [1.0; 3] }, Handled::Point));
+    let selected = point.or_else(|| st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now, Handled::Entry))).or_else(|| {
         let actor = st.document.runtime()?;
         // Not one the game places anew every frame (worn, carried): handles there would move nothing.
-        super::with(|b| b.runtime_placed(actor)).flatten().filter(|p| !p.set_by_game).map(|p| (actor, p.world, true))
+        super::with(|b| b.runtime_placed(actor)).flatten().filter(|p| !p.set_by_game).map(|p| (actor, p.world, Handled::Runtime))
     });
-    let (Some(view), Some((hash, mut now, runtime))) = (view, selected) else { return st.gizmo.let_go() };
+    let (Some(view), Some((hash, mut now, handled))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();
     // In the Game window's picture (none yet before the window's first frame).
     let [gx, gy, gw, gh] = st.game;
@@ -355,7 +395,12 @@ fn handles(ui: &Ui, st: &mut State) {
     if !io.want_text_input() && st.game_hovered && st.gizmo.modal.is_none() && !ui.is_mouse_down(MouseButton::Right) {
         // Shift+D: a copy, moved from the keyboard right away, as Blender's (Esc leaves it where the original is).
         if io.key_shift() && ui.is_key_pressed(Key::D) {
-            if !runtime && st.document.duplicate(hash).is_some() {
+            let copied = match handled {
+                Handled::Entry => st.document.duplicate(hash).is_some(),
+                Handled::Point => st.document.add_point(),
+                Handled::Runtime => false,
+            };
+            if copied {
                 st.gizmo.begin_modal(Mode::Move, &now, mouse);
             }
             return;
@@ -398,13 +443,13 @@ fn handles(ui: &Ui, st: &mut State) {
             }
         }
         if let Some(to) = st.gizmo.apply_modal(&view, size, mouse) {
-            place(st, hash, runtime, to);
+            place(st, hash, handled, to);
             // Drawn where the object is going this frame, so the handles stay with the mouse.
             now = to;
         }
         if ui.is_key_pressed(Key::Escape) || ui.is_mouse_clicked(MouseButton::Right) {
             if let Some(from) = st.gizmo.end_modal() {
-                place(st, hash, runtime, from);
+                place(st, hash, handled, from);
                 now = from;
             }
             st.document.finish_drag();
@@ -418,7 +463,7 @@ fn handles(ui: &Ui, st: &mut State) {
         st.gizmo.press(&view, size, &now, mouse);
     }
     if let Some(to) = st.gizmo.apply(&view, size, mouse, io.key_shift()).filter(|t| *t != now) {
-        place(st, hash, runtime, to);
+        place(st, hash, handled, to);
         now = to;
     }
     let draw = ui.get_background_draw_list();
@@ -626,6 +671,44 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
     under
 }
 
+/// Dots on the points of the rails drawn (debug_draw), as origin dots: the selected rail's in its colour, its selected point
+/// larger. The point under `mouse`, if any: (map file, rail, point).
+fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize)> {
+    const POINT_SIZE: f32 = 6.0;
+    const SELECTED: [f32; 4] = [1.0, 0.75, 0.1, 1.0];
+    if !st.show_rails || !crate::host::workspace::is_active() {
+        return None;
+    }
+    let view = super::with(|b| b.view()).flatten()?;
+    let [gx, gy, gw, gh] = st.game;
+    if gw <= 0.0 || gh <= 0.0 {
+        return None;
+    }
+    let draw = ui.get_background_draw_list();
+    let selected = st.document.selected_rail();
+    let mut under = None;
+    for (file, placed) in st.document.rail_files() {
+        for rail in st.document.rails(&file).unwrap_or_default() {
+            let Some(hash) = super::rails::hash(rail) else { continue };
+            let ours = selected.filter(|s| s.file == file && s.hash == hash);
+            for (i, p) in super::rails::points(rail).iter().enumerate() {
+                let Some(at) = super::rails::position(p).and_then(|p| view.project(objects::placed_at(&placed, p), [gw, gh])) else { continue };
+                let c = [at[0] + gx, at[1] + gy];
+                if c[0] < gx || c[1] < gy || c[0] > gx + gw || c[1] > gy + gh {
+                    continue;
+                }
+                let r = if ours.is_some_and(|s| s.point == Some(i)) { POINT_SIZE } else { POINT_SIZE / 2.0 };
+                draw.add_circle(c, r, if ours.is_some() { SELECTED } else { [1.0, 1.0, 1.0, 0.9] }).filled(true).build();
+                draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+                if under.is_none() && (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r.max(POINT_SIZE / 2.0) {
+                    under = Some((file.clone(), hash, i));
+                }
+            }
+        }
+    }
+    under
+}
+
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     if let Some(found) = super::with(|b| b.picked()).flatten() {
         if let Some(p) = st.press_pick.as_mut() {
@@ -635,11 +718,17 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     let io = ui.io();
     let at = io.mouse_pos();
     let origin = origin_under(ui, st, at);
+    let point = point_under(ui, st, at);
     if ui.is_mouse_clicked(MouseButton::Left) {
         // With Option held a drag moves a camera; the click that keeps a keyboard transform selects nothing.
         st.pressed = (st.game_hovered && !io.key_alt() && !st.gizmo.dragging() && !st.modal_click).then_some(at);
         let [x, y, w, h] = st.game;
-        if st.pressed.is_some() && origin.is_some() {
+        st.press_point = None;
+        if st.pressed.is_some() && point.is_some() {
+            // A rail's point takes the click, as an origin dot does.
+            st.press_point = point;
+            st.press_pick = None;
+        } else if st.pressed.is_some() && origin.is_some() {
             // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
@@ -652,6 +741,11 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         match st.press_pick.as_mut() {
             Some(p) if click => p.1 = true,
             _ => st.press_pick = None,
+        }
+        if let Some((file, rail, i)) = st.press_point.take().filter(|_| click) {
+            st.document.select_rail(&file, rail, Some(i));
+            st.insp_sel = None;
+            crate::host::workspace::show("ed_selected");
         }
     }
     let Some((Some(found), true)) = st.press_pick else { return };

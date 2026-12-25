@@ -9,6 +9,7 @@ use super::objects::{self, MapEntry, Transform};
 use super::bcett;
 use super::byml::Byml;
 use super::links::{self, Area, Kind};
+use super::rails;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
@@ -84,6 +85,23 @@ enum What {
     /// A field set, added (`before` None) or taken out (`after` None).
     Parameter { name: String, before: Option<Byml>, after: Option<Byml> },
     Existence { after: bool },
+    /// The Rails section of a map file, changed as a change of one of its rails (the change's hash).
+    Rails { file: String, before: Vec<Byml>, after: Vec<Byml> },
+}
+
+/// A map file's Rails section the editor changed: as the mod has it, and as it is now.
+#[derive(Clone)]
+struct RailsItem {
+    saved: Vec<Byml>,
+    now: Vec<Byml>,
+}
+
+/// A rail: its map file and hash, and the point selected on it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct RailSelection {
+    pub file: String,
+    pub hash: u64,
+    pub point: Option<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -102,6 +120,12 @@ pub struct Document {
     touched: bool,
     /// The entries of the map files of the entries selected, by map file.
     areas: BTreeMap<String, AreaRead>,
+    /// Where those map files are placed, by map file.
+    placements: BTreeMap<String, [f32; 12]>,
+    /// The Rails sections of the map files the editor changed, by map file.
+    rails: BTreeMap<String, RailsItem>,
+    /// The selected rail.
+    rail: Option<RailSelection>,
 }
 
 impl Document {
@@ -135,9 +159,11 @@ impl Document {
         item.id = id;
         if let Some(e) = &item.entry {
             self.areas.entry(e.file.clone()).or_insert_with(|| read_area(project.clone(), e.file.clone()));
+            self.placements.insert(e.file.clone(), e.placed);
         }
         self.selected = Some(actor.hash);
         self.runtime = None;
+        self.rail = None;
     }
 
     /// Selects the entry `hash` where its map file is loaded. Returns the object the editor knows it by.
@@ -153,6 +179,7 @@ impl Document {
         self.finish_drag();
         self.selected = None;
         self.runtime = None;
+        self.rail = None;
     }
 
     /// The selected entry: its hash and item.
@@ -160,10 +187,18 @@ impl Document {
         self.runtime
     }
 
+    /// The selected runtime actor is gone: nothing is selected.
+    pub fn forget_runtime(&mut self, actor: u64) {
+        if self.runtime == Some(actor) {
+            self.runtime = None;
+        }
+    }
+
     pub fn select_runtime(&mut self, actor: u64) {
         self.finish_drag();
         self.selected = None;
         self.runtime = Some(actor);
+        self.rail = None;
     }
 
     pub fn selected(&self) -> Option<(u64, &Item)> {
@@ -267,6 +302,7 @@ impl Document {
         }
         self.selected = Some(hash);
         self.runtime = None;
+        self.rail = None;
     }
 
     fn changed(&mut self, hash: u64, what: What) {
@@ -277,7 +313,11 @@ impl Document {
 
     /// Ends a drag: what changes next is a change of its own.
     pub fn finish_drag(&mut self) {
-        let idle = |c: &Change| matches!(&c.what, What::Placement { before, after } if before == after);
+        let idle = |c: &Change| match &c.what {
+            What::Placement { before, after } => before == after,
+            What::Rails { before, after, .. } => before == after,
+            _ => false,
+        };
         if std::mem::take(&mut self.dragging) && self.changes.last().is_some_and(idle) {
             self.changes.pop();
             self.done -= 1;
@@ -304,9 +344,9 @@ impl Document {
             What::Placement { before, .. } => self.place(hash, before),
             What::Parameter { name, before, .. } => self.put(hash, &name, before),
             What::Existence { after } => self.exist(hash, !after),
+            What::Rails { file, before, .. } => self.put_rails(&file, before),
         }
-        self.selected = Some(hash);
-        self.runtime = None;
+        self.reselect(self.done);
     }
 
     /// Makes the last change taken back again.
@@ -320,10 +360,26 @@ impl Document {
             What::Placement { after, .. } => self.place(hash, after),
             What::Parameter { name, after, .. } => self.put(hash, &name, after),
             What::Existence { after } => self.exist(hash, after),
+            What::Rails { file, after, .. } => self.put_rails(&file, after),
         }
+        self.reselect(self.done);
         self.done += 1;
-        self.selected = Some(hash);
+    }
+
+    /// Selects what the change `i` changed: its entry, or its rail.
+    fn reselect(&mut self, i: usize) {
+        let hash = self.changes[i].hash;
         self.runtime = None;
+        let What::Rails { file, .. } = &self.changes[i].what else {
+            self.selected = Some(hash);
+            self.rail = None;
+            return;
+        };
+        let file = file.clone();
+        let count = self.rail(&file, hash).map_or(0, |r| rails::points(r).len());
+        let point = self.rail.as_ref().filter(|r| r.hash == hash && r.file == file).and_then(|r| r.point).filter(|&p| p < count);
+        self.rail = Some(RailSelection { file, hash, point });
+        self.selected = None;
     }
 
     fn place(&mut self, hash: u64, to: Transform) {
@@ -356,10 +412,25 @@ impl Document {
 
     /// The links of the entry `hash` as they are now.
     pub fn links(&self, hash: u64) -> Option<Vec<Byml>> {
+        self.records(hash, links::FIELD)
+    }
+
+    /// The records of the entry's field `field` (its links, its rails) as they are now.
+    fn records(&self, hash: u64, field: &str) -> Option<Vec<Byml>> {
         match &self.items.get(&hash)?.parameters {
-            Parameters::Read { now, .. } => Some(now.get(links::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec()),
+            Parameters::Read { now, .. } => Some(now.get(field).and_then(Byml::as_array).unwrap_or_default().to_vec()),
             _ => None,
         }
+    }
+
+    /// The rails the entry `hash` names, as it does now: records of its Rails field.
+    pub fn rail_records(&self, hash: u64) -> Option<Vec<Byml>> {
+        self.records(hash, rails::FIELD)
+    }
+
+    /// Has the entry `hash` name these rails; with none, it has no Rails field, as the game's files have it.
+    pub fn set_rail_records(&mut self, hash: u64, to: Vec<Byml>) {
+        self.set_field(hash, rails::FIELD, (!to.is_empty()).then_some(Byml::Array(to)));
     }
 
     /// Gives the entry `hash` these links; with none, it has no Links field, as the game's files have it.
@@ -409,6 +480,17 @@ impl Document {
     /// The links to the entry `hash` from the other entries of its map file, as they are now: (from, link).
     pub fn incoming(&self, hash: u64) -> Vec<(u64, Byml)> {
         let Some(file) = self.items.get(&hash).and_then(|i| i.entry.as_ref()).map(|e| e.file.as_str()) else { return Vec::new() };
+        self.naming(file, links::FIELD, hash)
+    }
+
+    /// The entries of the map file `file` that name the rail `hash`, as they are now: (entry, record).
+    pub fn rail_users(&self, file: &str, hash: u64) -> Vec<(u64, Byml)> {
+        self.naming(file, rails::FIELD, hash)
+    }
+
+    /// The records of the field `field` (links, rails) of the entries of the map file `file` that name `hash`, as they are
+    /// now: (entry, record).
+    fn naming(&self, file: &str, field: &str, hash: u64) -> Vec<(u64, Byml)> {
         let area = self.area(file).ok();
         let in_file = |i: &Item| i.entry.as_ref().is_some_and(|e| e.file == file);
         let mut from: std::collections::BTreeSet<u64> = area.map(|a| a.entries.keys().copied().collect()).unwrap_or_default();
@@ -422,10 +504,10 @@ impl Document {
         let mut out = Vec::new();
         for from in from {
             let now = match self.items.get(&from).map(|i| &i.parameters) {
-                Some(Parameters::Read { now, .. }) => Some(now.get(links::FIELD).and_then(Byml::as_array).unwrap_or_default()),
+                Some(Parameters::Read { now, .. }) => Some(now.get(field).and_then(Byml::as_array).unwrap_or_default()),
                 _ => None,
             };
-            let links = now.or_else(|| Some(area?.entries.get(&from)?.links.as_slice())).unwrap_or_default();
+            let links = now.or_else(|| Some(records_of(area?.entries.get(&from)?, field))).unwrap_or_default();
             out.extend(links.iter().filter(|l| links::dst(l) == Some(hash)).map(|l| (from, l.clone())));
         }
         out
@@ -443,6 +525,124 @@ impl Document {
             kinds.extend(self.links(*hash).unwrap_or_default().iter().map(links::kind));
         }
         kinds.into_iter().collect()
+    }
+
+    /// The kinds of reference to a rail in the map files read, and in the entries as they are now.
+    pub fn rail_kinds(&self) -> Vec<Kind> {
+        let mut kinds = std::collections::BTreeSet::new();
+        for area in self.areas.values() {
+            if let AreaRead::Read(a) = area {
+                kinds.extend(a.rail_kinds());
+            }
+        }
+        for hash in self.items.keys() {
+            kinds.extend(self.rail_records(*hash).unwrap_or_default().iter().map(links::kind));
+        }
+        kinds.into_iter().collect()
+    }
+
+    /// The rails of the map file `file` as they are now, once it is read.
+    pub fn rails(&self, file: &str) -> Option<&[Byml]> {
+        match self.rails.get(file) {
+            Some(r) => Some(&r.now),
+            None => self.area(file).ok().map(|a| a.rails.as_slice()),
+        }
+    }
+
+    pub fn rail(&self, file: &str, hash: u64) -> Option<&Byml> {
+        self.rails(file)?.iter().find(|r| rails::hash(r) == Some(hash))
+    }
+
+    /// The map files read whose rails can be shown, with where each is placed.
+    pub fn rail_files(&self) -> Vec<(String, [f32; 12])> {
+        self.areas.keys().chain(self.rails.keys()).map(|f| (f.clone(), self.placement(f))).collect::<BTreeMap<_, _>>().into_iter().collect()
+    }
+
+    /// Where the map file `file` is placed.
+    pub fn placement(&self, file: &str) -> [f32; 12] {
+        self.placements.get(file).copied().unwrap_or(objects::IDENTITY)
+    }
+
+    pub fn selected_rail(&self) -> Option<&RailSelection> {
+        self.rail.as_ref()
+    }
+
+    /// Selects the rail `hash` of the map file `file`, and its point `point`.
+    pub fn select_rail(&mut self, file: &str, hash: u64, point: Option<usize>) {
+        self.finish_drag();
+        self.rail = Some(RailSelection { file: file.to_string(), hash, point });
+        self.selected = None;
+        self.runtime = None;
+    }
+
+    /// Where the selected point is in the world.
+    pub fn selected_point(&self) -> Option<[f32; 3]> {
+        let RailSelection { file, hash, point } = self.rail.as_ref()?;
+        let at = rails::position(rails::points(self.rail(file, *hash)?).get((*point)?)?)?;
+        Some(objects::placed_at(&self.placement(file), at))
+    }
+
+    /// Moves the selected point to `to` (in the world). With `drag`, calls until finish_drag are one change.
+    pub fn move_point(&mut self, to: [f32; 3], drag: bool) {
+        let Some(RailSelection { file, hash, point: Some(i) }) = self.rail.clone() else { return };
+        let place = Transform { position: to, rotation: [0.0; 3], scale: [1.0; 3] };
+        let Some(at) = place.relative_to(&self.placement(&file)) else { return };
+        let Some(now) = self.rails(&file) else { return };
+        let to = now.iter().map(|r| if rails::hash(r) == Some(hash) { rails::with_point_at(r, i, at.position) } else { r.clone() }).collect();
+        self.set_rails(&file, hash, to, drag);
+    }
+
+    /// Adds a copy of the selected point right after it, at the same place, and selects it.
+    pub fn add_point(&mut self) -> bool {
+        let Some(RailSelection { file, hash, point: Some(i) }) = self.rail.clone() else { return false };
+        let Some(now) = self.rails(&file) else { return false };
+        // Point hashes are 64 random bits, as entries' are.
+        let taken = |h: u64| now.iter().any(|r| rails::hash(r) == Some(h) || rails::points(r).iter().any(|p| rails::hash(p) == Some(h)));
+        let Some(new) = (0..).map(|n| new_hash(hash, n)).find(|h| !taken(*h)) else { return false };
+        let to = rails::with_point_added(now, hash, i, new);
+        self.set_rails(&file, hash, to, false);
+        self.rail = Some(RailSelection { file, hash, point: Some(i + 1) });
+        true
+    }
+
+    /// Takes the selected point out of its rail; the one before it is selected.
+    pub fn remove_point(&mut self) {
+        let Some(RailSelection { file, hash, point: Some(i) }) = self.rail.clone() else { return };
+        let Some(now) = self.rails(&file) else { return };
+        let to = rails::with_point_removed(now, hash, i);
+        let left = to.iter().find(|r| rails::hash(r) == Some(hash)).map_or(0, |r| rails::points(r).len());
+        self.set_rails(&file, hash, to, false);
+        self.rail = Some(RailSelection { file, hash, point: (left > 0).then(|| i.saturating_sub(1)) });
+    }
+
+    /// Gives the map file `file` these rails, as a change of the rail `hash`. With `drag`, calls until finish_drag are one
+    /// change.
+    fn set_rails(&mut self, file: &str, hash: u64, to: Vec<Byml>, drag: bool) {
+        let Some(before) = self.rails(file).map(<[Byml]>::to_vec) else { return };
+        let ours = |c: &Change| c.hash == hash && matches!(&c.what, What::Rails { file: f, .. } if f == file);
+        let going = drag && self.dragging && self.done == self.changes.len() && self.changes.last().is_some_and(ours);
+        if let Some(Change { what: What::Rails { after, .. }, .. }) = self.changes.last_mut().filter(|_| going) {
+            after.clone_from(&to);
+        } else {
+            self.finish_drag();
+            if before == to {
+                return;
+            }
+            self.changed(hash, What::Rails { file: file.to_string(), before, after: to.clone() });
+        }
+        self.dragging = drag;
+        self.put_rails(file, to);
+    }
+
+    fn put_rails(&mut self, file: &str, to: Vec<Byml>) {
+        self.touched = true;
+        if !self.rails.contains_key(file) {
+            let saved = self.rails(file).map(<[Byml]>::to_vec).unwrap_or_default();
+            self.rails.insert(file.to_string(), RailsItem { saved, now: Vec::new() });
+        }
+        if let Some(r) = self.rails.get_mut(file) {
+            r.now = to;
+        }
     }
 
     /// Takes in what was read since.
@@ -478,7 +678,7 @@ impl Document {
 
     /// How many entries the mod does not have as they are now.
     pub fn unsaved(&self) -> usize {
-        self.items.values().filter(|i| i.changed()).count()
+        self.items.values().filter(|i| i.changed()).count() + self.rails.values().filter(|r| r.saved != r.now).count()
     }
 
     /// Adds what changed since the last save to `staged`, in its copies of the map files: placements and parameters,
@@ -493,6 +693,9 @@ impl Document {
                     files.entry(other).or_default();
                 }
             }
+        }
+        for (file, _) in self.rails.iter().filter(|(_, r)| r.saved != r.now) {
+            files.entry(file.clone()).or_default();
         }
         let removed: Vec<u64> =
             self.items.iter().filter(|(_, i)| i.exists_saved && !i.exists_now).map(|(&h, _)| h).collect();
@@ -511,14 +714,17 @@ impl Document {
             for &hash in &removed {
                 remove_entry(&mut doc, hash);
             }
+            if let Some(r) = self.rails.get(&file).filter(|r| r.saved != r.now) {
+                set_rails_section(&mut doc, &r.now);
+            }
             bcett::stage(staged, project, &path, &doc)?;
         }
         // Their collision where it is now, in their sections' static compound files.
-        let moved: Vec<(u64, &MapEntry)> = self
+        let moved: Vec<super::bphsc::Moved> = self
             .items
             .iter()
-            .filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now)
-            .filter_map(|(&hash, i)| Some((hash, i.entry.as_ref()?)))
+            .filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now && i.now != i.saved)
+            .filter_map(|(&hash, i)| Some(super::bphsc::Moved { hash, entry: i.entry.as_ref()?, from: i.saved, to: i.now }))
             .collect();
         super::bphsc::stage(staged, project, &moved)?;
         Ok(())
@@ -531,7 +737,16 @@ impl Document {
 
     /// What the mod does not have, to be taken in again by `unpack`.
     pub fn pack(&self) -> Byml {
-        Byml::Array(self.items.iter().filter(|(_, i)| i.changed()).map(|(&hash, i)| i.pack(hash)).collect())
+        let items = self.items.iter().filter(|(_, i)| i.changed()).map(|(&hash, i)| i.pack(hash));
+        let rails = self.rails.iter().filter(|(_, r)| r.saved != r.now).map(|(file, r)| {
+            Byml::Dict(BTreeMap::from([
+                ("RailsOf".to_string(), Byml::String(file.clone())),
+                ("Placed".to_string(), Byml::Array(self.placement(file).map(Byml::F32).to_vec())),
+                ("Saved".to_string(), Byml::Array(r.saved.clone())),
+                ("Now".to_string(), Byml::Array(r.now.clone())),
+            ]))
+        });
+        Byml::Array(items.chain(rails).collect())
     }
 
     /// Takes in what `pack` gave, and has the game show it. Returns how much of it there was.
@@ -542,7 +757,20 @@ impl Document {
         // What others are copies of comes first.
         items.sort_by_key(|(_, i)| i.copy_of.is_some());
         items.retain(|(hash, _)| !self.items.contains_key(hash));
-        let count = items.len();
+        let mut count = items.len();
+        for packed in packed.as_array().unwrap_or_default() {
+            let Some(file) = packed.get("RailsOf").and_then(Byml::as_str) else { continue };
+            let list = |key| packed.get(key).and_then(Byml::as_array).map(<[Byml]>::to_vec);
+            let (Some(saved), Some(now)) = (list("Saved"), list("Now")) else { continue };
+            if self.rails.contains_key(file) {
+                continue;
+            }
+            if let Some(placed) = packed.get("Placed").and_then(floats) {
+                self.placements.entry(file.to_string()).or_insert(placed);
+            }
+            self.rails.insert(file.to_string(), RailsItem { saved, now });
+            count += 1;
+        }
         for (hash, item) in items {
             super::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved)) {
                 (false, _) => b.take_out_entry(hash),
@@ -565,6 +793,11 @@ impl Document {
             item.exists_saved = w.exists_now;
             if let (Parameters::Read { saved, .. }, Parameters::Read { now, .. }) = (&mut item.parameters, &w.parameters) {
                 saved.clone_from(now);
+            }
+        }
+        for (file, w) in &written.rails {
+            if let Some(r) = self.rails.get_mut(file) {
+                r.saved.clone_from(&w.now);
             }
         }
     }
@@ -722,6 +955,21 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// The records of an entry of a map file as read: its links, or its rails.
+fn records_of<'a>(e: &'a links::Entry, field: &str) -> &'a [Byml] {
+    if field == rails::FIELD { &e.rails } else { &e.links }
+}
+
+/// Gives a map file these rails; with none, it has no Rails section, as the game's files have it.
+fn set_rails_section(doc: &mut Byml, to: &[Byml]) {
+    let Byml::Dict(root) = doc else { return };
+    if to.is_empty() {
+        root.remove(rails::FIELD);
+    } else {
+        root.insert(rails::FIELD.to_string(), Byml::Array(to.to_vec()));
+    }
 }
 
 /// The other file of a map file's area: an area's entries are split into a _Static and a _Dynamic file.
@@ -1062,6 +1310,76 @@ mod tests {
         d.undo();
         assert_eq!(d.links(7).unwrap(), [links::record(7, 8, &ride)]);
         assert_eq!(d.unsaved(), 0);
+    }
+
+    /// A rail's points are moved (a drag is one change), added and removed, undone, kept by the journal and saved; the
+    /// entries naming the rail are found.
+    #[test]
+    fn rails_edit_and_save() {
+        let file = "Banc/A-1_Static.bcett.byml";
+        let point = |h: u64, x: f32| {
+            Byml::Dict(BTreeMap::from([
+                ("Hash".to_string(), Byml::U64(h)),
+                ("Translate".to_string(), Byml::Array(vec![Byml::F32(x), Byml::F32(0.0), Byml::F32(0.0)])),
+            ]))
+        };
+        let rail = Byml::Dict(BTreeMap::from([
+            ("Hash".to_string(), Byml::U64(50)),
+            ("IsClosed".to_string(), Byml::Bool(false)),
+            ("Points".to_string(), Byml::Array(vec![point(51, 0.0), point(52, 1.0)])),
+        ]));
+        let guide = (None, Some("GuideRef".to_string()));
+        let mut area = Area { rails: vec![rail.clone()], ..Default::default() };
+        area.entries.insert(7, links::Entry { gyaml: "Enemy".to_string(), rails: vec![rails::record(50, &guide)], ..Default::default() });
+        let mut d = document();
+        d.areas.insert(file.to_string(), AreaRead::Read(std::sync::Arc::new(area)));
+        // Placed a hundred metres along x.
+        let mut placed = objects::IDENTITY;
+        placed[3] = 100.0;
+        d.placements.insert(file.to_string(), placed);
+        assert_eq!(d.rail_users(file, 50).iter().map(|u| u.0).collect::<Vec<_>>(), [7]);
+        assert_eq!(d.rail_kinds(), [guide]);
+
+        d.select_rail(file, 50, Some(1));
+        assert_eq!(d.selected_point(), Some([101.0, 0.0, 0.0]));
+        for x in [102.0, 103.0, 104.0] {
+            d.move_point([x, 0.0, 0.0], true);
+        }
+        d.finish_drag();
+        assert_eq!((d.selected_point(), d.unsaved(), d.changes.len()), (Some([104.0, 0.0, 0.0]), 1, 1));
+        assert!(d.add_point());
+        assert_eq!(d.selected_rail().and_then(|r| r.point), Some(2));
+        assert_eq!(rails::points(d.rail(file, 50).unwrap()).len(), 3);
+        d.remove_point();
+        d.select_rail(file, 50, Some(0));
+        d.remove_point();
+        assert_eq!(rails::points(d.rail(file, 50).unwrap()).len(), 1);
+        d.undo();
+        d.undo();
+        assert_eq!(rails::points(d.rail(file, 50).unwrap()).len(), 3);
+        assert_eq!(d.selected().map(|s| s.0), None, "undoing a rail's change selects the rail");
+        assert_eq!(d.selected_rail().map(|r| r.hash), Some(50));
+        d.undo();
+
+        // Kept by the journal, and taken in again.
+        let packed = super::super::byml::parse(&super::super::byml::write(&d.pack())).unwrap();
+        let mut again = Document::default();
+        assert_eq!(again.unpack(&packed, &Project { romfs: Default::default(), dir: None }), 1);
+        assert_eq!(again.rails(file), d.rails(file));
+        assert_eq!(again.placement(file), placed);
+
+        // Saved: the map file's Rails section as it is now.
+        let mut doc = Byml::Dict(BTreeMap::from([("Rails".to_string(), Byml::Array(vec![rail.clone()]))]));
+        set_rails_section(&mut doc, d.rails(file).unwrap());
+        let moved = rails::points(&doc.get("Rails").and_then(Byml::as_array).unwrap()[0])[1].clone();
+        assert_eq!(rails::position(&moved), Some([4.0, 0.0, 0.0]));
+        d.saved();
+        assert_eq!(d.unsaved(), 0);
+        d.select_rail(file, 50, Some(1));
+        d.undo();
+        assert_eq!((d.selected_point(), d.unsaved()), (Some([101.0, 0.0, 0.0]), 1));
+        set_rails_section(&mut doc, &[]);
+        assert!(doc.get("Rails").is_none(), "no rails, no section");
     }
 
     /// The number of times `hash` is anywhere in `b`.

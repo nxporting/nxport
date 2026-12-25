@@ -1,6 +1,7 @@
 // Debug drawing: the map editor's debug drawer, run by the world layer's gsys::ModelScene::drawDebug. The actors it showed
-// as primitive models (banc_primitive) as wire shapes through agl's DevTools, so the scene hides them, and the axes of the
-// one selected, and a box around it, over everything.
+// as primitive models (banc_primitive) as wire shapes through agl's DevTools, so the scene hides them, the rails of the map
+// files it shows (the one selected over everything), and the axes of the actor selected, and a box around it, over
+// everything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,8 +21,23 @@ const AXIS_WIDTH: f32 = 3.0;
 /// And its box.
 const SELECTED_COLOR: dev::Color = [1.0, 0.75, 0.1, 1.0];
 const SELECTED_WIDTH: f32 = 2.5;
-/// Segments of a drawn circle.
+/// Rails, a little heavier than the shapes' edges.
+const RAIL_WIDTH: f32 = 5.0;
+/// Segments of a drawn circle, and of a bent piece of a rail.
 const CIRCLE: usize = 24;
+
+/// A rail the editor shows: its curve's pieces in the world (point, handle, handle, point), and whether it is selected.
+pub struct DrawnRail {
+    pub pieces: Vec<[Vec3; 4]>,
+    pub selected: bool,
+}
+
+static RAILS: Mutex<Vec<DrawnRail>> = Mutex::new(Vec::new());
+
+/// The rails drawn while the editor has focus.
+pub fn show_rails(rails: Vec<DrawnRail>) {
+    let _old = std::mem::replace(&mut *RAILS.lock().unwrap(), rails);
+}
 
 static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
@@ -220,7 +236,8 @@ fn refresh() {
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
-    AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || SELECTED.lock().unwrap().is_some() && crate::host::workspace::is_active())
+    let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty());
+    AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || editing)
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
@@ -232,6 +249,9 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
         draw_primitives(d.ctx, d.camera, d.projection, &list, selected);
     }
     drop(list);
+    if crate::host::workspace::is_active() {
+        draw_rails(d.ctx, d.camera, d.projection);
+    }
     if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()) {
         draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash, !selected_shown);
     }
@@ -259,6 +279,38 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
         world[r * 4 + 3] = pos[r];
     }
     DevTools::draw_axis_imm(ctx, &world, AXIS_LENGTH, AXIS_WIDTH, 1.0);
+}
+
+/// The rails shown: hidden by the scene, the one selected over everything.
+unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
+    let rails = RAILS.lock().unwrap();
+    if rails.is_empty() {
+        return;
+    }
+    let view = (camera + l().camera_matrix) as *const [f32; 12];
+    let proj = (projection + l().projection_matrix) as *const [f32; 16];
+    for on_top in [false, true] {
+        if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
+            return;
+        }
+        let color = if on_top { SELECTED_COLOR } else { COLOR };
+        let width = RAIL_WIDTH;
+        for piece in rails.iter().filter(|r| r.selected == on_top).flat_map(|r| &r.pieces) {
+            let [a, b, c, e] = *piece;
+            // Straight where it has no handles.
+            let steps = if b == a && c == e { 1 } else { CIRCLE };
+            let at = |t: f32| {
+                let u = 1.0 - t;
+                std::array::from_fn(|k| u * u * u * a[k] + 3.0 * u * u * t * b[k] + 3.0 * u * t * t * c[k] + t * t * t * e[k])
+            };
+            let mut prev = a;
+            for i in 1..=steps {
+                let next: Vec3 = at(i as f32 / steps as f32);
+                DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
+                prev = next;
+            }
+        }
+    }
 }
 
 unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, u64, Arc<Primitive>)], selected: Option<u64>) {

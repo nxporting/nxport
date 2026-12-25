@@ -3,10 +3,11 @@
 // with its collision in place. Only the instances' transforms are taken from the running game: the game loads the file
 // in place and changes other bytes of it while it runs.
 
-use super::objects::MapEntry;
+use super::objects::{rotation_matrix, MapEntry, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::zs_dic;
-use crate::profile::libs::{hknp_compound_shape, phive_static_compound::StaticCompoundSet};
+use crate::profile::engines::modulesystem::ares::{zs_dic, Handle};
+use crate::profile::libs::hknp_compound_shape;
+use crate::profile::libs::phive_static_compound::{StaticCompoundFile, StaticCompoundSet};
 use std::collections::BTreeMap;
 
 /// The game's dictionaries, and the one its static compound files are compressed with.
@@ -70,15 +71,28 @@ fn loaded_as(
         .map(|(_, path, file)| (path, file))
 }
 
-/// Adds to `staged` the static compound files of the entries `moved` (hash, map file entry) whose collision is in one, with
-/// their instances' transforms as the game has them now. On the game's main thread.
-pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[(u64, &MapEntry)]) -> Result<(), String> {
+/// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
+pub struct Moved<'a> {
+    pub hash: u64,
+    pub entry: &'a MapEntry,
+    pub from: Transform,
+    pub to: Transform,
+}
+
+/// Adds to `staged` the static compound files of the entries `moved` whose collision is in one, with their instances
+/// where the entries are now. On the game's main thread.
+pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Result<(), String> {
     let Some(shape_at) = hknp_compound_shape::AT.get() else { return Ok(()) };
     // By set: its loaded file, the files it may be, and the instance records to take over (address).
     let mut sets: BTreeMap<u64, ((u64, usize), Vec<String>, Vec<u64>)> = BTreeMap::new();
-    for &(hash, entry) in moved {
-        let Some((set, index)) = super::live_edits::find(hash).and_then(|p| p.static_compound()).and_then(StaticCompoundSet::of)
-        else {
+    // Entries with no set loaded: their collision, if they have any, is moved in their file.
+    let mut unloaded = Vec::new();
+    for m in moved {
+        let (hash, entry) = (m.hash, m.entry);
+        // A PreActor names its collision only while its set is loaded.
+        let live = super::live_edits::find(hash).and_then(|p| p.static_compound()).and_then(StaticCompoundSet::of);
+        let Some((set, index)) = live else {
+            unloaded.push(m);
             continue;
         };
         let file = set.loaded_file().ok_or_else(|| format!("the collision file of entry {hash:#x} was not found in memory"))?;
@@ -92,7 +106,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[(u64, &MapEntr
             set.2.push(r);
         }
     }
-    if sets.is_empty() {
+    if sets.is_empty() && unloaded.is_empty() {
         return Ok(());
     }
     let dictionary = super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
@@ -109,8 +123,105 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[(u64, &MapEntr
                 file[at..at + len].copy_from_slice(&now);
             }
         }
-        staged.set(format!("romfs/{}.zs", game_path(&path)), zs_dic::compress_with_dict(&file, &dictionary, zs_dic::LEVEL)?);
-        staged.set_source(&path, file);
+        put(staged, &path, file, &dictionary)?;
+    }
+    stage_unloaded(staged, project, &dictionary, &unloaded)
+}
+
+/// The compressed file and what it is made from, into `staged`.
+fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
+    staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&file, dictionary, zs_dic::LEVEL)?);
+    staged.set_source(path, file);
+    Ok(())
+}
+
+/// A loaded static compound file of the game's, held while staging.
+struct Loaded {
+    _handle: Handle,
+    file: StaticCompoundFile,
+}
+
+/// The game's file `path` (RomFS, ".zs"), loaded by its resource system as the static compound manager loads it. None if
+/// neither the game nor the mod has the file.
+fn load(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<Loaded>, String> {
+    if !project.romfs.join(path).is_file() && project.saved_source(staged, path).is_none() {
+        return Ok(None);
+    }
+    let name = game_path(path);
+    let handle = Handle::load(name).ok_or_else(|| format!("the game could not load {name}"))?;
+    let file = StaticCompoundFile::of_resource(handle.resource()).ok_or_else(|| format!("{name} did not load as a static compound file"))?;
+    Ok(Some(Loaded { _handle: handle, file }))
+}
+
+/// The collision of entries with no set loaded: each entry is looked up by its hash in its section's files, which the game
+/// loads, and its instances found as a set would find them; each is carried as the entry moved, into the mod's file.
+fn stage_unloaded(staged: &mut ModBuilder, project: &Project, dictionary: &[u8], moved: &[&Moved]) -> Result<(), String> {
+    let Some(shape_at) = hknp_compound_shape::AT.get() else { return Ok(()) };
+    let mut loaded: BTreeMap<String, Option<Loaded>> = BTreeMap::new();
+    let mut by_file: BTreeMap<String, Vec<(&Moved, u64)>> = BTreeMap::new();
+    for &m in moved {
+        let candidates = candidates(&m.entry.file);
+        if candidates.is_empty() {
+            return Err(format!("entry {:#x}: the collision files of {} are not known", m.hash, m.entry.file));
+        }
+        for path in candidates {
+            if !loaded.contains_key(&path) {
+                let l = load(staged, project, &path)?;
+                loaded.insert(path.clone(), l);
+            }
+            if let Some(index) = loaded[&path].as_ref().and_then(|l| l.file.entry_of(m.hash)) {
+                by_file.entry(path).or_default().push((m, index));
+                break;
+            }
+        }
+        // In none of its section's files: the entry has no static collision.
+    }
+    for (path, entries) in by_file {
+        let Some(Loaded { file, .. }) = loaded[&path].as_ref() else { continue };
+        let (at, size) = file.loaded_file().ok_or_else(|| format!("{path} is not in memory"))?;
+        let mut out = base(staged, project, &path, dictionary, size)
+            .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
+        let mut moves = Vec::new();
+        for (m, index) in entries {
+            let instances = file.entry_instances(index);
+            let records = file.record_count(index).unwrap_or(0);
+            if instances.len() as u32 != records {
+                return Err(format!("entry {:#x}: {} of its {records} collision instances found in {path}", m.hash, instances.len()));
+            }
+            let from = (m.from.position, rotation_matrix(m.from.rotation));
+            let to = (m.to.position, rotation_matrix(m.to.rotation));
+            for (shape, id) in instances {
+                let r = shape.instance(id).ok_or_else(|| format!("entry {:#x}: instance {id} not found", m.hash))?;
+                if r < at || r + shape_at.instance_size > at + size as u64 {
+                    return Err(format!("entry {:#x}: its collision is not in {path}", m.hash));
+                }
+                let offset = (r - at) as usize;
+                // The instance as the mod has it, which must be as loaded.
+                for (field, len) in [(shape_at.rotation, 16), (shape_at.translation, 12), (shape_at.scale, 12)] {
+                    let o = offset + field as usize;
+                    if bytes(r + field, len).as_deref() != Some(&out[o..o + len]) {
+                        return Err(format!("{path}: the game has another version of it loaded than the mod's"));
+                    }
+                }
+                let saved = shape.instance_transform(id).ok_or("an instance could not be read")?;
+                moves.push((shape, id, offset, crate::profile::engines::modulesystem::pre_actor::carried(&saved, from, to)));
+            }
+        }
+        // A copy a set uses is the live collision: it moves with the game's update. The file keeps its own layout (the
+        // update rebuilds the bounding tree in memory of its own): only the instances' transforms go into it.
+        let in_use = StaticCompoundSet::of_file(*file).is_some();
+        for (shape, id, offset, t) in &moves {
+            for (field, v) in [(shape_at.rotation, &t.rotation[..]), (shape_at.translation, &t.translation[..]), (shape_at.scale, &t.scale[..])] {
+                for (k, x) in v.iter().enumerate() {
+                    let o = offset + field as usize + k * 4;
+                    out[o..o + 4].copy_from_slice(&x.to_le_bytes());
+                }
+            }
+            if in_use {
+                shape.update_instance(*id, t);
+            }
+        }
+        put(staged, &path, out, dictionary)?;
     }
     Ok(())
 }

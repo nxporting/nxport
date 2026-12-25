@@ -107,6 +107,11 @@ impl Transform {
     }
 }
 
+/// Where a place `p` in a map file placed at `placed` (a 3x4 matrix, by rows) is in the world.
+pub fn placed_at(placed: &[f32; 12], p: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|r| (0..3).map(|c| placed[r * 4 + c] * p[c]).sum::<f32>() + placed[r * 4 + 3])
+}
+
 /// The rotation matrix (by rows) the game makes from a map entry's angles: z * y * x.
 pub fn rotation_matrix([x, y, z]: [f32; 3]) -> [f32; 9] {
     let ((sx, cx), (sy, cy), (sz, cz)) = (x.sin_cos(), y.sin_cos(), z.sin_cos());

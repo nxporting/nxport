@@ -39,6 +39,8 @@ mod gizmo;
 mod journal;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod links;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod rails;
 
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};

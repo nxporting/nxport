@@ -165,20 +165,11 @@ impl PreActor {
     /// Moves its collision in its static compound set as its placement moved from `old` to `new` (position, rotation by
     /// rows): each instance turned and carried about the placement. A change of scale is not applied.
     fn move_static_compound(&self, old: ([f32; 3], [f32; 9]), new: ([f32; 3], [f32; 9])) {
-        use crate::profile::libs::{hknp_compound_shape::InstanceTransform, phive_static_compound::StaticCompoundSet};
+        use crate::profile::libs::phive_static_compound::StaticCompoundSet;
         let Some((set, entry)) = self.static_compound().and_then(StaticCompoundSet::of) else { return };
-        // The turn: new * old^T.
-        let d: [f32; 9] = std::array::from_fn(|i| (0..3).map(|k| new.1[(i / 3) * 3 + k] * old.1[(i % 3) * 3 + k]).sum());
-        let dq = quaternion(&d);
         for (shape, id) in set.entry_instances(entry) {
             let Some(t) = shape.instance_transform(id) else { continue };
-            let o = [0, 1, 2].map(|k| t.translation[k] - old.0[k]);
-            let moved = InstanceTransform {
-                rotation: quaternion_product(dq, t.rotation),
-                translation: [0, 1, 2].map(|r| (0..3).map(|k| d[r * 3 + k] * o[k]).sum::<f32>() + new.0[r]),
-                scale: t.scale,
-            };
-            shape.update_instance(id, &moved);
+            shape.update_instance(id, &carried(&t, old, new));
         }
     }
 
@@ -260,6 +251,23 @@ impl PreActor {
         // out of its per-frame work) and their model and collision stay behind.
         // SAFETY: a live actor's own method, on the thread that runs actors.
         unsafe { crate::guest::call(method as usize, &[actor, 1, 1]) };
+    }
+}
+
+/// An instance of an entry's collision carried with the entry as its placement moved from `old` to `new` (position,
+/// rotation by rows): turned and carried about the placement. Its scale is kept.
+pub(crate) fn carried(
+    t: &crate::profile::libs::hknp_compound_shape::InstanceTransform,
+    old: ([f32; 3], [f32; 9]),
+    new: ([f32; 3], [f32; 9]),
+) -> crate::profile::libs::hknp_compound_shape::InstanceTransform {
+    // The turn: new * old^T.
+    let d: [f32; 9] = std::array::from_fn(|i| (0..3).map(|k| new.1[(i / 3) * 3 + k] * old.1[(i % 3) * 3 + k]).sum());
+    let o = [0, 1, 2].map(|k| t.translation[k] - old.0[k]);
+    crate::profile::libs::hknp_compound_shape::InstanceTransform {
+        rotation: quaternion_product(quaternion(&d), t.rotation),
+        translation: [0, 1, 2].map(|r| (0..3).map(|k| d[r * 3 + k] * o[k]).sum::<f32>() + new.0[r]),
+        scale: t.scale,
     }
 }
 

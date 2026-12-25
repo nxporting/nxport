@@ -93,6 +93,11 @@ impl Handle {
         (resource != 0).then_some(handle)
     }
 
+    /// The resource, as the game's handle gives it.
+    pub fn resource(&self) -> u64 {
+        self.resource
+    }
+
     /// The file's bytes, decompressed.
     pub fn data(&self) -> &[u8] {
         let Some(l) = AT.get() else { return &[] };

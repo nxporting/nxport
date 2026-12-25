@@ -1,23 +1,31 @@
-// The Selected window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields and links.
+// The Selected window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields, links and
+// rails; or the selected rail's points.
 
 use dear_imgui_rs::Ui;
 
 use super::byml::Byml;
 use super::document::{Document, Parameters};
 use super::links::{self, Kind};
+use super::rails;
 use super::ui::field_widget;
 use crate::horizon::fs::mod_writer::Project;
 
-/// What the window keeps between frames: the link being made, and the search of the entries a link can name.
+/// What the window keeps between frames: the link and the rail reference being made, and the search of the entries and
+/// rails they can name.
 #[derive(Default)]
 pub struct Panel {
     new_kind: Option<Kind>,
     new_dst: Option<u64>,
+    new_rail_kind: Option<Kind>,
+    new_rail: Option<u64>,
     search: String,
 }
 
-/// Returns the object it selected, if it selected one (a link's entry).
+/// Returns the object it selected, if it selected one (a link's entry, an entry naming a rail).
 pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -> Option<u64> {
+    if doc.selected_rail().is_some() {
+        return rail(ui, doc, project);
+    }
     if let Some(actor) = doc.runtime() {
         runtime(ui, actor);
         return None;
@@ -75,6 +83,8 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     ui.separator();
     let selected = links_section(ui, panel, doc, hash, project);
     ui.separator();
+    rails_section(ui, panel, doc, hash);
+    ui.separator();
     let Some((_, item)) = doc.selected() else { return selected };
     let mut edited = None;
     match &item.parameters {
@@ -84,7 +94,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         Parameters::Read { now, .. } => {
             ui.text_disabled("Fields (take effect when the area is loaded again)");
             let _width = ui.push_item_width(-160.0);
-            for (name, value) in now.iter().filter(|(n, _)| n.as_str() != links::FIELD) {
+            for (name, value) in now.iter().filter(|(n, _)| n.as_str() != links::FIELD && n.as_str() != rails::FIELD) {
                 if let Some(to) = field_widget(ui, name, value) {
                     edited = Some((name.clone(), to));
                 }
@@ -171,6 +181,134 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
         for (i, (from, link)) in incoming.iter().enumerate() {
             let label = format!("{} <- {}  {from:#018x}###from{i}", links::kind_label(&links::kind(link)), named(*from));
             if ui.selectable(label) {
+                go = Some(*from);
+            }
+        }
+    }
+    go.and_then(|h| doc.select_entry(h, project))
+}
+
+/// The rails the entry names, each by the kind of reference and the rail, which a click selects. They can be named another
+/// kind, made to name another rail of the map file, removed and added.
+fn rails_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64) {
+    let file = doc.selected().and_then(|(_, i)| i.entry.as_ref()).map(|e| e.file.clone());
+    let Some(file) = file else { return };
+    let Some(mine) = doc.rail_records(hash) else {
+        ui.text_disabled("Rails: once its map file is read.");
+        return;
+    };
+    let all: Vec<(u64, String)> = doc.rails(&file).unwrap_or_default().iter().filter_map(|r| Some((rails::hash(r)?, rail_label(r)))).collect();
+    let kinds = doc.rail_kinds();
+    let named = |h: u64| all.iter().find(|r| r.0 == h).map_or_else(|| "not in its map file".to_string(), |r| r.1.clone());
+    let mut go = None;
+    let mut changed = None;
+    let _scope = ui.push_id("rails");
+    ui.text_disabled(format!("Rails ({}, take effect when the area is loaded again)", mine.len()));
+    for (i, record) in mine.iter().enumerate() {
+        let _id = ui.push_id(i as i32);
+        let dst = links::dst(record);
+        let kind = links::kind(record);
+        let to = dst.map_or_else(|| "?".to_string(), |d| format!("{}  {d:#018x}", named(d)));
+        if let Some(_open) = ui.tree_node(format!("{} -> {to}###rail", links::kind_label(&kind))) {
+            if let Some(k) = kind_combo(ui, "Kind", &kinds, Some(&kind)) {
+                changed = Some((i, Some(links::with_kind(record, &k))));
+            }
+            if let Some(d) = entry_combo(ui, "Rail", &all, dst, &mut panel.search) {
+                changed = Some((i, Some(links::with_dst(record, d))));
+            }
+            if ui.button("Select rail") {
+                go = dst;
+            }
+            ui.same_line();
+            if ui.button("Remove") {
+                changed = Some((i, None));
+            }
+        }
+    }
+    if let Some(_node) = ui.tree_node("Add rail") {
+        if let Some(k) = kind_combo(ui, "Kind", &kinds, panel.new_rail_kind.as_ref()) {
+            panel.new_rail_kind = Some(k);
+        }
+        if let Some(d) = entry_combo(ui, "Rail", &all, panel.new_rail, &mut panel.search) {
+            panel.new_rail = Some(d);
+        }
+        let ready = panel.new_rail_kind.is_some() && panel.new_rail.is_some();
+        let _off = ui.begin_disabled_with_cond(!ready);
+        if ui.button("Add") {
+            if let (Some(kind), Some(dst)) = (&panel.new_rail_kind, panel.new_rail) {
+                let mut now = mine.clone();
+                now.push(rails::record(dst, kind));
+                doc.set_rail_records(hash, now);
+            }
+        }
+    }
+    if let Some((i, to)) = changed {
+        let mut now = mine.clone();
+        match to {
+            Some(record) => now[i] = record,
+            None => {
+                now.remove(i);
+            }
+        }
+        doc.set_rail_records(hash, now);
+    }
+    if let Some(rail) = go {
+        doc.select_rail(&file, rail, None);
+    }
+}
+
+/// How a rail reads: its kind (its record's class and name, as a link's) and how many points it has.
+fn rail_label(rail: &Byml) -> String {
+    format!("{}  {} points", links::kind_label(&links::kind(rail)), rails::points(rail).len())
+}
+
+/// The selected rail: its points, which a click selects (the selected one is moved with the handles, copied and removed),
+/// and the entries of its map file that name it, which a click selects.
+fn rail(ui: &Ui, doc: &mut Document, project: &Project) -> Option<u64> {
+    let sel = doc.selected_rail()?.clone();
+    let Some(rail) = doc.rail(&sel.file, sel.hash).cloned() else {
+        ui.text_disabled("The rail is not in its map file now.");
+        return None;
+    };
+    let placed = doc.placement(&sel.file);
+    ui.text(format!("Rail  {}", links::kind_label(&links::kind(&rail))));
+    ui.text_disabled(format!("Map file  {}", sel.file));
+    ui.text_disabled(format!("Hash  {:#018x}  {}", sel.hash, if rails::closed(&rail) { "closed" } else { "open" }));
+    ui.separator();
+    let points = rails::points(&rail);
+    ui.text_disabled(format!("Points ({}, take effect when the area is loaded again)", points.len()));
+    let mut picked = None;
+    for (i, p) in points.iter().enumerate() {
+        let at = rails::position(p).map(|p| super::objects::placed_at(&placed, p));
+        let text = at.map_or_else(|| "?".to_string(), |[x, y, z]| format!("{x:.2}, {y:.2}, {z:.2}"));
+        if ui.selectable_config(format!("{i}  {text}###point{i}")).selected(sel.point == Some(i)).build() {
+            picked = Some(i);
+        }
+    }
+    if let Some(i) = picked {
+        doc.select_rail(&sel.file, sel.hash, Some(i));
+    }
+    if let Some(mut at) = doc.selected_point() {
+        let _width = ui.push_item_width(-90.0);
+        if ui.drag_config("Translate").speed(0.05).build_array(ui, &mut at) {
+            doc.move_point(at, true);
+        }
+        if ui.button("Duplicate point") {
+            doc.add_point();
+        }
+        ui.same_line();
+        if ui.button("Remove point") {
+            doc.remove_point();
+        }
+    }
+    let users = doc.rail_users(&sel.file, sel.hash);
+    let mut go = None;
+    if !users.is_empty() {
+        ui.separator();
+        ui.text_disabled(format!("Named by ({})", users.len()));
+        for (i, (from, record)) in users.iter().enumerate() {
+            let what = doc.entry_label(*from).unwrap_or_else(|| "?".to_string());
+            if ui.selectable(format!("{} <- {what}  {from:#018x}###user{i}", links::kind_label(&links::kind(record)))) {
                 go = Some(*from);
             }
         }

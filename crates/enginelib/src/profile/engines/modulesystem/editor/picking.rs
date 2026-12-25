@@ -34,6 +34,24 @@ const RUNTIME_COLOR: [f32; 4] = [0.2, 0.55, 1.0, 1.0];
 pub fn mark_runtime(actor: Option<u64>) {
     RUNTIME.store(actor.unwrap_or(0), Ordering::Relaxed);
 }
+
+/// The selected runtime actor the game no longer has (deleted, or its scene unloaded): it is selected no more.
+static GONE: AtomicU64 = AtomicU64::new(0);
+
+/// The selected runtime actor found gone since asked last, if any.
+pub fn take_gone() -> Option<u64> {
+    Some(GONE.swap(0, Ordering::Relaxed)).filter(|&a| a != 0)
+}
+
+/// Whether the game's actor registry holds `actor`. On the game's thread.
+fn lives(actor: u64) -> bool {
+    use crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr;
+    let Some(mgr) = ActorMgr::instance() else { return false };
+    let mut found = false;
+    // SAFETY: on the game's thread (picking's update).
+    unsafe { mgr.each(|a| found |= a.0 == actor) };
+    found
+}
 static OUTLINED: AtomicBool = AtomicBool::new(false);
 static NAMED: AtomicBool = AtomicBool::new(false);
 /// The frame naming began.
@@ -57,7 +75,13 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 
 /// Each frame: what is looked for, and the selected one's bounds, as it may move.
 fn update() {
-    let runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0);
+    let mut runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0);
+    // Its memory may be another actor's, or none, once the game lets it go.
+    if let Some(actor) = runtime.filter(|&a| !lives(a)) {
+        RUNTIME.store(0, Ordering::Relaxed);
+        GONE.store(actor, Ordering::Relaxed);
+        runtime = None;
+    }
     super::live_edits::track_runtime(runtime);
     if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
@@ -81,7 +105,7 @@ fn update() {
     };
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
     // An actor spawned at run time, when that is what is selected: its own model, in the other colour.
-    let runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0 && crate::host::workspace::is_active());
+    let runtime = runtime.filter(|_| crate::host::workspace::is_active());
     let (units, blocks, color) = match runtime {
         Some(actor) if units.is_empty() => (drawn_object::actor_units(actor), Vec::new(), RUNTIME_COLOR),
         _ => (units, blocks, ENTRY_COLOR),
