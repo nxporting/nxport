@@ -8,6 +8,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use super::objects::{self, MapEntry, Transform};
 use super::bcett;
 use super::byml::Byml;
+use super::links::{self, Area, Kind};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
@@ -53,6 +54,23 @@ impl Clone for Parameters {
     }
 }
 
+/// What is known of a map file's entries, which links can name: reading it takes a while.
+pub enum AreaRead {
+    Reading(Receiver<Result<Area, String>>),
+    Read(std::sync::Arc<Area>),
+    Unknown(String),
+}
+
+impl Clone for AreaRead {
+    fn clone(&self) -> Self {
+        match self {
+            AreaRead::Reading(_) => AreaRead::Unknown("still being read".to_string()),
+            AreaRead::Read(a) => AreaRead::Read(a.clone()),
+            AreaRead::Unknown(e) => AreaRead::Unknown(e.clone()),
+        }
+    }
+}
+
 /// One change of an entry (by hash).
 #[derive(Clone)]
 struct Change {
@@ -63,7 +81,8 @@ struct Change {
 #[derive(Clone)]
 enum What {
     Placement { before: Transform, after: Transform },
-    Parameter { name: String, before: Byml, after: Byml },
+    /// A field set, added (`before` None) or taken out (`after` None).
+    Parameter { name: String, before: Option<Byml>, after: Option<Byml> },
     Existence { after: bool },
 }
 
@@ -81,6 +100,8 @@ pub struct Document {
     dragging: bool,
     /// Something changed since `take_touched`.
     touched: bool,
+    /// The entries of the map files of the entries selected, by map file.
+    areas: BTreeMap<String, AreaRead>,
 }
 
 impl Document {
@@ -112,8 +133,19 @@ impl Document {
         });
         // The entry's map file may have been loaded again since, elsewhere.
         item.id = id;
+        if let Some(e) = &item.entry {
+            self.areas.entry(e.file.clone()).or_insert_with(|| read_area(project.clone(), e.file.clone()));
+        }
         self.selected = Some(actor.hash);
         self.runtime = None;
+    }
+
+    /// Selects the entry `hash` where its map file is loaded. Returns the object the editor knows it by.
+    pub fn select_entry(&mut self, hash: u64, project: &Project) -> Option<u64> {
+        let id = super::with(|b| b.entry(hash)).flatten()?;
+        let label = self.entry_label(hash).unwrap_or_default();
+        self.select(id, &label, project);
+        (self.selected == Some(hash)).then_some(id)
     }
 
     /// Nothing is selected any more.
@@ -159,9 +191,17 @@ impl Document {
 
     /// Changes one of the entry's parameters.
     pub fn set_parameter(&mut self, hash: u64, name: &str, to: Byml) {
+        self.set_field(hash, name, Some(to));
+    }
+
+    /// Sets one of the entry's fields, adds it, or (None) takes it out of the entry.
+    pub fn set_field(&mut self, hash: u64, name: &str, to: Option<Byml>) {
         self.finish_drag();
         let Some(Parameters::Read { now, .. }) = self.items.get(&hash).map(|i| &i.parameters) else { return };
-        let Some(before) = now.get(name).filter(|b| **b != to).cloned() else { return };
+        let before = now.get(name).cloned();
+        if before == to {
+            return;
+        }
         // Typing on in the same field is one change.
         if self.done == self.changes.len() {
             if let Some(Change { hash: h, what: What::Parameter { name: n, after, .. } }) = self.changes.last_mut() {
@@ -294,15 +334,128 @@ impl Document {
         super::with(|b| b.set_transform(id, hash, to));
     }
 
-    fn put(&mut self, hash: u64, name: &str, to: Byml) {
+    fn put(&mut self, hash: u64, name: &str, to: Option<Byml>) {
         self.touched = true;
         if let Some(Parameters::Read { now, .. }) = self.items.get_mut(&hash).map(|i| &mut i.parameters) {
-            now.insert(name.to_string(), to);
+            match to {
+                Some(to) => now.insert(name.to_string(), to),
+                None => now.remove(name),
+            };
         }
+    }
+
+    /// The entries of the map file `file`, as far as they are read.
+    pub fn area(&self, file: &str) -> Result<&Area, &str> {
+        match self.areas.get(file) {
+            Some(AreaRead::Read(a)) => Ok(a),
+            Some(AreaRead::Reading(_)) => Err("being read"),
+            Some(AreaRead::Unknown(why)) => Err(why),
+            None => Err("not read"),
+        }
+    }
+
+    /// The links of the entry `hash` as they are now.
+    pub fn links(&self, hash: u64) -> Option<Vec<Byml>> {
+        match &self.items.get(&hash)?.parameters {
+            Parameters::Read { now, .. } => Some(now.get(links::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec()),
+            _ => None,
+        }
+    }
+
+    /// Gives the entry `hash` these links; with none, it has no Links field, as the game's files have it.
+    pub fn set_links(&mut self, hash: u64, to: Vec<Byml>) {
+        self.set_field(hash, links::FIELD, (!to.is_empty()).then_some(Byml::Array(to)));
+    }
+
+    /// The entries of the map file `file` that are in it now (those added included, those removed not), with their
+    /// actor type and the name events know them by: what a link can name.
+    pub fn entries(&self, file: &str) -> Vec<(u64, String)> {
+        let in_file = |i: &Item| i.entry.as_ref().is_some_and(|e| e.file == file);
+        let label = |e: &links::Entry| match &e.name {
+            Some(name) => format!("{} \"{name}\"", e.gyaml),
+            None => e.gyaml.clone(),
+        };
+        let mut out: BTreeMap<u64, String> =
+            self.area(file).map(|a| a.entries.iter().map(|(&h, e)| (h, label(e))).collect()).unwrap_or_default();
+        for (&hash, item) in self.items.iter().filter(|(_, i)| in_file(i)) {
+            if item.exists_now {
+                out.entry(hash).or_insert_with(|| self.entry_label(hash).unwrap_or_else(|| item.label.clone()));
+            } else {
+                out.remove(&hash);
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// The actor type of the entry `hash`, from its map file, else from the entry it is a copy of.
+    pub fn entry_label(&self, hash: u64) -> Option<String> {
+        let item = self.items.get(&hash);
+        let file = item.and_then(|i| i.entry.as_ref()).map(|e| e.file.as_str());
+        let of = |h: u64| -> Option<String> {
+            let areas = self.areas.values().filter_map(|a| match a {
+                AreaRead::Read(a) => Some(&**a),
+                _ => None,
+            });
+            let mut areas = areas.collect::<Vec<&Area>>();
+            // Its own map file first.
+            if let Some(Ok(own)) = file.map(|f| self.area(f)) {
+                areas.insert(0, own);
+            }
+            areas.iter().find_map(|a| a.entries.get(&h)).map(|e| e.gyaml.clone())
+        };
+        of(hash).or_else(|| of(item?.copy_of?))
+    }
+
+    /// The links to the entry `hash` from the other entries of its map file, as they are now: (from, link).
+    pub fn incoming(&self, hash: u64) -> Vec<(u64, Byml)> {
+        let Some(file) = self.items.get(&hash).and_then(|i| i.entry.as_ref()).map(|e| e.file.as_str()) else { return Vec::new() };
+        let area = self.area(file).ok();
+        let in_file = |i: &Item| i.entry.as_ref().is_some_and(|e| e.file == file);
+        let mut from: std::collections::BTreeSet<u64> = area.map(|a| a.entries.keys().copied().collect()).unwrap_or_default();
+        for (&h, item) in self.items.iter().filter(|(_, i)| in_file(i)) {
+            if item.exists_now {
+                from.insert(h);
+            } else {
+                from.remove(&h);
+            }
+        }
+        let mut out = Vec::new();
+        for from in from {
+            let now = match self.items.get(&from).map(|i| &i.parameters) {
+                Some(Parameters::Read { now, .. }) => Some(now.get(links::FIELD).and_then(Byml::as_array).unwrap_or_default()),
+                _ => None,
+            };
+            let links = now.or_else(|| Some(area?.entries.get(&from)?.links.as_slice())).unwrap_or_default();
+            out.extend(links.iter().filter(|l| links::dst(l) == Some(hash)).map(|l| (from, l.clone())));
+        }
+        out
+    }
+
+    /// The kinds of link in the map files read, and in the entries as they are now.
+    pub fn link_kinds(&self) -> Vec<Kind> {
+        let mut kinds = std::collections::BTreeSet::new();
+        for area in self.areas.values() {
+            if let AreaRead::Read(a) = area {
+                kinds.extend(a.kinds());
+            }
+        }
+        for hash in self.items.keys() {
+            kinds.extend(self.links(*hash).unwrap_or_default().iter().map(links::kind));
+        }
+        kinds.into_iter().collect()
     }
 
     /// Takes in what was read since.
     pub fn update(&mut self) {
+        for area in self.areas.values_mut() {
+            let AreaRead::Reading(result) = area else { continue };
+            *area = match result.try_recv() {
+                Ok(Ok(a)) => AreaRead::Read(std::sync::Arc::new(a)),
+                Ok(Err(e)) => AreaRead::Unknown(e),
+                Err(TryRecvError::Disconnected) => AreaRead::Unknown("not read".to_string()),
+                Err(TryRecvError::Empty) => continue,
+            };
+        }
         for (&hash, item) in &mut self.items {
             if item.copy_of.is_some() {
                 // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
@@ -519,6 +672,15 @@ fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
     Parameters::Reading(result)
 }
 
+/// Reads the entries of a map file, for its links: the game does, with its tools.
+fn read_area(project: Project, file: String) -> AreaRead {
+    let (done, result) = channel();
+    crate::profile::game_thread::post(move || {
+        let _ = done.send(bcett::open(&ModBuilder::default(), &project, &file).map(|doc| Area::of(&doc)));
+    });
+    AreaRead::Reading(result)
+}
+
 /// The entry `hash` of a map file.
 fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
     let Byml::Dict(root) = doc else { return None };
@@ -547,8 +709,16 @@ fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
         }
     }
     if let Parameters::Read { saved, now } = &edit.parameters {
-        for (name, value) in now.iter().filter(|(n, v)| saved.get(*n) != Some(*v)) {
-            entry.insert(name.clone(), value.clone());
+        for name in saved.keys().chain(now.keys()) {
+            match (saved.get(name), now.get(name)) {
+                (was, Some(value)) if was != Some(value) => {
+                    entry.insert(name.clone(), value.clone());
+                }
+                (Some(_), None) => {
+                    entry.remove(name);
+                }
+                _ => {}
+            }
         }
     }
     Ok(())
@@ -595,6 +765,7 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
     }
     // Its fields as edited, with the original's hash named as its own (the name stays the original's).
     if let Parameters::Read { now, .. } = &item.parameters {
+        entry.retain(|k, _| NOT_FIELDS.contains(&k.as_str()) || now.contains_key(k));
         for (name, value) in now.iter().filter(|(n, _)| n.as_str() != "Name") {
             let mut value = value.clone();
             rename(&mut value, from, hash);
@@ -847,6 +1018,50 @@ mod tests {
         assert_eq!(d.items[&second].copy_of, Some(7), "a copy of an unsaved copy is made from the saved entry");
         d.saved();
         assert_eq!((d.items[&copy].exists_saved, d.unsaved()), (true, 0));
+    }
+
+    /// Links are added to an entry that had none, changed, taken out, undone, and saved: the field goes when the last
+    /// link does, as the game's files leave it out.
+    #[test]
+    fn links_edit_and_save() {
+        let reference = (Some("Reference".to_string()), Some("Reference".to_string()));
+        let ride = (Some("Reference".to_string()), Some("Ride".to_string()));
+        let mut d = document();
+        d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: Fields::new(), now: Fields::new() };
+        d.items.get_mut(&8).unwrap().parameters = Parameters::Read { saved: Fields::new(), now: Fields::new() };
+        let file = "Banc/A-1_Static.bcett.byml".to_string();
+        for h in [7, 8] {
+            d.items.get_mut(&h).unwrap().entry = Some(MapEntry { file: file.clone(), placed: objects::IDENTITY });
+        }
+        d.set_links(7, vec![links::record(7, 8, &reference)]);
+        assert_eq!(d.links(7).unwrap().len(), 1);
+        assert_eq!(d.incoming(8).iter().map(|l| l.0).collect::<Vec<_>>(), [7]);
+        assert_eq!(d.link_kinds(), [reference.clone()]);
+        let link = d.links(7).unwrap()[0].clone();
+        d.set_links(7, vec![links::with_kind(&link, &ride)]);
+        assert_eq!(links::kind(&d.links(7).unwrap()[0]), ride);
+
+        let entry = |h: u64| Byml::Dict(BTreeMap::from([("Hash".to_string(), Byml::U64(h))]));
+        let mut doc = Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(vec![entry(7), entry(8)]))]));
+        apply(&mut doc, 7, &d.items[&7]).unwrap();
+        let written = find(&mut doc, 7).unwrap().get(links::FIELD).cloned().unwrap();
+        assert_eq!(written, Byml::Array(vec![links::record(7, 8, &ride)]));
+        d.saved();
+
+        // A copy links to what the original links to, from itself.
+        let copy = d.duplicate(7).unwrap();
+        add_copy(&mut doc, copy, &d.items[&copy]).unwrap();
+        let copied = find(&mut doc, copy).unwrap().get(links::FIELD).cloned().unwrap();
+        assert_eq!(copied, Byml::Array(vec![links::record(copy, 8, &ride)]));
+        d.undo();
+
+        d.set_links(7, Vec::new());
+        assert!(d.links(7).unwrap().is_empty() && d.incoming(8).is_empty());
+        apply(&mut doc, 7, &d.items[&7]).unwrap();
+        assert!(find(&mut doc, 7).unwrap().get(links::FIELD).is_none(), "no links, no field");
+        d.undo();
+        assert_eq!(d.links(7).unwrap(), [links::record(7, 8, &ride)]);
+        assert_eq!(d.unsaved(), 0);
     }
 
     /// The number of times `hash` is anywhere in `b`.

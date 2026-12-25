@@ -127,6 +127,12 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
         if let Some(v) = super::camera::CAMERA.get().and_then(|c| (c.view)()) {
             *DRAWN_VIEW.lock().unwrap() = Some(v);
         }
+        // The renderer learns the main view of the frame being recorded before that frame is submitted: the viewport
+        // changes from frame to frame with the game's dynamic resolution, so one read at another time of the frame is
+        // another frame's (the selected one's outline then marked nothing in every scaled frame).
+        if let Some(b) = crate::gpu::try_backend() {
+            b.main_depth(depth_storage().unwrap_or(0), viewport());
+        }
         // The world's depth is drawn by now: the texture last drawn into at that memory is the world's (others are made
         // over the same memory at other times of the frame).
         // SAFETY: into the command buffer this thread records (the one this pass records into).

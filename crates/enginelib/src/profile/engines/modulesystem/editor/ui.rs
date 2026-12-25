@@ -59,6 +59,8 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
+    /// The Selected window's.
+    selected_panel: actor_panel::Panel,
     /// What the game is doing for the Map file window (it loads and saves the map files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
     /// What the save being made took: the files to write and the map file, if it was changed.
@@ -102,6 +104,7 @@ impl Default for State {
             vis_filter: String::new(),
             insp_split: 0.6,
             document: Document::default(),
+            selected_panel: Default::default(),
             pending: None,
             saving: None,
             journal: Journal::default(),
@@ -129,7 +132,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
-        Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| actor_panel::draw(ui, &mut st.document)) },
+        Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
@@ -140,6 +143,14 @@ static TOOLS: Tools = Tools {
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
 };
+
+/// The Selected window; a link's entry it selects is selected in World too.
+fn selected_window(ui: &Ui, st: &mut State) {
+    let project = Project::current(&st.mod_name);
+    if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.document, &project) {
+        st.insp_sel = Some(id);
+    }
+}
 
 /// Puts the map editor's tools in the workspace.
 pub fn register() {
@@ -338,9 +349,8 @@ fn handles(ui: &Ui, st: &mut State) {
             }
         }
     }
-    // G / R / S: move, turn, size from the keyboard, as Blender's; X / Y / Z hold it to an axis; a click or Enter keeps
-    // it, Esc or the right button puts the object back. (The camera flies with W A S D only while the right button is
-    // held, so S is free.)
+    // G / R: move, turn from the keyboard, as Blender's (sizing is the Size tool, 3: S flies the camera); X / Y / Z hold
+    // it to an axis; a click or Enter keeps it, Esc or the right button puts the object back.
     st.modal_click = false;
     if !io.want_text_input() && st.game_hovered && st.gizmo.modal.is_none() && !ui.is_mouse_down(MouseButton::Right) {
         // Shift+D: a copy, moved from the keyboard right away, as Blender's (Esc leaves it where the original is).
@@ -350,7 +360,7 @@ fn handles(ui: &Ui, st: &mut State) {
             }
             return;
         }
-        for (key, mode) in [(Key::G, Mode::Move), (Key::R, Mode::Turn), (Key::S, Mode::Size)] {
+        for (key, mode) in [(Key::G, Mode::Move), (Key::R, Mode::Turn)] {
             if ui.is_key_pressed(key) {
                 st.gizmo.begin_modal(mode, &now, mouse);
             }
@@ -700,7 +710,8 @@ impl Camera {
         self.on = on;
     }
 
-    /// The right button turns it, W A S D and Q E move it (Shift: faster), and the wheel changes how fast.
+    /// W A S D and Q E move it (Shift: faster) while the pointer is on the picture, the right button turns it, and the
+    /// wheel changes how fast.
     fn flown(&mut self, ui: &Ui, dragged: [f32; 2], hovered: bool) -> &'static str {
         // The right button pressed on the picture takes the keyboard from any text field, so the keys fly at once.
         if hovered && ui.is_mouse_clicked(MouseButton::Right) {
@@ -712,14 +723,17 @@ impl Camera {
         if !io.want_text_input() && !io.key_ctrl() && !io.key_super() {
             let axis = |plus, minus| ui.is_key_down(plus) as i32 as f32 - ui.is_key_down(minus) as i32 as f32;
             flight.fast = io.key_shift();
-            // As Blender's walk: the keys fly while the right button is held (G / R / S edit otherwise); the arrows and
-            // Page Up / Down, which no editing key uses, at any time.
-            if held {
+            // W A S D / Q E over the picture (no editing key uses them; Shift+D copies), the arrows and Page Up / Down
+            // at any time.
+            if (held || hovered) && !(flight.fast && ui.is_key_down(Key::D) && !held) {
                 flight.go = [axis(Key::D, Key::A), axis(Key::W, Key::S)];
                 flight.rise = axis(Key::E, Key::Q);
-            } else if !ui.is_any_item_active() {
-                flight.go = [axis(Key::RightArrow, Key::LeftArrow), axis(Key::UpArrow, Key::DownArrow)];
-                flight.rise = axis(Key::PageUp, Key::PageDown);
+            }
+            if !ui.is_any_item_active() {
+                let go = [axis(Key::RightArrow, Key::LeftArrow), axis(Key::UpArrow, Key::DownArrow)];
+                let rise = axis(Key::PageUp, Key::PageDown);
+                flight.go = [flight.go[0] + go[0], flight.go[1] + go[1]].map(|v| v.clamp(-1.0, 1.0));
+                flight.rise = (flight.rise + rise).clamp(-1.0, 1.0);
             }
         }
         if hovered {
@@ -733,7 +747,7 @@ impl Camera {
         }
         flight.speed = self.speed;
         super::with(|b| b.fly_camera(Some(flight)));
-        "Free camera: hold the right button to look around and fly (W A S D, Q E down and up, Shift faster), or fly with the arrows (Page Up / Down); scroll sets the speed; G R S move, turn, size the selected (X Y Z for an axis)"
+        "Free camera: W A S D fly, Q E down and up (Shift faster), or the arrows and Page Up / Down; hold the right button to look around; scroll sets the speed; G R move, turn the selected (X Y Z for an axis), 3 sizes"
     }
 
     /// The right button turns it about what it looks at; the middle one, or Shift with the right one or the wheel (for

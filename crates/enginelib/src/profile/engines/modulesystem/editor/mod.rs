@@ -37,6 +37,8 @@ mod document;
 mod gizmo;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod journal;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod links;
 
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
@@ -384,6 +386,11 @@ impl ModuleSystemEditor {
         is_entry(id).then_some(())?;
         let p = PreActor(id).read()?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
+    }
+
+    /// The PreActor of the entry `hash`, where its map file is loaded (or it was added).
+    pub fn entry(&self, hash: u64) -> Option<u64> {
+        live_edits::find(hash).map(|p| p.0)
     }
 
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {

@@ -270,8 +270,17 @@ fn copy(mgr: PlacementMgr, from: u64, edits: &BTreeMap<u64, Edit>) {
     }
 }
 
-/// Each frame: removes the copies whose originals' map files have gone.
+/// Each frame: removes the copies whose originals' map files have gone, and takes out again the entries taken out that the
+/// game put back (its reset to as placed clears the mark).
 pub fn update() {
+    let out: Vec<u64> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| e.out).map(|(&h, _)| h).collect();
+    if let Some(mgr) = PlacementMgr::instance() {
+        for hash in out {
+            if mgr.find(hash).is_some_and(|p| !p.is_taken_out()) {
+                hide(hash);
+            }
+        }
+    }
     let mut gone = Vec::new();
     WORLD.lock().unwrap().added.retain(|x| {
         let keep = x.lives() && x.from.hash() == Some(x.from_hash);
@@ -406,8 +415,8 @@ fn transform_of(m: &[f32; 12]) -> Transform {
     Transform { position: [m[3], m[7], m[11]], rotation: super::objects::rotation_angles(rot), scale }
 }
 
-/// The offset the editor last wrote for the selected attached actor.
-static ATTACHED_WRITTEN: Mutex<Option<(u64, [f32; 12])>> = Mutex::new(None);
+/// The offset the editor last wrote for the selected attached actor, and the world place it was written for.
+static ATTACHED_WRITTEN: Mutex<Option<(u64, [f32; 12], [f32; 12])>> = Mutex::new(None);
 
 static RUNTIME_PLACED: Mutex<Option<RuntimePlaced>> = Mutex::new(None);
 /// The placement the editor last wrote for the selected runtime actor.
@@ -481,12 +490,17 @@ pub fn place_runtime(actor: u64, to: &Transform) {
     // Attached: world = what it hangs from * offset, so the offset that puts it at `to` is offset * world^-1 * to.
     if runtime_placed(actor).is_some_and(|p| p.attached) {
         let Some(at) = attached(actor) else { return };
-        let (Some(offset), Some(back)) = (read34(at.offset), inverse34(&at.world)) else { return };
-        let new = mul34(&mul34(&offset, &back), &matrix_of(to));
+        let Some(offset) = read34(at.offset) else { return };
+        // The world place follows the offset a frame later: while the offset is still the one written, it is the place
+        // it was written for, not the one drawn last.
+        let written = ATTACHED_WRITTEN.lock().unwrap().filter(|w| w.0 == actor && w.1 == offset).map(|w| w.2);
+        let Some(back) = inverse34(&written.unwrap_or(at.world)) else { return };
+        let target = matrix_of(to);
+        let new = mul34(&mul34(&offset, &back), &target);
         for (k, v) in new.iter().enumerate() {
             crate::guest::memory::write_u32(at.offset + 4 * k as u64, v.to_bits());
         }
-        *ATTACHED_WRITTEN.lock().unwrap() = Some((actor, new));
+        *ATTACHED_WRITTEN.lock().unwrap() = Some((actor, new, target));
         return;
     }
     let (Some(p), Some(placed)) = (runtime_placement(actor), runtime_placed(actor)) else { return };

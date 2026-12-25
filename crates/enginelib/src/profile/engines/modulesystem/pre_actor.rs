@@ -189,6 +189,12 @@ impl PreActor {
         }
     }
 
+    /// Whether it is marked taken out of the world.
+    pub fn is_taken_out(&self) -> bool {
+        let (Some(at), Some(f)) = (AT.get(), self.flags()) else { return false };
+        f.load(Ordering::SeqCst) & at.flag_taken_out != 0
+    }
+
     /// Marks it taken out of the world.
     pub fn set_taken_out(&self) {
         if let (Some(at), Some(f)) = (AT.get(), self.flags()) {

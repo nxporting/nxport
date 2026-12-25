@@ -59,11 +59,6 @@ pub fn selected_bounds(hash: u64) -> Option<Bounds> {
 fn update() {
     let runtime = Some(RUNTIME.load(Ordering::Relaxed)).filter(|&a| a != 0);
     super::live_edits::track_runtime(runtime);
-    // The depth target the view of the world is drawn against, as the game's view record names it.
-    if let Some(b) = crate::gpu::try_backend() {
-        use crate::profile::engines::modulesystem::editor::main_view;
-        b.main_depth(main_view::depth_storage().unwrap_or(0), main_view::viewport());
-    }
     if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
         *PICKED.lock().unwrap() = Some(of_drawn(drawn, &blocks));
