@@ -101,20 +101,23 @@ pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
 /// that model's units as the game walks them. On the game's thread.
 pub fn actor_units(actor: u64) -> Vec<u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
-    let m = &l().actor_model;
-    let model = || {
-        let component = some(some(actor + m.components)? + m.component)?;
-        let method = some(some(component)? + m.method).filter(|&f| readable_exec(f as usize))?;
-        // SAFETY: a live actor's component, its own method.
-        let model = unsafe { crate::guest::call(method as usize, &[component]) };
-        (model != 0).then_some(model)
-    };
-    let Some(model) = model() else { return Vec::new() };
-    let u = &m.units;
+    let Some(model) = actor_model(actor) else { return Vec::new() };
+    let u = &l().actor_model.units;
     let count = crate::guest::memory::read_u32(model + u.count).unwrap_or(0);
     let cap = crate::guest::memory::read_u32(model + u.cap).map_or(0, |v| v & 0xffff);
     let Some(list) = some(model + u.list) else { return Vec::new() };
     (0..count.min(cap) as u64).filter_map(|i| some(list + i * u.stride)).collect()
+}
+
+/// A live actor's own model: its model component's model (the component's own method). On the game's thread.
+pub fn actor_model(actor: u64) -> Option<u64> {
+    let some = |a: u64| read_u64(a).filter(|&v| v != 0);
+    let m = &AT.get()?.actor_model;
+    let component = some(some(actor + m.components)? + m.component)?;
+    let method = some(some(component)? + m.method).filter(|&f| readable_exec(f as usize))?;
+    // SAFETY: a live actor's component, its own method.
+    let model = unsafe { crate::guest::call(method as usize, &[component]) };
+    (model != 0).then_some(model)
 }
 
 /// Where a version keeps it (main + offset) and its members.

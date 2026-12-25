@@ -164,10 +164,34 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     crate::profile::engines::modulesystem::editor::picking::install();
     super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
     // ModelBind: component 3 (read by the actor transform update main+0xf76f78 through main+0x3d4ff54, calc
-    // main+0x3d50af0), vtable main+0x57605c0; bound-to handle +0x80, offset +0x40 (seen live on plaza NPCs' phones).
+    // main+0x3d50af0), vtable main+0x57605c0; bound-to link +0x70 (its handle id +0x80), offset +0x40 (seen live on plaza
+    // NPCs' phones), bone name +0x90, BindType +0x1a8, flags +0x1ac. Bind main+0x3d50280 (unbinds first) and unbind
+    // main+0x3d4f760; its owners here, such as PlazaNpcPlayerHas main+0x2331484, bind once. Actor links as the link
+    // getter main+0xf555c4 reads them: handle slot +0x8, id +0x10; a slot's actor +0x80, id +0x88; the actor's state +0x24,
+    // states 7..11 going.
     {
         use crate::profile::engines::modulesystem::engine::component::model_bind;
-        model_bind::AT.give(model_bind::At { components: 0x208, component_count: Some(0x200), slot: 3, vtable: 0x57605c0, bound_to: 0x80, offset: 0x40 });
+        model_bind::AT.give(model_bind::At {
+            components: 0x208,
+            component_count: Some(0x200),
+            slot: 3,
+            vtable: 0x57605c0,
+            bound: 0x70,
+            bound_to: 0x80,
+            offset: 0x40,
+            bone: 0x90,
+            bind_type: 0x1a8,
+            flags: 0x1ac,
+            bind: Ok((0x3d50280, 0x3d4f760)),
+        });
+        crate::profile::engines::modulesystem::engine::actor::actor_link::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_link::At {
+            slot: 0x8,
+            id: 0x10,
+            slot_actor: 0x80,
+            slot_id: 0x88,
+            actor_state: 0x24,
+            going: 7..=11,
+        });
     }
     // Gear: spl::PlayerCustomPart behind the gear component (slot 24); a hat's bind matrix +0x380 (read by
     // PlayerCustomHead's placement main+0x26e613c) and model +0x3f0 (world matrix +0x238).
@@ -182,6 +206,47 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         model_world: 0x238,
     });
     crate::profile::engines::modulesystem::editor::live_edits::ATTACHED.give(super::player_custom_part::attached);
+    // The gear holder: component 39, vtable main+0x5585378 (seen live on the player and plaza NPC players; main+0x1453040
+    // installs into it each update); slots +0xf8, 18 of 0x40 bytes: request
+    // +0, gear id +8, variation +0xc; a request's actor link +0x28 (main+0x1452bcc reads it). Requests: count +0xd8, array +0xe0; kind +0x10, gear id
+    // +0x14, variation +0x18, wanted +0x40, dead +0x41 (the player's gear change main+0x2495244 marks a live one for the
+    // same gear wanted instead of asking; asking refuses while one is live, main+0x1450578). Ask main+0x14512a8 (the
+    // player's gear change main+0x2495244 asks with mode 1, NPC set-ups such as main+0x2307fa0 with 2), let go
+    // main+0x144fd18 (also drops pending requests of the kind). The players' info: static main+0x580e340 (set by
+    // main+0x264bb38), count +0xa8, entries +0xb0, an entry's player link +0x8 (seen live). Asked for: head, clothes and
+    // shoes, which the player's gear change asks for and nothing more; hair, bottom and eyebrows (it changes a bottom's
+    // variation alone) and weapons (it rebuilds the weapon state) are shown only.
+    super::gear_holder::AT.give(super::gear_holder::At {
+        components: 0x208,
+        component_count: 0x200,
+        component: 39 * 8,
+        vtable: 0x5585378,
+        slots: 0xf8,
+        slot_count: 18,
+        slot_size: 0x40,
+        slot_request: 0,
+        slot_gear: 8,
+        slot_variation: 0xc,
+        request_actor: 0x28,
+        request_count: 0xd8,
+        requests: 0xe0,
+        request_kind: 0x10,
+        request_gear: 0x14,
+        request_variation: 0x18,
+        request_wanted: 0x40,
+        request_dead: 0x41,
+        ask: 0x14512a8,
+        let_go: 0x144fd18,
+        mode_player: 1,
+        mode_other: 2,
+        players: 0x580e340,
+        player_count: 0xa8,
+        player_entries: 0xb0,
+        entry_actor: 0x8,
+        kinds: &[(0, "Hair"), (1, "Main"), (2, "Sub"), (3, "Special"), (4, "Head"), (5, "Clothes"), (6, "Shoes"), (8, "Bottom"), (17, "Eyebrow")],
+        asked: &[4, 5, 6],
+    });
+    crate::profile::engines::modulesystem::editor::component_view::GAME_VIEWERS.give(&super::gear_holder::VIEWERS);
     // The scene's interrupts as the versus replay pause menu asks for DebugReset (main+0x30a1b70..0x30a1bac).
     super::sequence_interrupt::AT.give(super::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
     crate::profile::engines::modulesystem::editor::reset::RESET.give(super::sequence_interrupt::debug_reset);
@@ -214,6 +279,10 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         stop_words: 1,
         type_asked: 0x18,
     });
+    // gsys::Model: world matrix +0x238, dirty +0x280, requests +0x281 (bit 2: update), update kind +0x283 (2: world
+    // matrices), as the inlined requestUpdate writes them (main+0x10fb200; taken up by Model::updateRequestDraw_
+    // main+0x366e914 even while DebugPause holds the scenes, which stops Custom_GSys).
+    crate::profile::libs::gsys::MODEL_AT.give(crate::profile::libs::gsys::ModelAt { matrix: 0x238, dirty: 0x280, requests: 0x281, update_request: 4, update: 0x283, update_world: 2 });
     crate::profile::engines::modulesystem::editor::freeze::EDITOR_PAUSE.give(crate::profile::engines::modulesystem::editor::freeze::EditorPause::Game(c"DebugPause"));
     // PlacementMgr and its PreActors: add / spawn / free / show as TotK 1.1.2's; let go has
     // no function of its own here (free alone), take out and ask to spawn are inline in the game (composed the same way).

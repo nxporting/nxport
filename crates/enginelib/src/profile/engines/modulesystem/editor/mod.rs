@@ -11,6 +11,7 @@ pub mod bcett;
 pub mod bphsc;
 pub mod byml;
 pub mod camera;
+pub mod component_view;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
@@ -18,6 +19,7 @@ pub mod reset;
 pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
+mod model_bind_view;
 pub mod assets;
 pub mod objects;
 pub mod pack_catalog;
@@ -112,6 +114,7 @@ impl ModuleSystemEditor {
                         label,
                         path: vec![scene_folder.clone(), type_folder.clone()],
                         icon: folder.obj_icon.clone(),
+                        under: None,
                     });
                 }
             }
@@ -141,6 +144,7 @@ impl ModuleSystemEditor {
                     None => vec![actors.clone(), of_type],
                 },
                 icon: None,
+                under: None,
             });
         }
         // The actors the game spawned at run time (the player, effects, ...): no map entry, by their type.
@@ -165,7 +169,19 @@ impl ModuleSystemEditor {
                 label: format!("{x:.0}, {y:.0}, {z:.0}"),
                 path: vec![runtime.clone(), Folder { name, icon: None, known_as: None }],
                 icon: None,
+                under: None,
             });
+        }
+        // What the actors' components link: each shown under the actor it hangs from.
+        let actor_of = |o: &EditorObject| match o.kind {
+            "Actor" => crate::profile::engines::modulesystem::pre_actor::PreActor(o.id).actor(),
+            "Runtime" => Some(o.id),
+            _ => None,
+        };
+        let ids: std::collections::BTreeMap<u64, u64> = out.iter().filter_map(|o| Some((actor_of(o)?, o.id))).collect();
+        let under = component_view::shown_under(&ids.keys().copied().collect::<Vec<_>>());
+        for o in out.iter_mut() {
+            o.under = actor_of(o).and_then(|a| under.get(&a)).and_then(|p| ids.get(p)).copied();
         }
         out
     }

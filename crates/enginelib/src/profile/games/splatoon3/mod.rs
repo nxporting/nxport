@@ -4,6 +4,7 @@ use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 
 #[cfg(nx_runtime)]
 mod camera_module;
+pub mod gear_holder;
 pub mod hud;
 pub mod locator_info;
 pub mod player_custom_part;

@@ -15,6 +15,8 @@ pub struct EditorObject {
     pub path: Vec<Folder>,
     /// The icon the game's editor showed for the object, by the game's icon name ("CIRCLE_RED", …).
     pub icon: Option<String>,
+    /// The object it is shown under (its id), where a component links the two (worn, bound to, ...).
+    pub under: Option<u64>,
 }
 
 /// A folder of the object tree, with the icon the game's editor showed for it ("FOLDER_BLUE", …).

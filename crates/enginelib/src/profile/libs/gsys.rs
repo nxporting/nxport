@@ -13,6 +13,41 @@ use crate::profile::given::{in_main, Given};
 #[derive(Clone, Copy)]
 pub struct ModelScene(pub u64);
 
+/// A gsys::Model.
+#[derive(Clone, Copy)]
+pub struct Model(pub u64);
+
+/// Where a version keeps a model's members: its world matrix (3x4 by rows), its dirty flags (bit 0: the matrix), the
+/// requests its scene's model job takes it up for (`update_request`), and what an update does (`update_world`: its
+/// units' world matrices).
+pub struct ModelAt {
+    pub matrix: u64,
+    pub dirty: u64,
+    pub requests: u64,
+    pub update_request: u8,
+    pub update: u64,
+    pub update_world: u8,
+}
+
+pub static MODEL_AT: Given<ModelAt> = Given::new();
+
+impl Model {
+    /// Puts the model at `matrix` and asks the model job to update its units' world matrices, as gsys::Model::
+    /// requestUpdate does (inlined in the game's code). The job takes requests while a pause holds the scene. On the
+    /// game's thread.
+    pub fn request_update(&self, matrix: &[f32; 12]) -> Option<()> {
+        use crate::guest::memory::{read_u8, write_u32, write_u8};
+        let a = MODEL_AT.get()?;
+        for (k, v) in matrix.iter().enumerate() {
+            write_u32(self.0 + a.matrix + 4 * k as u64, v.to_bits());
+        }
+        write_u8(self.0 + a.dirty, read_u8(self.0 + a.dirty)? | 1);
+        write_u8(self.0 + a.update, a.update_world);
+        write_u8(self.0 + a.requests, read_u8(self.0 + a.requests)? | a.update_request);
+        Some(())
+    }
+}
+
 /// A gsys::ModelSceneEnv.
 #[derive(Clone, Copy)]
 pub struct ModelSceneEnv(pub u64);

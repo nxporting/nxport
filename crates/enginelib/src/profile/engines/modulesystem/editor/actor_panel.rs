@@ -104,6 +104,9 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     if let Some((name, to)) = edited {
         doc.set_parameter(hash, &name, to);
     }
+    if let Some(a) = crate::profile::engines::modulesystem::pre_actor::PreActor(id).actor().filter(|_| actor.as_ref().is_some_and(|a| a.spawned)) {
+        components(ui, a);
+    }
     selected
 }
 
@@ -363,5 +366,33 @@ fn runtime(ui: &Ui, actor: u64) {
     match a.position() {
         Some([x, y, z]) => ui.text_disabled(format!("Position  {x:.2}, {y:.2}, {z:.2}")),
         None => ui.text_disabled("Position  unknown"),
+    }
+    components(ui, actor);
+}
+
+/// The actor's components the editor knows, with their fields (shown, not edited yet).
+fn components(ui: &Ui, actor: u64) {
+    use super::component_view::Value;
+    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    for view in super::component_view::views(actor) {
+        ui.separator();
+        ui.text(view.component);
+        for f in &view.fields {
+            let value = match &f.value {
+                Value::Int(v) => v.to_string(),
+                Value::Ints(v) => v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "),
+                Value::Bool(v) => v.to_string(),
+                Value::Text(t) if t.is_empty() => "-".to_string(),
+                Value::Text(t) => t.clone(),
+                Value::Choice(k, names) => names.get(*k).copied().unwrap_or("?").to_string(),
+                Value::Actor(None) => "none".to_string(),
+                Value::Actor(Some(a)) => Actor(*a).name().unwrap_or_else(|| format!("{a:#x}")),
+                Value::Matrix(m) => format!("t {:.2}, {:.2}, {:.2}", m[3], m[7], m[11]),
+            };
+            ui.text_disabled(format!("{}  {value}", f.name));
+            if let (Err(why), true) = (&f.edit, ui.is_item_hovered()) {
+                ui.tooltip_text(why);
+            }
+        }
     }
 }

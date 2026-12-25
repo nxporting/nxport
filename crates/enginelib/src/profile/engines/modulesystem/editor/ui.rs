@@ -1053,7 +1053,14 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor" && o.kind != "Runtime");
     let height = ui.content_region_avail()[1];
     let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
-    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &shown, 0, !needle.is_empty(), &mut st.insp_sel));
+    // Objects a component links to another listed one are shown under it.
+    let listed: std::collections::BTreeSet<u64> = shown.iter().map(|o| o.id).collect();
+    let mut children: std::collections::BTreeMap<u64, Vec<&objects::EditorObject>> = std::collections::BTreeMap::new();
+    for o in shown.iter().filter(|o| o.under.is_some_and(|u| listed.contains(&u))) {
+        children.entry(o.under.unwrap_or_default()).or_default().push(o);
+    }
+    let top: Vec<&objects::EditorObject> = shown.iter().copied().filter(|o| !o.under.is_some_and(|u| listed.contains(&u))).collect();
+    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &top, &children, 0, !needle.is_empty(), &mut st.insp_sel));
     let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
@@ -1133,17 +1140,18 @@ fn inspector_fields(ui: &Ui, id: u64) {
 
 /// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `open`
 /// has them all open; `sel` is the selected object's id.
-fn object_tree(ui: &Ui, objs: &[&objects::EditorObject], depth: usize, open: bool, sel: &mut Option<u64>) {
+fn object_tree(
+    ui: &Ui,
+    objs: &[&objects::EditorObject],
+    children: &std::collections::BTreeMap<u64, Vec<&objects::EditorObject>>,
+    depth: usize,
+    open: bool,
+    sel: &mut Option<u64>,
+) {
     let mut i = 0;
     while i < objs.len() {
         let Some(folder) = objs[i].path.get(depth) else {
-            let o = objs[i];
-            let at = ui.cursor_screen_pos();
-            let label = format!("{}{}###{:x}", icon_pad(ui, &o.icon), o.label, o.id);
-            if ui.selectable_config(label).selected(*sel == Some(o.id)).build() {
-                *sel = Some(o.id);
-            }
-            draw_icon(ui, &o.icon, at);
+            object_leaf(ui, objs[i], children, &objs[i].label, sel);
             i += 1;
             continue;
         };
@@ -1161,9 +1169,36 @@ fn object_tree(ui: &Ui, objs: &[&objects::EditorObject], depth: usize, open: boo
         let node = ui.tree_node(format!("{pad}{name} ({})###{}", end - i, folder.name));
         draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
         if let Some(_node) = node {
-            object_tree(ui, &objs[i..end], depth + 1, open, sel);
+            object_tree(ui, &objs[i..end], children, depth + 1, open, sel);
         }
         i = end;
+    }
+}
+
+/// An object of the tree, and under it those linked to it (named by their kind, as they sit outside their folders).
+fn object_leaf(ui: &Ui, o: &objects::EditorObject, children: &std::collections::BTreeMap<u64, Vec<&objects::EditorObject>>, label: &str, sel: &mut Option<u64>) {
+    let at = ui.cursor_screen_pos();
+    let text = format!("{}{label}###{:x}", icon_pad(ui, &o.icon), o.id);
+    match children.get(&o.id) {
+        None => {
+            if ui.selectable_config(text).selected(*sel == Some(o.id)).build() {
+                *sel = Some(o.id);
+            }
+            draw_icon(ui, &o.icon, at);
+        }
+        Some(under) => {
+            let node = ui.tree_node_config(text).open_on_arrow(true).span_avail_width(true).selected(*sel == Some(o.id)).push();
+            if ui.is_item_clicked() && !ui.is_item_toggled_open() {
+                *sel = Some(o.id);
+            }
+            draw_icon(ui, &o.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
+            if let Some(_node) = node {
+                for c in under {
+                    let kind = c.path.last().map_or("", |f| f.name.as_str());
+                    object_leaf(ui, c, children, &format!("{kind}  {}", c.label), sel);
+                }
+            }
+        }
     }
 }
 

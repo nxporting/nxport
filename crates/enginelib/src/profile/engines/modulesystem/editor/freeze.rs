@@ -143,6 +143,9 @@ pub fn update() {
         if !runs {
             actor.set_pause_groups(t.groups);
         }
+        if runs && t.moved {
+            follow(actor);
+        }
         runs
     });
     let mut go_on = GO_ON.lock().unwrap();
@@ -192,6 +195,19 @@ fn take_out(taken_out: &mut BTreeMap<Actor, TakenOut>, actor: Actor, pre_actor: 
         actor.set_pause_groups([0; 2]);
         taken_out.insert(actor, TakenOut { pre_actor, groups, moved });
     }
+}
+
+/// A moved actor's model goes where the actor is, where the pause also holds the models (the game's model job then still
+/// takes a model's update request): its world matrix from the actor's rotation and place, as the actor's own copy to its
+/// model makes it.
+fn follow(actor: Actor) {
+    use crate::profile::libs::gsys;
+    if gsys::MODEL_AT.get().is_none() {
+        return;
+    }
+    let (Some(p), Some(r), Some(model)) = (actor.position(), actor.rotation(), super::drawn_object::actor_model(actor.0)) else { return };
+    let matrix = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
+    gsys::Model(model).request_update(&matrix);
 }
 
 fn is(actor: Actor, pre_actor: u64) -> bool {

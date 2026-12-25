@@ -58,6 +58,10 @@ pub(crate) fn read_u32(addr: u64) -> Option<u32> {
     readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
 }
 
+pub(crate) fn read_u8(addr: u64) -> Option<u8> {
+    readable(addr, 1).then(|| unsafe { (addr as *const u8).read() })
+}
+
 pub(crate) fn read_f32(addr: u64) -> Option<f32> {
     read_u32(addr).map(f32::from_bits)
 }
@@ -68,6 +72,15 @@ pub(crate) fn write_u32(addr: u64, val: u32) -> bool {
     let ok = writable(addr, 4);
     if ok {
         unsafe { (addr as *mut u32).write_unaligned(val) };
+    }
+    ok
+}
+
+/// Write a u8, as write_u32.
+pub(crate) fn write_u8(addr: u64, val: u8) -> bool {
+    let ok = writable(addr, 1);
+    if ok {
+        unsafe { (addr as *mut u8).write(val) };
     }
     ok
 }

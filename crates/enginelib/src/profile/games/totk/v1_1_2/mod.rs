@@ -568,10 +568,33 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         );
     }
     // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
-    // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40.
+    // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40; bound-to link +0x70
+    // (its handle id +0x80), bone name +0x88, BindType +0x1a0, flags +0x1a4. Not bound by the editor: equipment binds again
+    // on its own (main+0x6c76d0 sets bone and offset from the user's EquipmentUser). Actor links as main+0x70488c reads
+    // them: handle slot +0x8, id +0x10; a slot's actor +0x40, id +0x48; the actor's state +0x24, states 7..8 going.
     {
         use crate::profile::engines::modulesystem::engine::component::model_bind;
-        model_bind::AT.give(model_bind::At { components: 0x228, component_count: None, slot: 3, vtable: 0x4600708, bound_to: 0x80, offset: 0x40 });
+        model_bind::AT.give(model_bind::At {
+            components: 0x228,
+            component_count: None,
+            slot: 3,
+            vtable: 0x4600708,
+            bound: 0x70,
+            bound_to: 0x80,
+            offset: 0x40,
+            bone: 0x88,
+            bind_type: 0x1a0,
+            flags: 0x1a4,
+            bind: Err("bound again by its owner as it updates (equipment sets bone and offset from its user's EquipmentUser)"),
+        });
+        crate::profile::engines::modulesystem::engine::actor::actor_link::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_link::At {
+            slot: 0x8,
+            id: 0x10,
+            slot_actor: 0x40,
+            slot_id: 0x48,
+            actor_state: 0x24,
+            going: 7..=8,
+        });
     }
     // GameDataMgr: static main+0x471e6b8 (GOT main+0x462b038); its Bool setter queues (main+0xac1434), the getter
     // main+0x11aefa8 reads; names hash with main+0x688b3c. DebugParam.IsRequestedResetGimmick is read by the Main sequence's
