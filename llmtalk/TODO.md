@@ -425,6 +425,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 94af5c94 editor: free camera moves while frozen (S3 camera_module), Reset to placement (S3
+  sequence_interrupt, TotK game_data). Guest-side; Windows: build only.
 - (mac-worker) f37ba9a5 pack catalog through the game's resource system (libs/sarc.rs deleted); 73f48012 HUD switch
   shared (engines/modulesystem/hud_switch.rs, Splatoon 3 screens) + ui2d_screen_shape EDGES (Splatoon 3 edge table);
   934bb333 Splatoon 3 Walk Stage versus settings through their pointer (was a heap overrun). All guest-side; Windows:
