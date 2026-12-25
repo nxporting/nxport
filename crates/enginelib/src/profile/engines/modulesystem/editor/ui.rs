@@ -146,6 +146,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
+        Window { id: "ed_ai_graph", title: "AI graph", side: Side::Right, open: false, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
         Window { id: "ed_event_flow", title: "Event flow", side: Side::Right, open: false, draw: |ui, _| super::event_flow::draw(ui) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
@@ -156,6 +157,15 @@ static TOOLS: Tools = Tools {
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
 };
+
+/// The AI graph window: of the selected actor, a map entry's or one the game spawned.
+fn ai_graph_window(ui: &Ui, st: &mut State) {
+    let actor = st.document.runtime().or_else(|| {
+        let (_, item) = st.document.selected()?;
+        crate::profile::engines::modulesystem::pre_actor::PreActor(item.id).actor()
+    });
+    super::ai_graph::draw(ui, actor);
+}
 
 /// The Selected window; a link's entry it selects is selected in World too.
 fn selected_window(ui: &Ui, st: &mut State) {
