@@ -6,6 +6,7 @@ use super::*;
 impl Gfx {
     /// Records what the next encoder is for. Call once per encoder creation, in creation order.
     pub(super) fn note_encoder(&self, st: &mut State, label: impl Into<String>) {
+        st.enc_opened += 1;
         st.lb.enc_labels.push(label.into());
         st.lb.enc_label_pairs.clear();
         st.lb.enc_details.push(Vec::new());

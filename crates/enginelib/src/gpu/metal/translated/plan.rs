@@ -646,6 +646,7 @@ impl Gfx {
                 &mut resolved,
             );
         }
+        self.depth_feedback(st, depth_tex.as_ref().map(|(t, _)| t), &mut resolved);
 
         // Tiny passes as compute: no render pass for this draw.
         if let Some(tp) =

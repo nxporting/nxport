@@ -594,6 +594,92 @@ impl Gfx {
         }
     }
 
+    /// A draw that samples its pass's depth attachment samples a copy of it taken before the pass. Colour attachments are
+    /// sampled in place (feedback_snapshots), but Apple GPUs keep depth attachments in a compressed layout that a sampler
+    /// reading the bound attachment does not always decode (whole tiles read 0: Splatoon 3's sea measures its thickness
+    /// from the scene depth and showed the sea bed through in blocks). On the Switch the draw reads the depth as it was
+    /// when the pass began; the copy is that.
+    pub(crate) unsafe fn depth_feedback(&self, st: &mut State, depth: Option<&Tex>, resolved: &mut ResolvedTex) {
+        let Some(depth) = depth else { return };
+        let droot = root_id(depth);
+        let hits: smallvec::SmallVec<[usize; 4]> = (0..resolved.len())
+            .filter(|&i| resolved[i].2.as_ref().is_some_and(|t| resolved[i].4.unwrap_or_else(|| root_id(t)) == droot))
+            .collect();
+        if hits.is_empty() {
+            return;
+        }
+        let mut root = depth.clone();
+        while let Some(p) = root.parentTexture() {
+            root = p;
+        }
+        // Taken for the pass open now: reused. Else the pass ends, the copy is made, and the draw opens a new one.
+        let current = st.enc.is_some() && st.depth_copies.get(&droot).is_some_and(|c| c.for_encoder == st.enc_opened);
+        if !current {
+            let fits = |c: &DepthCopy| {
+                c.tex.width() == root.width()
+                    && c.tex.height() == root.height()
+                    && c.tex.pixelFormat() == root.pixelFormat()
+                    && c.tex.arrayLength() == root.arrayLength()
+                    && c.tex.mipmapLevelCount() == root.mipmapLevelCount()
+                    && c.tex.textureType() == root.textureType()
+            };
+            if !st.depth_copies.get(&droot).is_some_and(fits) {
+                // Copies of attachments no pass sampled this frame or the last go (their textures are gone or resized).
+                let frame = super::presented_frames();
+                st.depth_copies.retain(|_, c| c.used + 1 >= frame);
+                let desc = MTLTextureDescriptor::new();
+                desc.setTextureType(root.textureType());
+                desc.setPixelFormat(root.pixelFormat());
+                desc.setWidth(root.width());
+                desc.setHeight(root.height());
+                desc.setArrayLength(root.arrayLength().max(1));
+                desc.setMipmapLevelCount(root.mipmapLevelCount());
+                desc.setUsage(MTLTextureUsage::ShaderRead | root.usage() & MTLTextureUsage::PixelFormatView);
+                desc.setStorageMode(MTLStorageMode::Private);
+                let Some(tex) = self.device.newTextureWithDescriptor(&desc) else { return };
+                st.depth_copies.insert(droot, DepthCopy { tex, for_encoder: 0, used: 0, views: HashMap::default() });
+            }
+            let Some(cb) = st.cur_cb.clone() else { return };
+            if st.enc.is_some() {
+                self.end_encoder_keep_clears(st);
+            }
+            let copy = st.depth_copies.get_mut(&droot).unwrap();
+            copy.for_encoder = st.enc_opened + 1;
+            let (src, dst) = (root.clone(), copy.tex.clone());
+            st.issuer.push(super::issuer::Op::Blit {
+                cb: cb.retain(),
+                label: "depth attachment read by its pass",
+                f: Box::new(move |blit| {
+                    use objc2_metal::MTLBlitCommandEncoder;
+                    blit.copyFromTexture_toTexture(&src, &dst);
+                }),
+            });
+        }
+        let copy = st.depth_copies.get_mut(&droot).unwrap();
+        copy.used = super::presented_frames();
+        for i in hits {
+            let Some(t) = resolved[i].2.clone() else { continue };
+            let sw = t.swizzle();
+            let key = (t.pixelFormat().0 as u64, t.textureType().0 as u64, [sw.red.0, sw.green.0, sw.blue.0, sw.alpha.0], t.parentRelativeLevel(), t.parentRelativeSlice(), t.mipmapLevelCount(), t.arrayLength());
+            let view = match copy.views.get(&key) {
+                Some(v) => v.clone(),
+                None => {
+                    let v = copy.tex.newTextureViewWithPixelFormat_textureType_levels_slices_swizzle(
+                        t.pixelFormat(),
+                        t.textureType(),
+                        objc2_foundation::NSRange::new(t.parentRelativeLevel(), t.mipmapLevelCount()),
+                        objc2_foundation::NSRange::new(t.parentRelativeSlice(), t.arrayLength().max(1)),
+                        sw,
+                    );
+                    let Some(v) = v else { continue };
+                    copy.views.insert(key, v.clone());
+                    v
+                }
+            };
+            resolved[i].2 = Some(view);
+        }
+    }
+
     /// For a render target that is a block-compressed texture written through an uncompressed view whose texel is one
     /// block (e.g. RGBA16UI over BC4), an uncompressed texture with one texel per block to render into instead.
     /// The target drawn through a view of another format (an RGBA8 swapchain rendered through an RGBA8_SRGB view: the
@@ -1014,6 +1100,15 @@ pub(crate) unsafe fn texture_handle(st: &State, stage: i32, tb: &TexBinding) -> 
         }
     }
     Some(handle as u64)
+}
+
+/// A depth attachment's copy (depth_feedback): the texture, the encoder it was taken for, the frame it was last sampled
+/// in, and views of it as draws bind the attachment.
+pub(crate) struct DepthCopy {
+    tex: Tex,
+    for_encoder: u64,
+    used: u64,
+    views: HashMap<(u64, u64, [u8; 4], usize, usize, usize, usize), Tex>,
 }
 
 pub(crate) type ResolvedTex =

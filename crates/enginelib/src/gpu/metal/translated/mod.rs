@@ -21,6 +21,7 @@ use super::*;
 mod buffers;
 mod states;
 mod binding;
+pub(crate) use binding::DepthCopy;
 mod compute;
 mod tiny;
 mod plan;

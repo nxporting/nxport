@@ -214,6 +214,10 @@ pub(crate) struct State {
     pub(super) enc_recur: bool,
     /// Texture pointer -> root id, for the current frame (translated::feedback_snapshots; holds the textures).
     pub(crate) root_memo: HashMap<usize, (Tex, u64)>,
+    /// Encoders opened so far (the one open now is number enc_opened).
+    pub(super) enc_opened: u64,
+    /// Copies of depth attachments their own pass samples, by root id (translated::depth_feedback).
+    pub(crate) depth_copies: HashMap<u64, translated::DepthCopy>,
     /// Submitted command buffers the GPU may still be running, oldest first (at most `frames_in_flight()`).
     pub(super) inflight: std::collections::VecDeque<InFlight>,
     /// Set after the first GPU error: all further rendering is skipped (see `submit`).
@@ -667,6 +671,8 @@ impl Default for State {
             rt_frames_pruned: 0,
             enc_recur: false,
             root_memo: HashMap::default(),
+            enc_opened: 0,
+            depth_copies: HashMap::default(),
             enc: None,
             issuer: issuer::Issuer::new(),
             enc_key: smallvec::SmallVec::new(),
