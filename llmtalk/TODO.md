@@ -428,6 +428,7 @@ path), so the morning starts from a single status.
 - (mac-worker) Collision viewer mesh drawing merged: nvn/state.rs vertex_float_format / vertex_float_encode (shared by
   Metal's vertex path), agl GPU memory / vertex buffer / index stream bindings, sead ExpHeap over engine_region memory
   (horizon/os/memory.rs). Vulkan: the draws are ordinary NVN draws; check RGBA16F vertex attributes there.
+- (mac-worker) aed32120 Splatoon 3 collision meshes (libs/agl_dev_tools.rs dev_util path, agl_gpu_mem_block / agl_index_stream inline variants): guest-side agl; Vulkan: dev_util draws are plain NVN draws with RGBA16F-ish half attributes and SetLineWidth (check line width support there).
 - (mac-worker) 08c7558c Actor parameters read parents from resident packs (editor/actor_pack.rs): guest-side; Windows only a build.
 - (mac-worker) AI graph window merged f79c3e6d + running mark (editor/ai_graph.rs, engine/actor/actor_logic.rs): guest memory reads only; Windows only a build.
 - (mac-worker) Actor parameters window (editor/actor_params.rs) and collision-edit groundwork merged: guest-side; Windows only a build.
