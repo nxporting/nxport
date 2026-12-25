@@ -11,6 +11,8 @@ pub mod player_custom_part;
 pub mod sequence_interrupt;
 pub mod scene_mgr;
 #[cfg(nx_runtime)]
+pub mod schedule;
+#[cfg(nx_runtime)]
 mod v1_0_0;
 
 pub static V1_0_0: VersionProfile = VersionProfile {

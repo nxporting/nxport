@@ -526,6 +526,24 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     );
     crate::profile::engines::modulesystem::editor::install(crate::profile::engines::modulesystem::editor::Addrs { known_as: |_| None });
     crate::profile::engines::modulesystem::editor::ui::register();
+    // The online schedules' two network clients (Splatoon 3 1.0.0): the fest client, vtable main+0x565bd30 (+0x88
+    // ready, +0x98 fest schedule request, +0xa8 key request), and the schedule client, vtable main+0x565ca38 (+0x38
+    // ready, +0x40 request); SplBoot's WaitSchedule enter main+0x2c79714 checks the connection at main+0x2c79724 and
+    // starts the schedule job at main+0x2c79774; the match-type values (GOT main+0x5794ba0); PosixTime to calendar
+    // time main+0x358e2ac.
+    super::schedule::AT.give(super::schedule::At {
+        fest_ready: (0x565bdb8, 0x296fee0),
+        fest_request: (0x565bdc8, 0x296ef48),
+        fest_key_request: (0x565bdd8, 0x296f35c),
+        schedule_ready: (0x565ca70, 0x2987d54),
+        schedule_request: (0x565ca78, 0x2986850),
+        wait_schedule: 0x2c79724,
+        wait_schedule_code: [0xf940_1808, 0xaa00_03f3, 0xb940_8108, 0x7100_051f, 0x5400_0421, 0xf001_58d4, 0xf940_7e94],
+        wait_schedule_start: 0x2c79774,
+        match_types: 0x5794ba0,
+        to_calendar: 0x358e2ac,
+    });
+    super::schedule::install(base, mem_space);
 }
 
 /// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.

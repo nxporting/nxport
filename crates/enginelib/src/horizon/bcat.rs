@@ -1,8 +1,8 @@
-// nn::bcat as the game calls it: the delivery cache (data distribution). Its storage is the game's data directory's
-// bcat/, in the console's storage layout: one folder per delivery directory, the files in <dir>/files/, their
-// metadata in <dir>/files.meta (name, id, size and digest per file). Without that folder the cache is empty and sync
-// requests fail as on a console that never went online. Nothing is downloaded: a sync request completes at once with
-// what the folder holds.
+// nn::bcat as the game calls it: the delivery cache (data distribution). Its storage is files.bcat_dir, by default
+// the game's data directory's bcat/, in the console's storage layout: one folder per delivery directory, the files in
+// <dir>/files/, their metadata in <dir>/files.meta (name, id, size and digest per file). Without that folder the cache
+// is empty and sync requests fail as on a console that never went online. Nothing is downloaded: a sync request
+// completes at once with what the folder holds.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -24,7 +24,8 @@ const META_ENTRY_SIZE: usize = 0x80;
 const PROGRESS_DONE: i32 = 9;
 
 fn storage() -> Option<PathBuf> {
-    let dir = crate::profile::data_subdir("bcat")?;
+    let set = crate::settings::try_get().and_then(|s| s.files.bcat_dir.clone());
+    let dir = set.or_else(|| crate::profile::data_subdir("bcat"))?;
     dir.is_dir().then_some(dir)
 }
 
