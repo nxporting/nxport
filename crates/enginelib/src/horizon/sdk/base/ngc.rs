@@ -12,5 +12,5 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("_ZN2nn3ngc15ProfanityFilter24MaskProfanityWordsInTextEPiPtj", func!(crate::horizon::ngc::ngc_mask_text(_, _, _, _))),
     // The SDK's constructor runs (it only zeroes fields and installs the vtable the game calls Mask... through); the
     // destructor would close the ngc:u session Initialize never opened here.
-    Entry("_ZN2nn3ngc15ProfanityFilterD1Ev", func!(crate::horizon::friends::void())),
+    Entry("_ZN2nn3ngc15ProfanityFilterD1Ev", func!(crate::horizon::nn::noop_void())),
 ];
