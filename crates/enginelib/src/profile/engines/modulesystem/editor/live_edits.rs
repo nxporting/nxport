@@ -210,23 +210,31 @@ pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
     let (Some(mgr), Some(banc)) = (PlacementMgr::instance(), BancModule::instance()) else {
         return Err("no map file is loaded".to_string());
     };
-    let mut near = Vec::new();
-    mgr.each(|p, hash| {
-        if let Some(t) = p.transform() {
-            near.push(((0..3).map(|k| (t.position[k] - position[k]).powi(2)).sum::<f32>(), hash));
-        }
-        false
+    let grid = AT.get().and_then(|a| a.new.as_ref()).map(|n| n.grid).ok_or("the map grid is not known for this version")?;
+    let area = area_at(mgr.0 + grid, position).ok_or("the place is outside the map grid")?;
+    // Actors are in an area's Dynamic file (scenery in its Static one).
+    let name = format!("/{area}_Dynamic.bcett.byml");
+    let mut found = None;
+    mgr.each(|_, hash| {
+        found = banc.map_entry(hash).filter(|m| m.file.ends_with(&name));
+        found.is_some()
     });
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // The entries of the Static files hold scenery; actors are in the Dynamic ones.
-    near.iter()
-        .take(NEAREST)
-        .find_map(|&(_, hash)| banc.map_entry(hash).filter(|m| m.file.ends_with("_Dynamic.bcett.byml")))
-        .ok_or_else(|| "no Dynamic map file is loaded near there".to_string())
+    found.ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
 }
 
-/// How many of the nearest entries are asked for their map file.
-const NEAREST: usize = 256;
+/// The map grid's area containing `position`, named as the game names it ("H-4": column from 'A', row from '1'), from
+/// the grid at `grid`: origin x / z, cell size x / z, cell count x / z (i32 each), as the placement manager maps places
+/// to the areas it loads (TotK 1.1.2 main+0xab32b8).
+fn area_at(grid: u64, position: [f32; 3]) -> Option<String> {
+    let at = |i: u64| crate::guest::memory::read_u32(grid + 4 * i).map(|v| v as i32);
+    let (ox, oz, sx, sz, nx, nz) = (at(0)?, at(1)?, at(2)?, at(3)?, at(4)?, at(5)?);
+    if sx <= 0 || sz <= 0 {
+        return None;
+    }
+    let cx = ((position[0] - ox as f32) / sx as f32).floor() as i32;
+    let cz = ((position[2] - oz as f32) / sz as f32).floor() as i32;
+    ((0..nx).contains(&cx) && (0..nz).contains(&cz)).then(|| format!("{}-{}", (b'A' + cx as u8) as char, (b'1' + cz as u8) as char))
+}
 
 /// Takes the entry `hash` out of the world.
 pub fn take_out(hash: u64) {
@@ -334,6 +342,13 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
     }
     let base = crate::guest::loader::main_base();
     crate::guest::call(base + at.fill_in, &[delegate, pre_actor]);
+    // One the editor adds (add_new: its last delegate is ours), not one the loader read: nothing more to do.
+    let nothing = NOTHING.load(Ordering::Relaxed);
+    if let Some(new) = at.new.as_ref().filter(|_| nothing != 0) {
+        if *((delegate + new.delegate_next) as *const u64) == nothing as u64 {
+            return;
+        }
+    }
     if edit.is_some_and(|e| e.out) {
         PreActor(pre_actor).set_taken_out();
     }
@@ -424,6 +439,8 @@ pub struct NewAt {
     pub entry_dynamic: u64,
     pub entry_phive: u64,
     pub entry_read_well: u64,
+    /// The placement manager's map grid: origin x / z, cell size x / z, cell count x / z (i32 each).
+    pub grid: u64,
 }
 
 pub static AT: Given<At> = Given::new();
