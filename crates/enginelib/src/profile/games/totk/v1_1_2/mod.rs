@@ -582,12 +582,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         // As Phive's draw shapes (main+0x23144a0, main+0x2314c0c) make theirs.
         crate::profile::libs::agl_gpu_mem_block::AT.give(crate::profile::libs::agl_gpu_mem_block::At {
             size: 0x40,
-            ctor: 0xc84a50,
-            alloc: 0x74ac2c,
+            ctor: crate::profile::libs::agl_gpu_mem_block::Ctor::Call(0xc84a50),
+            alloc: crate::profile::libs::agl_gpu_mem_block::Alloc::Args(0x74ac2c),
             dtor: 0x10ce6cc,
             alignment: 8,
-            addr: 0xcade40,
-            byte_offset: 0xcade88,
+            addr: crate::profile::libs::agl_gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
             pool: 0x10,
             pool_memory: 0x100,
             // main+0x74ad68 takes an allocation's pool size over the allocator's and rounds it to pages; main+0xcb2b40
@@ -595,6 +594,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             page: 0x1000,
             pool_object: 0x180,
             heap_pools: 0x90,
+            pool_size: None,
         });
         crate::profile::libs::sead_exp_heap::AT.give(crate::profile::libs::sead_exp_heap::At {
             // ExpHeap::create (main+0xeaa448, as the root heap is made); its tryAlloc (main+0xb6971c) rounds to 8.
@@ -613,10 +613,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
         crate::profile::libs::agl_index_stream::AT.give(crate::profile::libs::agl_index_stream::At {
             size: 0x60,
-            ctor: 0xc84a70,
+            ctor: crate::profile::libs::agl_index_stream::Ctor::Call(0xc84a70),
             set_up_stream: 0xff2c28,
-            draw: 0x966e70,
+            draw: crate::profile::libs::agl_index_stream::Draw::Call(0x966e70),
             dtor: 0x13f1960,
+            format: 0x8,
             primitive: 0xc,
         });
         // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.

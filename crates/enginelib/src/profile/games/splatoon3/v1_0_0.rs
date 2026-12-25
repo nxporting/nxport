@@ -422,6 +422,75 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             camera_position: 0x38,
             projection_matrix: 0xc,
         });
+        // DevTools::drawPointLight (main+0x35ef8b4): agl's program "dev_util" and how it is drawn (PrimitiveShape's
+        // vertex attribute 6, a position and a normal; the line width as drawLineImm sets it).
+        crate::profile::libs::agl_dev_tools::DEV_UTIL.give(crate::profile::libs::agl_dev_tools::DevUtil {
+            programs: 0x5791fb8,
+            program_array: 0x10,
+            program_count: 0x8,
+            program: 0x0,
+            activate: 0x35ae238,
+            primitive_shape: 0x5791e70,
+            attrib_state: 0xc64,
+            stream_state: 0xca8,
+            set_uniforms: 0x35ee3dc,
+            light_direction: 0x5791978,
+            bind_vertex_attrib_state: 0x57793a0,
+            bind_vertex_stream_state: 0x57793a8,
+            bind_vertex_buffer: 0x57793c0,
+            buffer_get_address: 0x57792e8,
+            set_line_width: 0x577a098,
+            command_buffer: 0xb8,
+        });
+        // As Phive's draw shapes (main+0x3a672c0) make theirs: tryAllocBuffer_ (main+0x358fabc) with alignment 8 and
+        // no memory attribute. agl sizes the pools (main+0x35909bc): whole pages, at least its manager's default size
+        // (the manager made at main+0x3590800); a pool its block fills has an object of 0x250 bytes and a slot of 0x20,
+        // and the heap's first block a record of 0x78.
+        crate::profile::libs::agl_gpu_mem_block::AT.give(crate::profile::libs::agl_gpu_mem_block::At {
+            size: 0x38,
+            ctor: crate::profile::libs::agl_gpu_mem_block::Ctor::Inline { vtable: 0x5721728 },
+            alloc: crate::profile::libs::agl_gpu_mem_block::Alloc::Sized(0x358fabc),
+            dtor: 0x358f614,
+            alignment: 8,
+            addr: crate::profile::libs::agl_gpu_mem_block::Addr::Inline { memory: 0x8, pool_heap: 0x20, heap_base: 0x10, pool_id: 0x10c },
+            pool: 0x18,
+            pool_memory: 0x100,
+            page: 0x1000,
+            pool_object: 0x270,
+            heap_pools: 0x78,
+            pool_size: Some(crate::profile::libs::agl_gpu_mem_block::PoolSize { manager: 0x59979a8, default_size: 0x58 }),
+        });
+        crate::profile::libs::sead_exp_heap::AT.give(crate::profile::libs::sead_exp_heap::At {
+            // ExpHeap::create (main+0x35118f4, as the root heap is made); its tryAlloc (main+0x3511e7c) rounds to 8.
+            create_at: 0x35118f4,
+            head: 0x120,
+            block_header: 0x20,
+            size_granularity: 8,
+        });
+        crate::profile::libs::agl_vertex_buffer::AT.give(crate::profile::libs::agl_vertex_buffer::At {
+            size: 0x120,
+            ctor: 0x35b8a38,
+            set_up_buffer: 0x35b8c9c,
+            dtor: 0x35b8ad8,
+            nvn_buffer: 0x8,
+            buffer_size: 0x118,
+        });
+        // Its constructor and draw are inlined (PrimitiveShape main+0x3602c8c, drawPointLight).
+        crate::profile::libs::agl_index_stream::AT.give(crate::profile::libs::agl_index_stream::At {
+            size: 0x60,
+            ctor: crate::profile::libs::agl_index_stream::Ctor::Inline { vtable: 0x5721f50, format: 1, primitive: 4 },
+            set_up_stream: 0x35a7eb8,
+            draw: crate::profile::libs::agl_index_stream::Draw::Elements {
+                draw_elements: 0x5779ff8,
+                buffer_get_address: 0x57792e8,
+                count: 0x28,
+                buffer: 0x30,
+                command_buffer: 0xb8,
+            },
+            dtor: 0x35a7d78,
+            format: 0x8,
+            primitive: 0xc,
+        });
         // Phive's draw-shape thread (main+0x3b0dddc) builds at level of detail 1.
         crate::profile::engines::modulesystem::editor::physics_draw::install(
             crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
