@@ -5,9 +5,9 @@
 // lines grouped in cells as wide as the viewer's distance so a large shape's far parts are left out like far bodies.
 // The blocks come from sead heaps over memory the engine adds (as a development unit's extra memory): each refresh
 // that meets new shapes makes one heap of what their blocks need, freed with the last of its shapes. A version without
-// draw_capsule's data draws the edges as agl's immediate lines instead. A click can pick collision: the nearest
-// triangle the ray meets and the map entry that owns it. Bodies (world 0) are shown, sensors (world 1) are not, until
-// the editor says otherwise; layers can be hidden one by one.
+// a mesh program's data (draw_capsule's or dev_util's) draws the edges as agl's immediate lines instead. A click can
+// pick collision: the nearest triangle the ray meets and the map entry that owns it. Bodies (world 0) are shown,
+// sensors (world 1) are not, until the editor says otherwise; layers can be hidden one by one.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -45,7 +45,7 @@ static EYE: Mutex<Option<Vec3>> = Mutex::new(None);
 /// What to draw, made between frames: a body's shape, which of its line groups, its matrix (row-major 3x4) and its
 /// colour.
 static BODIES: Mutex<Vec<(HknpShape, usize, [f32; 12], [f32; 4])>> = Mutex::new(Vec::new());
-/// What to draw without draw_capsule's data: lines in the world and their colour.
+/// What to draw without a mesh program's data: lines in the world and their colour.
 static LINES: Mutex<Vec<(Vec3, Vec3, [f32; 4])>> = Mutex::new(Vec::new());
 /// Each world's layers (names, colours) and how many of its bodies are in each.
 static LAYERS: Mutex<[Vec<(Layer, usize)>; WORLDS]> = Mutex::new([Vec::new(), Vec::new()]);
@@ -255,7 +255,7 @@ fn refresh() {
     let config = system.config();
     let framework = system.dynamics_framework();
     let hidden = HIDDEN.lock().unwrap().clone();
-    let meshes_drawn = DevTools::capsule_vertex_layout().is_some();
+    let meshes_drawn = DevTools::mesh_vertex_layout().is_some();
     let mut placed: Vec<Placed> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut new = Vec::new();
@@ -400,7 +400,7 @@ fn mesh(shape: HknpShape, level_of_detail: u32, cell: f32) -> Mesh {
 
 /// Buffers for the new shapes' lines, in one new heap of what their blocks need.
 fn give_buffers(meshes: &mut Meshes, new: Vec<HknpShape>) {
-    let Some((_, _, _, stride)) = DevTools::capsule_vertex_layout() else { return };
+    let Some(stride) = DevTools::mesh_vertex_layout().map(|l| l.stride) else { return };
     let new: Vec<(HknpShape, Arc<Surface>)> =
         new.into_iter().filter_map(|s| Some((s, meshes.by_shape.get(&s)?.surface.clone()))).collect();
     let allocations =
@@ -426,18 +426,42 @@ fn give_buffers(meshes: &mut Meshes, new: Vec<HknpShape>) {
     }
 }
 
-/// A mesh's vertex buffer and an index stream per group in one block from `heap`: the positions laid out as
-/// DevTools::draw_mesh's program reads vertices, then two indices per edge.
+/// A mesh's vertex buffer and an index stream per group in one block from `heap`: the vertices laid out as
+/// DevTools::draw_mesh's program reads them, then two indices per edge.
 fn buffers(heap: u64, lines: &Surface, groups: &[Group]) -> Option<(VertexBuffer, Vec<IndexStream>, GpuMemBlock)> {
-    // The position's format is the one draw_capsule's vertices have: half floats in TotK 1.1.2, which hold a shape's
-    // own coordinates to about 0.06 m at 100 m from its origin.
-    let (_, format, offset, stride) = DevTools::capsule_vertex_layout()?;
-    let (offset, stride) = (offset as usize, stride as usize);
-    let (components, size) = crate::nvn::state::vertex_float_format(format)?;
-    if components < 3 || offset + components * size > stride {
-        return None;
-    }
-    let Surface { vertices, edges, .. } = lines;
+    // The formats are the program's own vertices': draw_capsule's position is half floats in TotK 1.1.2, which hold a
+    // shape's own coordinates to about 0.06 m at 100 m from its origin.
+    let layout = DevTools::mesh_vertex_layout()?;
+    let stride = layout.stride as usize;
+    let attributes: Vec<(u32, usize, usize, usize)> = std::iter::once(layout.position)
+        .chain(layout.normal)
+        .map(|(format, offset)| {
+            let (components, size) = crate::nvn::state::vertex_float_format(format)?;
+            (components >= 3 && offset as usize + components * size <= stride).then_some((format, offset as usize, components, size))
+        })
+        .collect::<Option<_>>()?;
+    let Surface { vertices, triangles, edges } = lines;
+    // Normals where the program reads them: each vertex's triangles' normals, by area, made unit length.
+    let normals = layout.normal.map(|_| {
+        let mut n = vec![[0.0f32; 3]; vertices.len()];
+        for t in triangles {
+            let [a, b, c] = t.map(|i| vertices[i as usize]);
+            let (u, v): (Vec3, Vec3) = (std::array::from_fn(|k| b[k] - a[k]), std::array::from_fn(|k| c[k] - a[k]));
+            let face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            for &i in t {
+                for k in 0..3 {
+                    n[i as usize][k] += face[k];
+                }
+            }
+        }
+        for v in &mut n {
+            let length = dist2(*v, [0.0; 3]).sqrt();
+            if length > 0.0 {
+                *v = v.map(|x| x / length);
+            }
+        }
+        n
+    });
     let (index_start, bytes) = lines.layout(stride);
     let mut memory = GpuMemBlock::alloc(heap, bytes as u64)?;
     let vp = memory.cpu_ptr()?;
@@ -446,9 +470,14 @@ fn buffers(heap: u64, lines: &Surface, groups: &[Group]) -> Option<(VertexBuffer
     unsafe {
         let v = std::slice::from_raw_parts_mut(vp as *mut u8, vertices.len() * stride);
         v.fill(0);
+        // In order: an attribute can start in an earlier one's unused components (Splatoon 3 1.0.0's dev_util reads
+        // the normal from the position's fourth half float on).
         for (i, p) in vertices.iter().enumerate() {
-            let at = i * stride + offset;
-            crate::nvn::state::vertex_float_encode(format, [p[0], p[1], p[2], 1.0], &mut v[at..at + components * size]);
+            let values = [Some(*p), normals.as_ref().map(|n| n[i])];
+            for (&(format, offset, components, size), value) in attributes.iter().zip(values.into_iter().flatten()) {
+                let at = i * stride + offset;
+                crate::nvn::state::vertex_float_encode(format, [value[0], value[1], value[2], 1.0], &mut v[at..at + components * size]);
+            }
         }
         std::slice::from_raw_parts_mut(ip as *mut [u32; 2], edges.len()).copy_from_slice(edges);
     }
@@ -643,7 +672,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let mut meshes = MESHES.lock().unwrap();
     let bodies = BODIES.lock().unwrap();
     let Some(meshes) = meshes.as_mut().map(|m| &mut m.by_shape) else { return };
-    if bodies.is_empty() || !DevTools::apply_line_state(d.ctx, false) {
+    if bodies.is_empty() || !DevTools::apply_line_state(d.ctx, false) || !DevTools::begin_draw_mesh(d.ctx) {
         return;
     }
     for (shape, group, matrix, color) in bodies.iter() {
