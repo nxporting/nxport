@@ -18,6 +18,8 @@ pub mod memory;
 pub mod mod_patches;
 #[cfg(nx_runtime)]
 pub mod module_loader;
+#[cfg(nx_runtime)]
+pub mod newlib;
 pub mod nso;
 #[cfg(nx_runtime)]
 pub mod regs;
