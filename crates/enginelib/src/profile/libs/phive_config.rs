@@ -1,5 +1,5 @@
 // Phive's config, loaded from Phive/Config/PhiveConfig.byml: among its tables the collision layers of bodies and of
-// sensors, each with the name and the display colour the config gives it.
+// sensors and the nav mesh materials, each with the name and the display colour the config gives it.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 use crate::profile::given::Given;
@@ -8,11 +8,13 @@ use crate::profile::given::Given;
 #[derive(Clone, Copy, PartialEq)]
 pub struct PhiveConfig(pub u64);
 
-/// A layer table: bodies' (LayerEntityCollection) or sensors' (LayerSensorCollection).
+/// A layer table: bodies' (LayerEntityCollection), sensors' (LayerSensorCollection) or nav mesh faces'
+/// (NavMeshMaterialCollection).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layers {
     Entity,
     Sensor,
+    NavMeshMaterial,
 }
 
 /// A layer: its name and display colour (RGBA).
@@ -31,6 +33,7 @@ impl PhiveConfig {
         let (names, colors) = match which {
             Layers::Entity => (at.entity_names, at.entity_colors),
             Layers::Sensor => (at.sensor_names, at.sensor_colors),
+            Layers::NavMeshMaterial => (at.nav_mesh_material_names, at.nav_mesh_material_colors),
         };
         // Each a buffer: its count, then its array (of names, of sead::Color4f).
         let (Some(count), Some(array)) = (read_u32(self.0 + names), read_u64(self.0 + names + 8)) else { return Vec::new() };
@@ -60,6 +63,8 @@ pub struct At {
     pub entity_colors: u64,
     pub sensor_names: u64,
     pub sensor_colors: u64,
+    pub nav_mesh_material_names: u64,
+    pub nav_mesh_material_colors: u64,
 }
 
 pub static AT: Given<At> = Given::new();

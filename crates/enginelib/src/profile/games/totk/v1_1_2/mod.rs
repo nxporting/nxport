@@ -377,6 +377,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entity_colors: 0x450,
         sensor_names: 0x330,
         sensor_colors: 0x460,
+        nav_mesh_material_names: 0x3d0,
+        nav_mesh_material_colors: 0x4c0,
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
@@ -410,6 +412,47 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x7e3a50,
+    });
+    // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
+    // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hkai_world::AT.give(crate::profile::libs::hkai_world::At {
+        holder: 0x462ab88,
+        holder_world: 0x0,
+        streaming_collection: 0x130,
+        instances: 0x38,
+        instance_info_size: 0x110,
+        info_instance: 0x0,
+        instance_data: 0x20,
+        reference_frame: 0x60,
+        original_faces: 0x18,
+        num_original_faces: 0x20,
+        original_edges: 0x28,
+        num_original_edges: 0x30,
+        original_vertices: 0x38,
+        num_original_vertices: 0x40,
+        original_face_data: 0x48,
+        face_data_striding: 0x50,
+        original_mesh: 0x68,
+        edge_map: 0x70,
+        face_map: 0x90,
+        instanced_faces: 0xb0,
+        instanced_edges: 0xc0,
+        owned_faces: 0xd0,
+        owned_edges: 0xe0,
+        owned_vertices: 0xf0,
+        face_flags: 0x100,
+        instanced_face_data: 0x120,
+        owned_face_data: 0x140,
+        face_hidden: 0x1,
+        mesh_aabb: 0x90,
+        face_size: 0xc,
+        face_start_edge: 0x0,
+        face_num_edges: 0x8,
+        edge_size: 0x14,
+        edge_a: 0x0,
+        edge_b: 0x4,
+        edge_opposite_face: 0xc,
     });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
@@ -501,6 +544,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.
         crate::profile::engines::modulesystem::editor::physics_draw::install(
             crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
+        );
+        // A face's material as the pathfinding query reads it (main+0x1b85ba0): the top bits, up to the last material.
+        crate::profile::engines::modulesystem::editor::navmesh_draw::install(
+            crate::profile::engines::modulesystem::editor::navmesh_draw::At { material_shift: 26, material_max: 0x18 },
         );
     }
     #[cfg(nx_runtime)]

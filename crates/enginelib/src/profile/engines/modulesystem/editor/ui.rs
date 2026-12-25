@@ -139,6 +139,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
         Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
+        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
@@ -268,6 +269,10 @@ fn view(ui: &Ui, st: &mut State) {
     let mut on = super::physics_draw::shown();
     if ui.menu_item_toggle_no_shortcut("Collision", &mut on, true) {
         super::physics_draw::show(on);
+    }
+    let mut on = super::navmesh_draw::shown();
+    if ui.menu_item_toggle_no_shortcut("Navmesh", &mut on, true) {
+        super::navmesh_draw::show(on);
     }
 }
 
@@ -644,6 +649,32 @@ fn collision(ui: &Ui) {
                     physics_draw::set_layer_hidden(world, i as u32, !shown);
                 }
             }
+        }
+    });
+}
+
+/// The Navmesh window: how far faces are drawn, the sections loaded, and each material (in its colour, with how many of
+/// the drawn faces are in it).
+fn navmesh(ui: &Ui) {
+    use super::navmesh_draw;
+    if !navmesh_draw::shown() {
+        ui.text_disabled("The nav mesh is hidden (View).");
+        return;
+    }
+    let (mut distance, farthest) = navmesh_draw::distance();
+    if ui.slider("Distance (m)", 0.0, farthest, &mut distance) {
+        navmesh_draw::set_distance(distance);
+    }
+    let (sections, materials) = navmesh_draw::stats();
+    ui.text(format!("Sections loaded: {sections}"));
+    ui.separator();
+    ui.child_window("##nav_materials").build(ui, || {
+        for (name, color, count) in materials {
+            let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
+            ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
+            ui.dummy([h * 0.8, h]);
+            ui.same_line();
+            ui.text(format!("{name}  ({count})"));
         }
     });
 }

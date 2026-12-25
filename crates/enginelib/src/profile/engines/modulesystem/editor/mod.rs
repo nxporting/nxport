@@ -22,6 +22,7 @@ pub mod main_view;
 mod model_bind_view;
 pub mod assets;
 pub mod objects;
+pub mod navmesh_draw;
 pub mod pack_catalog;
 pub mod physics_draw;
 pub mod picking;
