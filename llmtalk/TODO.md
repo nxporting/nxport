@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Actor parameters window (editor/actor_params.rs) and collision-edit groundwork merged: guest-side; Windows only a build.
 - (mac-worker) Event flow window merged (engine/event/event_mgr.rs, libs/evfl.rs): guest-side; Windows only a build.
 - (mac-worker) Splatoon 3 offline schedules / Splatfest merged (horizon/bcat.rs delivery cache from files.bcat_dir,
   profile/games/splatoon3/schedule.rs, system.schedule_file): guest-side, platform-neutral; Windows only needs a build.
