@@ -131,7 +131,6 @@ pub(crate) static MOUSE_XY: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
 pub(crate) static MOUSE_DELTA: [AtomicI32; 2] = [const { AtomicI32::new(0) }; 2];
 pub(crate) static MOUSE_WHEEL: AtomicI32 = AtomicI32::new(0);
 pub(crate) static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
-pub(crate) static MOUSE_SAMPLE: AtomicU64 = AtomicU64::new(0);
 
 /// The cursor moved, in the game's 1280x720 screen.
 #[cfg(not(target_os = "ios"))]
@@ -157,42 +156,32 @@ pub fn mouse_wheel(delta: i32) {
     MOUSE_WHEEL.fetch_add(delta, Ordering::Relaxed);
 }
 
-/// nn::hid::MouseState: sampling number, x, y, the deltas and wheel since the last state, 4 reserved bytes, buttons,
-/// attributes (bit 1: connected).
-pub(crate) fn mouse_state(sample: u64, connected: bool, xy: [i32; 2], delta: [i32; 2], wheel: i32, buttons: u32) -> [u8; 0x28] {
-    let mut state = [0u8; 0x28];
-    state[0..8].copy_from_slice(&sample.to_le_bytes());
-    if connected {
-        for (i, v) in [xy[0], xy[1], delta[0], delta[1], wheel].iter().enumerate() {
-            state[8 + i * 4..12 + i * 4].copy_from_slice(&v.to_le_bytes());
-        }
-        state[32..36].copy_from_slice(&buttons.to_le_bytes());
-        state[36..40].copy_from_slice(&2u32.to_le_bytes());
-    }
-    state
+/// The host mouse as a game reading it gets it (horizon/hid.rs builds nn::hid::MouseState from it).
+pub struct MouseInput {
+    /// Position in the game's 1280x720 screen.
+    pub xy: [i32; 2],
+    /// Movement and wheel since the last read.
+    pub delta: [i32; 2],
+    pub wheel: i32,
+    pub buttons: u32,
 }
 
-/// What a game reading the mouse sees now: nothing connected unless direct mouse access is on. Deltas are consumed.
-pub fn next_mouse_state() -> [u8; 0x28] {
-    let on = crate::settings::try_get().is_some_and(|s| s.input.direct_mouse);
-    let sample = MOUSE_SAMPLE.fetch_add(1, Ordering::Relaxed) + 1;
-    if !on {
-        return mouse_state(sample, false, [0; 2], [0; 2], 0, 0);
+/// The mouse for a game read, None unless direct mouse access is on. Movement and wheel are consumed.
+pub fn take_mouse() -> Option<MouseInput> {
+    if !crate::settings::try_get().is_some_and(|s| s.input.direct_mouse) {
+        return None;
     }
-    mouse_state(
-        sample,
-        true,
-        std::array::from_fn(|i| MOUSE_XY[i].load(Ordering::Relaxed)),
-        std::array::from_fn(|i| MOUSE_DELTA[i].swap(0, Ordering::Relaxed)),
-        MOUSE_WHEEL.swap(0, Ordering::Relaxed),
-        MOUSE_BUTTONS.load(Ordering::Relaxed),
-    )
+    Some(MouseInput {
+        xy: std::array::from_fn(|i| MOUSE_XY[i].load(Ordering::Relaxed)),
+        delta: std::array::from_fn(|i| MOUSE_DELTA[i].swap(0, Ordering::Relaxed)),
+        wheel: MOUSE_WHEEL.swap(0, Ordering::Relaxed),
+        buttons: MOUSE_BUTTONS.load(Ordering::Relaxed),
+    })
 }
 
-/// Keys held for nn::hid::KeyboardState, by USB HID usage. Read when the setting allows, so a key held while it is
+/// Keys held, a bit per USB HID usage (the layout of nn::hid::KeyboardState's key bits). Read when the setting allows, so a key held while it is
 /// turned on still counts.
 pub(crate) static USB_KEYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-pub(crate) static KEYBOARD_SAMPLE: AtomicU64 = AtomicU64::new(0);
 
 /// A key of the host keyboard went down or up, by USB HID usage (what SDL scancodes are; macOS: usage_of_mac_key). On
 /// iOS a game still sees a keyboard with nothing pressed.
@@ -208,33 +197,11 @@ pub fn set_usb_key(usage: usize, down: bool) {
     }
 }
 
-/// nn::hid::KeyboardState: sampling number, modifier bits, attributes (bit 0: connected), then a bit per USB HID usage.
-/// Caps, Scroll and Num Lock (modifier bits 8..10) are not reported.
-pub(crate) fn keyboard_state(sample: u64, connected: bool, keys: [u64; 4]) -> [u8; 0x30] {
-    let mut state = [0u8; 0x30];
-    state[0..8].copy_from_slice(&sample.to_le_bytes());
-    if connected {
-        // Usages 224..231 are left Control, Shift, Alt, GUI, then right Control, Shift, Alt, GUI.
-        let held = |usage: u32| (keys[3] >> (usage - 192)) as u32 & 1;
-        let modifiers = (held(224) | held(228))
-            | (held(225) | held(229)) << 1
-            | held(226) << 2
-            | held(230) << 3
-            | (held(227) | held(231)) << 4;
-        state[8..12].copy_from_slice(&modifiers.to_le_bytes());
-        state[12..16].copy_from_slice(&1u32.to_le_bytes());
-        for (i, word) in keys.iter().enumerate() {
-            state[16 + i * 8..24 + i * 8].copy_from_slice(&word.to_le_bytes());
-        }
-    }
-    state
-}
-
-/// What a game reading the keyboard sees now: nothing connected unless direct keyboard access is on.
-pub fn next_keyboard_state() -> [u8; 0x30] {
-    let on = crate::settings::try_get().is_some_and(|s| s.input.direct_keyboard);
-    let keys = std::array::from_fn(|i| USB_KEYS[i].load(Ordering::Relaxed));
-    keyboard_state(KEYBOARD_SAMPLE.fetch_add(1, Ordering::Relaxed) + 1, on, keys)
+/// The keys for a game read, None unless direct keyboard access is on.
+pub fn keyboard_keys() -> Option<[u64; 4]> {
+    crate::settings::try_get()
+        .is_some_and(|s| s.input.direct_keyboard)
+        .then(|| std::array::from_fn(|i| USB_KEYS[i].load(Ordering::Relaxed)))
 }
 
 pub fn set_key(code: u16, down: bool) {
