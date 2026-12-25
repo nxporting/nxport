@@ -641,6 +641,15 @@ impl Document {
             self.rails.insert(file.to_string(), RailsItem { saved, now: Vec::new() });
         }
         if let Some(r) = self.rails.get_mut(file) {
+            // Rails whose points moved: moved in the game's loaded rails too, which their users read next.
+            let mgr = super::super::engine::rail_mgr::RailMgr::instance();
+            for rail in to.iter().filter(|t| !r.now.contains(t) && !(r.now.is_empty() && r.saved.contains(t))) {
+                if let (Some(mgr), Some(hash), Some(places)) = (mgr, rails::hash(rail), rails::places(rail)) {
+                    if let Err(e) = mgr.set_points(hash, &places) {
+                        println!("[editor] rail {hash:#018x} not moved in the game: {e}");
+                    }
+                }
+            }
             r.now = to;
         }
     }

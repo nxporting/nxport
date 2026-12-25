@@ -4,5 +4,6 @@ pub mod actor;
 pub mod component;
 pub mod framework;
 pub mod module;
+pub mod rail_mgr;
 pub mod rsdb;
 pub mod system;

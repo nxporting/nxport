@@ -567,6 +567,31 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
+    // Rail manager: static main+0x47239d8; slot count +0x8, slots +0x10 (0x60 each: rail capacity +0x0, rails +0x8,
+    // reader / writer lock +0x30); a rail (0x48) has its point count at +0x10 and its points at +0x18 (0x50 each:
+    // Translate +0x10, Control1 +0x1c). Lookup by hash main+0xb834fc; the lock's write lock / unlock main+0x2b15c80 /
+    // main+0x2b15c90, as the builder main+0xb81b28 takes it.
+    {
+        use crate::profile::engines::modulesystem::engine::rail_mgr;
+        rail_mgr::AT.give(rail_mgr::At {
+            instance: 0x47239d8,
+            slot_count: 0x8,
+            slots: 0x10,
+            slot_size: 0x60,
+            slot_capacity: 0x0,
+            slot_rails: 0x8,
+            slot_lock: 0x30,
+            rail_size: 0x48,
+            rail_point_count: 0x10,
+            rail_points: 0x18,
+            point_size: 0x50,
+            point_translate: 0x10,
+            point_control1: 0x1c,
+            find: 0xb834fc,
+            lock_write: 0x2b15c80,
+            unlock_write: 0x2b15c90,
+        });
+    }
     // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
     // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40; bound-to link +0x70
     // (its handle id +0x80), bone name +0x88, BindType +0x1a0, flags +0x1a4. Not bound by the editor: equipment binds again

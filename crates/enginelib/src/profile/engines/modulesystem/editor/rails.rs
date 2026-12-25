@@ -35,6 +35,11 @@ fn vec3(b: Option<&Byml>) -> Option<Vec3> {
     }
 }
 
+/// Each point's place and outgoing handle, as the game's rails keep them; None if a point has no place.
+pub fn places(rail: &Byml) -> Option<Vec<(Vec3, Option<Vec3>)>> {
+    points(rail).iter().map(|p| Some((position(p)?, vec3(p.get("Control1"))))).collect()
+}
+
 fn vec3_byml(v: Vec3) -> Byml {
     Byml::Array(v.map(Byml::F32).to_vec())
 }
@@ -44,8 +49,10 @@ pub fn position(point: &Byml) -> Option<Vec3> {
     vec3(point.get("Translate"))
 }
 
-/// The rail's curve, piece by piece from each point to the next (the last back to the first where it is closed): the
-/// point, its handle after it, the next point's handle before it, the next point. A point without a handle is its own.
+/// The rail's curve, piece by piece from each point to the next (the last back to the first where it is closed), as the
+/// game's rail curve makes it (TotK 1.1.2 main+0x248d9b8): the point, its handle after it (Control1), the next point's
+/// Control1 mirrored through that point, the next point. The game never reads Control0. A point without a handle is its
+/// own.
 pub fn curve(rail: &Byml) -> Vec<[Vec3; 4]> {
     let points = points(rail);
     let n = points.len();
@@ -54,7 +61,8 @@ pub fn curve(rail: &Byml) -> Vec<[Vec3; 4]> {
         .filter_map(|i| {
             let (p, q) = (&points[i], &points[(i + 1) % n]);
             let (a, b) = (position(p)?, position(q)?);
-            Some([a, vec3(p.get("Control1")).unwrap_or(a), vec3(q.get("Control0")).unwrap_or(b), b])
+            let before = vec3(q.get("Control1")).map_or(b, |h| std::array::from_fn(|k| 2.0 * b[k] - h[k]));
+            Some([a, vec3(p.get("Control1")).unwrap_or(a), before, b])
         })
         .collect()
 }
@@ -209,7 +217,7 @@ mod tests {
         }
         let open = rail(9, false, vec![point(1, [0.0; 3], &[]), bent.clone(), point(3, [2.0, 0.0, 0.0], &[])]);
         let c = curve(&open);
-        assert_eq!(c, [[[0.0; 3], [0.0; 3], [0.5, 1.0, 0.0], [1.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], [1.5, 1.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]]);
+        assert_eq!(c, [[[0.0; 3], [0.0; 3], [0.5, -1.0, 0.0], [1.0, 0.0, 0.0]], [[1.0, 0.0, 0.0], [1.5, 1.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]]);
         let closed_rail = rail(9, true, points(&open).to_vec());
         assert_eq!(curve(&closed_rail).len(), 3);
         // Its handles go with a point.
