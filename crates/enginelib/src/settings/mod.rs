@@ -101,6 +101,10 @@ group! {
         /// A file holding the network-service-account ID token exported from your own Switch, for games that sign in
         /// with a Nintendo account (also turns on `online`). The token is short-lived; export a fresh one.
         nsa_token: Option<PathBuf> = None,
+        /// The game's online schedules (battle stages, Salmon Run shifts, season, Splatfest) from this file instead of
+        /// its servers, for games whose profile reads one (Splatoon 3); content the schedules name is served from
+        /// the game data directory's bcat/
+        schedule_file: Option<PathBuf> = None,
     }
 }
 
@@ -145,6 +149,9 @@ group! {
         /// System data archives from the console's firmware, one directory per archive named by its id (16 hex digits),
         /// for games that mount them (default: the data directory's system_data/)
         system_data_dir: Option<PathBuf> = None,
+        /// The delivery cache (data distribution): one directory per delivery directory, the files in <dir>/files/ and
+        /// their list in <dir>/files.meta, as the console stores it (default: the game's data directory's bcat/)
+        bcat_dir: Option<PathBuf> = None,
         /// The system's shared fonts (FontStandard.ttf, FontKorean.ttf, ...), for games that use them
         shared_fonts: Option<PathBuf> = None,
         /// Mods see a network; what they send is printed (nifm answers for the whole process, so the game sees a
