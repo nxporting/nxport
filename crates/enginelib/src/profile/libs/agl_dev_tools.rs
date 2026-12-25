@@ -1,6 +1,7 @@
 // agl::utl::DevTools: agl's developer drawing (lines, boxes, axes) into a 3D layer with the draw_imm shader, which the
 // editor uses to show what has no model (areas, volumes), and its camera controls: a sead::Controller, or a drag of the
-// mouse, moves a sead::LookAtCamera. drawBoundBoxImm, which the game does not have, is built here from drawLineImm.
+// mouse, moves a sead::LookAtCamera. drawBoundBoxImm, which the game does not have, is built here from drawLineImm, and
+// meshes of lines (begin_draw_mesh, draw_mesh) from how drawCapsule or drawPointLight draw PrimitiveShape's meshes.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -231,6 +232,248 @@ impl DevTools {
         ] {
             Self::draw_line_imm(ctx, &c(a.0, a.1, a.2), &c(b.0, b.1, b.2), color, width);
         }
+    }
+}
+
+/// What draw_capsule draws with and how: agl's program table (a global pointer to it) and draw_capsule's place in
+/// it, the program's apply; PrimitiveShape (a global pointer to it) and its vertex attribute and stream states; the
+/// program's uniform setters (4x4 matrix, vector, float); the line width (the graphics driver, a global pointer to it);
+/// sead's matrix products (3x4 * 3x4, 4x4 * 3x4); the NVN functions it binds vertex state and buffers with (global
+/// pointers to them) and nvnBufferGetAddress.
+pub struct Capsule {
+    pub programs: usize,
+    pub program_array: u64,
+    pub program_count: u64,
+    pub program: u64,
+    pub apply: usize,
+    pub primitive_shape: usize,
+    pub attrib_state: u64,
+    pub stream_state: u64,
+    pub set_matrix44: usize,
+    pub set_vector4: usize,
+    pub set_float: usize,
+    pub set_line_width: usize,
+    pub graphics_driver: usize,
+    pub mul_matrix34: usize,
+    pub mul_matrix44_34: usize,
+    pub bind_vertex_attrib_state: usize,
+    pub bind_vertex_stream_state: usize,
+    pub bind_vertex_buffer: usize,
+    pub buffer_get_address: usize,
+    /// A draw context's command buffer.
+    pub command_buffer: u64,
+}
+
+pub static CAPSULE: Given<Capsule> = Given::new();
+
+/// What the dev_util program's users (drawPointLight, drawArrow and the other light drawers) draw with and how: agl's
+/// program table (a global pointer to it) and dev_util's place in it, the program's activate; PrimitiveShape (a global
+/// pointer to it) and the vertex attribute and stream states of a shape drawn with dev_util; setUniformToDevToolsShader_
+/// and the light direction drawPointLight gives it (a global pointer to it); the NVN functions vertex state and buffers
+/// are bound with, nvnBufferGetAddress and the line width setter drawLineImm uses (global pointers to them).
+pub struct DevUtil {
+    pub programs: usize,
+    pub program_array: u64,
+    pub program_count: u64,
+    pub program: u64,
+    pub activate: usize,
+    pub primitive_shape: usize,
+    pub attrib_state: u64,
+    pub stream_state: u64,
+    /// setUniformToDevToolsShader_(DrawContext*, const Matrix34f& world, const Matrix34f& view, const Matrix44f&
+    /// projection, const Color4f& diffuse 0, const Color4f& diffuse 1, const Vector3f& light direction): the program
+    /// mixes the two diffuse colours by the light on each vertex's normal.
+    pub set_uniforms: usize,
+    pub light_direction: usize,
+    pub bind_vertex_attrib_state: usize,
+    pub bind_vertex_stream_state: usize,
+    pub bind_vertex_buffer: usize,
+    pub buffer_get_address: usize,
+    pub set_line_width: usize,
+    /// A draw context's command buffer.
+    pub command_buffer: u64,
+}
+
+pub static DEV_UTIL: Given<DevUtil> = Given::new();
+
+/// NVN's vertex attributes (and streams) a state binds at most.
+const VERTEX_STATES: u64 = 16;
+
+/// How the program meshes are drawn with reads a vertex: the stream, its stride, and each attribute's format (an
+/// NVNformat) and offset in a vertex: the position and, where the program reads one, the normal.
+#[derive(Clone, Copy)]
+pub struct MeshLayout {
+    pub stream: u32,
+    pub stride: u32,
+    pub position: (u32, u32),
+    pub normal: Option<(u32, u32)>,
+}
+
+/// What both mesh programs are drawn with (see Capsule and DevUtil).
+struct MeshProgram {
+    programs: usize,
+    program_array: u64,
+    program_count: u64,
+    program: u64,
+    activate: usize,
+    primitive_shape: usize,
+    attrib_state: u64,
+    stream_state: u64,
+    bind_vertex_attrib_state: usize,
+    bind_vertex_stream_state: usize,
+    bind_vertex_buffer: usize,
+    buffer_get_address: usize,
+    command_buffer: u64,
+}
+
+impl MeshProgram {
+    /// draw_capsule's where the version has its data, else dev_util's.
+    fn of_version() -> Option<Self> {
+        if let Some(c) = CAPSULE.get() {
+            return Some(Self {
+                programs: c.programs,
+                program_array: c.program_array,
+                program_count: c.program_count,
+                program: c.program,
+                activate: c.apply,
+                primitive_shape: c.primitive_shape,
+                attrib_state: c.attrib_state,
+                stream_state: c.stream_state,
+                bind_vertex_attrib_state: c.bind_vertex_attrib_state,
+                bind_vertex_stream_state: c.bind_vertex_stream_state,
+                bind_vertex_buffer: c.bind_vertex_buffer,
+                buffer_get_address: c.buffer_get_address,
+                command_buffer: c.command_buffer,
+            });
+        }
+        let d = DEV_UTIL.get()?;
+        Some(Self {
+            programs: d.programs,
+            program_array: d.program_array,
+            program_count: d.program_count,
+            program: d.program,
+            activate: d.activate,
+            primitive_shape: d.primitive_shape,
+            attrib_state: d.attrib_state,
+            stream_state: d.stream_state,
+            bind_vertex_attrib_state: d.bind_vertex_attrib_state,
+            bind_vertex_stream_state: d.bind_vertex_stream_state,
+            bind_vertex_buffer: d.bind_vertex_buffer,
+            buffer_get_address: d.buffer_get_address,
+            command_buffer: d.command_buffer,
+        })
+    }
+}
+
+impl DevTools {
+    // Added methods.
+
+    /// The vertex layout meshes are drawn with: draw_capsule's (a position), else dev_util's (a position and a
+    /// normal, in one stream).
+    pub fn mesh_vertex_layout() -> Option<MeshLayout> {
+        let read = crate::guest::memory::read_u64;
+        let m = MeshProgram::of_version()?;
+        let (attribs, streams, normal) = (m.attrib_state, m.stream_state, CAPSULE.get().is_none());
+        let shape = read(in_main(m.primitive_shape)).and_then(read)?;
+        let attrib = |i: u64| crate::guest::memory::read_u32(shape + attribs + 4 * i).map(crate::nvn::state::vertex_attrib_decode);
+        let (stream, format, offset) = attrib(0)?;
+        let normal = match normal {
+            false => None,
+            true => {
+                let (s, format, offset) = attrib(1)?;
+                if s != stream {
+                    return None;
+                }
+                Some((format, offset))
+            }
+        };
+        let stride = crate::nvn::state::vertex_stream_stride(read(shape + streams + 8 * stream as u64)?);
+        Some(MeshLayout { stream: stream as u32, stride, position: (format, offset), normal })
+    }
+
+    /// Sets the mesh program up for draw_mesh, as beginDrawImm does for drawLineImm: activates it, binds the vertex
+    /// attribute and stream states its vertices are read with and lines one pixel wide (draw_capsule: the graphics
+    /// driver's width, as drawCapsule sets it; dev_util: the command buffer's, as drawLineImm sets it).
+    pub unsafe fn begin_draw_mesh(ctx: u64) -> bool {
+        let read = |a: u64| crate::guest::memory::read_u64(a);
+        let pfn = |o: usize| read(in_main(o)).and_then(read).map(|p| p as usize);
+        let Some(m) = MeshProgram::of_version() else { return false };
+        let (Some(program), Some(shape), Some(cmd), Some(bind_attribs), Some(bind_streams)) = (
+            Self::program(m.programs, m.program_array, m.program_count, m.program),
+            read(in_main(m.primitive_shape)).and_then(read),
+            read(ctx + m.command_buffer),
+            pfn(m.bind_vertex_attrib_state),
+            pfn(m.bind_vertex_stream_state),
+        ) else {
+            return false;
+        };
+        crate::guest::call(in_main(m.activate) as usize, &[program, ctx]);
+        crate::guest::call(bind_attribs, &[cmd, VERTEX_STATES, shape + m.attrib_state]);
+        crate::guest::call(bind_streams, &[cmd, VERTEX_STATES, shape + m.stream_state]);
+        if let Some(c) = CAPSULE.get() {
+            if let Some(driver) = read(in_main(c.graphics_driver)).and_then(read) {
+                crate::guest::call_with_f32s(in_main(c.set_line_width) as usize, &[driver, ctx], &[1.0]);
+            }
+        } else if let Some(set_line_width) = DEV_UTIL.get().and_then(|d| pfn(d.set_line_width)) {
+            crate::guest::call_with_f32s(set_line_width, &[cmd], &[1.0]);
+        }
+        true
+    }
+
+    /// A mesh of lines, after begin_draw_mesh: `indices` (pairs) of `vertices` in `buffer` laid out as
+    /// mesh_vertex_layout says, placed by `world` (row-major 3x4) and seen through `view` and `projection`, in one
+    /// colour. With draw_capsule, drawn as drawCapsule draws: its program with both of its matrices the same and no
+    /// hemisphere offset, so every vertex goes through that one matrix. With dev_util, drawn as drawPointLight draws:
+    /// both diffuse colours the same.
+    pub unsafe fn draw_mesh(
+        ctx: u64,
+        buffer: &mut crate::profile::libs::agl_vertex_buffer::VertexBuffer,
+        indices: &mut crate::profile::libs::agl_index_stream::IndexStream,
+        world: &[f32; 12],
+        view: *const [f32; 12],
+        projection: *const [f32; 16],
+        color: &Color,
+    ) -> bool {
+        let Some(layout) = Self::mesh_vertex_layout() else { return false };
+        let read = |a: u64| crate::guest::memory::read_u64(a);
+        let f = |o: usize| in_main(o) as usize;
+        let pfn = |o: usize| read(in_main(o)).and_then(read).map(|p| p as usize);
+        let Some(m) = MeshProgram::of_version() else { return false };
+        let (Some(cmd), Some((nvn_buffer, size)), Some(bind_buffer), Some(get_address)) =
+            (read(ctx + m.command_buffer), buffer.nvn_buffer(), pfn(m.bind_vertex_buffer), pfn(m.buffer_get_address))
+        else {
+            return false;
+        };
+        let address = crate::guest::call(get_address, &[nvn_buffer]);
+        crate::guest::call(bind_buffer, &[cmd, u64::from(layout.stream), address, size]);
+        if let Some(c) = CAPSULE.get() {
+            let Some(program) = Self::program(c.programs, c.program_array, c.program_count, c.program) else { return false };
+            let mut view_world = [0.0f32; 12];
+            let mut pvw = [0.0f32; 16];
+            crate::guest::call(f(c.mul_matrix34), &[view_world.as_mut_ptr() as u64, view as u64, world.as_ptr() as u64]);
+            crate::guest::call(f(c.mul_matrix44_34), &[pvw.as_mut_ptr() as u64, projection as u64, view_world.as_ptr() as u64]);
+            for slot in [0, 1] {
+                crate::guest::call(f(c.set_matrix44), &[program, ctx, slot, pvw.as_ptr() as u64]);
+            }
+            crate::guest::call(f(c.set_vector4), &[program, ctx, 2, color.as_ptr() as u64]);
+            crate::guest::call_with_f32s(f(c.set_float), &[program, ctx, 3], &[0.0]);
+        } else if let Some(d) = DEV_UTIL.get() {
+            let Some(light) = read(in_main(d.light_direction)) else { return false };
+            let c = color.as_ptr() as u64;
+            crate::guest::call(f(d.set_uniforms), &[ctx, world.as_ptr() as u64, view as u64, projection as u64, c, c, light]);
+        }
+        indices.draw(ctx);
+        true
+    }
+
+    /// The program at byte `index` of agl's program table (a global pointer to it), if the table holds it.
+    fn program(programs: usize, array: u64, count: u64, index: u64) -> Option<u64> {
+        let read = crate::guest::memory::read_u64;
+        let programs = read(in_main(programs)).and_then(read)?;
+        if crate::guest::memory::read_u32(programs + count).is_none_or(|n| u64::from(n) <= index / 8) {
+            return None;
+        }
+        read(programs + array).and_then(|a| read(a + index))
     }
 }
 

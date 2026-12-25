@@ -1,7 +1,7 @@
 // hknpCompoundShape: Havok's shape made of instances of other shapes, each with its own transform, kept in a bounding
 // tree. Static scenery collision is made of them (loaded in place from the map's .bphsc files).
 
-use crate::guest::memory::{read_u32, read_u64};
+use crate::guest::memory::{load, read_u32, read_u64, readable};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp_shape::HknpShape;
 
@@ -35,18 +35,26 @@ impl HknpCompoundShape {
         (read_u64(shape.0)? == main + at.vtable).then_some(Self(shape.0))
     }
 
-    /// Its instances in use: those with a shape that are switched on.
+    /// Its instances in use: those with a shape that are switched on. The instance array is checked mapped once; the
+    /// instances in it are then read as the game reads them.
     pub fn instances(&self) -> Vec<Instance> {
         let Some(at) = AT.get() else { return Vec::new() };
         let count = self.instance_count().unwrap_or(0).min(0x10000);
+        let Some(first) = self.instance(0) else { return Vec::new() };
+        if !readable(first, u64::from(count) * at.instance_size) {
+            return Vec::new();
+        }
         (0..count as u16)
             .filter_map(|id| {
-                let r = self.instance(id)?;
-                (read_u32(r + at.flags)? & at.flag_enabled != 0).then_some(())?;
-                let rel = read_u64(r + at.shape)? as i64;
-                (rel != 0).then_some(())?;
+                let r = first + u64::from(id) * at.instance_size;
+                // SAFETY: in the array checked above.
+                let (flags, rel): (u32, i64) = unsafe { (load(r + at.flags), load(r + at.shape)) };
+                (flags & at.flag_enabled != 0 && rel != 0).then_some(())?;
                 let shape = HknpShape((r + at.shape).wrapping_add(rel as u64));
-                Some(Instance { id, transform: self.instance_transform(id)?, shape })
+                let f = |o: u64, n: usize| -> [f32; 4] { std::array::from_fn(|k| if k < n { unsafe { load::<f32>(r + o + 4 * k as u64) } } else { 0.0 }) };
+                let (q, t, s) = (f(at.rotation, 4), f(at.translation, 3), f(at.scale, 3));
+                let transform = InstanceTransform { rotation: q, translation: [t[0], t[1], t[2]], scale: [s[0], s[1], s[2]] };
+                Some(Instance { id, transform, shape })
             })
             .collect()
     }

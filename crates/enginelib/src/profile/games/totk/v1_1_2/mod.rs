@@ -239,6 +239,33 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pause_groups: [0x3f4, 0x3f8],
         request_delete: 0x8126f0,
     });
+    // The logic graph an actor runs: from the actor through three objects to the instance, which points back; the driver's
+    // contexts, nodes and node table (TotK 1.1.2, main+0x746370 and main+0x7e659c read them).
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::actor::actor_logic::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_logic::At {
+        actor_chain: [0x48, 0x228, 0x3c8],
+        owner: 0x1f8,
+        files_count: 0x18,
+        files: 0x20,
+        file_size: 0x18,
+        observer: 0x40,
+        resource: 0x10,
+        node_count: 0x60,
+        node_objects: 0x68,
+        resource_file: 0x10,
+        resource_nodes: 0x48,
+        entry_size: 0x3c,
+        entry_name: 0x8,
+        entry_body: 0x14,
+        file_strings: 0x24,
+        body_plug_count: 0x94,
+        body_plug_base: 0x95,
+        body_plugs: 0xa4,
+        object_state: 0x18,
+        // Set after a node's enter callbacks (main+0x746370), cleared with bits 0 and 3 when it is left (main+0x7e659c).
+        state_entered: 2,
+        object_plug: 0x1e,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::AT.give(crate::profile::engines::modulesystem::engine::actor::actor_mgr::At {
         instance: 0x462ab30,
@@ -578,6 +605,70 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 projection_matrix: 0xc,
             },
         );
+        // DevTools::drawCapsule (main+0x13ac858): agl's program "draw_capsule" and how it is drawn.
+        crate::profile::libs::agl_dev_tools::CAPSULE.give(crate::profile::libs::agl_dev_tools::Capsule {
+            programs: 0x4634e40,
+            program_array: 0x10,
+            program_count: 0x8,
+            program: 0x1f0,
+            apply: 0x7ef4b8,
+            primitive_shape: 0x46323a0,
+            attrib_state: 0x8a4,
+            stream_state: 0x8e8,
+            set_matrix44: 0xa55704,
+            set_vector4: 0x97973c,
+            set_float: 0xe99f20,
+            set_line_width: 0x21f45fc,
+            graphics_driver: 0x462bbf0,
+            mul_matrix34: 0x9f3524,
+            mul_matrix44_34: 0xe99e94,
+            bind_vertex_attrib_state: 0x4613be0,
+            bind_vertex_stream_state: 0x4613be8,
+            bind_vertex_buffer: 0x4613c30,
+            buffer_get_address: 0x4613b68,
+            command_buffer: 0xb8,
+        });
+        // As Phive's draw shapes (main+0x23144a0, main+0x2314c0c) make theirs.
+        crate::profile::libs::agl_gpu_mem_block::AT.give(crate::profile::libs::agl_gpu_mem_block::At {
+            size: 0x40,
+            ctor: crate::profile::libs::agl_gpu_mem_block::Ctor::Call(0xc84a50),
+            alloc: crate::profile::libs::agl_gpu_mem_block::Alloc::Args(0x74ac2c),
+            dtor: 0x10ce6cc,
+            alignment: 8,
+            addr: crate::profile::libs::agl_gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
+            pool: 0x10,
+            pool_memory: 0x100,
+            // main+0x74ad68 takes an allocation's pool size over the allocator's and rounds it to pages; main+0xcb2b40
+            // allocates the pool's object, main+0xcb240c the heap's.
+            page: 0x1000,
+            pool_object: 0x180,
+            heap_pools: 0x90,
+            pool_size: None,
+        });
+        crate::profile::libs::sead_exp_heap::AT.give(crate::profile::libs::sead_exp_heap::At {
+            // ExpHeap::create (main+0xeaa448, as the root heap is made); its tryAlloc (main+0xb6971c) rounds to 8.
+            create_at: 0xeaa448,
+            head: 0x100,
+            block_header: 0x20,
+            size_granularity: 8,
+        });
+        crate::profile::libs::agl_vertex_buffer::AT.give(crate::profile::libs::agl_vertex_buffer::At {
+            size: 0x120,
+            ctor: 0xc84044,
+            set_up_buffer: 0xc83650,
+            dtor: 0x13f1a10,
+            nvn_buffer: 0x8,
+            buffer_size: 0x118,
+        });
+        crate::profile::libs::agl_index_stream::AT.give(crate::profile::libs::agl_index_stream::At {
+            size: 0x60,
+            ctor: crate::profile::libs::agl_index_stream::Ctor::Call(0xc84a70),
+            set_up_stream: 0xff2c28,
+            draw: crate::profile::libs::agl_index_stream::Draw::Call(0x966e70),
+            dtor: 0x13f1960,
+            format: 0x8,
+            primitive: 0xc,
+        });
         // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.
         crate::profile::engines::modulesystem::editor::physics_draw::install(
             crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },

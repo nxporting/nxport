@@ -16,6 +16,8 @@ pub struct ParamFile {
     pub path: String,
     pub doc: Result<Byml, String>,
     pub edited: bool,
+    /// Not in the actor type's pack (one of the packs the game keeps loaded): shown, not saved with the pack.
+    pub resident: bool,
 }
 
 /// What was read of an actor type's pack.
@@ -115,6 +117,10 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
         let _id = ui.push_id(f.path.as_str());
         let label = format!("{}{}{}", if i == 0 { "" } else { "$parent: " }, f.path, if f.edited { " *" } else { "" });
         let Some(_open) = ui.tree_node_config(&label).default_open(i == 0).push() else { continue };
+        if f.resident {
+            ui.text_disabled("From a pack the game keeps loaded, shared by other actor types: read only here.");
+        }
+        let _off = ui.begin_disabled_with_cond(f.resident);
         match &mut f.doc {
             Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str()),
             Ok(Byml::Dict(d)) => {
@@ -183,11 +189,13 @@ fn files(pack: &ActorPack, start: String) -> Vec<ParamFile> {
     let mut path = Some(start);
     // A chain that comes back to a file it holds ends there.
     while let Some(p) = path.take().filter(|p| !out.iter().any(|f: &ParamFile| &f.path == p)) {
-        let doc = pack.doc(&p).ok_or_else(|| "Not in the pack.".to_string());
+        let own = pack.doc(&p);
+        let resident = own.is_none();
+        let doc = own.or_else(|| ActorPack::resident_doc(&p)).ok_or_else(|| "Not a parameter file in the pack or in a loaded one.".to_string());
         if let Ok(Byml::String(parent)) = doc.as_ref().map(|d| d.get("$parent").cloned().unwrap_or(Byml::Null)) {
             path = Some(file(&parent));
         }
-        out.push(ParamFile { path: p, doc, edited: false });
+        out.push(ParamFile { path: p, doc, edited: false, resident });
     }
     out
 }
