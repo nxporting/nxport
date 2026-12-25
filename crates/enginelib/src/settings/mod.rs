@@ -404,6 +404,9 @@ group! {
         replay_ab_tile: bool = false,
         /// Replay side B renders tiny passes as render passes (side A as compute kernels, --tiny-compute)
         replay_ab_tiny: bool = false,
+        /// Replay side B: an inline uniform update drops every cached uniform copy and decision (side A only those over
+        /// the bytes it writes)
+        replay_ab_ubo_wipe: bool = false,
         /// Capture presented frame N for GPU backend tests: its NVN commands, the memory they reach and the textures only
         /// the GPU holds
         capture_frame: Option<u64> = None,

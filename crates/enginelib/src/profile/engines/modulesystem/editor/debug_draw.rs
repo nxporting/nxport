@@ -10,8 +10,8 @@ use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primit
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
 
-/// How far from the camera primitive models are drawn.
-const DRAW_DISTANCE: f32 = 200.0;
+/// How far from the camera primitive models (and collision) are drawn.
+pub const DRAW_DISTANCE: f32 = 200.0;
 const COLOR: dev::Color = [0.7, 0.7, 0.7, 1.0];
 /// Wide enough to click (boxes are selected by their edges).
 pub const LINE_WIDTH: f32 = 3.0;
@@ -238,6 +238,21 @@ fn refresh() {
 fn wants(layer: &str) -> bool {
     let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty());
     AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || editing)
+}
+
+/// Whether `layer` is the world's layer, the one the editor's drawers draw in.
+pub fn is_world_layer(layer: &str) -> bool {
+    AT.get().is_some_and(|a| layer == a.world_layer)
+}
+
+/// A debug draw's camera view (row-major 3x4), projection (4x4) and camera position.
+pub unsafe fn view(d: &crate::profile::libs::gsys::DebugDraw) -> Option<(*const [f32; 12], *const [f32; 16], [f32; 3])> {
+    let a = AT.get()?;
+    Some((
+        (d.camera + a.camera_matrix) as *const [f32; 12],
+        (d.projection + a.projection_matrix) as *const [f32; 16],
+        *((d.camera + a.camera_position) as *const Vec3),
+    ))
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {

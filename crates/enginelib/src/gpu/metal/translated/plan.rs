@@ -1170,3 +1170,12 @@ impl Gfx {
         }
     }
 }
+
+/// Forgets the plan_uniforms decisions over guest bytes [lo, hi): an inline uniform update rewrote them.
+pub(crate) fn forget_ubo_decisions(st: &mut State, lo: u64, hi: u64) {
+    for d in st.ubo_decisions.iter_mut().flatten() {
+        if d.as_ref().is_some_and(|d| d.addr < hi && d.addr + d.size.max(d.len) as u64 > lo) {
+            *d = None;
+        }
+    }
+}
