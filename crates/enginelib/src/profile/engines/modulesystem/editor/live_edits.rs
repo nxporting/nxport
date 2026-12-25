@@ -210,8 +210,9 @@ pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
     let (Some(mgr), Some(banc)) = (PlacementMgr::instance(), BancModule::instance()) else {
         return Err("no map file is loaded".to_string());
     };
-    let grid = AT.get().and_then(|a| a.new.as_ref()).map(|n| n.grid).ok_or("the map grid is not known for this version")?;
-    let area = area_at(mgr.0 + grid, position).ok_or("the place is outside the map grid")?;
+    let new = AT.get().and_then(|a| a.new.as_ref()).ok_or("the map grid is not known for this version")?;
+    let grid = map_grid(new).ok_or("the game's map system is not there")?;
+    let area = area_at(grid, position).ok_or("the place is outside the map grid")?;
     // Actors are in an area's Dynamic file (scenery in its Static one).
     let name = format!("/{area}_Dynamic.bcett.byml");
     let mut found = None;
@@ -222,8 +223,19 @@ pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
     found.ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
 }
 
+/// The map grid, a member of the game's map system: the object the system registry (the global at main + `systems`, which
+/// points at the registry's owner) keeps at its entry for it, found as the game finds it (`system_of`, which checks the
+/// calling thread and the entry's type). On the game's thread.
+fn map_grid(new: &NewAt) -> Option<u64> {
+    let main = crate::guest::loader::main_base() as u64;
+    let owner = crate::guest::memory::read_u64(crate::guest::memory::read_u64(main + new.systems)?)?;
+    // SAFETY: the game's getter, with its live registry owner.
+    let system = unsafe { crate::guest::call((main + new.system_of) as usize, &[owner]) };
+    (system != 0).then_some(system + new.grid)
+}
+
 /// The map grid's area containing `position`, named as the game names it ("H-4": column from 'A', row from '1'), from
-/// the grid at `grid`: origin x / z, cell size x / z, cell count x / z (i32 each), as the placement manager maps places
+/// the grid at `grid`: origin x / z, cell size x / z, cell count x / z (i32 each), as the map system maps places
 /// to the areas it loads (TotK 1.1.2 main+0xab32b8).
 fn area_at(grid: u64, position: [f32; 3]) -> Option<String> {
     let at = |i: u64| crate::guest::memory::read_u32(grid + 4 * i).map(|v| v as i32);
@@ -439,7 +451,10 @@ pub struct NewAt {
     pub entry_dynamic: u64,
     pub entry_phive: u64,
     pub entry_read_well: u64,
-    /// The placement manager's map grid: origin x / z, cell size x / z, cell count x / z (i32 each).
+    /// The global (a pointer to a pointer) of the system registry's owner, and the game's getter of the map system from it.
+    pub systems: u64,
+    pub system_of: u64,
+    /// The map grid in the map system: origin x / z, cell size x / z, cell count x / z (i32 each).
     pub grid: u64,
 }
 

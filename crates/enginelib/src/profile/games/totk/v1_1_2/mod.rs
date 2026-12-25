@@ -794,7 +794,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             entry_hash: 0x38,
             fill_in: 0x245e8f8,
             // The map loader's delegate (main+0xb78cbc) and the entry record of main+0xb7d014; main+0x245e8f8 reads them.
-            // The map grid at PlacementMgr +0xed00 (main+0xab32b8 maps places to areas "%c-%c" with it).
+            // The map grid at +0xed00 of the map system (main+0xab2860's object; main+0xab32b8 maps places to areas "%c-%c" with
+            // it): entry 6 of the system registry that [[main+0x462add8]] owns, as main+0x703b98 gets it.
             new: Some(crate::profile::engines::modulesystem::editor::live_edits::NewAt {
                 vtable: 0x45fd140,
                 delegate_size: 0x30,
@@ -804,6 +805,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 entry_dynamic: 0x50,
                 entry_phive: 0x60,
                 entry_read_well: 0x75,
+                systems: 0x462add8,
+                system_of: 0x703b98,
                 grid: 0xed00,
             }),
         },
