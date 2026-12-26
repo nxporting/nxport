@@ -71,6 +71,38 @@ pub unsafe fn call(addr: usize, args: &[u64]) -> u64 {
     crate::guest::exec::lifted::library().call(cpu, addr as u64, args)
 }
 
+/// `call` of a guest function that returns an object through memory: AAPCS64 passes the address of the object in x8.
+/// # Safety
+/// As `call`; `ret` is where the function constructs its result.
+#[cfg(nx_native)]
+pub unsafe fn call_into(addr: usize, ret: u64, args: &[u64]) {
+    assert!(args.len() <= 8, "guest::call_into: {} arguments", args.len());
+    let mut r = [0u64; 8];
+    r[..args.len()].copy_from_slice(args);
+    core::arch::asm!(
+        "blr x9",
+        in("x9") addr,
+        in("x8") ret,
+        inout("x0") r[0] => _,
+        inout("x1") r[1] => _,
+        inout("x2") r[2] => _,
+        inout("x3") r[3] => _,
+        inout("x4") r[4] => _,
+        inout("x5") r[5] => _,
+        inout("x6") r[6] => _,
+        inout("x7") r[7] => _,
+        clobber_abi("C"),
+    );
+}
+
+/// `call_into` on a lifted host.
+#[cfg(all(nx_runtime, not(nx_native)))]
+pub unsafe fn call_into(addr: usize, ret: u64, args: &[u64]) {
+    let cpu = crate::guest::exec::lifted::thread_cpu();
+    cpu.x[8] = ret;
+    call(addr, args);
+}
+
 /// Calls the guest function at `addr` that takes one float or none (`arg`) and returns a float: AAPCS64 passes and
 /// returns it in s0, which `call` does not carry.
 /// # Safety

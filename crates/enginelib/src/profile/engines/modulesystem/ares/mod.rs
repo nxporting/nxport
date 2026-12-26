@@ -2,6 +2,7 @@
 // place of the game's), decompresses it with the dictionary it was compressed with, and keeps it while any handle holds
 // it, and a while after.
 
+pub mod param_registry;
 pub mod resource_size_table;
 pub mod zs_dic;
 

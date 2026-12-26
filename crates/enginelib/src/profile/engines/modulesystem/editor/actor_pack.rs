@@ -1,5 +1,8 @@
 // An actor type's pack: its parameter files, whose values they take from their $parent's where they have none of their own.
+// The game's registry of parameter files names each file and its parents; the text rules below serve what it has no file
+// for (a version without the registry here, or a reference that is no parameter file).
 
+use crate::profile::engines::modulesystem::ares::param_registry::ParamFile;
 use crate::profile::engines::modulesystem::ares::Handle;
 use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
 
@@ -9,8 +12,8 @@ pub struct ActorPack {
     pack: Handle,
 }
 
-/// A reference ("?Component/X.bgyml" or "Work/Component/X.gyml") as the path of the binary file in a pack.
-pub fn file(reference: &str) -> String {
+/// A reference ("?Component/X.bgyml" or "Work/Component/X.gyml") as the path of the binary file in a pack, by its text.
+fn file_by_text(reference: &str) -> String {
     let r = reference.trim_start_matches('?');
     let r = r.strip_prefix("Work/").unwrap_or(r);
     match r.strip_suffix(".gyml") {
@@ -42,19 +45,35 @@ impl ActorPack {
         format!("Actor/{}.engine__actor__ActorParam.bgyml", self.name)
     }
 
-    /// The first value of `key` along the $parent chain of the file `start`.
-    pub fn inherited(&self, start: String, key: &dyn Fn(&Byml) -> Option<Byml>) -> Option<Byml> {
-        let (mut path, mut seen) = (start, Vec::new());
+    /// The paths of the file `reference` names and of the files it takes values from ($parent), nearest first: the game's
+    /// resolution where its registry has the file, else the references' text.
+    pub fn chain(&self, reference: &str) -> Vec<String> {
+        let by_game = ParamFile::open(reference).map(|f| f.chain()).unwrap_or_default();
+        if !by_game.is_empty() {
+            return by_game;
+        }
+        self.chain_by_text(reference)
+    }
+
+    /// The same by the references' text.
+    pub fn chain_by_text(&self, reference: &str) -> Vec<String> {
+        let (mut path, mut seen) = (file_by_text(reference), Vec::new());
         // A chain that comes back to a file it read ends there.
         while !seen.contains(&path) {
             seen.push(path.clone());
-            let d = self.doc(&path).or_else(|| Self::resident_doc(&path))?;
-            if let Some(v) = key(&d) {
-                return Some(v);
-            }
-            let Some(Byml::String(parent)) = d.get("$parent") else { return None };
-            path = file(parent);
+            let Some(Byml::String(parent)) = self.doc(&path).or_else(|| Self::resident_doc(&path)).and_then(|d| d.get("$parent").cloned()) else { break };
+            path = file_by_text(&parent);
         }
-        None
+        seen
+    }
+
+    /// The path in the pack of the file `reference` names.
+    pub fn path(&self, reference: &str) -> String {
+        self.chain(reference).into_iter().next().unwrap_or_else(|| file_by_text(reference))
+    }
+
+    /// The first value of `key` along the chain of the file `reference` names.
+    pub fn inherited(&self, reference: &str, key: &dyn Fn(&Byml) -> Option<Byml>) -> Option<Byml> {
+        self.chain(reference).iter().find_map(|path| self.doc(path).or_else(|| Self::resident_doc(path)).and_then(|d| key(&d)))
     }
 }

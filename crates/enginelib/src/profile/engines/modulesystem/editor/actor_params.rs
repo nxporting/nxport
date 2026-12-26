@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 
 use dear_imgui_rs::Ui;
 
-use super::actor_pack::{file, ActorPack};
+use super::actor_pack::ActorPack;
 use super::byml::Byml;
 use super::document::Document;
 use super::ui::field_widget;
@@ -167,8 +167,9 @@ fn read(source: Source) -> Receiver<Result<Params, String>> {
 
 fn params(name: &str) -> Result<Params, String> {
     let pack = ActorPack::open(name).ok_or_else(|| format!("{name}: the game has no pack for this actor type."))?;
-    let actor = files(&pack, pack.actor());
-    // A component named nearer the actor takes the place of one of the same name further up.
+    let actor = files(&pack, &pack.actor());
+    // The game keeps no table of an actor's components, only each file's; a component named nearer the actor takes the
+    // place of one of the same name further up.
     let mut components: Vec<(String, String, Vec<ParamFile>)> = Vec::new();
     for f in &actor {
         let Ok(d) = &f.doc else { continue };
@@ -176,26 +177,22 @@ fn params(name: &str) -> Result<Params, String> {
         for (component, reference) in named {
             let Byml::String(reference) = reference else { continue };
             if !components.iter().any(|(c, _, _)| c == component) {
-                components.push((component.clone(), f.path.clone(), files(&pack, file(reference))));
+                components.push((component.clone(), f.path.clone(), files(&pack, reference)));
             }
         }
     }
     Ok(Params { name: name.to_string(), pack: format!("Pack/Actor/{name}.pack"), actor, components })
 }
 
-/// The file `start` of the pack and the files it takes values from.
-fn files(pack: &ActorPack, start: String) -> Vec<ParamFile> {
-    let mut out = Vec::new();
-    let mut path = Some(start);
-    // A chain that comes back to a file it holds ends there.
-    while let Some(p) = path.take().filter(|p| !out.iter().any(|f: &ParamFile| &f.path == p)) {
-        let own = pack.doc(&p);
-        let resident = own.is_none();
-        let doc = own.or_else(|| ActorPack::resident_doc(&p)).ok_or_else(|| "Not a parameter file in the pack or in a loaded one.".to_string());
-        if let Ok(Byml::String(parent)) = doc.as_ref().map(|d| d.get("$parent").cloned().unwrap_or(Byml::Null)) {
-            path = Some(file(&parent));
-        }
-        out.push(ParamFile { path: p, doc, edited: false, resident });
-    }
-    out
+/// The file `reference` names and the files it takes values from.
+fn files(pack: &ActorPack, reference: &str) -> Vec<ParamFile> {
+    pack.chain(reference)
+        .into_iter()
+        .map(|path| {
+            let own = pack.doc(&path);
+            let resident = own.is_none();
+            let doc = own.or_else(|| ActorPack::resident_doc(&path)).ok_or_else(|| "Not a parameter file in the pack or in a loaded one.".to_string());
+            ParamFile { path, doc, edited: false, resident }
+        })
+        .collect()
 }
