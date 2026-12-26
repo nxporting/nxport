@@ -18,6 +18,15 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         entry_size: 0x588,
         entry_scale: 0x28,
     });
+    // The half-rate request (gsys::SystemTask +0x458 bit 0) is copied into the framework's +0x222 bit 0 by the task's pre-calc
+    // (main+0x37a288c); the call before the copy is the framework's type check.
+    super::frame_rate::AT.give(super::frame_rate::At {
+        before_copy: 0x37a2a8c,
+        before_copy_code: [0xf940_0108, 0xf946_3c21, 0xd63f_0100],
+        task: 0x5999df8,
+        request: 0x458,
+    });
+    super::frame_rate::install(base, mem_space);
     // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
