@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 58f6e8d0 collision / nav / rail viewers as retained meshes (editor/physics_draw.rs, navmesh_draw.rs, debug_draw.rs): Windows: check the viewers draw through the Vulkan mesh program (no immediate-line fallback culling).
 - (mac-worker) 2c49b13e palette entries free their data after the game lets go (editor/live_edits.rs): guest-side; Windows only a build.
 - (mac-worker) 6016d24c vsync divisor steps back after a clean window (nvn/api/window.rs): applies to Windows vsync too; check a windowed session holds 60 after a heavy moment.
 - (mac-worker) 27bdd94c audit round 2 (engine/model/unit.rs new, splatoon3 schedule layout in v1_0_0.rs, component_view / placement_mgr caches, rail_mgr): guest-side; Windows only a build.
