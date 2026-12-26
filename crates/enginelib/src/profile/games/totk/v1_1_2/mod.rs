@@ -432,6 +432,18 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         part_count: 0xa0,
         parts: 0xa8,
         body_of: 0x748060,
+        // The section loader's records (its getter main+0x11af654, as main+0x703b98 gets the map system; main+0x99b634 walks 16 in each of two banks, 0x48 bytes apiece): the handle on the
+        // file's resource at +0x8 (its unit at +0x10), the set at +0x30; the unit's path string (main+0x77e3c8 names the
+        // file by it) at +0x2d8.
+        systems: 0x462add8,
+        section_owner_of: 0x11af654,
+        field_name: 0x940,
+        record_banks: &[0x30, 0x4b0],
+        records_per_bank: 16,
+        record_size: 0x48,
+        record_set: 0x30,
+        record_resource: 0x10,
+        resource_path: 0x2d8,
         body_holder: 0x78,
         component_key: 0x463bac0,
         part_shape: 0x10,

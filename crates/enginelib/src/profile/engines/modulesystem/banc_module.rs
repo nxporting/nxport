@@ -37,6 +37,13 @@ impl BancModule {
         let name = name.strip_prefix("Work/Banc/Scene/")?.strip_suffix(".json")?;
         Some(MapEntry { file: format!("Banc/{name}.byml"), placed: record.placed()? })
     }
+
+    /// The map file the module has loaded as `name` ("MainField/I-7_Dynamic"), by its record of the file.
+    pub fn map_file(&self, name: &str) -> Option<MapEntry> {
+        let wanted = format!("Work/Banc/Scene/{name}.bcett.json");
+        let record = self.records()?.find(|r| r.path().as_deref() == Some(wanted.as_str()))?;
+        Some(MapEntry { file: format!("Banc/{name}.bcett.byml"), placed: record.placed()? })
+    }
 }
 
 impl Record {
