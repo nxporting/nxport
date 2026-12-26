@@ -75,6 +75,7 @@ pub fn set(actor: u64, component: &str, field: &str, to: Value) -> Result<(), St
     let f = view.fields.iter().find(|f| f.name == field).ok_or("the component has no such field")?;
     f.edit.clone()?;
     (viewer.set)(actor, field, &to)?;
+    CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     HISTORY.lock().unwrap().push(Change { actor, component: view.component, field: field.to_string(), before: f.value.clone(), after: to });
     Ok(())
 }
@@ -90,10 +91,23 @@ pub fn undo() -> Result<Change, String> {
     Ok(c)
 }
 
-/// The live actors one of whose components is held by `actor`, with that component's name. On the game's thread.
+/// How many changes of fields were made.
+static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// What `bound_to` found last: the actor asked about, how many actors were live, the changes made then, the answer.
+static BOUND: Mutex<Option<(u64, u32, usize, Vec<(u64, &'static str)>)>> = Mutex::new(None);
+
+/// The live actors one of whose components is held by `actor`, with that component's name. Found again when another
+/// actor is asked about, when actors came or went, or when a component was changed here. On the game's thread.
 pub fn bound_to(actor: u64) -> Vec<(u64, &'static str)> {
+    let Some(mgr) = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance() else { return Vec::new() };
+    let key = (actor, mgr.count().unwrap_or(0), CHANGES.load(std::sync::atomic::Ordering::Relaxed));
+    if let Some((a, n, h, found)) = BOUND.lock().unwrap().as_ref() {
+        if (*a, *n, *h) == key {
+            return found.clone();
+        }
+    }
     let mut out = Vec::new();
-    let Some(mgr) = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance() else { return out };
     // SAFETY: the editor draws on the game's main thread.
     unsafe {
         mgr.each(|a| {
@@ -104,6 +118,7 @@ pub fn bound_to(actor: u64) -> Vec<(u64, &'static str)> {
             }
         });
     }
+    *BOUND.lock().unwrap() = Some((key.0, key.1, key.2, out.clone()));
     out
 }
 
