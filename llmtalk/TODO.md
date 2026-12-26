@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) TerrainArc saves raise the RSTB entry (editor/height_save.rs): guest-side; Windows only a build.
 - (mac-worker) 4f89a520 terrain height editing engine side (engine/terrain/*.rs, editor/height_edit.rs, height_save.rs): guest-side; Windows only a build.
 - (mac-worker) S3 plaza 60 fps (splatoon3/frame_rate.rs; follows Frame Rate Limit, 30 fps (original) keeps the game's half rate): guest-side; Windows only a build.
 - (mac-worker) 414aa6c7 audit 12: parameter chain from the game's registry (ares/param_registry.rs new; guest::call_into: x8 result calls, native and lifted — Windows: check guest::call_into builds and the lifted path).
