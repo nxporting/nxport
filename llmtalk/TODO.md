@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 13c2a635 palette drag-drop + icons: new dep texture2ddecoder (ASTC), host/workspace/images.rs image store registered by BOTH overlays (host/overlay.rs and gpu/vulkan/overlay.rs): Windows: check the Vulkan overlay registers the icon images.
 - (mac-worker) c3ad6443 model-less actors with a physics shape drawn scaled (editor/banc_primitive.rs, debug_draw.rs, picking.rs): guest-side; Windows only a build.
 - (mac-worker) 9083a8b8 S3 aspect at the plaza spot (libs/sead_projection_aspect.rs screen_views + per-field kept values; BotW passes an empty list): shared code, check a BotW non-16:9 window on Windows.
 - (mac-worker) ff0d86c2 terrain sculpt brush, 78619a41 walks audit (placement index, per-array checks), 7405a943 nav viewer depth-tested: guest-side; Windows only a build.
