@@ -136,6 +136,12 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         let Some(a) = AT.get() else { return };
+        // A game-parameter resource is built from the context of the system that loads it (its parser object is made
+        // from that); without one it is only the file's bytes, and unloading it runs the resource's finish step on the
+        // missing object. It stays loaded: the game keeps one per file, so opening a file again finds it.
+        if a.contextual.is_some_and(|v| read_u64(self.resource) == Some(in_main(v) as u64)) && read_u64(self.resource + a.resource_content) == Some(0) {
+            return;
+        }
         // SAFETY: the game's release of the handle it loaded.
         unsafe { crate::guest::call(in_main(a.release) as usize, &[self.raw.as_mut_ptr() as u64]) };
     }
@@ -164,6 +170,10 @@ pub struct At {
     pub arg_name: usize,
     pub arg_alignment: usize,
     pub arg_heap: usize,
+    /// The vtable (a pointer to it) of the resource class that is built from its loader's context, and where a resource keeps
+    /// what it builds.
+    pub contextual: Option<usize>,
+    pub resource_content: u64,
     /// Its table of file sizes, where it is known.
     pub sizes: Option<SizesAt>,
 }

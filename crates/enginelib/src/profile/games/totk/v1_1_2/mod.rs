@@ -950,6 +950,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_name: 0x10,
             arg_alignment: 0x24,
             arg_heap: 0x60,
+            contextual: Some(0x46080a8),
+            resource_content: 0x28,
             sizes: Some(ares::SizesAt { resource_system: 0x47160d8, resource_sizes: 0x5f0, count: 0x8, entries: 0x10 }),
         });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
