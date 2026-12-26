@@ -51,11 +51,19 @@ impl SizeTable {
     }
 }
 
+/// The load context of a resource built from one: its class, the file's name and its type (the game's layout).
+struct Context {
+    words: [u64; 3],
+    _text: Box<[u8]>,
+}
+
 /// A loaded file, held until dropped.
 pub struct Handle {
     /// The game's handle: it keeps a pointer into the resource system, so it does not move.
     raw: Box<[u64; 8]>,
     resource: u64,
+    /// The load context the resource was built from; the game's entry keeps its address.
+    _context: Option<Box<Context>>,
 }
 
 // The game's handle is let go of with the game's function; nothing in it belongs to the thread that loaded it.
@@ -76,6 +84,25 @@ impl Handle {
         arg[at.arg_name..at.arg_name + 8].copy_from_slice(&(REQUESTER.as_ptr() as u64).to_le_bytes());
         arg[at.arg_alignment..at.arg_alignment + 4].copy_from_slice(&ALIGNMENT.to_le_bytes());
         arg[at.arg_heap..at.arg_heap + 8].copy_from_slice(&read_u64(in_main(at.heap))?.to_le_bytes());
+        // A file named "<name>.<type>.<ext>" is loaded with a context naming the file and its type, as the game's parameter
+        // loader does: it cuts its own copy of the path at every dot, so the name is what precedes the first dot and the
+        // type what follows it; resources built from a context read it.
+        let context = at.context_vtable.and_then(|vtable| {
+            let mut copy = path.as_bytes().to_vec();
+            let dots: Vec<usize> = copy.iter().enumerate().filter(|&(_, &b)| b == b'.').map(|(i, _)| i).collect();
+            if dots.len() < 2 {
+                return None;
+            }
+            copy.push(0);
+            for &d in &dots {
+                copy[d] = 0;
+            }
+            let copy = copy.into_boxed_slice();
+            Some(Box::new(Context { words: [in_main(vtable) as u64, copy.as_ptr() as u64, copy[dots[0] + 1..].as_ptr() as u64], _text: copy }))
+        });
+        if let Some(c) = &context {
+            arg[at.arg_context..at.arg_context + 8].copy_from_slice(&(c.words.as_ptr() as u64).to_le_bytes());
+        }
         let mut raw = Box::new([0u64; 8]);
         raw[0] = 1;
         if let Some(vtable) = at.handle_vtable {
@@ -89,7 +116,7 @@ impl Handle {
                 &[raw.as_mut_ptr() as u64, name.as_ptr() as u64, arg.as_ptr() as u64, &mut status as *mut i32 as u64],
             )
         };
-        let handle = Handle { raw, resource };
+        let handle = Handle { raw, resource, _context: context };
         (resource != 0).then_some(handle)
     }
 
@@ -136,12 +163,6 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         let Some(a) = AT.get() else { return };
-        // A game-parameter resource is built from the context of the system that loads it (its parser object is made
-        // from that); without one it is only the file's bytes, and unloading it runs the resource's finish step on the
-        // missing object. It stays loaded: the game keeps one per file, so opening a file again finds it.
-        if a.contextual.is_some_and(|v| read_u64(self.resource) == Some(in_main(v) as u64)) && read_u64(self.resource + a.resource_content) == Some(0) {
-            return;
-        }
         // SAFETY: the game's release of the handle it loaded.
         unsafe { crate::guest::call(in_main(a.release) as usize, &[self.raw.as_mut_ptr() as u64]) };
     }
@@ -170,10 +191,10 @@ pub struct At {
     pub arg_name: usize,
     pub arg_alignment: usize,
     pub arg_heap: usize,
-    /// The vtable (a pointer to it) of the resource class that is built from its loader's context, and where a resource keeps
-    /// what it builds.
-    pub contextual: Option<usize>,
-    pub resource_content: u64,
+    /// The load context's class vtable (main + offset) and where the load argument holds the context's address; where a
+    /// game's parameter resources are built from one.
+    pub context_vtable: Option<usize>,
+    pub arg_context: usize,
     /// Its table of file sizes, where it is known.
     pub sizes: Option<SizesAt>,
 }

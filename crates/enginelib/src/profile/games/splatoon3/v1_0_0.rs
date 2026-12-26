@@ -694,8 +694,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             arg_name: 0x10,
             arg_alignment: 0x24,
             arg_heap: 0x60,
-            contextual: None,
-            resource_content: 0x28,
+            context_vtable: None,
+            arg_context: 0x58,
             sizes: None,
         });
         crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
