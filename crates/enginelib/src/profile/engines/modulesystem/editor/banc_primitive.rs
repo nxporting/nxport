@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::profile::engines::modulesystem::editor::actor_pack::{file, ActorPack};
+use crate::profile::engines::modulesystem::editor::actor_pack::ActorPack;
 use crate::profile::engines::modulesystem::editor::byml::Byml;
 
 pub type Vec3 = [f32; 3];
@@ -69,17 +69,17 @@ pub fn known(name: &str) -> bool {
 fn read(name: &str) -> Option<Primitive> {
     let pack = ActorPack::open(name)?;
     let component = |k: &'static str| move |d: &Byml| d.get("Components").and_then(|c| c.get(k)).cloned();
-    let Some(Byml::String(model)) = pack.inherited(pack.actor(), &component(PRIMITIVE_KEY)) else { return None };
+    let Some(Byml::String(model)) = pack.inherited(&pack.actor(), &component(PRIMITIVE_KEY)) else { return None };
     let model = model.rsplit('/').next().unwrap_or(&model).split('.').next().unwrap_or_default().to_string();
     let shapes = (|| {
-        let Byml::String(physics) = pack.inherited(pack.actor(), &component("PhysicsRef"))? else { return None };
-        let Byml::String(set) = pack.inherited(file(&physics), &|d| d.get("ControllerSetPath").cloned())? else { return None };
-        let Byml::Array(paths) = pack.inherited(file(&set), &|d| d.get("ShapeNamePathAry").cloned())? else { return None };
+        let Byml::String(physics) = pack.inherited(&pack.actor(), &component("PhysicsRef"))? else { return None };
+        let Byml::String(set) = pack.inherited(&physics, &|d| d.get("ControllerSetPath").cloned())? else { return None };
+        let Byml::Array(paths) = pack.inherited(&set, &|d| d.get("ShapeNamePathAry").cloned())? else { return None };
         let mut shapes = Vec::new();
         // A body and its sensor often share one shape: keep it once.
         for p in &paths {
             if let Some(Byml::String(f)) = p.get("FilePath") {
-                for s in pack.doc(&file(f)).map(|d| shape_param(&d)).unwrap_or_default() {
+                for s in pack.doc(&pack.path(f)).map(|d| shape_param(&d)).unwrap_or_default() {
                     if !shapes.contains(&s) {
                         shapes.push(s);
                     }
