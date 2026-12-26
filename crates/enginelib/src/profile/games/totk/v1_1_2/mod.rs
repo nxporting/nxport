@@ -981,6 +981,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             arg_alignment: 0x24,
             arg_heap: 0x60,
             context_vtable: Some(0x46066f0),
+            type_registry: Some(0x462b210),
             arg_context: 0x58,
             sizes: Some(ares::SizesAt { resource_system: 0x47160d8, resource_sizes: 0x5f0, count: 0x8, entries: 0x10 }),
         });
