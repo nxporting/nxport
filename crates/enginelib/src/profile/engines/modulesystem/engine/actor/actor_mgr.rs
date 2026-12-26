@@ -23,6 +23,11 @@ impl ActorMgr {
 
     // Members.
 
+    /// How many actors its registry holds.
+    pub fn count(&self) -> Option<u32> {
+        read_u32(self.0 + AT.get()?.registry_count)
+    }
+
     /// Every actor its registry holds, under the registry's lock, as the game's own code takes it.
     /// # Safety
     /// On one of the game's threads.

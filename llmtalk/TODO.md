@@ -425,6 +425,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 2c49b13e palette entries free their data after the game lets go (editor/live_edits.rs): guest-side; Windows only a build.
+- (mac-worker) 6016d24c vsync divisor steps back after a clean window (nvn/api/window.rs): applies to Windows vsync too; check a windowed session holds 60 after a heavy moment.
+- (mac-worker) 27bdd94c audit round 2 (engine/model/unit.rs new, splatoon3 schedule layout in v1_0_0.rs, component_view / placement_mgr caches, rail_mgr): guest-side; Windows only a build.
 - (mac-worker) b2e7f80a node editor pan capture / precise zoom (host/workspace, host/node_canvas.rs), bgyml release containment (ares At gains contextual / resource_content): Windows: check pan capture and wheel zoom there.
 - (mac-worker) bdb06fb4 audit fixes (editor/bphsc.rs, live_edits.rs, libs/hknp_world.rs): guest-side; Windows only a build.
 - (mac-worker) ae662636 Save as New Stage (editor/new_stage.rs, libs/sarc_writer.rs read/write): guest-side + file writing; Windows only a build.

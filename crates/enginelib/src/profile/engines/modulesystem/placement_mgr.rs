@@ -74,18 +74,32 @@ impl PlacementMgr {
 
     // Added methods.
 
-    /// The PreActor of the map entry whose static collision has instance `id` of `shape`. On the game's thread.
+    /// The PreActor of the map entry whose static collision has instance `id` of `shape`. On the game's thread. The one
+    /// found last for an instance is asked first; the PreActors are walked only when it no longer has it.
     pub fn of_static_collision(&self, shape: crate::profile::libs::hknp_compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
         use crate::profile::libs::phive_static_compound::StaticCompoundSet;
+        static KNOWN: std::sync::Mutex<Vec<(u64, u16, u64)>> = std::sync::Mutex::new(Vec::new());
+        let has = |p: PreActor| {
+            let Some((set, entry)) = p.static_compound().and_then(StaticCompoundSet::of) else { return false };
+            set.entry_instances(entry).iter().any(|&(s, i)| s == shape && i == id)
+        };
+        let known = KNOWN.lock().unwrap().iter().find(|k| (k.0, k.1) == (shape.0, id)).map(|k| PreActor(k.2));
+        if let Some(p) = known.filter(|&p| self.contains(p) && p.hash().is_some() && has(p)) {
+            return Some(p);
+        }
         let mut found = None;
         self.each(|p, _| {
-            let Some((set, entry)) = p.static_compound().and_then(StaticCompoundSet::of) else { return false };
-            let has = set.entry_instances(entry).iter().any(|&(s, i)| s == shape && i == id);
-            if has {
+            let hit = has(p);
+            if hit {
                 found = Some(p);
             }
-            has
+            hit
         });
+        if let Some(p) = found {
+            let mut known = KNOWN.lock().unwrap();
+            known.retain(|k| (k.0, k.1) != (shape.0, id));
+            known.push((shape.0, id, p.0));
+        }
         found
     }
 

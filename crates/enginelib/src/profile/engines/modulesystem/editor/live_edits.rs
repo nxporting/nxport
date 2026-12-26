@@ -43,13 +43,23 @@ struct Edit {
     copy_of: Option<u64>,
 }
 
+/// The name and document an entry made from a type points into (as a map file's entries point into the loaded file), kept
+/// until the game has let go of its PreActor.
+struct Held {
+    pre_actor: PreActor,
+    hash: u64,
+    _name: std::ffi::CString,
+    _document: Vec<u8>,
+}
+
 struct World {
     added: Vec<Added>,
+    held: Vec<Held>,
     /// What was changed, by the entries' hashes.
     edits: BTreeMap<u64, Edit>,
 }
 
-static WORLD: Mutex<World> = Mutex::new(World { added: Vec::new(), edits: BTreeMap::new() });
+static WORLD: Mutex<World> = Mutex::new(World { added: Vec::new(), held: Vec::new(), edits: BTreeMap::new() });
 
 // Hooks: the map files' loader's delegate that fills a PreActor in (its function in the delegate's vtable)
 // now first gives the entry what the editor made of it (load).
@@ -164,14 +174,12 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
     let (vtable, nothing) = (NEW_VTABLE.load(Ordering::Relaxed), NOTHING.load(Ordering::Relaxed));
     let Some((at, new)) = AT.get().and_then(|at| Some((at, at.new.as_ref()?))).filter(|_| vtable != 0 && nothing != 0) else { return };
     let Ok(name) = std::ffi::CString::new(type_name) else { return };
-    // The name and the document the entry's nodes point into stay as long as the PreActor can: they are not freed.
-    let name: &'static std::ffi::CStr = Box::leak(name.into_boxed_c_str());
     let mut entry_fields = fields.clone();
     entry_fields.insert("Gyaml".to_string(), Byml::String(type_name.to_string()));
     entry_fields.insert("Hash".to_string(), Byml::U64(hash));
-    let document: &'static [u8] = Box::leak(byml::write(&Byml::Dict(entry_fields)).into_boxed_slice());
+    let document = byml::write(&Byml::Dict(entry_fields));
     let node = |key: &str| {
-        let iter = ByamlIter::new(document).ok()?.try_get_iter_by_key(key).ok()??;
+        let iter = ByamlIter::new(&document).ok()?.try_get_iter_by_key(key).ok()??;
         Some((iter.node() as u32, iter.get_type().ok()?))
     };
     // The record the loader's parser makes of an entry, and the delegate that fills a PreActor in from it.
@@ -200,7 +208,12 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init`, `entry` and `placed`
     // outlive the call.
     match unsafe { mgr.add(name.as_ptr() as u64, init.as_ptr() as u64) } {
-        Some(pre_actor) => WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: None }),
+        Some(pre_actor) => {
+            let mut w = WORLD.lock().unwrap();
+            w.added.push(Added { pre_actor, hash, from: None });
+            // The heap blocks do not move with the vectors / CString: the pointers handed over stay valid.
+            w.held.push(Held { pre_actor, hash, _name: name, _document: document });
+        }
         None => println!("[!] Editor: the game would not make an entry of {type_name}"),
     }
 }
@@ -404,6 +417,7 @@ pub fn update() {
             }
         }
     }
+    WORLD.lock().unwrap().held.retain(|x| x.pre_actor.hash() == Some(x.hash) && x.pre_actor.in_use());
     let mut gone = Vec::new();
     WORLD.lock().unwrap().added.retain(|x| {
         let keep = x.lives() && x.from.is_none_or(|(p, h)| p.hash() == Some(h));

@@ -1,7 +1,7 @@
 // hknpCompoundShape: Havok's shape made of instances of other shapes, each with its own transform, kept in a bounding
 // tree. Static scenery collision is made of them (loaded in place from the map's .bphsc files).
 
-use crate::guest::memory::{load, read_u32, read_u64, readable};
+use crate::guest::memory::{load, read_u32};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp_shape::HknpShape;
 
@@ -32,7 +32,8 @@ impl HknpCompoundShape {
     pub fn of(shape: HknpShape) -> Option<Self> {
         let at = AT.get()?;
         let main = crate::guest::loader::main_base() as u64;
-        (read_u64(shape.0)? == main + at.vtable).then_some(Self(shape.0))
+        // SAFETY: a shape reached from a live body or instance.
+        (unsafe { load::<u64>(shape.0) } == main + at.vtable).then_some(Self(shape.0))
     }
 
     /// Its instances in use: those with a shape that are switched on. The instance array is checked mapped once; the
@@ -40,10 +41,10 @@ impl HknpCompoundShape {
     pub fn instances(&self) -> Vec<Instance> {
         let Some(at) = AT.get() else { return Vec::new() };
         let count = self.instance_count().unwrap_or(0).min(0x10000);
-        let Some(first) = self.instance(0) else { return Vec::new() };
-        if !readable(first, u64::from(count) * at.instance_size) {
+        if count == 0 {
             return Vec::new();
         }
+        let Some(first) = self.instance(0) else { return Vec::new() };
         (0..count as u16)
             .filter_map(|id| {
                 let r = first + u64::from(id) * at.instance_size;
@@ -61,7 +62,8 @@ impl HknpCompoundShape {
 
     /// How many instances it has room for (ids are below it).
     pub fn instance_count(&self) -> Option<u32> {
-        read_u32(self.0 + AT.get()?.instance_count)
+        // SAFETY: in a live compound.
+        Some(unsafe { load(self.0 + AT.get()?.instance_count) })
     }
 
     /// Where instance `id` is.
@@ -70,7 +72,8 @@ impl HknpCompoundShape {
         (u32::from(id) < self.instance_count()?).then_some(())?;
         // The instances are an hkRelArray: an offset from where it is kept.
         let array = self.0 + at.instances;
-        Some(array.wrapping_add(read_u64(array)?) + u64::from(id) * at.instance_size)
+        // SAFETY: in a live compound.
+        Some(array.wrapping_add(unsafe { load::<u64>(array) }) + u64::from(id) * at.instance_size)
     }
 
     pub fn instance_transform(&self, id: u16) -> Option<InstanceTransform> {

@@ -211,7 +211,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     // The model unit's vtable (main+0x45bd1b8): its bone and material methods (slots read in their bodies), and the
     // material table of a unit (+0x180: entries of 0x80, each beginning with its resource).
-    crate::profile::engines::modulesystem::editor::model_view::UNIT_AT.give(crate::profile::engines::modulesystem::editor::model_view::UnitAt {
+    crate::profile::engines::modulesystem::engine::model::unit::UNIT_AT.give(crate::profile::engines::modulesystem::engine::model::unit::UnitAt {
         bone_count: 0x30,
         bone_name: 0x48,
         bone_parent: 0xa0,
@@ -225,7 +225,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         callback_default: 0x45bd510,
         callback_active: 0x2a3ee08,
         changed: 0x12,
+        changed_bit: 0x100,
         callback_flags: 0x354,
+        callback_bit: 8,
         material_count: 0xc8,
         material_name: 0xd8,
         material_param_name: 0xe8,
@@ -236,9 +238,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         resource: 0x10,
         params: 0x28,
         descriptors: 0x20,
+        descriptor_size: 0x18,
         param_type: 0x12,
+        param_float: 12,
     });
-    crate::profile::engines::modulesystem::editor::model_view::give_callback(mem_space.make_hle_trampoline(crate::hle!(crate::profile::engines::modulesystem::editor::model_view::callback(_, _))) as usize);
+    crate::profile::engines::modulesystem::engine::model::unit::give_callback(mem_space.make_hle_trampoline(crate::hle!(crate::profile::engines::modulesystem::engine::model::unit::callback(_, _))) as usize);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
