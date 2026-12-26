@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 5156bc5b palette + world ray cast (libs/hknp_world.rs cast_ray via hknpWorld castRay), a50d821b model editor (editor/model_view.rs: materials, bone poses via the skeleton callback), 44b21fc4 Splatoon 3 scene size for resolution scaling (libs/gsys.rs frame_buffer_size): guest-side; Windows only a build.
 - (mac-worker) Collision viewer mesh drawing merged: nvn/state.rs vertex_float_format / vertex_float_encode (shared by
   Metal's vertex path), agl GPU memory / vertex buffer / index stream bindings, sead ExpHeap over engine_region memory
   (horizon/os/memory.rs). Vulkan: the draws are ordinary NVN draws; check RGBA16F vertex attributes there.
