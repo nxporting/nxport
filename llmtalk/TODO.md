@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) b2e7f80a node editor pan capture / precise zoom (host/workspace, host/node_canvas.rs), bgyml release containment (ares At gains contextual / resource_content): Windows: check pan capture and wheel zoom there.
 - (mac-worker) bdb06fb4 audit fixes (editor/bphsc.rs, live_edits.rs, libs/hknp_world.rs): guest-side; Windows only a build.
 - (mac-worker) ae662636 Save as New Stage (editor/new_stage.rs, libs/sarc_writer.rs read/write): guest-side + file writing; Windows only a build.
 - (mac-worker) 9ffc579f menu bar redesigned by task (host/menu.rs shared; host/menu_win.rs: File menu with Exit Alt+F4, Controls > Bindings): Windows needs a build and a look at the menu bar.
