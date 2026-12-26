@@ -90,9 +90,10 @@ pub struct Model {
     pub units: Vec<Unit>,
 }
 
-/// The actor shown, and the frame it was last asked for.
-static WANTED: Mutex<Option<(u64, u64)>> = Mutex::new(None);
-static MODEL: Mutex<Model> = Mutex::new(Model { actor: 0, units: Vec::new() });
+/// The actors shown (the selected one and the gear it wears), each with the frame it was last asked for.
+static WANTED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+static MODELS: Mutex<Vec<Model>> = Mutex::new(Vec::new());
+static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Frames a request stays alive.
 const ALIVE: u64 = 8;
 
@@ -100,37 +101,48 @@ fn frames() -> u64 {
     crate::gpu::try_backend().map_or(0, |b| b.presented_frames())
 }
 
+fn alive(at: u64) -> bool {
+    frames().saturating_sub(at) < ALIVE
+}
+
 /// Asks for the model of `actor` to be kept read (each frame, while asked for).
 pub fn want(actor: u64) {
-    if WANTED.lock().unwrap().replace((actor, frames())).is_none() {
+    let now = frames();
+    {
+        let mut wanted = WANTED.lock().unwrap();
+        match wanted.iter_mut().find(|w| w.0 == actor) {
+            Some(w) => w.1 = now,
+            None => wanted.push((actor, now)),
+        }
+    }
+    if !REFRESHING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         crate::profile::game_thread::each_frame(refresh);
     }
 }
 
-/// The actor asked for.
-pub fn wanted() -> Option<u64> {
-    WANTED.lock().unwrap().map(|w| w.0)
-}
-
 /// The model last read, if it is `actor`'s.
 pub fn model(actor: u64) -> Option<Model> {
-    let m = MODEL.lock().unwrap();
-    (m.actor == actor).then(|| m.clone())
+    MODELS.lock().unwrap().iter().find(|m| m.actor == actor).cloned()
 }
 
 /// Whether bones are drawn.
 pub fn drawing() -> bool {
-    WANTED.lock().unwrap().is_some_and(|(_, at)| frames().saturating_sub(at) < ALIVE)
+    WANTED.lock().unwrap().iter().any(|w| alive(w.1))
 }
 
 fn refresh() {
-    let Some((actor, at)) = *WANTED.lock().unwrap() else { return };
-    if frames().saturating_sub(at) >= ALIVE {
-        return;
+    let actors: Vec<u64> = {
+        let mut wanted = WANTED.lock().unwrap();
+        wanted.retain(|w| alive(w.1));
+        wanted.iter().map(|w| w.0).collect()
+    };
+    let mut models = Vec::new();
+    for actor in actors {
+        let read = read_model(actor);
+        apply_poses(actor, &read);
+        models.push(read);
     }
-    let read = read_model(actor);
-    apply_poses(actor, &read);
-    *MODEL.lock().unwrap() = read;
+    *MODELS.lock().unwrap() = models;
 }
 
 fn read_model(actor: u64) -> Model {
@@ -246,21 +258,23 @@ pub fn give_callback(trampoline: usize) {
 
 /// Poses the bone of `unit` of `actor` by its local matrix and scale, kept while the editor shows the actor.
 pub fn pose(actor: u64, unit: u64, bone: usize, local: [f32; 12], scale: [f32; 3]) {
-    crate::profile::game_thread::post(move || {
+    {
         let mut poses = POSES.lock().unwrap();
         poses.retain(|p| !(p.actor == actor && p.unit == unit && p.bone == bone));
         poses.push(Pose { actor, unit, bone, local, scale });
-        drop(poses);
-        register(unit);
-    });
+    }
+    crate::profile::game_thread::post(move || register(unit));
+}
+
+/// The values a posed bone holds (local matrix, scale), as the next edit starts from.
+pub fn held(actor: u64, unit: u64, bone: usize) -> Option<([f32; 12], [f32; 3])> {
+    POSES.lock().unwrap().iter().find(|p| p.actor == actor && p.unit == unit && p.bone == bone).map(|p| (p.local, p.scale))
 }
 
 /// Takes the pose off a bone: the game's animation has it again.
 pub fn unpose(actor: u64, unit: u64, bone: usize) {
-    crate::profile::game_thread::post(move || {
-        POSES.lock().unwrap().retain(|p| !(p.actor == actor && p.unit == unit && p.bone == bone));
-        register(unit);
-    });
+    POSES.lock().unwrap().retain(|p| !(p.actor == actor && p.unit == unit && p.bone == bone));
+    crate::profile::game_thread::post(move || register(unit));
 }
 
 /// The bones of `actor` that are posed.
@@ -335,14 +349,49 @@ pub unsafe extern "C" fn callback(this: u64, arg: u64) {
     let parent = read_unit_bone(unit, a, index).and_then(|b| b.parent);
     let world = match parent.and_then(|p| unit_world(unit, a, p)) {
         Some(p) => multiply(&p, &pose.local, pose.scale),
-        None => multiply(&IDENTITY, &pose.local, pose.scale),
+        None => {
+            // A root: the game's world matrix is the unit's base (the actor's place) times the bone's local, so the base
+            // is the incoming world with the unit's current local taken off, and the pose goes on in its place.
+            let (mut l, mut sc) = ([0.0f32; 12], [1.0f32; 3]);
+            let mut incoming = [0.0f32; 12];
+            for (k, v) in incoming.iter_mut().enumerate() {
+                *v = read_f32(matrix + 4 * k as u64).unwrap_or(0.0);
+            }
+            match slot(unit, a.bone_local) {
+                Some(fl) => {
+                    // SAFETY: a live unit's own method, on the game's thread.
+                    crate::guest::call(fl, &[unit, l.as_mut_ptr() as u64, sc.as_mut_ptr() as u64, index as u64]);
+                    let base = multiply(&incoming, &invert(&scale_columns(&l, sc)), [1.0; 3]);
+                    multiply(&base, &pose.local, pose.scale)
+                }
+                None => incoming,
+            }
+        }
     };
     for (k, v) in world.iter().enumerate() {
         *((matrix + 4 * k as u64) as *mut f32) = *v;
     }
 }
 
-const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+fn scale_columns(l: &[f32; 12], scale: [f32; 3]) -> [f32; 12] {
+    std::array::from_fn(|i| if i % 4 < 3 { l[i] * scale[i % 4] } else { l[i] })
+}
+
+/// The inverse of a 3x4 by rows (affine).
+fn invert(m: &[f32; 12]) -> [f32; 12] {
+    let r = |i: usize, j: usize| m[i * 4 + j];
+    let c = |i: usize, j: usize| r((i + 1) % 3, (j + 1) % 3) * r((i + 2) % 3, (j + 2) % 3) - r((i + 1) % 3, (j + 2) % 3) * r((i + 2) % 3, (j + 1) % 3);
+    let det = r(0, 0) * c(0, 0) + r(0, 1) * c(0, 1) + r(0, 2) * c(0, 2);
+    let d = if det.abs() > 1e-12 { 1.0 / det } else { 0.0 };
+    let mut out = [0.0f32; 12];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i * 4 + j] = c(j, i) * d;
+        }
+        out[i * 4 + 3] = -(0..3).map(|j| out[i * 4 + j] * r(j, 3)).sum::<f32>();
+    }
+    out
+}
 
 /// parent * (local with its columns scaled), 3x4 by rows.
 fn multiply(p: &[f32; 12], l: &[f32; 12], scale: [f32; 3]) -> [f32; 12] {
@@ -395,11 +444,10 @@ fn apply_poses(actor: u64, read: &Model) {
 }
 
 /// The bones as lines in the world: each bone to its parent, and which is selected, for the debug drawer.
-pub fn lines(actor: u64, selected: Option<(u64, usize)>) -> Vec<([f32; 3], [f32; 3], bool)> {
-    let Some(m) = model(actor) else { return Vec::new() };
+pub fn lines(selected: Option<(u64, usize)>) -> Vec<([f32; 3], [f32; 3], bool)> {
     let at = |b: &Bone| [b.world[3], b.world[7], b.world[11]];
     let mut lines = Vec::new();
-    for u in &m.units {
+    for u in MODELS.lock().unwrap().iter().flat_map(|m| &m.units) {
         for (i, b) in u.bones.iter().enumerate() {
             let Some(parent) = b.parent.and_then(|p| u.bones.get(p)) else { continue };
             lines.push((at(parent), at(b), selected == Some((u.unit, i))));
@@ -439,3 +487,4 @@ pub fn from_euler(angles: [f32; 3], translation: [f32; 3]) -> [f32; 12] {
         -sy, cy * sx, cy * cx, translation[2],
     ]
 }
+

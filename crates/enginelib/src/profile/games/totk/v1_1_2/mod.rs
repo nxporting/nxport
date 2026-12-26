@@ -6,6 +6,7 @@
 pub mod font_draw;
 #[cfg(nx_native)]
 pub mod model;
+mod equipment_user;
 #[cfg(nx_native)]
 mod occlusion_query;
 
@@ -879,6 +880,12 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             going: 7..=8,
         });
     }
+    // EquipmentUser (TotK 1.1.2): component 70 of [actor+0x228] (offset 0x230), an object of 0x4750 bytes whose constructor
+    // (main+0xfe4310) sets its vtable (main+0x43287b0) and initialises 21 actor links, each a vtable, a handle slot and an
+    // id (0xffffffff for none), from +0x20 every 0x18 bytes (Player: Weapon_Spear_109, Weapon_Bow_104, Weapon_Shield_103,
+    // the armour, Weapon_Quiver_001, accessories and PlayerRaulHand in them).
+    equipment_user::AT.give(equipment_user::At { components: 0x228, component: 0x230, vtable: 0x43287b0, links: 0x20, link_count: 21, link_size: 0x18 });
+    crate::profile::engines::modulesystem::editor::component_view::GAME_VIEWERS.give(&equipment_user::VIEWERS);
     // GameDataMgr: static main+0x471e6b8 (GOT main+0x462b038); its Bool setter queues (main+0xac1434), the getter
     // main+0x11aefa8 reads; names hash with main+0x688b3c. DebugParam.IsRequestedResetGimmick is read by the Main sequence's
     // selector (main+0x1087d6c) each frame in play, which runs ResetGimmickImpl and clears it after (test save, Hateno:
