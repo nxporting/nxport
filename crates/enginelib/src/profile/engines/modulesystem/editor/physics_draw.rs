@@ -11,7 +11,9 @@
 // pick collision: the nearest triangle the ray meets and the map entry that owns it. Bodies (world 0) are shown,
 // sensors (world 1) are not, until the editor says otherwise; layers can be hidden one by one.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+
+use rustc_hash::{FxHashMap as HashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -315,7 +317,7 @@ fn refresh() {
     let hidden = HIDDEN.lock().unwrap().clone();
     let meshes_drawn = DevTools::mesh_vertex_layout().is_some();
     let mut placed: Vec<Placed> = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = FxHashSet::default();
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
     let mut guard = MESHES.lock().unwrap();
     let meshes = guard.get_or_insert_with(Meshes::default);
@@ -344,8 +346,8 @@ fn refresh() {
     // Placements that stayed (or are new) are baked by the cell of their sphere's middle; what moved is drawn by itself
     // until it stays. A cell is made again when a placement joins or leaves it.
     let mut baked = vec![false; placed.len()];
-    let mut dirty: std::collections::HashSet<CellKey> = std::collections::HashSet::new();
-    let mut instances_seen = std::collections::HashSet::new();
+    let mut dirty: FxHashSet<CellKey> = FxHashSet::default();
+    let mut instances_seen = FxHashSet::default();
     if meshes_drawn {
         for (n, p) in placed.iter().enumerate() {
             let Some(mesh) = meshes.by_shape.get(&p.shape) else { continue };
