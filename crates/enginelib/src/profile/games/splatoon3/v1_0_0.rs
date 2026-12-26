@@ -373,6 +373,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
                 entry_scale: 0x18,
                 entry_hash: 0x38,
                 fill_in: 0x3d01298,
+                // Its loader's entry record has not been read.
+                new: None,
             },
         );
     }
@@ -526,6 +528,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         flags_added: 0x3,
         shape: 0x78,
         user_data: 0x98,
+        ray: None,
     });
     // As Phive's collision filters read them: bodies main+0x3b197ac, sensors main+0x3b19984.
     #[cfg(nx_runtime)]
@@ -538,6 +541,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     #[cfg(nx_runtime)]
     crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
         shape_type: 0x18,
+        shape_key_bits: None,
         shape_functions: 0x577dd88,
         shape_functions_size: 0x200,
         build_surface_geometry: 0x118,

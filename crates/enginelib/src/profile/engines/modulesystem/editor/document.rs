@@ -28,6 +28,8 @@ pub struct Item {
     pub exists_now: bool,
     /// The entry a new one was copied from (in the same map file).
     pub copy_of: Option<u64>,
+    /// The actor type of a new entry made from a type alone (it has no original).
+    pub new_type: Option<String>,
 }
 
 /// A map entry's fields of its own, by name: all it holds but what names it (Hash, SRTHash, Gyaml) and its place
@@ -162,6 +164,7 @@ impl Document {
                 exists_saved: true,
                 exists_now: true,
                 copy_of: None,
+                new_type: None,
             }
         });
         // The entry's map file may have been loaded again since, elsewhere.
@@ -282,11 +285,40 @@ impl Document {
             exists_saved: false,
             exists_now: false,
             copy_of: Some(from),
+            new_type: None,
         };
         self.items.insert(copy, item);
         self.changed(copy, What::Existence { after: true });
         self.exist(copy, true);
         Some(copy)
+    }
+
+    /// Adds an entry of the actor type `type_name` at `at`, in the map file `file`, and selects it. Returns its hash. The
+    /// entry is what the game's map files have for an actor placed with no parameters: Phive's Placement holds its own hash.
+    pub fn new_actor(&mut self, type_name: &str, at: Transform, file: MapEntry, project: &Project) -> Option<u64> {
+        self.finish_drag();
+        let hash = (0..).map(|n| new_hash(0, n)).find(|h| !self.items.contains_key(h))?;
+        let placement = Byml::Dict(BTreeMap::from([("ID".to_string(), Byml::U64(hash))]));
+        let fields = Fields::from([("Phive".to_string(), Byml::Dict(BTreeMap::from([("Placement".to_string(), placement)])))]);
+        self.areas.entry(file.file.clone()).or_insert_with(|| read_area(project.clone(), file.file.clone()));
+        self.placements.insert(file.file.clone(), file.placed);
+        let item = Item {
+            id: 0,
+            label: type_name.to_string(),
+            entry: Some(file),
+            original: at,
+            saved: at,
+            now: at,
+            parameters: Parameters::Read { saved: Fields::new(), now: fields },
+            exists_saved: false,
+            exists_now: false,
+            copy_of: None,
+            new_type: Some(type_name.to_string()),
+        };
+        self.items.insert(hash, item);
+        self.changed(hash, What::Existence { after: true });
+        self.exist(hash, true);
+        Some(hash)
     }
 
     /// Takes the entry `hash` out of its map file, and everything there that refers to it.
@@ -302,11 +334,16 @@ impl Document {
         self.touched = true;
         if let Some(item) = self.items.get_mut(&hash) {
             item.exists_now = now;
-            let (from, at) = (item.copy_of, item.now);
-            super::with(|b| match (now, from) {
-                (false, _) => b.take_out_entry(hash),
-                (true, Some(from)) => b.add_entry(from, hash, at),
-                (true, None) => b.put_back_entry(hash),
+            let (from, at, new) = (item.copy_of, item.now, item.new_type.clone());
+            let fields = match &item.parameters {
+                Parameters::Read { now, .. } => now.clone(),
+                _ => Fields::new(),
+            };
+            super::with(|b| match (now, from, new) {
+                (false, _, _) => b.take_out_entry(hash),
+                (true, Some(from), _) => b.add_entry(from, hash, at),
+                (true, None, Some(name)) => b.add_new_entry(name, hash, at, fields),
+                (true, None, None) => b.put_back_entry(hash),
             });
         }
         self.selected = Some(hash);
@@ -727,7 +764,7 @@ impl Document {
             };
         }
         for (&hash, item) in &mut self.items {
-            if item.copy_of.is_some() {
+            if item.copy_of.is_some() || item.new_type.is_some() {
                 // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
                 item.id = super::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
             }
@@ -779,7 +816,11 @@ impl Document {
             }
             // Copies before removals: an entry copied and then removed is copied as it was.
             for &(hash, item) in items.iter().filter(|(_, i)| !i.exists_saved && i.exists_now) {
-                add_copy(&mut doc, hash, item).map_err(|e| format!("{} {e} {path}", item.label))?;
+                let added = match &item.new_type {
+                    Some(name) => add_new(&mut doc, hash, name, item),
+                    None => add_copy(&mut doc, hash, item),
+                };
+                added.map_err(|e| format!("{} {e} {path}", item.label))?;
             }
             for &hash in &removed {
                 remove_entry(&mut doc, hash);
@@ -842,10 +883,16 @@ impl Document {
             count += 1;
         }
         for (hash, item) in items {
-            super::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved)) {
-                (false, _) => b.take_out_entry(hash),
-                (true, Some(from)) => b.add_entry(from, hash, item.now),
-                (true, None) => b.place_entry(hash, item.now),
+            let fields = match &item.parameters {
+                Parameters::Read { now, .. } => now.clone(),
+                _ => Fields::new(),
+            };
+            let new = item.new_type.clone().filter(|_| !item.exists_saved);
+            super::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved), new) {
+                (false, _, _) => b.take_out_entry(hash),
+                (true, Some(from), _) => b.add_entry(from, hash, item.now),
+                (true, None, Some(name)) => b.add_new_entry(name, hash, item.now, fields),
+                (true, None, None) => b.place_entry(hash, item.now),
             });
             self.items.insert(hash, item);
         }
@@ -911,6 +958,9 @@ impl Item {
         if let Some(from) = self.copy_of {
             set("CopyOf", Byml::U64(from));
         }
+        if let Some(name) = &self.new_type {
+            set("NewType", Byml::String(name.clone()));
+        }
         if let Parameters::Read { saved, now } = &self.parameters {
             set("FieldsSaved", Byml::Dict(saved.clone()));
             set("FieldsNow", Byml::Dict(now.clone()));
@@ -931,9 +981,10 @@ impl Item {
         let entry = b.get("File").and_then(Byml::as_str).and_then(|file| {
             Some(MapEntry { file: file.to_string(), placed: b.get("Placed").and_then(floats)? })
         });
+        let new_type = b.get("NewType").and_then(Byml::as_str).map(str::to_string);
         let parameters = match (fields("FieldsSaved", "ParametersSaved"), fields("FieldsNow", "ParametersNow"), &entry) {
             (Some(saved), Some(now), _) => Parameters::Read { saved, now },
-            (_, _, Some(e)) if hash("CopyOf").is_none() => read_parameters(project.clone(), e.file.clone(), of),
+            (_, _, Some(e)) if hash("CopyOf").is_none() && new_type.is_none() => read_parameters(project.clone(), e.file.clone(), of),
             _ => Parameters::Unknown("not known".to_string()),
         };
         let item = Item {
@@ -947,6 +998,7 @@ impl Item {
             exists_saved: flag("ExistsSaved")?,
             exists_now: flag("ExistsNow")?,
             copy_of: hash("CopyOf"),
+            new_type,
         };
         Some((of, item))
     }
@@ -1070,17 +1122,7 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
     entry.values_mut().for_each(|v| rename(v, from, hash));
     // A name is how events find one particular entry: a copy is not that entry.
     entry.remove("Name");
-    let placed = item.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
-    let t = item.now.relative_to(&placed).ok_or("is in a map file placed with a scale:")?;
-    entry.insert("Translate".to_string(), Byml::Array(t.position.map(Byml::F32).to_vec()));
-    // The game's files leave out a rotation of zero and a scale of one.
-    for (key, value, default) in [("Rotate", t.rotation, 0.0), ("Scale", t.scale, 1.0)] {
-        if value == [default; 3] {
-            entry.remove(key);
-        } else {
-            entry.insert(key.to_string(), Byml::Array(value.map(Byml::F32).to_vec()));
-        }
-    }
+    set_place(&mut entry, item)?;
     // Its fields as edited, with the original's hash named as its own (the name stays the original's).
     if let Parameters::Read { now, .. } = &item.parameters {
         entry.retain(|k, _| NOT_FIELDS.contains(&k.as_str()) || now.contains_key(k));
@@ -1089,6 +1131,44 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
             rename(&mut value, from, hash);
             entry.insert(name.clone(), value);
         }
+    }
+    let Byml::Dict(root) = doc else { return Err("is not a map file:") };
+    let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return Err("has no actors in") };
+    actors.push(Byml::Dict(entry));
+    Ok(())
+}
+
+/// Gives a map file's entry the place `item` has now, relative to where the map file is placed. The game's files leave out
+/// a rotation of zero and a scale of one.
+fn set_place(entry: &mut BTreeMap<String, Byml>, item: &Item) -> Result<(), &'static str> {
+    let placed = item.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
+    let t = item.now.relative_to(&placed).ok_or("is in a map file placed with a scale:")?;
+    entry.insert("Translate".to_string(), Byml::Array(t.position.map(Byml::F32).to_vec()));
+    for (key, value, default) in [("Rotate", t.rotation, 0.0), ("Scale", t.scale, 1.0)] {
+        if value == [default; 3] {
+            entry.remove(key);
+        } else {
+            entry.insert(key.to_string(), Byml::Array(value.map(Byml::F32).to_vec()));
+        }
+    }
+    Ok(())
+}
+
+/// Adds the new entry `hash`, of the actor type `type_name`, to a map file: its name, hash and place, and its fields as edited.
+/// Its SRTHash is 0: nothing here makes the game's (not found in the game's code), and copies keep the original's whatever
+/// their place.
+fn add_new(doc: &mut Byml, hash: u64, type_name: &str, item: &Item) -> Result<(), &'static str> {
+    if find(doc, hash).is_some() {
+        return Err("has a hash already in");
+    }
+    let mut entry = BTreeMap::from([
+        ("Gyaml".to_string(), Byml::String(type_name.to_string())),
+        ("Hash".to_string(), Byml::U64(hash)),
+        ("SRTHash".to_string(), Byml::U32(0)),
+    ]);
+    set_place(&mut entry, item)?;
+    if let Parameters::Read { now, .. } = &item.parameters {
+        entry.extend(now.iter().filter(|(n, _)| !NOT_FIELDS.contains(&n.as_str())).map(|(n, v)| (n.clone(), v.clone())));
     }
     let Byml::Dict(root) = doc else { return Err("is not a map file:") };
     let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return Err("has no actors in") };
@@ -1176,6 +1256,7 @@ mod tests {
             exists_saved: true,
             exists_now: true,
             copy_of: None,
+            new_type: None,
         }
     }
 
@@ -1313,6 +1394,24 @@ mod tests {
         assert!(!d.can_undo());
         d.set(7, at(1.0), false);
         assert!(!d.can_undo());
+    }
+
+    #[test]
+    fn a_new_actor_is_added_to_its_map_file_with_its_own_hash() {
+        let mut doc = Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(Vec::new()))]));
+        let placement = Byml::Dict(BTreeMap::from([("ID".to_string(), Byml::U64(9))]));
+        let phive = Byml::Dict(BTreeMap::from([("Placement".to_string(), placement)]));
+        let mut it = item(0.0);
+        it.now = at(4.0);
+        it.exists_saved = false;
+        it.new_type = Some("Test_Actor".to_string());
+        it.parameters = Parameters::Read { saved: Fields::new(), now: Fields::from([("Phive".to_string(), phive)]) };
+        add_new(&mut doc, 9, "Test_Actor", &it).unwrap();
+        assert_eq!(add_new(&mut doc, 9, "Test_Actor", &it), Err("has a hash already in"));
+        let entry = find(&mut doc, 9).unwrap();
+        assert_eq!(entry.get("Gyaml"), Some(&Byml::String("Test_Actor".to_string())));
+        assert_eq!(entry.get("Translate"), Some(&Byml::Array(vec![Byml::F32(4.0), Byml::F32(0.0), Byml::F32(0.0)])));
+        assert!(entry.contains_key("Phive") && !entry.contains_key("Scale"));
     }
 
     #[test]

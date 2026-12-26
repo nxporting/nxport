@@ -23,6 +23,11 @@ impl HknpShape {
         read_u32(self.0 + AT.get()?.shape_type).map(|t| t as u8)
     }
 
+    /// How many bits of a shape key are this shape's own (a compound keeps the instance's index in them, the high bits).
+    pub fn shape_key_bits(&self) -> Option<u32> {
+        read_u32(self.0 + AT.get()?.shape_key_bits?).map(|b| b & 0xff)
+    }
+
     // Added methods.
 
     /// buildSurfaceGeometry, as Phive calls it to make a drawable of a shape: an hkGeometry made through Havok's
@@ -85,6 +90,8 @@ fn read_geometry(geometry: u64, at: &At) -> Option<SurfaceGeometry> {
 pub struct At {
     /// A shape's type.
     pub shape_type: u64,
+    /// The number of bits of a shape key that are the shape's own.
+    pub shape_key_bits: Option<u64>,
     /// The shape function table (a global pointer to it), its size per type, and buildSurfaceGeometry in it.
     pub shape_functions: u64,
     pub shape_functions_size: u64,

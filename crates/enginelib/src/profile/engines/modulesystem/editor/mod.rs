@@ -5,6 +5,7 @@
 // profile gives the addresses (`Addrs`).
 
 mod actor_pack;
+pub mod actor_types;
 pub mod actor_params;
 pub mod banc_primitive;
 pub mod asset_save;
@@ -29,6 +30,7 @@ pub mod pack_catalog;
 pub mod physics_draw;
 pub mod picking;
 pub mod session;
+pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -47,6 +49,8 @@ mod gizmo;
 mod journal;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod links;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod palette;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod rails;
 
@@ -268,6 +272,25 @@ impl ModuleSystemEditor {
 
     pub fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
         crate::profile::game_thread::post(move || live_edits::add(from, hash, &transform));
+    }
+
+    /// Adds an entry of a type the game's map files do not have in this place, as the map loader spawns one: `fields` are its
+    /// entry's fields besides its name, hash and place.
+    pub fn add_new_entry(&self, type_name: String, hash: u64, transform: Transform, fields: std::collections::BTreeMap<String, byml::Byml>) {
+        crate::profile::game_thread::post(move || live_edits::add_new(&type_name, hash, &transform, &fields));
+    }
+
+    /// Where the ray through the centre of the Game window meets the world, and the map file entries added there go to,
+    /// answered on `reply`.
+    pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
+        crate::profile::game_thread::post_between_frames(move || {
+            let answer = (|| {
+                let view = with(|b| b.view()).flatten().ok_or("The camera's view is not known yet.")?;
+                let at = world_ray::through_centre(&view)?.point;
+                Ok((at, live_edits::map_file_near(at)?))
+            })();
+            let _ = reply.send(answer);
+        });
     }
 
     pub fn place_entry(&self, hash: u64, transform: Transform) {
