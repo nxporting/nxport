@@ -108,7 +108,8 @@ fn refresh() {
         for face in &mesh.faces {
             let edges = (face.start_edge.max(0) as usize..).take(face.num_edges.max(0) as usize).filter_map(|e| mesh.edges.get(e).copied().flatten());
             let edges: Vec<_> = edges.filter(|e| points.get(e.a as usize).is_some() && points.get(e.b as usize).is_some()).collect();
-            let material = face.data.map(|d| (d >> at.material_shift) as usize).filter(|&m| m <= at.material_max as usize);
+            // As the game's query: past the last material reads as material 0.
+            let material = face.data.map(|d| (d >> at.material_shift) as usize).map(|m| if m <= at.material_max as usize { m } else { 0 });
             let slot = material.filter(|&m| m < materials.len()).unwrap_or(materials.len());
             counts[slot] += 1;
             let (vertices, lines) = &mut by[slot];
