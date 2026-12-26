@@ -3,14 +3,41 @@
 
 use dear_imgui_rs::Ui;
 
-use super::model_view::{self, Bone, Unit};
+use super::model_view::{self, Bone, Model, Unit};
+use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 
-/// The model section for a live actor.
+/// The model section for a live actor: its own units, then the gear it wears (the actors its components hold).
 pub fn section(ui: &Ui, actor: u64) {
+    let gear: Vec<u64> = super::component_view::views(actor).into_iter().flat_map(|v| v.holds).filter(|&g| g != actor).collect();
     model_view::want(actor);
-    let Some(model) = model_view::model(actor).filter(|m| !m.units.is_empty()) else { return };
+    let own = model_view::model(actor).filter(|m| !m.units.is_empty());
+    for &g in &gear {
+        model_view::want(g);
+    }
+    let worn: Vec<(u64, Model)> = gear.iter().filter_map(|&g| Some((g, model_view::model(g).filter(|m| !m.units.is_empty())?))).collect();
+    if own.is_none() && worn.is_empty() {
+        return;
+    }
     ui.separator();
     ui.text("Model");
+    if let Some(model) = own {
+        units(ui, actor, &model);
+    }
+    if !worn.is_empty() {
+        let _id = ui.push_id("gear");
+        if let Some(_node) = ui.tree_node(format!("Gear ({})###gear", worn.len())) {
+            for (i, (g, model)) in worn.iter().enumerate() {
+                let _id = ui.push_id(i as i32);
+                let name = Actor(*g).name().unwrap_or_else(|| format!("{g:#x}"));
+                if let Some(_node) = ui.tree_node(format!("{name}###gear_actor")) {
+                    units(ui, *g, model);
+                }
+            }
+        }
+    }
+}
+
+fn units(ui: &Ui, actor: u64, model: &Model) {
     for (k, unit) in model.units.iter().enumerate() {
         let _id = ui.push_id(k as i32);
         if let Some(_node) = ui.tree_node(format!("Unit {k}: {} bones, {} materials###unit", unit.bones.len(), unit.materials.len())) {
@@ -56,12 +83,14 @@ fn bone_tree(ui: &Ui, actor: u64, unit: &Unit, bone: usize) {
 /// The selected bone's local place and rotation.
 fn pose(ui: &Ui, actor: u64, unit: u64, bone: usize, b: &Bone) {
     let _width = ui.push_item_width(-90.0);
-    let mut translation = [b.local[3], b.local[7], b.local[11]];
-    let mut degrees = model_view::euler(&b.local).map(f32::to_degrees);
-    let mut changed = ui.drag_config("Local place").speed(0.005).build_array(ui, &mut translation);
-    changed |= ui.drag_config("Local rotate").speed(0.5).build_array(ui, &mut degrees);
+    // A posed bone shows the values the pose holds, not the animation's.
+    let (local, scale) = model_view::held(actor, unit, bone).unwrap_or((b.local, b.scale));
+    let mut translation = [local[3], local[7], local[11]];
+    let mut degrees = model_view::euler(&local).map(f32::to_degrees);
+    let mut changed = ui.drag_config("Local translation").speed(0.005).build_array(ui, &mut translation);
+    changed |= ui.drag_config("Local rotation").speed(0.5).build_array(ui, &mut degrees);
     if changed {
-        model_view::pose(actor, unit, bone, model_view::from_euler(degrees.map(f32::to_radians), translation), b.scale);
+        model_view::pose(actor, unit, bone, model_view::from_euler(degrees.map(f32::to_radians), translation), scale);
     }
     if model_view::posed(actor).contains(&(unit, bone)) && ui.button("Release") {
         model_view::unpose(actor, unit, bone);

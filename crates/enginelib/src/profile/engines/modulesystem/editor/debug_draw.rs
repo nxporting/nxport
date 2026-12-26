@@ -316,8 +316,7 @@ unsafe fn draw_bones(ctx: u64, camera: u64, projection: u64) {
     if !model_view::drawing() {
         return;
     }
-    let Some(actor) = model_view::wanted() else { return };
-    let lines = model_view::lines(actor, model_view::selected());
+    let lines = model_view::lines(model_view::selected());
     if lines.is_empty() {
         return;
     }
