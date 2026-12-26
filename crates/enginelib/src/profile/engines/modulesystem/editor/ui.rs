@@ -149,6 +149,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
         Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
+        Window { id: "ed_terrain", title: "Terrain", side: Side::Left, open: false, draw: |ui, _| with(|st| terrain(ui, st)) },
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
@@ -164,6 +165,13 @@ static TOOLS: Tools = Tools {
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
 };
+
+/// The Terrain window; Save to mod saves everything changed, the terrain with it.
+fn terrain(ui: &Ui, st: &mut State) {
+    if super::sculpt_panel::draw(ui) {
+        st.save();
+    }
+}
 
 /// The New actor window.
 fn new_actor(ui: &Ui, st: &mut State) {
@@ -222,7 +230,9 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     let io = ui.io();
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
-            if io.key_shift() {
+            if super::sculpt_panel::active() && super::sculpt::output().strokes > 0 {
+                super::sculpt::undo();
+            } else if io.key_shift() {
                 st.document.redo();
             } else {
                 st.document.undo();
@@ -236,6 +246,12 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     // (Not during a keyboard transform, as Blender's: there the middle button picks the axis.)
     let steer = st.game_hovered && st.gizmo.modal.is_none();
     st.camera.update(ui, st.game, steer);
+    // Sculpting takes the mouse and keys of the picture.
+    if super::sculpt_panel::frame(ui, st.game, st.game_hovered) {
+        st.gizmo.let_go();
+        st.pressed = None;
+        return;
+    }
     handles(ui, st);
     click_select(ui, st, &project);
 }
@@ -1622,6 +1638,7 @@ impl State {
                 self.out.remove_saved(&taken);
                 self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
+                super::sculpt::mark_saved();
                 self.status = if missing.is_empty() {
                     "Saved.".to_string()
                 } else {
@@ -1696,7 +1713,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
+        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
     }
 
     /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made

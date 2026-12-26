@@ -54,6 +54,49 @@ impl ActorMgr {
         crate::guest::call(base + at.registry_unlock, &[lock]);
     }
 
+    /// Whether its registry holds `actor`: the registry is walked once for each change of it (`changes`), not at each ask.
+    /// # Safety
+    /// On one of the game's threads.
+    pub unsafe fn holds(&self, actor: u64) -> bool {
+        self.listed(|l| l.actors.contains(&actor))
+    }
+
+    /// The live actor whose word at `link` is `target`: where an older form of PreActor has no pointer to its actor, the
+    /// actor that points at it. Read once for each change of the registry.
+    /// # Safety
+    /// On one of the game's threads.
+    pub unsafe fn pointing_at(&self, link: u64, target: u64) -> Option<u64> {
+        {
+            let mut links = LINKS.lock().unwrap();
+            if !links.contains(&link) {
+                links.push(link);
+                *LISTED.lock().unwrap() = None;
+            }
+        }
+        self.listed(|l| l.pointing.get(&(link, target)).copied())
+    }
+
+    /// `f` over the actors of the registry as of its last change, listed again when it changed.
+    unsafe fn listed<R>(&self, f: impl FnOnce(&Listed) -> R) -> R {
+        let mut listed = LISTED.lock().unwrap();
+        let now = CHANGES.load(Ordering::Relaxed);
+        if listed.as_ref().is_none_or(|l| l.at != now || l.mgr != self.0) {
+            // Read before the walk: a change during it lists again at the next ask.
+            let mut made = Listed { at: now, mgr: self.0, actors: Default::default(), pointing: Default::default() };
+            let links: Vec<u64> = LINKS.lock().unwrap().clone();
+            self.each(|a| {
+                made.actors.insert(a.0);
+                for &link in &links {
+                    if let Some(to) = read_u64(a.0 + link) {
+                        made.pointing.entry((link, to)).or_insert(a.0);
+                    }
+                }
+            });
+            *listed = Some(made);
+        }
+        f(listed.as_ref().unwrap())
+    }
+
     /// The map entities of the live actors made from one: their PreActors with the actors' places, or, where the
     /// PlacementMgr keeps records, the records with the entities' places.
     /// # Safety
@@ -94,6 +137,19 @@ impl ActorMgr {
         found
     }
 }
+
+/// The registry's actors as listed at one of its changes.
+struct Listed {
+    at: u64,
+    mgr: u64,
+    actors: std::collections::HashSet<u64>,
+    /// The actors by what one of the words asked for (`pointing_at`) points at.
+    pointing: std::collections::HashMap<(u64, u64), u64>,
+}
+
+static LISTED: std::sync::Mutex<Option<Listed>> = std::sync::Mutex::new(None);
+/// The words `pointing_at` has been asked about.
+static LINKS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 
 /// How many times the game has registered or unregistered an actor so far: what was listed of the registry is current
 /// while this is unchanged.
