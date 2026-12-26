@@ -1097,7 +1097,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         // The registry of parameter files (main+0x47171f8), its lookup by reference (cuts the name and type, as at main+0x8739bc),
         // its release, and the path formatter (main+0x747a98 over main+0x77e02c); a file's content is at +0x150 (main+0x245548c reads it
         // so), the parent file's object at +0x10 of the content (main+0xcfab74 follows it).
-        ares::param_registry::AT.give(ares::param_registry::At { registry: 0x47171f8, by_reference: 0x7a3f24, release: 0x8f797c, path_of: 0x747a98, content: 0x150, parent: 0x10 });
+        ares::param_registry::AT.give(ares::param_registry::At { registry: 0x47171f8, by_reference: 0x7a3f24, release: 0x8f797c, path_of: ares::param_registry::PathOf::Function(0x747a98), content: 0x150, parent: 0x10 });
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
     #[cfg(nx_runtime)]
