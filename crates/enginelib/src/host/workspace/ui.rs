@@ -129,7 +129,15 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     let padding = ui.push_style_var(imgui::StyleVar::WindowPadding([0.0, 0.0]));
     ui.window(key).flags(flags).build(|| {
         let ([x, y], [w, h]) = (ui.cursor_screen_pos(), ui.content_region_avail());
-        st.game = Game { area: [x, y, w, h], hovered: ui.is_window_hovered() };
+        st.game = Game { area: [x, y, w, h], hovered: ui.is_window_hovered(), drag_over: false, dropped: false };
+        // The picture takes a tool's drag (a dummy item: it can be hovered and dropped on, and never holds the mouse).
+        ui.dummy([w, h]);
+        if let Some(target) = ui.drag_drop_target() {
+            let flags = imgui::DragDropTargetFlags::BEFORE_DELIVERY | imgui::DragDropTargetFlags::NO_DRAW_DEFAULT_RECT;
+            if let Some(p) = target.accept_payload_empty(super::DRAG_PAYLOAD, flags) {
+                (st.game.drag_over, st.game.dropped) = (true, p.delivery);
+            }
+        }
         st.game_docked = Some(ui.is_window_docked());
     });
     drop(padding);

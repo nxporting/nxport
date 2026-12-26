@@ -478,6 +478,10 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         if workspace {
             crate::host::workspace::ui::apply_input(o.ctx.io_mut());
         }
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+        if workspace {
+            crate::host::workspace::images::register(&mut o.ctx);
+        }
         let frame = o.ctx.begin_frame();
         if perf {
             crate::host::overlay::draw_window(frame.ui(), w, &stats, &times[..count], progress == Some(None));
