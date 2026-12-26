@@ -868,7 +868,7 @@ pub fn open(mtm: MainThreadMarker) {
         view.addSubview(&l);
     };
     label(
-        "Switch",
+        "Switch Input",
         NSRect::new(NSPoint::new(20.0, 20.0), NSSize::new(170.0, 20.0)),
         true,
     );
