@@ -38,6 +38,7 @@ objc2-quartz-core = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = "0.3"
 dear-imgui-rs = { version = "0.21", features = ["build-from-source"] }
+dear-node-editor = { version = "0.21", features = ["build-from-source"] }
 
 # SDL3 for host I/O where guest code is lifted (docs/windows-port.md), linked dynamically
 # against the pre-built SDL3.dll in vendor/SDL3/. The settings editor (settings::edit) uses dear-imgui-rs.
@@ -45,11 +46,13 @@ dear-imgui-rs = { version = "0.21", features = ["build-from-source"] }
 sdl3-sys = { version = "0.7.2", default-features = false }
 sdl3 = { version = "0.20.0", default-features = false, features = ["hidapi"] }
 dear-imgui-rs = { version = "0.21", features = ["build-from-source"] }
+dear-node-editor = { version = "0.21", features = ["build-from-source"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = "0.3"
 # The overlays (performance, shader progress), drawn with Dear ImGui as on macOS (host/ui/renderer.rs).
 dear-imgui-rs = { version = "0.21", features = ["build-from-source"] }
+dear-node-editor = { version = "0.21", features = ["build-from-source"] }
 objc2-core-foundation = "0.3"
 
 

@@ -346,6 +346,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "dear-node-editor"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62f53f0fe02b3162ce92617f0c483448e664062a8f0a619f18270f0c71caafa5"
+dependencies = [
+ "bitflags 2.13.2",
+ "dear-imgui-rs",
+ "dear-node-editor-sys",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dear-node-editor-sys"
+version = "0.21.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "043b80c58aa7cb5586d11d6b3b56848f899786e8ade50db163934e163e7f8690"
+dependencies = [
+ "cc",
+ "dear-imgui-build-support",
+ "dear-imgui-sys",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -795,6 +818,7 @@ dependencies = [
  "capstone",
  "clap",
  "dear-imgui-rs",
+ "dear-node-editor",
  "flate2",
  "libc",
  "lz4_flex",
