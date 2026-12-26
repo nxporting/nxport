@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 166ce549 audit 6: AI graph bodies from node objects, event list from the game's event table (engine/event/event_setting.rs new), request name via the game's string copy: guest-side; Windows only a build.
 - (mac-worker) c20435bc / 3ba6b5ef Metal pick / main-depth no longer lock Gfx.state every frame (Vulkan already uses its own locks: nothing to port); collision viewer maps on FxHash.
 - (mac-worker) 60c1c5d1 bgyml loads with the game's load context, containment removed, unregistered types refused (modulesystem/ares, assets_panel.rs, ares At: context_vtable / arg_context / type_registry): guest-side; Windows only a build.
 - (mac-worker) 58f6e8d0 collision / nav / rail viewers as retained meshes (editor/physics_draw.rs, navmesh_draw.rs, debug_draw.rs): Windows: check the viewers draw through the Vulkan mesh program (no immediate-line fallback culling).
