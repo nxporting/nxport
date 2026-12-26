@@ -3,7 +3,8 @@
 
 use dear_imgui_rs::Ui;
 
-use super::model_view::{self, Bone, Model, Unit};
+use super::model_view::{self, Model};
+use crate::profile::engines::modulesystem::engine::model::unit::{self as model_unit, Bone, Unit};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 
 /// The model section for a live actor: its own units, then the gear it wears (the actors its components hold).
@@ -48,7 +49,7 @@ fn units(ui: &Ui, actor: u64, model: &Model) {
                 }
             }
             if let Some(_materials) = ui.tree_node("Materials###materials") {
-                materials(ui, actor, unit);
+                materials(ui, unit);
             }
         }
     }
@@ -58,7 +59,7 @@ fn bone_tree(ui: &Ui, actor: u64, unit: &Unit, bone: usize) {
     let b = &unit.bones[bone];
     let children: Vec<usize> = unit.bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bone)).map(|(i, _)| i).collect();
     let selected = model_view::selected() == Some((unit.unit, bone));
-    let posed = model_view::posed(actor).contains(&(unit.unit, bone));
+    let posed = model_unit::posed(actor).contains(&(unit.unit, bone));
     let label = format!("{}{}###b{bone}", b.name, if posed { " *" } else { "" });
     if children.is_empty() {
         if ui.selectable_config(&label).selected(selected).build() {
@@ -84,22 +85,22 @@ fn bone_tree(ui: &Ui, actor: u64, unit: &Unit, bone: usize) {
 fn pose(ui: &Ui, actor: u64, unit: u64, bone: usize, b: &Bone) {
     let _width = ui.push_item_width(-90.0);
     // A posed bone shows the values the pose holds, not the animation's.
-    let (local, scale) = model_view::held(actor, unit, bone).unwrap_or((b.local, b.scale));
+    let (local, scale) = model_unit::held(actor, unit, bone).unwrap_or((b.local, b.scale));
     let mut translation = [local[3], local[7], local[11]];
     let mut degrees = model_view::euler(&local).map(f32::to_degrees);
     let mut changed = ui.drag_config("Local translation").speed(0.005).build_array(ui, &mut translation);
     changed |= ui.drag_config("Local rotation").speed(0.5).build_array(ui, &mut degrees);
     if changed {
-        model_view::pose(actor, unit, bone, model_view::from_euler(degrees.map(f32::to_radians), translation), scale);
+        model_unit::pose(actor, unit, bone, model_view::from_euler(degrees.map(f32::to_radians), translation), scale);
     }
-    if model_view::posed(actor).contains(&(unit, bone)) && ui.button("Release") {
-        model_view::unpose(actor, unit, bone);
+    if model_unit::posed(actor).contains(&(unit, bone)) && ui.button("Release") {
+        model_unit::unpose(actor, unit, bone);
     }
     let w = &b.world;
     ui.text_disabled(format!("World  {:.2}, {:.2}, {:.2}", w[3], w[7], w[11]));
 }
 
-fn materials(ui: &Ui, actor: u64, unit: &Unit) {
+fn materials(ui: &Ui, unit: &Unit) {
     for (m, material) in unit.materials.iter().enumerate() {
         if let Some(_node) = ui.tree_node(format!("{}###m{m}", material.name)) {
             for (p, param) in material.params.iter().enumerate() {
@@ -112,7 +113,7 @@ fn materials(ui: &Ui, actor: u64, unit: &Unit) {
                 let mut value = param.value;
                 let changed = ui.drag_config(&param.name).speed(0.01).build_array(ui, &mut value[..param.floats]);
                 if changed {
-                    model_view::set_param(actor, unit.unit, m as u64, p as u64, param.floats, value);
+                    model_unit::set_param(unit.unit, m as u64, p as u64, param.floats, value);
                 }
             }
         }
