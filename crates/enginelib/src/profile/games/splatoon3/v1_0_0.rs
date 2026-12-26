@@ -738,6 +738,80 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         wait_schedule_start: 0x2c79774,
         match_types: 0x5794ba0,
         to_calendar: 0x358e2ac,
+        // The fest client: FixedSafeStrings at +0x70 (fest id), +0x98 (resource id), +0xd0 (revision); times +0x128..+0x148
+        // (8 apart); +0x150 tricolor stage count; win points +0x15c; per-team results from +0x16c (0x18 apart); winning
+        // teams +0x154 (intermediate), +0x158 (end); status +0x60; +0x65 a request under way.
+        fest: super::schedule::FestClient {
+            fest_id: 0x70,
+            resource_id: 0x98,
+            revision: 0xd0,
+            times: 0x128,
+            time_size: 8,
+            tricolor_stages: 0x150,
+            win_points: 0x15c,
+            results: 0x16c,
+            result_team_size: 0x18,
+            intermediate_win: 0x154,
+            final_win: 0x158,
+            status: 0x60,
+            status_answered: 1,
+            request_under_way: 0x65,
+        },
+        // The schedule client: twelve battle entries of 0x60 bytes from +0x50, ten shifts of 200 bytes from +0x4d0, the
+        // season at +0xca0; statuses +0x12f4 (battles), +0x12f8 (shifts), +0x12fc (season), +0x12f0 (all). Salmon Run is
+        // match type 9; reward gear kinds 1 head, 2 clothes, 3 shoes. Members as the request methods main+0x2986850 and
+        // main+0x296ef48 fill them.
+        schedule: super::schedule::ScheduleClient {
+            vs: super::schedule::Entries { first: 0x50, size: 0x60, count: 12 },
+            coop: super::schedule::Entries { first: 0x4d0, size: 200, count: 10 },
+            vs_entry: super::schedule::VsEntry {
+                start: 0,
+                end: 8,
+                regular: 0x14,
+                bankara: [0x1c, 0x28],
+                x: 0x34,
+                league: 0x40,
+                league_id: 0x4c,
+                used: 0x50,
+                unused: &[
+                    (0x10, 0xffff_ffff_0000_0000),
+                    (0x18, 0xffff_ffff),
+                    (0x20, u64::MAX),
+                    (0x28, 0xffff_ffff_0000_0000),
+                    (0x30, 0xffff_ffff),
+                    (0x38, u64::MAX),
+                    (0x40, 0xffff_ffff_0000_0000),
+                    (0x48, u64::MAX),
+                ],
+            },
+            coop_entry: super::schedule::CoopEntry {
+                start: 0,
+                end: 8,
+                stage: 0x10,
+                boss: 0x14,
+                weapons: 0x18,
+                match_type: 0x28,
+                cleared: 0x30,
+                gear_kind: 0x38,
+                gear_id: 0x3c,
+                used: 0x40,
+                records: [0x48, 0x60, 0x78],
+                record_unused: 0xffff_ffff_0000_0000,
+                id: 0x90,
+                valid: 0xb8,
+                gear_kinds: [1, 2, 3],
+            },
+            coop_type: 9,
+            season_start: 0xca0,
+            season_end: 0xca8,
+            season_id: 0xcb0,
+            season_cleared: 0xcb4,
+            season_valid: 0xcb8,
+            status_vs: 0x12f4,
+            status_coop: 0x12f8,
+            status_season: 0x12fc,
+            status_all: 0x12f0,
+        },
     });
     super::schedule::install(base, mem_space);
 }
