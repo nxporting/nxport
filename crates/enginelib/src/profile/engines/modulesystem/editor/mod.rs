@@ -23,6 +23,7 @@ pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
 mod model_bind_view;
+pub mod model_view;
 pub mod assets;
 pub mod objects;
 pub mod navmesh_draw;
@@ -51,6 +52,7 @@ mod journal;
 mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
+mod model_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod rails;
 

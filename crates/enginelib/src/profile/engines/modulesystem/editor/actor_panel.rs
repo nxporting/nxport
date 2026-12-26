@@ -395,6 +395,7 @@ fn runtime(ui: &Ui, actor: u64) -> Option<u64> {
 fn components(ui: &Ui, actor: u64) -> Option<u64> {
     use super::component_view::Value;
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    super::model_panel::section(ui, actor);
     for view in super::component_view::views(actor) {
         ui.separator();
         ui.text(view.component);
