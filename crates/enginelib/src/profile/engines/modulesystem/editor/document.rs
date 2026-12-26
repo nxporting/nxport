@@ -846,6 +846,7 @@ impl Document {
             .filter_map(|(&hash, i)| Some(super::bphsc::Moved { hash, entry: i.entry.as_ref()?, from: i.saved, to: i.now }))
             .collect();
         super::bphsc::stage(staged, project, &moved)?;
+        super::sculpt::stage(staged, project)?;
         Ok(())
     }
 

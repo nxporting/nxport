@@ -34,6 +34,7 @@ pub mod new_stage;
 pub mod pack_catalog;
 pub mod physics_draw;
 pub mod picking;
+pub mod sculpt;
 pub mod session;
 pub mod world_ray;
 
@@ -56,6 +57,8 @@ mod journal;
 mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod sculpt_panel;
 mod model_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod rails;
@@ -84,6 +87,7 @@ static EDITOR: std::sync::OnceLock<ModuleSystemEditor> = std::sync::OnceLock::ne
 pub fn install(addrs: Addrs) {
     if EDITOR.set(ModuleSystemEditor { addrs }).is_ok() {
         crate::profile::game_thread::each_frame(freeze::update);
+        crate::profile::game_thread::between_frames(sculpt::step);
     }
 }
 
