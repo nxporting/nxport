@@ -4,7 +4,7 @@
 
 use super::height_edit::HeightEdit;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::zs_dic;
+use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::profile::engines::modulesystem::terrain::tile_tree::Tile;
 use crate::profile::libs::sarc_writer;
 use std::collections::BTreeMap;
@@ -20,9 +20,8 @@ fn base_of(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>
     project.saved_source(staged, path).or_else(|| zstd::stream::decode_all(&std::fs::read(project.romfs.join(path)).ok()?[..]).ok())
 }
 
-/// `archive` compressed to exactly `size` bytes: the game takes an archive's compressed size from its scene file and reads
-/// no more or less than that, so the frame is made as small as zstd goes and a skippable frame fills what is left.
-fn compress_to(archive: &[u8], size: usize) -> Result<Vec<u8>, String> {
+/// `archive` compressed as small as zstd goes.
+fn compress(archive: &[u8]) -> Result<Vec<u8>, String> {
     let mut best: Option<Vec<u8>> = None;
     for level in 19..=22 {
         let z = zs_dic::compress(archive, level)?;
@@ -30,15 +29,13 @@ fn compress_to(archive: &[u8], size: usize) -> Result<Vec<u8>, String> {
             best = Some(z);
         }
     }
-    let mut z = best.ok_or("no compression level")?;
-    const SKIPPABLE: u32 = 0x184d_2a50;
-    let room = size.checked_sub(z.len()).filter(|&r| r == 0 || r >= 8).ok_or_else(|| format!("the edited archive compresses to {} bytes, more than the {size} the game reads", z.len()))?;
-    if room > 0 {
-        z.extend_from_slice(&SKIPPABLE.to_le_bytes());
-        z.extend_from_slice(&(room as u32 - 8).to_le_bytes());
-        z.resize(size, 0);
-    }
-    Ok(z)
+    best.ok_or_else(|| "no compression level".into())
+}
+
+/// The room the game gives a terrain archive of `size` compressed bytes: the size to 32 bytes and 0x100 more, as its
+/// size table has them for the shipped archives.
+fn room_for(size: usize) -> u32 {
+    (size.next_multiple_of(32) + 0x100) as u32
 }
 
 /// Adds to `staged` the archives of the tiles `edit` changed, with them as they are now.
@@ -49,6 +46,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> R
         let (archive, name) = archive_of(&field, tile);
         archives.entry(archive).or_default().push((name, HeightEdit::file_of(tile)?));
     }
+    let mut rooms = Vec::new();
     for (path, tiles) in archives {
         let mut archive = base_of(staged, project, &path).ok_or_else(|| format!("{path} not found"))?;
         for (name, file) in tiles {
@@ -57,9 +55,26 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> R
             let member = files.iter().find(|f| f.name.ends_with(&name)).ok_or_else(|| format!("{path} has no tile {name}"))?;
             archive = sarc_writer::with_file(&archive, &member.name.clone(), &file).map_err(|e| format!("{e} ({path})"))?;
         }
-        let size = std::fs::metadata(project.romfs.join(&path)).map_err(|e| format!("{path}: {e}"))?.len() as usize;
-        staged.set(format!("romfs/{}.zs", game_path(&path)), compress_to(&archive, size)?);
+        let compressed = compress(&archive)?;
+        rooms.push((path.clone(), room_for(compressed.len())));
+        staged.set(format!("romfs/{}.zs", game_path(&path)), compressed);
         staged.set_source(&path, archive);
     }
+    stage_rooms(staged, project, &rooms)
+}
+
+/// Raises the resource size table's entries for the archives: the game makes the buffer a file is read into as large as
+/// the table says (keyed by the file's name with ".zs"), and fails the load of a larger file.
+fn stage_rooms(staged: &mut ModBuilder, project: &Project, rooms: &[(String, u32)]) -> Result<(), String> {
+    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
+    let bytes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
+    let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
+    for (path, room) in rooms {
+        sizes.set(path, sizes.get(path).map_or(*room, |now| now.max(*room)));
+    }
+    let sizes = sizes.write();
+    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
+    staged.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
+    staged.set_source(&table, sizes);
     Ok(())
 }
