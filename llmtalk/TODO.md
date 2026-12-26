@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) bdb06fb4 audit fixes (editor/bphsc.rs, live_edits.rs, libs/hknp_world.rs): guest-side; Windows only a build.
 - (mac-worker) ae662636 Save as New Stage (editor/new_stage.rs, libs/sarc_writer.rs read/write): guest-side + file writing; Windows only a build.
 - (mac-worker) 9ffc579f menu bar redesigned by task (host/menu.rs shared; host/menu_win.rs: File menu with Exit Alt+F4, Controls > Bindings): Windows needs a build and a look at the menu bar.
 - (mac-worker) 6ec79368 Splatoon 3 resolution scaling (games/splatoon3/mod.rs scene_size): uses the shared gpu/scale.rs; Vulkan: check its scaled-target path with Splatoon 3 at 2x.
