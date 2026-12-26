@@ -172,6 +172,9 @@ mod render_impl {
                 crate::host::workspace::ui::apply_input(state.ctx.io_mut());
             }
 
+            if workspace {
+                crate::host::workspace::images::register(&mut state.ctx);
+            }
             let frame = state.ctx.begin_frame();
             {
                 let ui = frame.ui();

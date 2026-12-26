@@ -6,6 +6,8 @@
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod ui;
 
+pub mod images;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -23,7 +25,13 @@ pub enum Side {
 pub struct Game {
     pub area: [f32; 4],
     pub hovered: bool,
+    /// A drag of the tools' own (a payload named `DRAG_PAYLOAD`) is over the window, and whether it was let go there.
+    pub drag_over: bool,
+    pub dropped: bool,
 }
+
+/// The name of the payload a tool's drag carries to the Game window (the tool keeps what it drags).
+pub const DRAG_PAYLOAD: &str = "nx_tool_drag";
 
 /// One window of a profile's tools: its id and title, where it goes, whether it is open at first, and its drawing.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]

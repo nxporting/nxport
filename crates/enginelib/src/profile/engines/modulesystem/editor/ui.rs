@@ -144,7 +144,7 @@ static TOOLS: Tools = Tools {
     windows: &[
         Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
         Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
-        Window { id: "ed_palette", title: "New actor", side: Side::Left, open: false, draw: |ui, _| with(|st| new_actor(ui, st)) },
+        Window { id: "ed_palette", title: "New actor", side: Side::Left, open: false, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
         Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
@@ -174,9 +174,9 @@ fn terrain(ui: &Ui, st: &mut State) {
 }
 
 /// The New actor window.
-fn new_actor(ui: &Ui, st: &mut State) {
+fn new_actor(ui: &Ui, st: &mut State, game: &crate::host::workspace::Game) {
     let project = Project::current(&st.mod_name);
-    st.palette.draw(ui, &mut st.document, &project);
+    st.palette.draw(ui, &mut st.document, &project, game);
 }
 
 /// The AI graph window: of the selected actor, a map entry's or one the game spawned.

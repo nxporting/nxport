@@ -57,6 +57,7 @@ mod journal;
 mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
+mod actor_icon;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod sculpt_panel;
 mod model_panel;
@@ -69,7 +70,7 @@ use crate::profile::libs::agl::{self, ParamValue};
 use crate::profile::libs::gsys::{ModelScene, SceneSlots};
 use crate::profile::libs::agl_renderer::Renderer;
 use self::objects::{
-    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, Picked, PlacedActor, Transform,
+    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, Picked, PlacedActor, Transform, View,
 };
 
 /// What the game's profile gives the editor.
@@ -293,10 +294,23 @@ impl ModuleSystemEditor {
     /// Where the ray through the centre of the Game window meets the world, and the map file entries added there go to,
     /// answered on `reply`.
     pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
+        self.map_file_on_ray(None, reply);
+    }
+
+    /// The same for the ray from the view's eye along `way` (a place of the picture), as `view` showed it: where it meets
+    /// the world, and the map file of the place.
+    pub fn map_file_on_ray(&self, ray: Option<(View, [f32; 3])>, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
         crate::profile::game_thread::post_between_frames(move || {
             let answer = (|| {
-                let view = with(|b| b.view()).flatten().ok_or("The camera's view is not known yet.")?;
-                let at = world_ray::through_centre(&view)?.point;
+                let (view, way) = match ray {
+                    Some(r) => r,
+                    None => {
+                        let view = with(|b| b.view()).flatten().ok_or("The camera's view is not known yet.")?;
+                        let way = view.ahead();
+                        (view, way)
+                    }
+                };
+                let at = world_ray::along(&view, way)?.point;
                 Ok((at, live_edits::map_file_near(at)?))
             })();
             let _ = reply.send(answer);
