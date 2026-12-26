@@ -51,11 +51,11 @@ impl RailMgr {
         self.find(hash).is_some()
     }
 
-    /// The slot whose rails `rail` is one of.
+    /// The slot whose rails `rail` is one of: the slots in order up to the manager's count, as the game's lookup walks them.
     fn slot_of(&self, rail: u64) -> Option<u64> {
         let a = AT.get()?;
         let (count, first) = (read_u32(self.0 + a.slot_count)? as u64, read_u64(self.0 + a.slots)?);
-        (0..count.min(4096)).map(|i| first + i * a.slot_size).find(|&slot| {
+        (0..count).map(|i| first + i * a.slot_size).find(|&slot| {
             let (Some(rails), Some(cap)) = (read_u64(slot + a.slot_rails), read_u32(slot + a.slot_capacity)) else { return false };
             rail >= rails && rail < rails + cap as u64 * a.rail_size
         })
