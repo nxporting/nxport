@@ -106,6 +106,9 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
+/// The selected actor's primitive (PreActor, hash, shape), where it has one.
+static ONE: Mutex<Option<(u64, u64, Arc<Primitive>)>> = Mutex::new(None);
+
 /// The selected PreActor and its hash.
 static SELECTED: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
@@ -121,6 +124,7 @@ pub fn select(selected: Option<(u64, u64)>) {
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
+    start_refresh();
     crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
 }
 
@@ -166,6 +170,16 @@ fn start_refresh() {
     if !STARTED.swap(true, Ordering::Relaxed) {
         crate::profile::game_thread::each_frame(refresh);
     }
+}
+
+/// The box around the lines drawn for `pre_actor`'s shape (min, max), where it has one drawn.
+pub fn shape_bounds(pre_actor: u64) -> Option<([f32; 3], [f32; 3])> {
+    let (p, h, primitive) = ONE.lock().unwrap().clone().filter(|e| e.0 == pre_actor)?;
+    let (lines, _) = shape_geometry(&primitive, PreActor(p).placement(h)?);
+    let points = lines.iter().flatten();
+    let min = points.clone().fold([f32::MAX; 3], |a, p| [0, 1, 2].map(|k| a[k].min(p[k])));
+    let max = points.fold([f32::MIN; 3], |a, p| [0, 1, 2].map(|k| a[k].max(p[k])));
+    (min[0] <= max[0]).then_some((min, max))
 }
 
 /// Each shown primitive model's actor (its PreActor), where it is placed, and its boxes' edges in the world, each frame
@@ -259,6 +273,13 @@ fn scale_v(a: Vec3, s: f32) -> Vec3 {
 
 fn refresh() {
     use crate::profile::engines::modulesystem::engine::actor::actor_mgr::{self, ActorMgr};
+    // The selected actor's own shape, drawn whether or not primitives are shown (an entry the editor added is not among
+    // the spawned ones listed below).
+    let one = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()).and_then(|(p, h)| {
+        let primitive = banc_primitive::lookup(&PreActor(p).type_name()?)?;
+        Some((p, h, primitive))
+    });
+    *ONE.lock().unwrap() = one;
     if !SHOW.load(Ordering::Relaxed) {
         return;
     }
@@ -321,10 +342,15 @@ pub unsafe fn view(d: &crate::profile::libs::gsys::DebugDraw) -> Option<(*const 
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let list = SHOWN.lock().unwrap();
     let selected = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()).map(|s| s.0);
+    let one = ONE.lock().unwrap().clone().filter(|e| Some(e.0) == selected);
     // A selected primitive model is shown in the selection's colour (no box of its own then).
-    let selected_shown = SHOW.load(Ordering::Relaxed) && selected.is_some_and(|p| list.iter().any(|e| e.0 == p));
-    if SHOW.load(Ordering::Relaxed) && !list.is_empty() {
+    let selected_shown = one.is_some();
+    let shown = SHOW.load(Ordering::Relaxed);
+    if shown && !list.is_empty() {
         draw_primitives(d.ctx, d.camera, d.projection, &list, selected);
+    }
+    if let Some(one) = one.filter(|e| !shown || !list.iter().any(|l| l.0 == e.0)) {
+        draw_primitives(d.ctx, d.camera, d.projection, &[one], selected);
     }
     drop(list);
     if crate::host::workspace::is_active() {

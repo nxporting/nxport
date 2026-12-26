@@ -69,8 +69,16 @@ pub fn known(name: &str) -> bool {
 fn read(name: &str) -> Option<Primitive> {
     let pack = ActorPack::open(name)?;
     let component = |k: &'static str| move |d: &Byml| d.get("Components").and_then(|c| c.get(k)).cloned();
-    let Some(Byml::String(model)) = pack.inherited(&pack.actor(), &component(PRIMITIVE_KEY)) else { return None };
-    let model = model.rsplit('/').next().unwrap_or(&model).split('.').next().unwrap_or_default().to_string();
+    let named = match pack.inherited(&pack.actor(), &component(PRIMITIVE_KEY)) {
+        Some(Byml::String(model)) => Some(model.rsplit('/').next().unwrap_or(&model).split('.').next().unwrap_or_default().to_string()),
+        _ => None,
+    };
+    // An actor with no model at all (its ModelInfo is None) stands for its physics shape, as an area does.
+    let modelless = matches!(pack.inherited(&pack.actor(), &component("ModelInfoRef")), Some(Byml::String(m)) if m.rsplit('/').next().is_some_and(|n| n.starts_with("None.")));
+    if named.is_none() && !modelless {
+        return None;
+    }
+    let model = named.clone().unwrap_or_default();
     let shapes = (|| {
         let Byml::String(physics) = pack.inherited(&pack.actor(), &component("PhysicsRef"))? else { return None };
         let Byml::String(set) = pack.inherited(&physics, &|d| d.get("ControllerSetPath").cloned())? else { return None };
@@ -89,6 +97,10 @@ fn read(name: &str) -> Option<Primitive> {
         Some(shapes)
     })()
     .unwrap_or_default();
+    // A model-less actor is shown only where its shape is known.
+    if named.is_none() && shapes.is_empty() {
+        return None;
+    }
     Some(Primitive { model, shapes, sized: None })
 }
 
