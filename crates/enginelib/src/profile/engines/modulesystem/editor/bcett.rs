@@ -20,6 +20,11 @@ pub enum Storage {
 
 pub static STORAGE: crate::profile::given::Given<Storage> = crate::profile::given::Given::new();
 
+/// The scene whose map file `file` (without ".zs") is: Banc/<scene>.bcett.byml.
+pub fn scene_of(file: &str) -> Option<&str> {
+    file.strip_prefix("Banc/")?.strip_suffix(".bcett.byml")
+}
+
 /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
 /// loads it (a mod's, else its own). The game's load is on its main thread.
 pub(super) fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
@@ -52,7 +57,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
         }
         &Storage::ScenePack(before, after) => {
             // The scene's map file is Banc/<scene>.bcett.byml (the game loads "Banc/%s.byml" of "<scene>.bcett").
-            let scene = file.strip_prefix("Banc/").and_then(|f| f.strip_suffix(".bcett.byml")).ok_or_else(|| format!("{file} is no scene's map file"))?;
+            let scene = scene_of(file).ok_or_else(|| format!("{file} is no scene's map file"))?;
             let pack = format!("{before}{scene}{after}");
             let pack_zs = format!("{pack}.zs");
             let was = base(staged, project, &pack_zs).ok_or_else(|| format!("{pack_zs} not found"))?;

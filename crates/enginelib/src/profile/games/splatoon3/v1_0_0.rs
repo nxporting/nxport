@@ -403,6 +403,19 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         walk_time: 3600,
         stages: &["Vss_Yunohana", "Vss_District00", "Vss_Yagara", "Vss_Temple00", "Vss_Scrap00", "Vss_Kaisou03", "Vss_Upland03", "Vss_Carousel"],
     });
+    // A scene's files for a stage saved under a new name: its parameter file in the scene pack (whose StartupMap names the
+    // map file), and the RSDB tables that have a row per scene (a versus stage's id and place in the list are numbered).
+    crate::profile::engines::modulesystem::editor::new_stage::AT.give(crate::profile::engines::modulesystem::editor::new_stage::At {
+        scene_param: ("Scene/", ".engine__scene__SceneParam.bgyml"),
+        startup_map: &["Components", "StartupMap"],
+        tables: &[
+            crate::profile::engines::modulesystem::editor::new_stage::Table { path: "RSDB/SceneInfo.Product.100.rstbl.byml", numbered: &[] },
+            crate::profile::engines::modulesystem::editor::new_stage::Table {
+                path: "RSDB/VersusSceneInfo.Product.100.rstbl.byml",
+                numbered: &["Id", "DisplayOrder"],
+            },
+        ],
+    });
     // The editor's stand-in shapes for model-less actors: the game's locator table (no primitive models named here).
     crate::profile::engines::modulesystem::editor::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
     // agl's DevTools and sead::GraphicsContext as TotK 1.1.2's (the same constructor and apply; beginDrawImm takes agl's

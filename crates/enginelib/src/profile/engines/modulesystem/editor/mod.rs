@@ -27,6 +27,7 @@ pub mod model_view;
 pub mod assets;
 pub mod objects;
 pub mod navmesh_draw;
+pub mod new_stage;
 pub mod pack_catalog;
 pub mod physics_draw;
 pub mod picking;
