@@ -778,6 +778,14 @@ impl Document {
         }
     }
 
+    /// The map files the entries are in, each once.
+    pub fn map_files(&self) -> Vec<&str> {
+        let mut files: Vec<&str> = self.items.values().filter_map(|i| i.entry.as_ref()).map(|e| e.file.as_str()).collect();
+        files.sort_unstable();
+        files.dedup();
+        files
+    }
+
     /// The entries the mod does not have as they are now.
     pub fn changed_items(&self) -> impl Iterator<Item = &Item> {
         self.items.values().filter(|i| i.changed())

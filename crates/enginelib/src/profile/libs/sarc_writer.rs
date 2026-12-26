@@ -60,6 +60,100 @@ pub fn with_file(archive: &[u8], path: &str, data: &[u8]) -> Result<Vec<u8>, Str
     Ok(out)
 }
 
+/// A file of an archive: its name, its bytes and the alignment its data had (a power of two).
+pub struct File {
+    pub name: String,
+    pub data: Vec<u8>,
+    pub align: usize,
+}
+
+/// The files of a little-endian SARC, and the alignment of its data block.
+pub fn read(archive: &[u8]) -> Result<(Vec<File>, usize), String> {
+    let u16_at = |o: usize| archive.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("SARC truncated");
+    let u32_at = |o: usize| archive.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or("SARC truncated");
+    if archive.get(0..4) != Some(b"SARC") || u16_at(6)? != 0xfeff {
+        return Err("not a little-endian SARC".into());
+    }
+    let fat = u16_at(4)? as usize;
+    if archive.get(fat..fat + 4) != Some(b"SFAT") {
+        return Err("SARC without SFAT".into());
+    }
+    let count = u16_at(fat + 6)? as usize;
+    let nodes = fat + u16_at(fat + 4)? as usize;
+    let fnt = nodes + count * 0x10;
+    if archive.get(fnt..fnt + 4) != Some(b"SFNT") {
+        return Err("SARC without SFNT".into());
+    }
+    let names = fnt + u16_at(fnt + 4)? as usize;
+    let data_offset = u32_at(0xc)? as usize;
+    let mut files = Vec::with_capacity(count);
+    for i in 0..count {
+        let node = nodes + i * 0x10;
+        let attributes = u32_at(node + 4)?;
+        if attributes >> 24 == 0 {
+            return Err("SARC file without a name".into());
+        }
+        let at = names + (attributes & 0xff_ffff) as usize * 4;
+        let rest = archive.get(at..).ok_or("SARC name out of range")?;
+        let name = rest.iter().position(|&c| c == 0).ok_or("SARC name unterminated")?;
+        let (start, end) = (u32_at(node + 8)? as usize, u32_at(node + 12)? as usize);
+        let data = archive.get(data_offset + start..data_offset + end).ok_or("SARC file out of range")?.to_vec();
+        let was = data_offset + start;
+        let align = if was == 0 { 1 } else { 1 << was.trailing_zeros().min(12) };
+        files.push(File { name: String::from_utf8(rest[..name].to_vec()).map_err(|_| "SARC name is not text")?, data, align });
+    }
+    let data_align = if data_offset == 0 { 1 } else { 1 << data_offset.trailing_zeros().min(12) };
+    Ok((files, data_align))
+}
+
+/// The hash a SARC sorts its file table by.
+fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0u32, |h, c| h.wrapping_mul(0x65).wrapping_add(c as u32))
+}
+
+/// A little-endian SARC of `files`, the table in hash order as the game's archives are, the data block at `data_align`.
+pub fn write(files: &[File], data_align: usize) -> Vec<u8> {
+    let mut order: Vec<&File> = files.iter().collect();
+    order.sort_by_key(|f| (name_hash(&f.name), f.name.as_str()));
+    let count = order.len();
+    let mut names = Vec::new();
+    let mut name_at = Vec::with_capacity(count);
+    for f in &order {
+        name_at.push(names.len() / 4);
+        names.extend_from_slice(f.name.as_bytes());
+        names.push(0);
+        names.resize(names.len().next_multiple_of(4), 0);
+    }
+    let fnt = 0x14 + 0xc + count * 0x10;
+    let data_offset = (fnt + 8 + names.len()).next_multiple_of(data_align.max(1));
+    let mut out = vec![0u8; data_offset];
+    out[0..4].copy_from_slice(b"SARC");
+    out[4..6].copy_from_slice(&0x14u16.to_le_bytes());
+    out[6..8].copy_from_slice(&0xfeffu16.to_le_bytes());
+    out[12..16].copy_from_slice(&(data_offset as u32).to_le_bytes());
+    out[16..18].copy_from_slice(&0x100u16.to_le_bytes());
+    out[0x14..0x18].copy_from_slice(b"SFAT");
+    out[0x18..0x1a].copy_from_slice(&0xcu16.to_le_bytes());
+    out[0x1a..0x1c].copy_from_slice(&(count as u16).to_le_bytes());
+    out[0x1c..0x20].copy_from_slice(&0x65u32.to_le_bytes());
+    out[fnt..fnt + 4].copy_from_slice(b"SFNT");
+    out[fnt + 4..fnt + 6].copy_from_slice(&8u16.to_le_bytes());
+    out[fnt + 8..fnt + 8 + names.len()].copy_from_slice(&names);
+    for (i, f) in order.iter().enumerate() {
+        out.resize(data_offset + (out.len() - data_offset).next_multiple_of(f.align.max(1)), 0);
+        let start = (out.len() - data_offset) as u32;
+        out.extend_from_slice(&f.data);
+        let node = 0x20 + i * 0x10;
+        out[node..node + 4].copy_from_slice(&name_hash(&f.name).to_le_bytes());
+        out[node + 4..node + 8].copy_from_slice(&(0x0100_0000 | name_at[i] as u32).to_le_bytes());
+        out[node + 8..node + 12].copy_from_slice(&start.to_le_bytes());
+        out[node + 12..node + 16].copy_from_slice(&(start + f.data.len() as u32).to_le_bytes());
+    }
+    let size = out.len() as u32;
+    out[8..12].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

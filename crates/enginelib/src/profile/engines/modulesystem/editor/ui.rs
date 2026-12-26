@@ -39,6 +39,8 @@ struct State {
     // Output mod.
     out: ModBuilder,
     mod_name: String,
+    /// The name a stage is saved under as a new stage.
+    new_stage: String,
     status: String,
     // Inspector (live objects).
     insp: Arc<Vec<objects::EditorObject>>,
@@ -101,6 +103,7 @@ impl Default for State {
             srt: [[0.0; 3]; 3],
             out: ModBuilder::default(),
             mod_name: DEFAULT_MOD.to_string(),
+            new_stage: String::new(),
             status: String::new(),
             insp: Arc::default(),
             insp_sel: None,
@@ -242,6 +245,14 @@ fn menus(ui: &Ui, st: &mut State) {
     ui.menu("File", || {
         if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
             st.save();
+        }
+        if super::new_stage::AT.get().is_some() {
+            ui.separator();
+            ui.input_text("##new_stage", &mut st.new_stage).hint("new stage name").build();
+            if ui.menu_item_enabled_selected_no_shortcut("Save as new stage", false, !st.new_stage.is_empty()) {
+                st.save_as_new_stage();
+            }
+            ui.separator();
         }
         if st.journal.left() > 0 {
             ui.separator();
@@ -1553,6 +1564,8 @@ enum Done {
     Opened(String, Result<(Byml, ModBuilder), String>),
     /// What was saved (the document as written), and the map files the running game could not be given.
     Saved(Result<(Document, Vec<String>), String>),
+    /// A stage saved under a new name (its name).
+    StageSaved(Result<String, String>),
 }
 
 impl State {
@@ -1626,6 +1639,10 @@ impl State {
                     self.read_map(self.doc_path.clone());
                 }
             }
+            Done::StageSaved(Ok(name)) => {
+                self.status = format!("Saved the stage {name}; it is in the game from the next start.");
+            }
+            Done::StageSaved(Err(e)) => self.status = format!("Stage not saved: {e}"),
             Done::Saved(Err(e)) => {
                 self.saving = None;
                 self.status = format!("Not saved: {e}");
@@ -1688,6 +1705,38 @@ impl State {
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
         self.document.unsaved() + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
+    }
+
+    /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made
+    /// to it; the stage itself stays as it was in the mod, its changes unsaved.
+    fn save_as_new_stage(&mut self) {
+        if self.pending.is_some() {
+            self.status = "Busy: the game has not answered the last request yet".to_string();
+            return;
+        }
+        let Some(scene) = super::new_stage::scene_of_files(self.document.map_files()) else {
+            self.status = "Not saved: the editor shows no single stage".to_string();
+            return;
+        };
+        let name = self.new_stage.clone();
+        let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
+        let (mut edited, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
+        let (done, answer) = std::sync::mpsc::channel();
+        crate::profile::game_thread::post(move || {
+            let saved = (|| {
+                // The changes in a copy of what is to be saved: the stage's own files stay as they are.
+                if let Some((file, doc)) = &changed {
+                    bcett::stage(&mut edited, &project, file, doc)?;
+                }
+                document.stage(&mut edited, &project)?;
+                let mut out = ModBuilder::default();
+                super::new_stage::stage(&mut out, &edited, &project, &scene, &name)?;
+                project.save(&out)?;
+                Ok(name)
+            })();
+            let _ = done.send(Done::StageSaved(saved));
+        });
+        self.pending = Some(answer);
     }
 
     /// Has the game write everything changed into the mod.
