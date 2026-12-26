@@ -27,6 +27,9 @@ pub struct At {
     /// In the parameter file: the dictionaries down to the string naming the map file.
     pub startup_map: &'static [&'static str],
     pub tables: &'static [Table],
+    /// The tag table (RomFS path, without ".zs"): a row per file, by path, with a bit per tag; scenes are looked up in it
+    /// by their parameter file, and a scene without a row has no tags.
+    pub tags: Option<&'static str>,
 }
 
 pub static AT: Given<At> = Given::new();
@@ -108,11 +111,72 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         out.set_source(t.path, data);
     }
 
+    if let Some(path) = at.tags {
+        let Some(source) = bcett::base(edited, project, &format!("{path}.zs")) else { return Err(format!("{path} not found")) };
+        let data = tag_row(&source, scene, name).map_err(|e| format!("{path}: {e}"))?;
+        let file = game_path(path);
+        let size = data.len() as u32 + 0x1000;
+        sizes.set(file, sizes.get(file).map_or(size, |now| now.max(size)));
+        out.set(format!("romfs/{file}.zs"), zs_dic::compress(&data, zs_dic::LEVEL)?);
+        out.set_source(path, data);
+    }
+
     // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
     let sizes = sizes.write();
     out.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
     out.set_source(&table, sizes);
     Ok(())
+}
+
+/// The tag table with a row for the stage `name` that has the tags of `scene`'s. Rows are the path list's entries (directory,
+/// name, extension), sorted; the bit table has the tags of each row in turn, and the rank table for each tag the
+/// number of rows with it up to and including each 32 rows.
+fn tag_row(source: &[u8], scene: &str, name: &str) -> Result<Vec<u8>, String> {
+    let Byml::Dict(mut doc) = byml::parse(source)? else { return Err("is no dictionary".into()) };
+    let list = |doc: &BTreeMap<String, Byml>, key: &str| -> Result<Vec<Byml>, String> {
+        doc.get(key).and_then(Byml::as_array).map(<[Byml]>::to_vec).ok_or_else(|| format!("has no {key}"))
+    };
+    let blob = |doc: &BTreeMap<String, Byml>, key: &str| match doc.get(key) {
+        Some(Byml::Binary(b)) => Ok(b.clone()),
+        _ => Err(format!("has no {key}")),
+    };
+    let (paths, tags, bits) = (list(&doc, "PathList")?, list(&doc, "TagList")?.len(), blob(&doc, "BitTable")?);
+    let text = |i: usize| paths[i].as_str().unwrap_or("").to_string();
+    let mut rows: Vec<[String; 3]> = (0..paths.len() / 3).map(|r| [text(3 * r), text(3 * r + 1), text(3 * r + 2)]).collect();
+    if bits.len() != (rows.len() * tags).div_ceil(8) {
+        return Err("has a bit table of another size than its rows and tags".into());
+    }
+    let was = rows.iter().position(|r| r[1] == scene).ok_or_else(|| format!("has no row for {scene}"))?;
+    if rows.iter().any(|r| r[1] == name && r[0] == rows[was][0] && r[2] == rows[was][2]) {
+        return Err(format!("has a row for {name}"));
+    }
+    let bit = |row: usize, tag: usize| bits[(row * tags + tag) / 8] >> ((row * tags + tag) % 8) & 1 != 0;
+    let mut table: Vec<Vec<bool>> = (0..rows.len()).map(|r| (0..tags).map(|t| bit(r, t)).collect()).collect();
+    let mut new = rows[was].clone();
+    new[1] = name.to_string();
+    let at = rows.partition_point(|r| *r < new);
+    table.insert(at, table[was].clone());
+    rows.insert(at, new);
+
+    let mut bits = vec![0u8; (rows.len() * tags).div_ceil(8)];
+    for (r, row) in table.iter().enumerate() {
+        for (t, _) in row.iter().enumerate().filter(|(_, on)| **on) {
+            bits[(r * tags + t) / 8] |= 1 << ((r * tags + t) % 8);
+        }
+    }
+    let words = rows.len().div_ceil(32);
+    let mut ranks = Vec::with_capacity(tags * words * 4);
+    for t in 0..tags {
+        let mut count = 0u32;
+        for w in 0..words {
+            count += (w * 32..rows.len().min(w * 32 + 32)).filter(|&r| table[r][t]).count() as u32;
+            ranks.extend_from_slice(&count.to_le_bytes());
+        }
+    }
+    doc.insert("PathList".into(), Byml::Array(rows.into_iter().flatten().map(Byml::String).collect()));
+    doc.insert("BitTable".into(), Byml::Binary(bits));
+    doc.insert("RankTable".into(), Byml::Binary(ranks));
+    Ok(byml::write(&Byml::Dict(doc)))
 }
 
 /// The string at `path` in `doc` with the scene's name in it made the new stage's.

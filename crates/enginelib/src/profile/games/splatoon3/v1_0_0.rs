@@ -415,6 +415,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
                 numbered: &["Id", "DisplayOrder"],
             },
         ],
+        tags: Some("RSDB/Tag.Product.100.rstbl.byml"),
     });
     // The editor's stand-in shapes for model-less actors: the game's locator table (no primitive models named here).
     crate::profile::engines::modulesystem::editor::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
