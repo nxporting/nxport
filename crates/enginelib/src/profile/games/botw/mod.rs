@@ -134,6 +134,7 @@ pub static ASPECT_V1_9_0: aspect::Sites = aspect::Sites {
     event_manager: Some(0x1e3a638),
     direct: &[],
     matrix_entries: false,
+    screen_views: &[],
 };
 
 /// 1.9.0's layout calculations (hud.rs): the library's (`mov x2, sp`) and the game's layout class's (`add x2, sp, #8`);
@@ -192,6 +193,7 @@ pub static ASPECT_V1_0_0: aspect::Sites = aspect::Sites {
     event_manager: Some(0x22def10),
     direct: &[],
     matrix_entries: false,
+    screen_views: &[],
 };
 
 /// 1.0.0's layout calculations (in 1.5.0's order) and the clipping pane's scissor call (its rectangle at sp + 8).
@@ -238,6 +240,7 @@ pub static ASPECT_V1_5_0: aspect::Sites = aspect::Sites {
     event_manager: Some(0x2601320),
     direct: &[],
     matrix_entries: false,
+    screen_views: &[],
 };
 
 /// 1.5.0's layout calculations (nn::ui2d::Layout::CalculateImpl, eui::LayoutEx::CalculateImpl) and
