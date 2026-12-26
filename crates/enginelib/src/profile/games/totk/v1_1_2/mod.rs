@@ -561,6 +561,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 context_enabled: 0x648,
                 context_frame_buffer: 0x540,
                 render_buffer_bind: 0x48,
+                render_buffer_area: None,
                 ret: 0xd65f_03c0,
                 b: 0x1400_0000,
                 draw_debug: Some(0x222570c),

@@ -79,6 +79,23 @@ impl SceneSlots {
 impl ModelScene {
     // Members.
 
+    /// The size of view `view`'s default frame buffer (the size the scene is rendered at), while that view is enabled.
+    pub fn frame_buffer_size(&self, view: u32) -> Option<(u32, u32)> {
+        let at = AT.get()?;
+        if view >= read_u32(self.0 + at.scene_render_context_count)? {
+            return None;
+        }
+        let context = read_u64(self.0 + at.scene_render_contexts)? + view as u64 * at.render_context_size;
+        if read_u32(context + at.context_enabled)? & 0xff == 0 {
+            return None;
+        }
+        let fb = read_u64(context + at.context_frame_buffer).filter(|&b| b != 0)?;
+        let area = at.render_buffer_area?;
+        let f = |o: u64| read_u32(fb + area + o).map(f32::from_bits);
+        let (w, h) = (f(8)? - f(0)?, f(12)? - f(4)?);
+        (w >= 1.0 && h >= 1.0).then_some((w as u32, h as u32))
+    }
+
     /// Its environment, which it embeds.
     pub fn env(&self) -> Option<ModelSceneEnv> {
         Some(ModelSceneEnv(self.0 + AT.get()?.scene_env))
@@ -291,8 +308,10 @@ pub struct At {
     /// gsys::ModelRenderContext: whether it is enabled (byte), its default frame buffer (an agl::RenderBuffer).
     pub context_enabled: u64,
     pub context_frame_buffer: u64,
-    /// agl::RenderBuffer's virtual bind(DrawContext*).
+    /// agl::RenderBuffer's virtual bind(DrawContext*), and where it keeps its physical area (left, top, right, bottom:
+    /// f32 each, after its virtual size), where known.
     pub render_buffer_bind: u64,
+    pub render_buffer_area: Option<u64>,
     /// drawDebug's body in retail, and the branch it is replaced with.
     pub ret: u32,
     pub b: u32,
@@ -326,3 +345,4 @@ pub struct StepDelegate {
     pub layer_scene: u64,
     pub layer_view: u64,
 }
+

@@ -486,6 +486,7 @@ pub fn presented_aspect() -> Option<f64> {
 pub fn scene_size() -> Option<(u32, u32)> {
     match active().kind {
         GameKind::BotW => botw::render_size::scene_size(),
+        GameKind::Splatoon3 => games::splatoon3::scene_size(),
         _ => None,
     }
 }

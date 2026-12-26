@@ -63,3 +63,9 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch 
     set: crate::profile::engines::modulesystem::hud_switch::show,
     editing: false,
 }];
+
+/// The size the 3D scene renders at: the default frame buffer of the first live gsys scene's main view (the plaza and
+/// stages: 1920x1080; the game's dynamic resolution renders below it inside that buffer).
+pub fn scene_size() -> Option<(u32, u32)> {
+    crate::profile::libs::gsys::SceneSlots::instance()?.scenes().into_iter().find_map(|(_, scene)| scene.frame_buffer_size(0))
+}
