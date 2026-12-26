@@ -2,14 +2,16 @@
 // (actors, entry points, the events an entry point runs), and Start, which asks EventMgr for the event as the game's own
 // sequence node does.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
 
 use dear_imgui_rs::Ui;
 
 use super::byml::Byml;
+use super::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
-use crate::profile::libs::evfl::{self, Flowchart};
+use crate::profile::libs::evfl::{self, Flowchart, Kind};
 
 /// An EventSetting row: what plays when the event is asked for.
 #[derive(Clone)]
@@ -35,6 +37,8 @@ struct State {
     asked_flowchart: Option<Receiver<(String, Result<Vec<Flowchart>, String>)>>,
     entry_point: usize,
     status: String,
+    /// Whether the flowchart is listed as text instead of drawn.
+    as_text: bool,
     asked_start: Option<Receiver<String>>,
 }
 
@@ -189,11 +193,67 @@ pub fn draw(ui: &Ui) {
             }
         }
         let Some(main) = chart.entry_points.get(st.entry_point).and_then(|e| e.main) else { continue };
+        let canvas = node_graph::available(CANVAS);
+        if canvas {
+            ui.checkbox("Text list", &mut st.as_text);
+        }
+        if canvas && !st.as_text {
+            let key = path.bytes().fold(st.entry_point as u64 + 1, |h, b| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(b));
+            node_graph::show(ui, CANVAS, key, &graph(chart, main));
+            continue;
+        }
         ui.child_window("##graph").build(ui, || {
             let mut shown = vec![false; chart.events.len()];
             event(ui, chart, main, "", &mut shown);
         });
     }
+}
+
+/// The canvas slot of this window (host/node_canvas).
+const CANVAS: usize = 1;
+
+/// The events an entry point runs, as a graph: a node per event with an output pin per case, branch or next.
+fn graph(chart: &Flowchart, main: u16) -> Graph {
+    let mut at: BTreeMap<u16, usize> = BTreeMap::new();
+    let mut order = vec![main];
+    at.insert(main, 0);
+    let mut i = 0;
+    while i < order.len() {
+        if let Some(e) = chart.events.get(order[i] as usize) {
+            for (_, to) in chart.next(e) {
+                if (to as usize) < chart.events.len() && !at.contains_key(&to) {
+                    at.insert(to, order.len());
+                    order.push(to);
+                }
+            }
+        }
+        i += 1;
+    }
+    let mut g = Graph::default();
+    for &index in &order {
+        let Some(e) = chart.events.get(index as usize) else { continue };
+        let accent = match e.kind {
+            Kind::Action { .. } => None,
+            Kind::Switch { .. } => Some([1.0, 0.8, 0.3, 1.0]),
+            Kind::Fork { .. } | Kind::Join { .. } => Some([0.8, 0.5, 1.0, 1.0]),
+            Kind::SubFlow { .. } => Some([0.4, 0.8, 1.0, 1.0]),
+        };
+        let next = chart.next(e);
+        g.nodes.push(GNode {
+            title: chart.describe(e),
+            detail: format!("[{}]", e.name),
+            tone: accent.map_or(Tone::Normal, Tone::Accent),
+            outs: next.iter().map(|(what, _)| if what.is_empty() { "next".to_string() } else { what.clone() }).collect(),
+            current_out: None,
+        });
+        let from = g.nodes.len() - 1;
+        for (out, (_, to)) in next.iter().enumerate() {
+            if let Some(&to) = at.get(to) {
+                g.links.push(GLink { from, out, to });
+            }
+        }
+    }
+    g
 }
 
 /// An event and the events it leads to, as a tree; an event already shown is named, not repeated.

@@ -156,6 +156,7 @@ mod render_impl {
                     Ok(r) => r,
                     Err(_) => return,
                 };
+                crate::host::node_canvas::register(&ctx);
                 *lock = Some(OverlayState { ctx, renderer });
             }
 
@@ -194,6 +195,7 @@ mod render_impl {
     /// Drop this thread's overlay/Dear ImGui state, so another thread may create the single allowed context: the
     /// startup-indicator thread hands the context off to the guest present thread this way (host/overlay.rs, present.rs).
     pub fn drop_thread_state() {
+        crate::host::node_canvas::release();
         OVERLAY_STATE.with(|st| {
             *st.borrow_mut() = None;
         });
