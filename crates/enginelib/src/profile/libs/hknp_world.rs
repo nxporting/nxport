@@ -27,8 +27,6 @@ pub struct RayHit {
     /// The body it is of (an id), and the shape key of what was hit in the body's shape.
     pub body: u32,
     pub shape_key: u32,
-    /// The hit record's bytes (probe).
-    pub raw: [u32; 32],
 }
 
 impl HknpWorld {
@@ -74,23 +72,30 @@ impl HknpWorld {
         let f = |o: u64| read_u32(consts + o).map(f32::from_bits);
         let one = [f(at.ray_unit)?, f(at.ray_unit + 4)?, f(at.ray_unit + 8)?, f(at.ray_unit + 12)?];
         #[repr(C, align(16))]
-        struct Collector([u32; 0x2c]);
-        #[repr(C, align(16))]
-        struct Query([u32; 0x20]);
-        let (mut collector, mut query) = (Collector([0; 0x2c]), Query([0; 0x20]));
-        let (cp, qp) = (collector.0.as_mut_ptr() as u64, query.0.as_mut_ptr() as u64);
+        #[derive(Clone, Copy)]
+        struct Block([u32; 4]);
+        // The caller's stack frame holds both: a collector and a query, zeroed where the game's own do not set a member.
+        let blocks = |bytes: u64| vec![Block([0; 4]); bytes.div_ceil(16) as usize];
+        let (mut collector, mut query) = (blocks(at.collector_size), blocks(at.query_size));
+        let words = |v: &mut Vec<Block>| -> &mut [u32] {
+            // SAFETY: Block is four u32s with no padding.
+            unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u32, v.len() * 4) }
+        };
+        let (collector, query) = (words(&mut collector), words(&mut query));
+        let (cp, qp) = (collector.as_mut_ptr() as u64, query.as_mut_ptr() as u64);
         // SAFETY: the collector's memory, written as the game's constructor does: its vtable, then its own reset.
         unsafe {
             *(cp as *mut u64) = class + at.ray_collector_vtable;
             crate::guest::call(init as usize, &[cp]);
         }
-        let q = &mut query.0;
-        // The query: no filter, no tag codec, and the ray: origin, its way (end - origin, with the unit's first member in
-        // the last place), the way's inverse, which is the largest number where a component is zero.
+        let q = query;
+        // The query as the caller makes it (no filter object, the filter words and ids it gives), and the ray: origin, its
+        // way (end - origin, with the unit's first member in the last place), the way's inverse, which is the game's
+        // stand-in for infinity where a component is zero.
         q[(at.query_data / 4) as usize] = at.query_data_value;
-        q[(at.query_data_ids / 4) as usize] = u32::from(u16::MAX);
+        q[(at.query_data_ids / 4) as usize] = at.query_ids_value;
         let way = [to[0] - from[0], to[1] - from[1], to[2] - from[2], one[0]];
-        let inverse: [f32; 4] = std::array::from_fn(|k| if way[k] == 0.0 { f32::from_bits(0x7f7f_ffee) } else { one[k] / way[k] });
+        let inverse: [f32; 4] = std::array::from_fn(|k| if way[k] == 0.0 { f32::from_bits(at.ray_infinity) } else { one[k] / way[k] });
         for k in 0..3 {
             q[(at.query_ray / 4) as usize + k] = from[k].to_bits();
         }
@@ -100,22 +105,19 @@ impl HknpWorld {
         }
         // SAFETY: the world's own castRay, with a query and collector in the layout it reads.
         unsafe { crate::guest::call(cast as usize, &[self.0, qp, cp]) };
-        let count = collector.0[(at.collector_hits / 4) as usize];
+        let count = collector[(at.collector_hits / 4) as usize];
         if count == 0 {
             return Some(None);
         }
         let r = at.collector_result as usize / 4;
-        let word = |o: u64| collector.0[r + (o / 4) as usize];
+        let word = |o: u64| collector[r + (o / 4) as usize];
         let v = |o: u64| [0, 1, 2].map(|k| f32::from_bits(word(o + 4 * k)));
-        let mut raw = [0u32; 32];
-        raw.copy_from_slice(&collector.0[r..r + 32]);
         Some(Some(RayHit {
             point: v(at.result_point),
             normal: v(at.result_normal),
             fraction: f32::from_bits(word(at.result_fraction)),
             body: word(at.result_body),
             shape_key: word(at.result_shape_key),
-            raw,
         }))
     }
 }
@@ -187,6 +189,12 @@ pub struct RayAt {
     pub query_data: u64,
     pub query_data_value: u32,
     pub query_data_ids: u64,
+    pub query_ids_value: u32,
+    /// The sizes of the caller's collector and query (bytes), and the float the game puts for a ray's inverse way where a
+    /// component of the way is zero.
+    pub collector_size: u64,
+    pub query_size: u64,
+    pub ray_infinity: u32,
     /// A collector's hit count and its result's place; the result's members.
     pub collector_hits: u64,
     pub collector_result: u64,

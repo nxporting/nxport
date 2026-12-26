@@ -15,7 +15,8 @@ const DICTIONARIES: &str = "Pack/ZsDic.pack";
 const DICTIONARY: &str = "zs.zsdic";
 
 /// The files a map file's section may have its collision in (RomFS paths, ".zs"): the loader names them by field, the
-/// section's letter and number, and a quarter of it in each direction.
+/// section's letter and number, and a quarter of it in each direction. Used for entries whose section has no set loaded:
+/// the game has no record of the file then.
 fn candidates(map_file: &str) -> Vec<String> {
     // Banc/<field>/<section>_<Static|Dynamic>.bcett.byml
     let mut parts = map_file.trim_start_matches('/').split('/');
@@ -40,7 +41,7 @@ fn bytes(addr: u64, len: usize) -> Option<Vec<u8>> {
 /// A static compound file (RomFS path, ".zs") as an edit starts from it: as the mod last made it, else the game's,
 /// decompressed with `dictionary` (the resource system has the loaded file in place and does not hand it out again).
 /// None unless it is `size` bytes.
-fn base(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], size: usize) -> Option<Vec<u8>> {
+fn base_of(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], size: usize) -> Option<Vec<u8>> {
     project
         .saved_source(staged, path)
         .or_else(|| {
@@ -48,27 +49,6 @@ fn base(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], s
             zstd::bulk::Decompressor::with_dictionary(dictionary).ok()?.decompress(&z, size).ok()
         })
         .filter(|f| f.len() == size)
-}
-
-/// Of the candidate files, the one loaded at [base, base+size): the same size, and the fewest bytes differing.
-fn loaded_as(
-    staged: &ModBuilder,
-    project: &Project,
-    dictionary: &[u8],
-    candidates: &[String],
-    at: u64,
-    size: usize,
-) -> Option<(String, Vec<u8>)> {
-    let loaded = bytes(at, size)?;
-    candidates
-        .iter()
-        .filter_map(|path| {
-            let file = base(staged, project, path, dictionary, size)?;
-            let differing = file.iter().zip(&loaded).filter(|(a, b)| a != b).count();
-            Some((differing, path.clone(), file))
-        })
-        .min_by_key(|c| c.0)
-        .map(|(_, path, file)| (path, file))
 }
 
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
@@ -83,12 +63,12 @@ pub struct Moved<'a> {
 /// where the entries are now. On the game's main thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Result<(), String> {
     let Some(shape_at) = hknp_compound_shape::AT.get() else { return Ok(()) };
-    // By set: its loaded file, the files it may be, and the instance records to take over (address).
-    let mut sets: BTreeMap<u64, ((u64, usize), Vec<String>, Vec<u64>)> = BTreeMap::new();
+    // By set: its loaded file, the path the game loaded it from (".zs"), and the instance records to take over (address).
+    let mut sets: BTreeMap<u64, ((u64, usize), String, Vec<u64>)> = BTreeMap::new();
     // Entries with no set loaded: their collision, if they have any, is moved in their file.
     let mut unloaded = Vec::new();
     for m in moved {
-        let (hash, entry) = (m.hash, m.entry);
+        let hash = m.hash;
         // A PreActor names its collision only while its set is loaded.
         let live = super::live_edits::find(hash).and_then(|p| p.static_compound()).and_then(StaticCompoundSet::of);
         let Some((set, index)) = live else {
@@ -97,7 +77,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         };
         let file = set.loaded_file().ok_or_else(|| format!("the collision file of entry {hash:#x} was not found in memory"))?;
         let instances = set.entry_instances(index);
-        let set = sets.entry(set.0).or_insert_with(|| (file, candidates(&entry.file), Vec::new()));
+        let path = set.path().ok_or_else(|| format!("the game has no record of the file of entry {hash:#x}'s collision"))?;
+        let set = sets.entry(set.0).or_insert_with(|| (file, format!("{path}.zs"), Vec::new()));
         for (shape, id) in instances {
             let r = shape.instance(id).ok_or_else(|| format!("entry {hash:#x}: instance {id} not found"))?;
             if r < file.0 || r + shape_at.instance_size > file.0 + file.1 as u64 {
@@ -112,9 +93,9 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     let dictionary = super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
         .flatten()
         .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
-    for ((base, size), candidates, records) in sets.into_values() {
-        let (path, mut file) = loaded_as(staged, project, &dictionary, &candidates, base, size)
-            .ok_or_else(|| format!("no collision file of {} matches the one loaded", candidates.first().map_or("?", |c| c.as_str())))?;
+    for ((base, size), path, records) in sets.into_values() {
+        let mut file = base_of(staged, project, &path, &dictionary, size)
+            .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
         for r in records {
             let offset = (r - base) as usize;
             for (field, len) in [(shape_at.rotation, 16), (shape_at.translation, 12), (shape_at.scale, 12)] {
@@ -179,7 +160,7 @@ fn stage_unloaded(staged: &mut ModBuilder, project: &Project, dictionary: &[u8],
     for (path, entries) in by_file {
         let Some(Loaded { file, .. }) = loaded[&path].as_ref() else { continue };
         let (at, size) = file.loaded_file().ok_or_else(|| format!("{path} is not in memory"))?;
-        let mut out = base(staged, project, &path, dictionary, size)
+        let mut out = base_of(staged, project, &path, dictionary, size)
             .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
         let mut moves = Vec::new();
         for (m, index) in entries {

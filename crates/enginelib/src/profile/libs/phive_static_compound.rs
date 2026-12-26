@@ -35,11 +35,17 @@ impl StaticCompoundSet {
         Self::find(|set| read_u64(set + at.set_info) == Some(file.0))
     }
 
+    /// The object that owns the sets and the records of the sections they were made for.
+    fn owner() -> Option<u64> {
+        let at = AT.get()?;
+        let mgr = read_u64(crate::profile::given::in_main(at.instance as usize)).and_then(read_u64)?;
+        read_u64(mgr + at.sets_owner).filter(|&o| o != 0)
+    }
+
     /// The first set `pick` takes, in the owner's list.
     fn find(pick: impl Fn(u64) -> bool) -> Option<Self> {
         let at = AT.get()?;
-        let mgr = read_u64(crate::profile::given::in_main(at.instance as usize)).and_then(read_u64)?;
-        let sets = read_u64(mgr + at.sets_owner)?;
+        let sets = Self::owner()?;
         // A sead::OffsetList: its head, and where each set's link is.
         let head = sets + at.sets;
         let offset = u64::from(read_u32(sets + at.sets_offset)?);
@@ -69,6 +75,18 @@ impl StaticCompoundSet {
         self.file()?.loaded_file()
     }
 
+    /// The path (RomFS, without ".zs") the game loaded the set's file from: the owner keeps a record for each section it
+    /// loads, with the set made of it and the resource it loaded, which holds the path it was asked for.
+    pub fn path(&self) -> Option<String> {
+        let at = AT.get()?;
+        let owner = sections()?;
+        at.record_banks.iter().flat_map(|&bank| (0..at.records_per_bank).map(move |i| owner + bank + i * at.record_size)).find_map(|r| {
+            (read_u64(r + at.record_set)? == self.0).then_some(())?;
+            let resource = read_u64(r + at.record_resource).filter(|&u| u != 0)?;
+            crate::guest::memory::read_cstr(read_u64(resource + at.resource_path).filter(|&p| p != 0)?, 256)
+        })
+    }
+
     // Added methods.
 
     /// The compound shapes and Havok instance ids of entry `entry`, as the game finds them when it switches the entry's
@@ -82,6 +100,23 @@ impl StaticCompoundSet {
             unsafe { crate::guest::call((base + at.body_of) as usize, &[set, layer, u64::from(i)]) }
         })
     }
+}
+
+/// The object that loads the sections' static compound files: the system registry's entry for it, as the game's getter
+/// takes it from the registry's owner. On the game's thread.
+fn sections() -> Option<u64> {
+    let at = AT.get()?;
+    let main = crate::guest::loader::main_base() as u64;
+    let registry = read_u64(read_u64(in_main(at.systems as usize))?)?;
+    // SAFETY: the game's getter, with its live registry owner.
+    let owner = unsafe { crate::guest::call((main + at.section_owner_of) as usize, &[registry]) };
+    (owner != 0).then_some(owner)
+}
+
+/// The name of the field whose sections it loads ("MainField"), the folder of their files.
+pub fn field() -> Option<String> {
+    let at = AT.get()?;
+    crate::guest::memory::read_cstr(read_u64(sections()? + at.field_name).filter(|&p| p != 0)?, 64)
 }
 
 /// A loaded static compound file (the resource a .bphsc is loaded as).
@@ -272,6 +307,19 @@ pub struct At {
     /// the part's compound shape.
     pub body_of: u64,
     pub body_holder: u64,
+    /// The global (a pointer to a pointer) of the system registry's owner, and the game's getter of the object that loads
+    /// the sections' files from it. That object's records of the sections it loads: where each bank starts (in it), how many records one has and
+    /// the size of a record; in one, the set, and the resource's loading state (a handle), where its resource keeps the
+    /// path it was loaded from (a char*).
+    pub systems: u64,
+    pub section_owner_of: u64,
+    pub field_name: u64,
+    pub record_banks: &'static [u64],
+    pub records_per_bank: u64,
+    pub record_size: u64,
+    pub record_set: u64,
+    pub record_resource: u64,
+    pub resource_path: u64,
     pub component_key: u64,
     pub part_shape: u64,
 }

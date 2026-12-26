@@ -205,38 +205,35 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
     }
 }
 
-/// The map file a new entry at `position` goes to: the Dynamic file of the loaded map file whose entries are nearest.
+/// The map file a new entry at `position` goes to: the Dynamic file of the map grid area it is in, as the map module has it loaded.
 pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
-    let (Some(mgr), Some(banc)) = (PlacementMgr::instance(), BancModule::instance()) else {
+    let Some(banc) = BancModule::instance() else {
         return Err("no map file is loaded".to_string());
     };
     let new = AT.get().and_then(|a| a.new.as_ref()).ok_or("the map grid is not known for this version")?;
-    let grid = map_grid(new).ok_or("the game's map system is not there")?;
-    let area = area_at(grid, position).ok_or("the place is outside the map grid")?;
-    // Actors are in an area's Dynamic file (scenery in its Static one).
-    let name = format!("/{area}_Dynamic.bcett.byml");
-    let mut found = None;
-    mgr.each(|_, hash| {
-        found = banc.map_entry(hash).filter(|m| m.file.ends_with(&name));
-        found.is_some()
-    });
-    found.ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
+    let system = map_system(new).ok_or("the game's map system is not there")?;
+    let area = area_at(system + new.grid, position).ok_or("the place is outside the map grid")?;
+    // The map system names its field (the folder of its map files); actors are in an area's Dynamic file (scenery in its
+    // Static one), which the map module has a record of while it is loaded.
+    let field = crate::profile::libs::phive_static_compound::field().ok_or("the map system's field is not known")?;
+    banc.map_file(&format!("{field}/{area}_Dynamic")).ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
 }
 
-/// The map grid, a member of the game's map system: the object the system registry (the global at main + `systems`, which
+/// The game's map system: the object the system registry (the global at main + `systems`, which
 /// points at the registry's owner) keeps at its entry for it, found as the game finds it (`system_of`, which checks the
 /// calling thread and the entry's type). On the game's thread.
-fn map_grid(new: &NewAt) -> Option<u64> {
+fn map_system(new: &NewAt) -> Option<u64> {
     let main = crate::guest::loader::main_base() as u64;
     let owner = crate::guest::memory::read_u64(crate::guest::memory::read_u64(main + new.systems)?)?;
     // SAFETY: the game's getter, with its live registry owner.
     let system = unsafe { crate::guest::call((main + new.system_of) as usize, &[owner]) };
-    (system != 0).then_some(system + new.grid)
+    (system != 0).then_some(system)
 }
 
 /// The map grid's area containing `position`, named as the game names it ("H-4": column from 'A', row from '1'), from
 /// the grid at `grid`: origin x / z, cell size x / z, cell count x / z (i32 each), as the map system maps places
-/// to the areas it loads (TotK 1.1.2 main+0xab32b8).
+/// to the areas it loads (TotK 1.1.2 main+0xab32b8 does it inline while it loads, unloads or queries the areas around a
+/// place, at half-cell resolution, so there is no function of the game's that returns the name).
 fn area_at(grid: u64, position: [f32; 3]) -> Option<String> {
     let at = |i: u64| crate::guest::memory::read_u32(grid + 4 * i).map(|v| v as i32);
     let (ox, oz, sx, sz, nx, nz) = (at(0)?, at(1)?, at(2)?, at(3)?, at(4)?, at(5)?);
