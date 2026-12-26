@@ -2,9 +2,22 @@
 
 /// Installs this version's hooks, before the game's code runs.
 pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
-    // gsys::SystemTask: the task's static (main+0x5999df8, the one createResource's caller at main+0x3d9f458 reads) and the
-    // base size of its 3D render buffer (main+0x37a2b24: the size a resize request is divided by).
-    super::SYSTEM_TASK_AT.give(super::SystemTaskAt { instance: 0x5999df8, base_size: 0x388 });
+    // The 3D buffer's size: gsys::SystemTask's static (main+0x5999df8, the one createResource's caller at main+0x3d9f458
+    // reads) with the base size at +0x388, and the GPUStressAnalyzer in the object main+0x59994d8 holds (analyzer = object
+    // +0x50; flags +0x1c, current context +0x18, count +8, entries +0x10 of 0x588 bytes, frame scale +0x28 in each), as
+    // gsys::RenderBufferContext::update (main+0x3796c28) multiplies the buffer by it.
+    super::RENDER_SIZE_AT.give(super::RenderSizeAt {
+        task: 0x5999df8,
+        base_size: 0x388,
+        stress: 0x59994d8,
+        analyzer: 0x50,
+        analyzer_flags: 0x1c,
+        analyzer_current: 0x18,
+        analyzer_count: 0x8,
+        analyzer_entries: 0x10,
+        entry_size: 0x588,
+        entry_scale: 0x28,
+    });
     // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.

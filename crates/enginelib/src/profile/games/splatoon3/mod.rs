@@ -64,26 +64,43 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch 
     editing: false,
 }];
 
-/// Where a version keeps gsys::SystemTask's render sizes: the static holding the task (the game's own, set when its
-/// root task creates the renderer) and the base size of the 3D render buffer (i32 x2).
-pub struct SystemTaskAt {
-    pub instance: usize,
+/// Where a version keeps the sizes of its 3D render buffer: gsys::SystemTask's base size (i32 x2, in the task the game's
+/// static holds) and the dynamic resolution's frame scale (gsys::GPUStressAnalyzer, embedded in the object its static
+/// holds: enabled by a flag bit, a count and array of per-context entries each holding the scale, the current context's
+/// index).
+pub struct RenderSizeAt {
+    pub task: usize,
     pub base_size: u64,
+    pub stress: usize,
+    pub analyzer: u64,
+    pub analyzer_flags: u64,
+    pub analyzer_current: u64,
+    pub analyzer_count: u64,
+    pub analyzer_entries: u64,
+    pub entry_size: u64,
+    pub entry_scale: u64,
 }
 
-pub static SYSTEM_TASK_AT: crate::profile::given::Given<SystemTaskAt> = crate::profile::given::Given::new();
+pub static RENDER_SIZE_AT: crate::profile::given::Given<RenderSizeAt> = crate::profile::given::Given::new();
 
-/// The size the 3D scene renders at: the base size of gsys::SystemTask's 3D render buffer, known from the start (the
-/// game's dynamic resolution renders below it inside the buffer); once a scene is live, its main view's frame buffer
-/// (the plaza and stages: 1920x1080).
+/// The size the 3D scene renders at: the base size of the task's 3D buffer times the frame scale of the analyzer's
+/// current context while it is enabled, truncated per axis, as gsys::RenderBufferContext::update sizes the buffer. Known
+/// from boot (the targets are made before any scene exists).
 pub fn scene_size() -> Option<(u32, u32)> {
-    if let Some(size) = crate::profile::libs::gsys::SceneSlots::instance()
-        .and_then(|slots| slots.scenes().into_iter().find_map(|(_, scene)| scene.frame_buffer_size(0)))
-    {
-        return Some(size);
+    use crate::guest::memory::{read_u32, read_u64};
+    use crate::profile::given::in_main;
+    let at = RENDER_SIZE_AT.get()?;
+    let task = read_u64(in_main(at.task)).filter(|&t| t != 0)?;
+    let (w, h) = (read_u32(task + at.base_size)?, read_u32(task + at.base_size + 4)?);
+    let mut scale = 1.0f32;
+    let analyzer = read_u64(in_main(at.stress)).filter(|&o| o != 0)? + at.analyzer;
+    if read_u32(analyzer + at.analyzer_flags)? & 1 != 0 {
+        let (current, count) = (read_u32(analyzer + at.analyzer_current)? as u64, read_u32(analyzer + at.analyzer_count)? as u64);
+        let entries = read_u64(analyzer + at.analyzer_entries)?;
+        // The game's own index: the entry at `current` if the array has that many, else the first.
+        let entry = entries + if count > current { current * at.entry_size } else { 0 };
+        scale = f32::from_bits(read_u32(entry + at.entry_scale)?);
     }
-    let at = SYSTEM_TASK_AT.get()?;
-    let task = crate::guest::memory::read_u64(crate::profile::given::in_main(at.instance)).filter(|&t| t != 0)?;
-    let (w, h) = (crate::guest::memory::read_u32(task + at.base_size)?, crate::guest::memory::read_u32(task + at.base_size + 4)?);
+    let (w, h) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
     (w >= 1 && h >= 1).then_some((w, h))
 }
