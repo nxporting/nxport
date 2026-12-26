@@ -477,6 +477,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             query_data: 0x20,
             query_data_value: 0x00f3_0801,
             query_data_ids: 0x10,
+            // The controller's probe (main+0x2bb010) stores 0xffff in the ids word of its query; its frame holds the
+            // collector (0xb0 bytes, as main+0x7e2c4c resets it) and the query (0x80 bytes); 0x7f7fffee is the constant
+            // the probe and the logic node main+0x1183c48 put for a zero component of the inverse way.
+            query_ids_value: 0xffff,
+            collector_size: 0xb0,
+            query_size: 0x80,
+            ray_infinity: 0x7f7f_ffee,
             collector_hits: 0xc,
             collector_result: 0x20,
             result_point: 0x0,
