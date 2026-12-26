@@ -153,7 +153,8 @@ fn wants(layer: &str) -> bool {
 
 unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let Some((view, projection, _)) = debug_draw::view(d) else { return };
-    physics_draw::draw_line_sets(d.ctx, OWNER, |_| true, true, view, projection);
+    // Depth-tested, as the collision lines: hidden behind what stands in front of it.
+    physics_draw::draw_line_sets(d.ctx, OWNER, |_| true, false, view, projection);
 }
 
 /// How a version keeps a face's material in its face data.
