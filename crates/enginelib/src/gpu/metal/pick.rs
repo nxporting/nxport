@@ -10,6 +10,9 @@ use objc2_metal::{MTLBlitCommandEncoder, MTLBlitOption, MTLCommandEncoder, MTLOr
 
 use super::*;
 
+/// A pick is waiting for its frame's answer (set with State::pick, cleared when it is taken).
+pub(super) static PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How many draws of the frame looked at are repeated.
 const PROBES: usize = 8192;
 /// NVN's STENCIL_OP_KEEP, and where each face's stencil ops lie in the depth-stencil bits (fail, depth fail, pass).
@@ -148,6 +151,10 @@ impl Gfx {
 
     /// The object seen at the place asked for (0: none) and the depth left there, once they are known.
     pub(super) fn picked(&self) -> Option<(u64, f32, Vec<u64>)> {
+        // Asked every frame from the game's thread: the renderer's state (held while it encodes) only while a pick waits.
+        if !PENDING.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
         let mut st = self.state.lock().unwrap();
         let main_depth = st.main_depth;
         let p = st.pick.as_mut().filter(|p| presented_frames() > p.frame)?;
@@ -158,6 +165,7 @@ impl Gfx {
             return None;
         }
         let p = st.pick.take()?;
+        PENDING.store(false, std::sync::atomic::Ordering::Release);
         let counts = st.occl.buf.clone();
         let (Some(finals), Some(counts)) = (&p.finals, counts) else { return Some((0, 1.0, Vec::new())) };
         // SAFETY: buffers the GPU is done with, of the lengths written.

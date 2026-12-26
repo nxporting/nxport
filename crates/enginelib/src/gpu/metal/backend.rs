@@ -64,6 +64,7 @@ impl Backend for Metal {
     fn pick_object(&self, at: [f32; 2], named_from: u64) -> bool {
         let Some(g) = super::GFX.get() else { return false };
         g.state.lock().unwrap().pick = Some(super::pick::Pick::new(at, named_from));
+        super::pick::PENDING.store(true, std::sync::atomic::Ordering::Release);
         true
     }
 
@@ -72,10 +73,17 @@ impl Backend for Metal {
     }
 
     fn main_depth(&self, storage: u64, viewport: Option<(i32, i32, i32, i32)>) {
+        // Asked every frame from the game's threads: the renderer's state (held while it encodes) only when it changes.
+        static LAST: std::sync::Mutex<(u64, Option<(i32, i32, i32, i32)>)> = std::sync::Mutex::new((0, None));
+        let mut last = LAST.lock().unwrap();
+        if *last == (storage, viewport) {
+            return;
+        }
         if let Some(g) = super::GFX.get() {
             let mut st = g.state.lock().unwrap();
             st.main_depth = storage;
             st.main_viewport = viewport;
+            *last = (storage, viewport);
         }
     }
 
