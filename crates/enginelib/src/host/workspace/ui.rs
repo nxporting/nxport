@@ -141,13 +141,21 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     crate::host::display::screen_shape();
 }
 
+/// Where the mouse is for Dear ImGui: the last position event, moved by the steering while a canvas takes it.
+fn virtual_pos() -> &'static Mutex<[f32; 2]> {
+    static P: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
+    &P
+}
+
 /// The queued input, applied to the overlay's Dear ImGui io (Presentation Thread, before the frame).
 pub fn apply_input(io: &mut Io) {
+    super::CANVAS_STEERS.store(super::CANVAS_ASK.swap(false, std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
     for ev in super::drain_input() {
         match ev {
             InputEvent::MousePos(x, y) => {
                 let [w, h] = io.display_size();
                 io.add_mouse_pos_event([x * w, y * h]);
+                *virtual_pos().lock().unwrap() = [x * w, y * h];
             }
             InputEvent::MouseButton(b, down) => {
                 let btn = match b {
@@ -159,6 +167,12 @@ pub fn apply_input(io: &mut Io) {
             }
             InputEvent::MouseSteer(x, y) => {
                 let [w, h] = io.display_size();
+                if super::canvas_steers() {
+                    let mut at = virtual_pos().lock().unwrap();
+                    *at = [(at[0] + x * w).clamp(0.0, w), (at[1] + y * h).clamp(0.0, h)];
+                    io.add_mouse_pos_event(*at);
+                    continue;
+                }
                 if let Ok(mut steered) = super::STEERED.lock() {
                     *steered = [steered[0] + x * w, steered[1] + y * h];
                 }

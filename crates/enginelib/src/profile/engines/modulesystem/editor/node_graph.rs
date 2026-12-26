@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use dear_imgui_rs::Ui;
+use dear_imgui_rs::{MouseButton, Ui};
 use dear_node_editor::{FlowDirection, LinkId, NodeEditorUiExt, NodeId, PinId, PinKind, StyleColor, StyleVar};
 
 use crate::host::node_canvas;
@@ -71,6 +71,15 @@ pub fn show(ui: &Ui, slot: usize, key: u64, graph: &Graph) -> bool {
     node_canvas::with(slot, |editor| {
         let mut shown = SHOWN.with(|s| s.borrow()[slot]);
         let relayout = shown.key != Some(key);
+        // The pan (right or middle button) steers: the cursor hides and stays while the canvas pans.
+        let [cx, cy] = ui.cursor_screen_pos();
+        let [cw, ch] = ui.content_region_avail();
+        let [mx, my] = ui.io().mouse_pos();
+        let inside = ui.is_window_hovered() && mx >= cx && my >= cy && mx < cx + cw && my < cy + ch;
+        let panning = crate::host::workspace::canvas_steers() && (ui.is_mouse_down(MouseButton::Right) || ui.is_mouse_down(MouseButton::Middle));
+        if inside || panning {
+            crate::host::workspace::ask_canvas_steers();
+        }
         let frame = ui.node_editor(editor, format!("##graph{slot}"), [0.0, 0.0]);
         if relayout {
             for (i, p) in layout(graph).into_iter().enumerate() {
@@ -188,12 +197,14 @@ fn layout(graph: &Graph) -> Vec<[f32; 2]> {
         }
     }
     let height = |i: usize| 56.0 + 24.0 * graph.nodes[i].outs.len().max(1) as f32;
-    // Bands from the bottom of the deepest subtree up, without recursion: a node's band is its children's bands stacked,
-    // or its own height for a leaf; it sits at the middle of that band.
+    // Each tree on its own, from the bottom of its deepest subtree up, without recursion: a node's band is its children's
+    // bands stacked, or its own height for a leaf; it sits at the middle of that band.
     let mut y = vec![0.0f32; n];
-    let mut cursor = 0.0f32;
+    // Per tree: its nodes, its height, its deepest column.
+    let mut trees: Vec<(Vec<usize>, f32, usize)> = Vec::new();
     for &root in &roots {
-        // Post-order over the spanning tree.
+        let mut cursor = 0.0f32;
+        let mut members = Vec::new();
         let mut stack = vec![(root, false)];
         while let Some((i, done)) = stack.pop() {
             if !done {
@@ -203,6 +214,7 @@ fn layout(graph: &Graph) -> Vec<[f32; 2]> {
                 }
                 continue;
             }
+            members.push(i);
             match (children[i].first(), children[i].last()) {
                 (Some(&first), Some(&last)) => {
                     let top = y[first];
@@ -216,7 +228,65 @@ fn layout(graph: &Graph) -> Vec<[f32; 2]> {
                 }
             }
         }
-        cursor += GAP * 2.0;
+        let width = members.iter().map(|&i| depth[i]).max().unwrap_or(0);
+        trees.push((members, cursor, width));
     }
-    (0..n).map(|i| [depth[i] as f32 * COLUMN, y[i]]).collect()
+    // The trees side by side in strips as tall as a wide screen's whole needs (strips are not full, so twice the area), the widest tree of a
+    // strip sets the next one's place: a graph of hundreds of small trees is not one column.
+    let area: f32 = trees.iter().map(|t| (t.2 + 1) as f32 * COLUMN * t.1).sum();
+    let strip = (area * 9.0 / 8.0).sqrt().max(trees.iter().map(|t| t.1).fold(0.0, f32::max));
+    let mut order: Vec<usize> = (0..trees.len()).collect();
+    order.sort_by(|&a, &b| trees[b].1.total_cmp(&trees[a].1));
+    let (mut x0, mut y0, mut widest) = (0.0f32, 0.0f32, 0usize);
+    let mut at = vec![[0.0f32; 2]; n];
+    for t in order {
+        let (members, h, w) = &trees[t];
+        if y0 > 0.0 && y0 + h > strip {
+            x0 += (widest + 1) as f32 * COLUMN + COLUMN * 0.5;
+            (y0, widest) = (0.0, 0);
+        }
+        for &i in members {
+            at[i] = [x0 + depth[i] as f32 * COLUMN, y0 + y[i]];
+        }
+        y0 += h + GAP * 2.0;
+        widest = widest.max(*w);
+    }
+    at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(outs: usize) -> GNode {
+        GNode { title: String::new(), detail: String::new(), tone: Tone::Normal, outs: vec![String::new(); outs], current_out: None }
+    }
+
+    /// Many small trees and loose nodes: no two nodes overlap, and the whole is not one tall column.
+    #[test]
+    fn many_trees_are_packed_without_overlap() {
+        let mut g = Graph::default();
+        for t in 0..200 {
+            let root = g.nodes.len();
+            g.nodes.push(node(2));
+            for k in 0..2 {
+                g.nodes.push(node(1));
+                g.links.push(GLink { from: root, out: k, to: root + 1 + k });
+            }
+            if t % 3 == 0 {
+                g.nodes.push(node(0));
+            }
+        }
+        let at = layout(&g);
+        let h = |i: usize| 56.0 + 24.0 * g.nodes[i].outs.len().max(1) as f32;
+        for i in 0..at.len() {
+            for j in 0..i {
+                let apart = at[i][0] + 270.0 <= at[j][0] || at[j][0] + 270.0 <= at[i][0] || at[i][1] + h(i) <= at[j][1] || at[j][1] + h(j) <= at[i][1];
+                assert!(apart, "{i} and {j} overlap");
+            }
+        }
+        let tall = at.iter().enumerate().map(|(i, p)| p[1] + h(i)).fold(0.0, f32::max);
+        let wide = at.iter().map(|p| p[0]).fold(0.0, f32::max);
+        assert!(tall < wide * 3.0, "{tall} tall, {wide} wide");
+    }
 }

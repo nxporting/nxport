@@ -151,7 +151,21 @@ pub fn cover(area: f32, picture: f32) -> [f32; 2] {
 static STEERS: AtomicBool = AtomicBool::new(false);
 
 pub fn steers() -> bool {
-    STEERS.load(Ordering::Relaxed)
+    STEERS.load(Ordering::Relaxed) || CANVAS_STEERS.load(Ordering::Relaxed)
+}
+
+/// A node canvas (the node editor pans with the mouse) asks for the same: while it is hovered, or its pan is held, the
+/// cursor is hidden and kept, and the steering moves the mouse Dear ImGui sees instead (a virtual position), so the canvas
+/// pans as if the mouse moved. Asked each frame; takes effect at the next one.
+static CANVAS_ASK: AtomicBool = AtomicBool::new(false);
+static CANVAS_STEERS: AtomicBool = AtomicBool::new(false);
+
+pub fn canvas_steers() -> bool {
+    CANVAS_STEERS.load(Ordering::Relaxed)
+}
+
+pub fn ask_canvas_steers() {
+    CANVAS_ASK.store(true, Ordering::Relaxed);
 }
 
 pub fn set_steers(on: bool) {

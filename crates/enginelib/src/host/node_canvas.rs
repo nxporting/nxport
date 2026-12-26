@@ -4,10 +4,13 @@
 use std::cell::RefCell;
 
 use dear_imgui_rs as imgui;
-use dear_node_editor::EditorContext;
+use dear_node_editor::{EditorConfig, EditorContext};
 
 /// The canvases the editor windows use: the AI graph and the event flow.
 pub const SLOTS: usize = 2;
+
+/// Zoom per wheel unit (a notch is one, a trackpad's precise deltas are fractions): the zoom follows the delta itself.
+const ZOOM_POWER: f32 = 1.15;
 
 thread_local! {
     static EDITORS: RefCell<Vec<EditorContext>> = const { RefCell::new(Vec::new()) };
@@ -15,7 +18,7 @@ thread_local! {
 
 /// Makes the canvases for `ctx`, the window's context. Before its frames.
 pub fn register(ctx: &imgui::Context) {
-    EDITORS.with(|e| *e.borrow_mut() = (0..SLOTS).map(|_| EditorContext::create(ctx)).collect());
+    EDITORS.with(|e| *e.borrow_mut() = (0..SLOTS).map(|_| EditorContext::create_with_config(ctx, EditorConfig::default().smooth_zoom(true, ZOOM_POWER))).collect());
 }
 
 /// Drops the canvases, before their window's context.
