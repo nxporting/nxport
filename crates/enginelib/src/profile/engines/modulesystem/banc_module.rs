@@ -30,6 +30,34 @@ impl BancModule {
 
     // Added methods.
 
+    /// What its records say of the entries placed so far (each record's ring: where it is, its start and count), as one
+    /// number: it changes as the loader places an entry or a file goes. None where the records cannot be read whole.
+    pub fn placed_stamp(&self) -> Option<u64> {
+        let at = AT.get()?;
+        let room = read_u32(self.0 + at.room)?.min(4096) as u64;
+        let first = read_u64(self.0 + at.records)?;
+        // The array is the game's, live while it holds the module: checked once, then read as the game reads it.
+        if !crate::guest::memory::readable(first, room * at.record_stride) {
+            return None;
+        }
+        let mut stamp = 0xcbf2_9ce4_8422_2325u64;
+        for i in 0..room {
+            let record = first + i * at.record_stride;
+            // SAFETY: inside the array checked above.
+            let words = unsafe {
+                [
+                    crate::guest::memory::load::<u64>(record + at.ring),
+                    crate::guest::memory::load::<u32>(record + at.ring_start) as u64,
+                    crate::guest::memory::load::<u32>(record + at.ring_count) as u64,
+                ]
+            };
+            for w in words {
+                stamp = (stamp ^ w).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        Some(stamp)
+    }
+
     /// The loaded map file that has the entry `hash`.
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
         let record = self.records()?.find(|r| r.has_entry(hash))?;

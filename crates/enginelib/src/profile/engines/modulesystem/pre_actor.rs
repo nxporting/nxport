@@ -71,6 +71,21 @@ impl PreActor {
         read_u64(self.0 + at.hash).filter(|&h| h != NO_HASH)
     }
 
+    /// hash, for a PreActor of a group array the caller found readable (no check per read).
+    /// # Safety
+    /// `self` lies in a PlacementMgr group array checked readable this frame, on the game's thread.
+    pub unsafe fn hash_in_array(&self) -> Option<u64> {
+        let Some(at) = AT.get() else { return self.hash() };
+        Some(crate::guest::memory::load::<u64>(self.0 + at.hash)).filter(|&h| h != NO_HASH)
+    }
+
+    /// static_compound, for a PreActor of a group array the caller found readable.
+    /// # Safety
+    /// As `hash_in_array`.
+    pub unsafe fn static_compound_in_array(&self) -> Option<u64> {
+        Some(crate::guest::memory::load::<u64>(self.0 + AT.get()?.static_compound)).filter(|&h| h != u64::MAX)
+    }
+
     /// Its entry in a static compound set (its collision when it has no actor): set id, entry.
     pub fn static_compound(&self) -> Option<u64> {
         read_u64(self.0 + AT.get()?.static_compound).filter(|&h| h != u64::MAX)
@@ -98,10 +113,8 @@ impl PreActor {
         let Some(at) = AT.get() else {
             // The older form does not point at its actor: the live actor that points at it.
             let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
-            let mut found = None;
             // SAFETY: the registry's actors, on the game's thread.
-            unsafe { mgr.each(|a| found = found.or((read_u64(a.0 + link) == Some(self.0)).then_some(a.0))) };
-            return found;
+            return unsafe { mgr.pointing_at(link, self.0) };
         };
         let actor = read_u64(self.0 + at.actor).filter(|&a| is_pointer(a))?;
         (read_u64(actor + link)? == self.0).then_some(actor)

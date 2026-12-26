@@ -1,7 +1,9 @@
 // PlacementMgr: the PreActors of the loaded map files, in one group per file, and the functions with which the game adds a
 // PreActor, makes its actor, and takes it out of the world and shows it again. The binary does not show its namespace.
 
-use crate::guest::memory::{read_u32, read_u64};
+use crate::guest::memory::{load, read_u32, read_u64};
+use std::collections::HashMap;
+
 use crate::profile::given::{in_main, Given};
 
 use super::pre_actor::{PreActor, AT as PRE_ACTOR, PLACEMENT_AT};
@@ -26,6 +28,16 @@ impl Slots {
     }
 }
 
+/// The loaded map files' PreActors as one walk found them: by their entries' hashes, and those with a static compound entry.
+struct Index {
+    groups: Vec<(u64, u64)>,
+    placed: Option<u64>,
+    by_hash: HashMap<u64, u64>,
+    with_compound: Vec<u64>,
+}
+
+static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+
 /// The game's PlacementMgr.
 #[derive(Clone, Copy)]
 pub struct PlacementMgr(pub u64);
@@ -48,23 +60,39 @@ impl PlacementMgr {
         let (Some(count), Some(groups)) = (read_u32(self.0 + at.group_count), read_u64(self.0 + at.groups)) else {
             return Vec::new();
         };
-        (0..count.min(4096) as u64)
+        let count = count.min(4096) as u64;
+        // The table is the game's, live while it holds the groups: checked once, then read as the game reads it.
+        let whole = crate::guest::memory::readable(groups, count * at.group_stride);
+        (0..count)
             .filter_map(|i| {
                 let group = groups + i * at.group_stride;
-                let room = read_u32(group + at.group_capacity)?.min(0x10_0000);
-                let first = read_u64(group + at.group_pre_actors).filter(|&a| a != 0)?;
-                Some((first, room as u64))
+                let (room, first) = if whole {
+                    // SAFETY: inside the table checked above.
+                    unsafe { (load::<u32>(group + at.group_capacity), load::<u64>(group + at.group_pre_actors)) }
+                } else {
+                    (read_u32(group + at.group_capacity)?, read_u64(group + at.group_pre_actors)?)
+                };
+                Some((first.ne(&0).then_some(first)?, room.min(0x10_0000) as u64))
             })
             .collect()
     }
 
     /// Goes through the PreActors of the loaded map files that are in use, until `stop`. On the game's thread.
     pub fn each(&self, mut stop: impl FnMut(PreActor, u64) -> bool) {
+        self.walk(&self.groups(), |p, hash, _| stop(p, hash));
+    }
+
+    /// The same over `groups`, saying whether each PreActor's array was found readable whole (then it is read as the game
+    /// reads it, without a check per read).
+    fn walk(&self, groups: &[(u64, u64)], mut stop: impl FnMut(PreActor, u64, bool) -> bool) {
         let Some(size) = PRE_ACTOR.get().map(|p| p.size).filter(|&s| s > 0) else { return };
-        for (first, room) in self.groups() {
+        for &(first, room) in groups {
+            let whole = crate::guest::memory::readable(first, room * size);
             for p in (first..first + room * size).step_by(size as usize).map(PreActor) {
-                if let Some(hash) = p.hash() {
-                    if stop(p, hash) {
+                // SAFETY: a PreActor of the array checked above, on the game's thread.
+                let hash = if whole { unsafe { p.hash_in_array() } } else { p.hash() };
+                if let Some(hash) = hash {
+                    if stop(p, hash, whole) {
                         return;
                     }
                 }
@@ -75,7 +103,8 @@ impl PlacementMgr {
     // Added methods.
 
     /// The PreActor of the map entry whose static collision has instance `id` of `shape`. On the game's thread. The one
-    /// found last for an instance is asked first; the PreActors are walked only when it no longer has it.
+    /// found last for an instance is asked first; else the PreActors that have a static compound entry are asked, from the
+    /// index of the loaded map files.
     pub fn of_static_collision(&self, shape: crate::profile::libs::hknp_compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
         use crate::profile::libs::phive_static_compound::StaticCompoundSet;
         static KNOWN: std::sync::Mutex<Vec<(u64, u16, u64)>> = std::sync::Mutex::new(Vec::new());
@@ -87,32 +116,49 @@ impl PlacementMgr {
         if let Some(p) = known.filter(|&p| self.contains(p) && p.hash().is_some() && has(p)) {
             return Some(p);
         }
-        let mut found = None;
-        self.each(|p, _| {
-            let hit = has(p);
-            if hit {
-                found = Some(p);
-            }
-            hit
-        });
-        if let Some(p) = found {
-            let mut known = KNOWN.lock().unwrap();
-            known.retain(|k| (k.0, k.1) != (shape.0, id));
-            known.push((shape.0, id, p.0));
-        }
-        found
+        let with_entry = self.indexed(|i| i.with_compound.clone());
+        let found = with_entry.into_iter().map(PreActor).find(|&p| p.hash().is_some() && has(p))?;
+        let mut known = KNOWN.lock().unwrap();
+        known.retain(|k| (k.0, k.1) != (shape.0, id));
+        known.push((shape.0, id, found.0));
+        Some(found)
     }
 
-    /// The PreActor of the entry `hash` of a loaded map file.
+    /// The PreActor of the entry `hash` of a loaded map file. The game keeps a PreActor as the pair (PreActor, hash) and
+    /// holds it while the PreActor still has that hash; so the index of the loaded files (made by one walk) is trusted while
+    /// they are as it saw them, and a PreActor it names is taken only while it has the hash.
     pub fn find(&self, hash: u64) -> Option<PreActor> {
-        let mut found = None;
-        self.each(|p, h| {
-            if h == hash {
-                found = Some(p);
-            }
-            found.is_some()
-        });
-        found
+        let p = PreActor(self.indexed(|i| i.by_hash.get(&hash).copied())?);
+        if p.hash() == Some(hash) {
+            return Some(p);
+        }
+        // The game reused the PreActor: looked at again.
+        INDEX.lock().unwrap().take();
+        let p = PreActor(self.indexed(|i| i.by_hash.get(&hash).copied())?);
+        (p.hash() == Some(hash)).then_some(p)
+    }
+
+    /// `f` over the index of the loaded map files' PreActors, made again when the files are not as it saw them: their
+    /// groups, or the entries the map loader has placed (the BancModule's record of each, the same the game keeps). Where
+    /// the loader's record is not known the index is made at every call.
+    fn indexed<R>(&self, f: impl FnOnce(&Index) -> R) -> R {
+        let groups = self.groups();
+        let placed = crate::profile::engines::modulesystem::banc_module::BancModule::instance().and_then(|m| m.placed_stamp());
+        let mut index = INDEX.lock().unwrap();
+        if placed.is_none() || index.as_ref().is_none_or(|i| i.groups != groups || i.placed != placed) {
+            let mut made = Index { groups: groups.clone(), placed, by_hash: HashMap::new(), with_compound: Vec::new() };
+            self.walk(&groups, |p, hash, whole| {
+                made.by_hash.insert(hash, p.0);
+                // SAFETY: a PreActor of an array found readable whole.
+                let compound = if whole { unsafe { p.static_compound_in_array() } } else { p.static_compound() };
+                if compound.is_some() {
+                    made.with_compound.push(p.0);
+                }
+                false
+            });
+            *index = Some(made);
+        }
+        f(index.as_ref().unwrap())
     }
 
     /// Whether `p` is one of its groups' PreActors.

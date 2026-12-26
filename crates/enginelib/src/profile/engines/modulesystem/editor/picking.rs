@@ -47,10 +47,8 @@ pub fn take_gone() -> Option<u64> {
 fn lives(actor: u64) -> bool {
     use crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr;
     let Some(mgr) = ActorMgr::instance() else { return false };
-    let mut found = false;
     // SAFETY: on the game's thread (picking's update).
-    unsafe { mgr.each(|a| found |= a.0 == actor) };
-    found
+    unsafe { mgr.holds(actor) }
 }
 static OUTLINED: AtomicBool = AtomicBool::new(false);
 static NAMED: AtomicBool = AtomicBool::new(false);
