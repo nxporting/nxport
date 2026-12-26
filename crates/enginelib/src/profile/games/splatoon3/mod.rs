@@ -64,8 +64,26 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch 
     editing: false,
 }];
 
-/// The size the 3D scene renders at: the default frame buffer of the first live gsys scene's main view (the plaza and
-/// stages: 1920x1080; the game's dynamic resolution renders below it inside that buffer).
+/// Where a version keeps gsys::SystemTask's render sizes: the static holding the task (the game's own, set when its
+/// root task creates the renderer) and the base size of the 3D render buffer (i32 x2).
+pub struct SystemTaskAt {
+    pub instance: usize,
+    pub base_size: u64,
+}
+
+pub static SYSTEM_TASK_AT: crate::profile::given::Given<SystemTaskAt> = crate::profile::given::Given::new();
+
+/// The size the 3D scene renders at: the base size of gsys::SystemTask's 3D render buffer, known from the start (the
+/// game's dynamic resolution renders below it inside the buffer); once a scene is live, its main view's frame buffer
+/// (the plaza and stages: 1920x1080).
 pub fn scene_size() -> Option<(u32, u32)> {
-    crate::profile::libs::gsys::SceneSlots::instance()?.scenes().into_iter().find_map(|(_, scene)| scene.frame_buffer_size(0))
+    if let Some(size) = crate::profile::libs::gsys::SceneSlots::instance()
+        .and_then(|slots| slots.scenes().into_iter().find_map(|(_, scene)| scene.frame_buffer_size(0)))
+    {
+        return Some(size);
+    }
+    let at = SYSTEM_TASK_AT.get()?;
+    let task = crate::guest::memory::read_u64(crate::profile::given::in_main(at.instance)).filter(|&t| t != 0)?;
+    let (w, h) = (crate::guest::memory::read_u32(task + at.base_size)?, crate::guest::memory::read_u32(task + at.base_size + 4)?);
+    (w >= 1 && h >= 1).then_some((w, h))
 }

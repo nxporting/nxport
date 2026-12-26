@@ -2,6 +2,9 @@
 
 /// Installs this version's hooks, before the game's code runs.
 pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
+    // gsys::SystemTask: the task's static (main+0x5999df8, the one createResource's caller at main+0x3d9f458 reads) and the
+    // base size of its 3D render buffer (main+0x37a2b24: the size a resize request is divided by).
+    super::SYSTEM_TASK_AT.give(super::SystemTaskAt { instance: 0x5999df8, base_size: 0x388 });
     // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
