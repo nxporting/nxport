@@ -836,6 +836,30 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         view_border: 0x1c,
     });
     #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::terrain::normal_map::AT.give(crate::profile::engines::modulesystem::terrain::normal_map::At {
+        vtable: 0x45f7998,
+        manager_global: 0x462bc08,
+        manager_member: 0x88,
+        schedule: 0xafe3e4,
+        request_record: 0x28,
+        request_tree: 0x30,
+        request_node: 0x38,
+        request_type: 0x40,
+        entry_loaded: 2,
+        cache: 0x1bd0,
+        buckets: 256,
+        bucket_size: 0x18,
+        bucket_head: 8,
+        bucket_offset: 0x14,
+        record_magic: 0x5445_5241,
+        record_tree: 0x88,
+        record_node: 0x90,
+        record_type: 0x98,
+        record_flags: 0x14,
+        record_rendered: 0xc0,
+        record_link: 0xb8,
+    });
+    #[cfg(nx_runtime)]
     super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {

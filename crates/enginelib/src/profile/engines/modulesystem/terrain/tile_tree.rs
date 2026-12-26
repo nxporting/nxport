@@ -30,9 +30,37 @@ impl TileTree {
     /// The tree, while the game has terrain loaded.
     pub fn current() -> Option<Self> {
         let at = AT.get()?;
-        let owner = read_u64(in_main(at.owner as usize)).and_then(read_u64)?;
+        let owner = Self::owner()?;
         (read_u8(owner + at.active)? != 0).then_some(())?;
         read_u64(owner + at.tree).filter(|&t| t != 0).map(Self)
+    }
+
+    /// The object that owns the tree: the terrain's image resource manager, which also keeps the requests and the cache of
+    /// the images.
+    pub fn owner() -> Option<u64> {
+        read_u64(in_main(AT.get()?.owner as usize)).and_then(read_u64)
+    }
+
+    /// The type byte and the slot in a node's mask of the resource type whose object has the virtual method table at
+    /// main+`vtable`.
+    pub fn resource_type(&self, vtable: u64) -> Option<(u8, u32)> {
+        let at = AT.get()?;
+        let count = read_u32(self.0 + at.types_count)? as u64;
+        let types = read_u64(self.0 + at.types)?;
+        (0..count).find_map(|i| {
+            let t = read_u64(types + i * 8)?;
+            let object = read_u64(t + at.type_object)?;
+            (read_u64(object)? == in_main(vtable as usize)).then(|| Some((read_u8(t)?, u32::from(read_u8(t + 1)?))))?
+        })
+    }
+
+    /// The record `node` has for the resource type in `slot`: the resource, its state and so on.
+    pub fn entry_of(&self, node: u64, slot: u32) -> Option<u64> {
+        let at = AT.get()?;
+        let mask = read_u32(node + at.node_mask)?;
+        (mask >> slot & 1 != 0).then_some(())?;
+        let index = (mask & !(u32::MAX << slot)).count_ones();
+        read_u64(read_u64(node + at.node_entries)? + u64::from(index) * 8).filter(|&e| e != 0)
     }
 
     /// The height range the texels map onto: the lowest and the highest height.

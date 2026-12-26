@@ -7,4 +7,5 @@ pub mod terrain_edit_camera;
 
 pub mod height_map_resource;
 pub mod image_resource;
+pub mod normal_map;
 pub mod tile_tree;
