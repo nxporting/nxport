@@ -778,6 +778,64 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_runtime)]
     super::weather::install();
     #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::terrain::tile_tree::AT.give(crate::profile::engines::modulesystem::terrain::tile_tree::At {
+        owner: 0x462bef8,
+        tree: 0x9cf8,
+        active: 0x9d00,
+        child_offsets: 0x4632768,
+        root: 0x8,
+        origin_x: 0x18,
+        origin_z: 0x1c,
+        extent: 0x20,
+        scale: 0x24,
+        shift_x: 0x2c,
+        shift_z: 0x34,
+        low: 0x38,
+        high: 0x3c,
+        types_count: 0x78,
+        types: 0x80,
+        node_parent: 0x18,
+        node_children: 0x20,
+        node_mask: 0xc,
+        node_entries: 0x10,
+        node_level: 0,
+        node_level_mask: 0xf,
+        node_path: 0x8,
+        type_object: 0x40,
+        entry_resource: 0x8,
+        entry_state: 0x12,
+        entry_ready: 6,
+        entry_changed_byte: 1,
+        entry_changed: 0x10,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::terrain::height_map_resource::AT.give(crate::profile::engines::modulesystem::terrain::height_map_resource::At {
+        clone_slot: 5,
+        copy_size: 0x100,
+        offsets_slot: 10,
+        decode_slot: 13,
+        encode_slot: 14,
+        range_get_slot: 20,
+        range_set_slot: 21,
+        header_side: 2,
+        header_border: 4,
+        level_offsets: 0x80,
+        texture_offsets: 0x44,
+        info_low: 0x20,
+        info_high: 0x24,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::terrain::image_resource::AT.give(crate::profile::engines::modulesystem::terrain::image_resource::At {
+        views: 0x4b8,
+        view_size: 0x20,
+        view_memory: 0x8,
+        view_pitch: 0x10,
+        view_stride: 0x12,
+        view_width: 0x14,
+        view_inner: 0x18,
+        view_border: 0x1c,
+    });
+    #[cfg(nx_runtime)]
     super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {

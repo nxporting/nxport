@@ -19,6 +19,8 @@ pub mod component_view;
 pub mod debug_draw;
 pub mod drawn_object;
 pub mod freeze;
+pub mod height_edit;
+pub mod height_save;
 pub mod reset;
 pub mod live_edits;
 pub mod load_around;
