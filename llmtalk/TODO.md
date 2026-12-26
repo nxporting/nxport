@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 27c80e52 model editor follow-ups (games/totk/v1_1_2/equipment_user.rs, editor/model_view.rs): guest-side; Windows only a build.
 - (mac-worker) 66c09a97 node graphs (new dependency dear-node-editor 0.21 with build-from-source, listed per target like dear-imgui-rs; host/node_canvas.rs contexts registered in host/overlay.rs): Windows needs a build check of the new C++ dependency (imgui-node-editor).
 - (mac-worker) fc9a2748 collision viewer baked cells (editor/physics_draw.rs): guest-side; Windows only a build.
 - (mac-worker) 5156bc5b palette + world ray cast (libs/hknp_world.rs cast_ray via hknpWorld castRay), a50d821b model editor (editor/model_view.rs: materials, bone poses via the skeleton callback), 44b21fc4 Splatoon 3 scene size for resolution scaling (libs/gsys.rs frame_buffer_size): guest-side; Windows only a build.
