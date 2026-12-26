@@ -210,6 +210,31 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         request_handles: [0x1968, 0x1950],
         handle_destroy: 0x7611e4,
     });
+    // The event table (TotK 1.1.2): the static main+0x4722348 holds it, a tree keyed by the name's hash (nodes: left +0,
+    // right +8, record +0xb0, valid +0xbc); EventMgr::request finds an event's setting with main+0xd1e300
+    // (table, &name), and the record's vtable slot 0x30 gives its engine::event::EventSettingParam (parsed by
+    // main+0x8f8294: name +0, EntryPointName +0x18, FlowchartFileName +0x60, MovieFileName +0x68, TimelineFileName +0x80,
+    // EventFileType +0x90, names from the table at main+0x43be1e8, 0 = Flowchart).
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::event::event_setting::AT.give(crate::profile::engines::modulesystem::engine::event::event_setting::At {
+        table: 0x4722348,
+        root: 0x10,
+        left: 0,
+        right: 8,
+        record: 0xb0,
+        valid: 0xbc,
+        find: 0xd1e300,
+        param_slot: 0x30,
+        name: 0,
+        entry_point: 0x18,
+        flowchart: 0x60,
+        movie: 0x68,
+        timeline: 0x80,
+        file_type: 0x90,
+        type_names: 0x43be1e8,
+        type_names_at: 0x20,
+        flowchart_type: 0,
+    });
     // The model unit's vtable (main+0x45bd1b8): its bone and material methods (slots read in their bodies), and the
     // material table of a unit (+0x180: entries of 0x80, each beginning with its resource).
     crate::profile::engines::modulesystem::engine::model::unit::UNIT_AT.give(crate::profile::engines::modulesystem::engine::model::unit::UnitAt {

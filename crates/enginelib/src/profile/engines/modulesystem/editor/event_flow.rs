@@ -1,4 +1,4 @@
-// The Event flow window: the game's events (EventSetting rows), the flowchart of the one chosen read from its .bfevfl
+// The Event flow window: the game's events (the settings in its event table), the flowchart of the one chosen read from its .bfevfl
 // (actors, entry points, the events an entry point runs), and Start, which asks EventMgr for the event as the game's own
 // sequence node does.
 
@@ -8,23 +8,10 @@ use std::sync::{Mutex, OnceLock};
 
 use dear_imgui_rs::Ui;
 
-use super::byml::Byml;
 use super::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
+use crate::profile::engines::modulesystem::engine::event::event_setting::{self, Setting};
 use crate::profile::libs::evfl::{self, Flowchart, Kind};
-
-/// An EventSetting row: what plays when the event is asked for.
-#[derive(Clone)]
-pub struct Setting {
-    pub name: String,
-    /// The flowchart file's source name ("Work/Event/EventFlow/<file>.evfc") and its entry point.
-    pub flowchart: String,
-    pub entry_point: String,
-    /// "Timeline", "Movie" or none (a flowchart), and the timeline / movie it plays.
-    pub file_type: String,
-    pub timeline: String,
-    pub movie: String,
-}
 
 #[derive(Default)]
 struct State {
@@ -47,33 +34,17 @@ fn state() -> &'static Mutex<State> {
     S.get_or_init(Default::default)
 }
 
-/// The EventSetting table's rows (RSDB/EventSetting.<version>.rstbl.byml). On the game's thread.
+/// The events' settings the game's event table holds. On the game's thread.
 pub fn settings() -> Result<Vec<Setting>, String> {
-    let name = super::assets::folder("RSDB")
-        .into_iter()
-        .map(|a| a.name)
-        .find(|n| n.starts_with("EventSetting.") && n.contains(".rstbl.byml"))
-        .ok_or("no RSDB/EventSetting table")?;
-    let path = format!("RSDB/{}", name.strip_suffix(".zs").unwrap_or(&name));
-    let bytes = super::pack_catalog::read_file(&path).ok_or_else(|| format!("{path}: not found"))?;
-    let doc = super::byml::parse(&bytes).map_err(|e| format!("{path}: {e:?}"))?;
-    let text = |row: &Byml, key: &str| row.get(key).and_then(Byml::as_str).unwrap_or("").to_string();
-    Ok(doc
-        .as_array()
-        .ok_or_else(|| format!("{path}: not a table"))?
-        .iter()
-        .map(|row| Setting {
-            name: text(row, "__RowId"),
-            flowchart: text(row, "FlowchartFileName"),
-            entry_point: text(row, "EntryPointName"),
-            file_type: text(row, "EventFileType"),
-            timeline: text(row, "TimelineFileName"),
-            movie: text(row, "MovieFileName"),
-        })
-        .collect())
+    let all = event_setting::all();
+    if all.is_empty() {
+        return Err("no event table".into());
+    }
+    Ok(all)
 }
 
-/// The load path of a flowchart's file, from its source name ("Work/Event/EventFlow/X.evfc" -> "Event/EventFlow/X.bfevfl").
+/// The load path of a flowchart's file, from its source name ("Work/Event/EventFlow/X.evfc" -> "Event/EventFlow/X.bfevfl",
+/// the path the game builds for it: main+0xd1e404).
 pub fn flowchart_path(source: &str) -> Option<String> {
     let stem = source.rsplit('/').next()?.strip_suffix(".evfc")?;
     Some(format!("Event/EventFlow/{stem}.bfevfl"))
