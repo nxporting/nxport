@@ -215,39 +215,39 @@ pub fn draw_window(ui: &imgui::Ui, w: f32, stats: &FrameStats, times: &[f32], co
                 | imgui::WindowFlags::NO_MOUSE_INPUTS,
         )
         .build(|| {
-            // Line 1: Colored FPS indicator + instantaneous frame time
-            let fps_color = if stats.fps >= 58.0 {
+            // The frame rate the settings aim for (the limit in effect, 30 at the original setting): colours and the
+            // graph are judged against its frame time, not against a fixed 60.
+            let target = match crate::host::overlay::fps_mode() {
+                crate::settings::FpsMode::Stock30 => 30.0,
+                _ => crate::host::live::frame_limit().max(1) as f32,
+            };
+            let budget_ms = 1000.0 / target;
+            let fps_color = if stats.fps >= target * 0.97 {
                 [0.25, 0.95, 0.35, 1.0]
-            } else if stats.fps >= 28.0 {
+            } else if stats.fps >= target * 0.5 {
                 [0.95, 0.85, 0.2, 1.0]
             } else {
                 [0.95, 0.3, 0.2, 1.0]
             };
-            ui.text_colored(fps_color, format!("{:.1} FPS", stats.fps));
+            ui.text_colored(fps_color, format!("{:.0} fps", stats.fps));
             ui.same_line();
-            ui.text_disabled(format!("({:.2} ms)", stats.frame_time_ms));
-            ui.same_line();
-            ui.text_disabled(format!("|  1% Low: {:.1}  |  Avg: {:.1}", stats.p1_low_fps, stats.avg_fps));
+            ui.text_disabled(format!("of {target:.0}   {:.1} ms   1% low {:.0}   average {:.0}", stats.frame_time_ms, stats.p1_low_fps, stats.avg_fps));
 
-            // Line 2: Frame-time plot history
+            // The frame times, from 0 to twice the frame budget, so the budget sits at mid-height.
             if times.len() > 1 {
                 ui.plot_lines_config("##frametime", times)
                     .scale_min(0.0)
-                    .scale_max(35.0)
+                    .scale_max(budget_ms * 2.0)
                     .graph_size([250.0, 40.0])
-                    .overlay_text(format!("{:.1} ms", stats.frame_time_ms))
+                    .overlay_text(format!("budget {budget_ms:.1} ms"))
                     .build();
             }
 
-            // Line 3 & 4: Hardware & Presentation statistics
             ui.text_disabled(format!(
-                "GPU: {:.1} ms   Submit Wait: {:.1} ms   VSync Wait: {:.1} ms",
+                "GPU {:.1} ms   waiting on the GPU {:.1} ms   waiting for the display {:.1} ms",
                 stats.gpu_time_ms, stats.submit_wait_ms, stats.vsync_wait_ms
             ));
-            ui.text_disabled(format!(
-                "Submits: {}   Draws: {}   Passes: {}   Memory: {} MB",
-                stats.submits, stats.draws, stats.passes, stats.memory_mb
-            ));
+            ui.text_disabled(format!("{} draws   {} render passes   {} MB", stats.draws, stats.passes, stats.memory_mb));
             if compiling {
                 ui.text_colored([0.95, 0.85, 0.2, 1.0], "Compiling shaders");
             }
