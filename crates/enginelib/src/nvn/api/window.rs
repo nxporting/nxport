@@ -492,7 +492,10 @@ pub(crate) fn pacing_slack(secs: f64) {
 /// frames leave them idle and raise it again within a second or two of a tighter deadline: judged over fewer frames, a
 /// clock dip raised the refreshes, the GPU idled longer, the clock fell further and the rate never came back;
 /// one fewer once nearly every frame of the last 120 (all but 12) waited more than a refresh for the limiter (it had that
-/// much time to spare). Isolated stalls (a loading screen's) then neither raise it nor hold it up: a game whose loading
+/// much time to spare), or once none of the last `clean` frames was late: held frames leave the GPU idle, its clock
+/// falls and the same work fills the longer frame (TotK at Hateno: 14 ms of GPU at 60 fps, 30 ms at 30 fps, same
+/// draws), so spare time alone never returns. A step back that is raised again within `clean` frames doubles `clean`
+/// (a scene that cannot hold the rate does not alternate); one that holds resets it. Isolated stalls (a loading screen's) then neither raise it nor hold it up: a game whose loading
 /// advances per frame would load at a fraction of its speed.
 mod divisor {
     use std::collections::VecDeque;
@@ -506,10 +509,15 @@ mod divisor {
         /// Time each of the last frames waited for the limiter (seconds), and the frame being made's so far.
         spare: VecDeque<f64>,
         waiting: f64,
+        /// On-time frames needed before trying one refresh fewer, and frames shown since the last step back (None: no
+        /// step back being judged).
+        clean: usize,
+        since_lower: Option<usize>,
+        on_time: usize,
     }
 
     static S: Mutex<State> =
-        Mutex::new(State { n: 0, period: 0.0, late: VecDeque::new(), spare: VecDeque::new(), waiting: 0.0 });
+        Mutex::new(State { n: 0, period: 0.0, late: VecDeque::new(), spare: VecDeque::new(), waiting: 0.0, clean: 120, since_lower: None, on_time: 0 });
 
     /// The refreshes this frame stays on screen, for a limit frame of `limit_frame` and a refresh of `period` seconds.
     pub fn refreshes(limit_frame: f64, period: f64) -> u32 {
@@ -537,10 +545,17 @@ mod divisor {
             && typical_spare < period / 4.0
             && n < 2 * min;
         let changed = if raise {
+            if s.since_lower.take().is_some_and(|f| f < s.clean) {
+                s.clean *= 2;
+            }
             n += 1;
             true
-        } else if n > min && s.spare.len() >= 120 && s.spare.iter().filter(|&&w| w <= period * 1.1).count() <= 12 {
+        } else if n > min
+            && ((s.spare.len() >= 120 && s.spare.iter().filter(|&&w| w <= period * 1.1).count() <= 12)
+                || s.on_time >= s.clean)
+        {
             n -= 1;
+            s.since_lower = Some(0);
             true
         } else {
             false
@@ -548,6 +563,7 @@ mod divisor {
         if changed {
             s.late.clear();
             s.spare.clear();
+            s.on_time = 0;
             println!(
                 "[pacing] {} refreshes per frame ({:.1} fps; typical spare {:.1} ms)",
                 n,
@@ -565,6 +581,14 @@ mod divisor {
             return;
         }
         let late = gap > (s.n as f64 + 0.5) * s.period;
+        s.on_time = if late { 0 } else { s.on_time + 1 };
+        if let Some(f) = s.since_lower.as_mut() {
+            *f += 1;
+            if *f >= s.clean {
+                s.since_lower = None;
+                s.clean = 120;
+            }
+        }
         s.late.push_back(late);
         if s.late.len() > 120 {
             s.late.pop_front();
@@ -581,5 +605,8 @@ mod divisor {
         s.late.clear();
         s.spare.clear();
         s.waiting = 0.0;
+        s.clean = 120;
+        s.since_lower = None;
+        s.on_time = 0;
     }
 }
