@@ -141,51 +141,82 @@ pub fn show(ui: &Ui, slot: usize, key: u64, graph: &Graph) -> bool {
     })
 }
 
-/// Each node's first position: a column per depth from the nodes nothing leads to (children to the right), nodes of a
-/// column stacked by their height.
+/// Each node's first position, as a tidy tree: columns by depth from the nodes nothing leads to (children to the right),
+/// each node centred beside the band its children take, subtrees in their own bands so a tree draws without crossings.
+/// A node reached from several parents sits under the first that reaches it (breadth first); its other links are drawn
+/// across.
 fn layout(graph: &Graph) -> Vec<[f32; 2]> {
+    const GAP: f32 = 16.0;
     let n = graph.nodes.len();
     let mut led_to = vec![false; n];
     let mut next: Vec<Vec<usize>> = vec![Vec::new(); n];
     for l in &graph.links {
-        if l.from < n && l.to < n {
+        if l.from < n && l.to < n && l.from != l.to {
             led_to[l.to] = true;
-            next[l.from].push(l.to);
+            if !next[l.from].contains(&l.to) {
+                next[l.from].push(l.to);
+            }
         }
     }
+    // The spanning tree: each node's children are the nodes it reaches first.
     let mut depth = vec![usize::MAX; n];
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut roots = Vec::new();
     let mut queue = VecDeque::new();
-    let start = |at: usize, depth: &mut Vec<usize>, queue: &mut VecDeque<usize>| {
-        depth[at] = 0;
-        queue.push_back(at);
+    let mut grow = |root: usize, depth: &mut Vec<usize>, children: &mut Vec<Vec<usize>>| {
+        depth[root] = 0;
+        queue.push_back(root);
         while let Some(i) = queue.pop_front() {
             for &t in &next[i] {
                 if depth[t] == usize::MAX {
                     depth[t] = depth[i] + 1;
+                    children[i].push(t);
                     queue.push_back(t);
                 }
             }
         }
     };
     for i in (0..n).filter(|&i| !led_to[i]) {
-        start(i, &mut depth, &mut queue);
+        roots.push(i);
+        grow(i, &mut depth, &mut children);
     }
     // Cycles with no root: from their first node.
     for i in 0..n {
         if depth[i] == usize::MAX {
-            start(i, &mut depth, &mut queue);
+            roots.push(i);
+            grow(i, &mut depth, &mut children);
         }
     }
-    let mut fill: Vec<f32> = Vec::new();
-    (0..n)
-        .map(|i| {
-            let d = depth[i];
-            if fill.len() <= d {
-                fill.resize(d + 1, 0.0);
+    let height = |i: usize| 56.0 + 24.0 * graph.nodes[i].outs.len().max(1) as f32;
+    // Bands from the bottom of the deepest subtree up, without recursion: a node's band is its children's bands stacked,
+    // or its own height for a leaf; it sits at the middle of that band.
+    let mut y = vec![0.0f32; n];
+    let mut cursor = 0.0f32;
+    for &root in &roots {
+        // Post-order over the spanning tree.
+        let mut stack = vec![(root, false)];
+        while let Some((i, done)) = stack.pop() {
+            if !done {
+                stack.push((i, true));
+                for &c in children[i].iter().rev() {
+                    stack.push((c, false));
+                }
+                continue;
             }
-            let y = fill[d];
-            fill[d] += 56.0 + 24.0 * graph.nodes[i].outs.len().max(1) as f32;
-            [d as f32 * COLUMN, y]
-        })
-        .collect()
+            match (children[i].first(), children[i].last()) {
+                (Some(&first), Some(&last)) => {
+                    let top = y[first];
+                    let bottom = y[last] + height(last);
+                    y[i] = ((top + bottom - height(i)) / 2.0).max(top);
+                    cursor = cursor.max(y[i] + height(i) + GAP);
+                }
+                _ => {
+                    y[i] = cursor;
+                    cursor += height(i) + GAP;
+                }
+            }
+        }
+        cursor += GAP * 2.0;
+    }
+    (0..n).map(|i| [depth[i] as f32 * COLUMN, y[i]]).collect()
 }
