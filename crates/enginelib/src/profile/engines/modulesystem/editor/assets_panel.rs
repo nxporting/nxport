@@ -175,8 +175,11 @@ impl Panel {
         let path = path.strip_suffix(".zs").unwrap_or(path).to_string();
         let (done, answer) = std::sync::mpsc::channel();
         crate::profile::game_thread::post(move || {
-            let parsed = super::pack_catalog::read_file(&path)
-                .ok_or_else(|| "not found".to_string())
+            let unregistered = crate::profile::engines::modulesystem::ares::ParameterFile::of(&path).filter(|f| !f.registered());
+            let parsed = match &unregistered {
+                Some(f) => Err(format!("the game has no parameter type {} registered, so it cannot load this file", f.type_name())),
+                None => super::pack_catalog::read_file(&path).ok_or_else(|| "not found".to_string()),
+            }
                 .and_then(|bytes| super::byml::parse(&bytes).map_err(|e| format!("{e:?}")));
             let _ = done.send((path, parsed));
         });

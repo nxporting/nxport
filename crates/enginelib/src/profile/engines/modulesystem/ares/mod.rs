@@ -51,11 +51,83 @@ impl SizeTable {
     }
 }
 
+/// The load context of a resource built from one: its class, the file's name and its type (the game's layout).
+struct Context {
+    words: [u64; 3],
+    _text: Box<[u8]>,
+}
+
+/// A parameter file's path as the game's loader cuts it: NUL at every dot, the type after the first.
+pub struct ParameterFile {
+    text: Box<[u8]>,
+    kind: usize,
+}
+
+impl ParameterFile {
+    /// `path` if it names a parameter file ("<name>.<type>.bgyml") and the version has such a loader.
+    pub fn of(path: &str) -> Option<ParameterFile> {
+        AT.get()?.context_vtable?;
+        let mut copy = path.as_bytes().to_vec();
+        let dots: Vec<usize> = copy.iter().enumerate().filter(|&(_, &b)| b == b'.').map(|(i, _)| i).collect();
+        if dots.len() < 2 || !path.ends_with(".bgyml") {
+            return None;
+        }
+        copy.push(0);
+        for &d in &dots {
+            copy[d] = 0;
+        }
+        Some(ParameterFile { text: copy.into_boxed_slice(), kind: dots[0] + 1 })
+    }
+
+    /// The type's name.
+    pub fn type_name(&self) -> String {
+        let t = &self.text[self.kind..];
+        String::from_utf8_lossy(&t[..t.iter().position(|&b| b == 0).unwrap_or(t.len())]).into_owned()
+    }
+
+    /// Whether the game has the type registered: the lookup its resource builder makes (a search tree keyed by a 64-bit
+    /// hash of the type's name); a type without an entry builds no content.
+    pub fn registered(&self) -> bool {
+        let Some(at) = AT.get().and_then(|a| a.type_registry) else { return true };
+        const M: u64 = 0xc6a4a7935bd1e995;
+        let name = &self.text[self.kind..];
+        let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
+        let mut h = (name.len() as u64).wrapping_mul(M) ^ 0xa9f63e6017234875;
+        let mut blocks = name.chunks_exact(8);
+        for b in &mut blocks {
+            let mut k = u64::from_le_bytes(b.try_into().unwrap()).wrapping_mul(M);
+            k ^= k >> 47;
+            h = (h ^ k.wrapping_mul(M)).wrapping_mul(M);
+        }
+        let tail = blocks.remainder();
+        if !tail.is_empty() {
+            for (i, &b) in tail.iter().enumerate() {
+                h ^= (b as u64) << (8 * i);
+            }
+            h = h.wrapping_mul(M);
+        }
+        h = (h ^ h >> 47).wrapping_mul(M);
+        h ^= h >> 47;
+        let Some(registry) = read_u64(in_main(at)).filter(|&r| r != 0) else { return false };
+        let mut node = read_u64(registry + 8).unwrap_or(0);
+        while node != 0 {
+            let Some(key) = read_u64(node + 0x18) else { return false };
+            if key == h {
+                return true;
+            }
+            node = read_u64(node + if key < h { 8 } else { 0 }).unwrap_or(0);
+        }
+        false
+    }
+}
+
 /// A loaded file, held until dropped.
 pub struct Handle {
     /// The game's handle: it keeps a pointer into the resource system, so it does not move.
     raw: Box<[u64; 8]>,
     resource: u64,
+    /// The load context the resource was built from; the game's entry keeps its address.
+    _context: Option<Box<Context>>,
 }
 
 // The game's handle is let go of with the game's function; nothing in it belongs to the thread that loaded it.
@@ -76,6 +148,21 @@ impl Handle {
         arg[at.arg_name..at.arg_name + 8].copy_from_slice(&(REQUESTER.as_ptr() as u64).to_le_bytes());
         arg[at.arg_alignment..at.arg_alignment + 4].copy_from_slice(&ALIGNMENT.to_le_bytes());
         arg[at.arg_heap..at.arg_heap + 8].copy_from_slice(&read_u64(in_main(at.heap))?.to_le_bytes());
+        // A file named "<name>.<type>.<ext>" is loaded with a context naming the file and its type, as the game's parameter
+        // loader does: it cuts its own copy of the path at every dot, so the name is what precedes the first dot and the
+        // type what follows it; resources built from a context read it.
+        let context = match at.context_vtable.and_then(|vtable| ParameterFile::of(path).map(|f| (vtable, f))) {
+            Some((vtable, file)) => {
+                if !file.registered() {
+                    return None;
+                }
+                Some(Box::new(Context { words: [in_main(vtable) as u64, file.text.as_ptr() as u64, file.text[file.kind..].as_ptr() as u64], _text: file.text }))
+            }
+            None => None,
+        };
+        if let Some(c) = &context {
+            arg[at.arg_context..at.arg_context + 8].copy_from_slice(&(c.words.as_ptr() as u64).to_le_bytes());
+        }
         let mut raw = Box::new([0u64; 8]);
         raw[0] = 1;
         if let Some(vtable) = at.handle_vtable {
@@ -89,7 +176,7 @@ impl Handle {
                 &[raw.as_mut_ptr() as u64, name.as_ptr() as u64, arg.as_ptr() as u64, &mut status as *mut i32 as u64],
             )
         };
-        let handle = Handle { raw, resource };
+        let handle = Handle { raw, resource, _context: context };
         (resource != 0).then_some(handle)
     }
 
@@ -136,12 +223,6 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         let Some(a) = AT.get() else { return };
-        // A game-parameter resource is built from the context of the system that loads it (its parser object is made
-        // from that); without one it is only the file's bytes, and unloading it runs the resource's finish step on the
-        // missing object. It stays loaded: the game keeps one per file, so opening a file again finds it.
-        if a.contextual.is_some_and(|v| read_u64(self.resource) == Some(in_main(v) as u64)) && read_u64(self.resource + a.resource_content) == Some(0) {
-            return;
-        }
         // SAFETY: the game's release of the handle it loaded.
         unsafe { crate::guest::call(in_main(a.release) as usize, &[self.raw.as_mut_ptr() as u64]) };
     }
@@ -170,10 +251,12 @@ pub struct At {
     pub arg_name: usize,
     pub arg_alignment: usize,
     pub arg_heap: usize,
-    /// The vtable (a pointer to it) of the resource class that is built from its loader's context, and where a resource keeps
-    /// what it builds.
-    pub contextual: Option<usize>,
-    pub resource_content: u64,
+    /// The load context's class vtable (main + offset) and where the load argument holds the context's address; where a
+    /// game's parameter resources are built from one.
+    pub context_vtable: Option<usize>,
+    /// The static pointing at the registry of parameter types (main + offset), where the version has one.
+    pub type_registry: Option<usize>,
+    pub arg_context: usize,
     /// Its table of file sizes, where it is known.
     pub sizes: Option<SizesAt>,
 }
