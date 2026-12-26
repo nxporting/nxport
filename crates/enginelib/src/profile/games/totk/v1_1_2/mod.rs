@@ -203,7 +203,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         bone_parent: 0xa0,
         bone_local: 0x68,
         bone_world: 0x78,
-        set_bone_local: 0x50,
+        skeleton: 0x170,
+        skeleton_callback_bone: 0x4a,
+        skeleton_callback: 0x50,
+        callback_target: 0x130,
+        callback_object: 0x1e0,
+        callback_default: 0x45bd510,
+        callback_active: 0x2a3ee08,
+        changed: 0x12,
+        callback_flags: 0x354,
         material_count: 0xc8,
         material_name: 0xd8,
         material_param_name: 0xe8,
@@ -216,6 +224,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         descriptors: 0x20,
         param_type: 0x12,
     });
+    crate::profile::engines::modulesystem::editor::model_view::give_callback(mem_space.make_hle_trampoline(crate::hle!(crate::profile::engines::modulesystem::editor::model_view::callback(_, _))) as usize);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.give(crate::profile::engines::modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
