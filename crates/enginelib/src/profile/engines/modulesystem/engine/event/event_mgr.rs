@@ -12,8 +12,10 @@ pub struct At {
     pub request_size: usize,
     pub request_init: usize,
     pub request: usize,
-    /// The request's event name (a FixedSafeString: buffer pointer, then capacity).
+    /// The request's event name (a FixedSafeString) and the game's string copy (string, &source, length; -1 = to the end)
+    /// -> the length copied, cut to the buffer.
     pub request_name: usize,
+    pub string_copy: usize,
     /// The request's handles and their destructor (handle).
     pub request_handles: [usize; 2],
     pub handle_destroy: usize,
@@ -42,14 +44,10 @@ impl EventMgr {
         // node does; the buffer outlives every call.
         unsafe {
             crate::guest::call(in_main(a.request_init) as usize, &[base]);
-            let buf = read_u64(base + a.request_name as u64).unwrap_or(0);
-            let cap = crate::guest::memory::read_u32(base + a.request_name as u64 + 8).unwrap_or(0) as usize;
-            if buf == 0 || name.len() >= cap {
-                return false;
-            }
-            std::ptr::copy_nonoverlapping(name.as_ptr(), buf as *mut u8, name.len());
-            *((buf as usize + name.len()) as *mut u8) = 0;
-            let taken = crate::guest::call(in_main(a.request) as usize, &[self.0, base]) & 1 != 0;
+            let source = std::ffi::CString::new(name).unwrap_or_default();
+            let top = source.as_ptr() as u64;
+            let copied = crate::guest::call(in_main(a.string_copy) as usize, &[base + a.request_name as u64, &top as *const u64 as u64, u64::from(u32::MAX)]);
+            let taken = copied as u32 as usize == name.len() && crate::guest::call(in_main(a.request) as usize, &[self.0, base]) & 1 != 0;
             for h in a.request_handles {
                 crate::guest::call(in_main(a.handle_destroy) as usize, &[base + h as u64]);
             }
