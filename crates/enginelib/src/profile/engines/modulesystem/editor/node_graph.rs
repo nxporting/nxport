@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use dear_imgui_rs::Ui;
+use dear_imgui_rs::{MouseButton, Ui};
 use dear_node_editor::{FlowDirection, LinkId, NodeEditorUiExt, NodeId, PinId, PinKind, StyleColor, StyleVar};
 
 use crate::host::node_canvas;
@@ -71,6 +71,15 @@ pub fn show(ui: &Ui, slot: usize, key: u64, graph: &Graph) -> bool {
     node_canvas::with(slot, |editor| {
         let mut shown = SHOWN.with(|s| s.borrow()[slot]);
         let relayout = shown.key != Some(key);
+        // The pan (right or middle button) steers: the cursor hides and stays while the canvas pans.
+        let [cx, cy] = ui.cursor_screen_pos();
+        let [cw, ch] = ui.content_region_avail();
+        let [mx, my] = ui.io().mouse_pos();
+        let inside = ui.is_window_hovered() && mx >= cx && my >= cy && mx < cx + cw && my < cy + ch;
+        let panning = crate::host::workspace::canvas_steers() && (ui.is_mouse_down(MouseButton::Right) || ui.is_mouse_down(MouseButton::Middle));
+        if inside || panning {
+            crate::host::workspace::ask_canvas_steers();
+        }
         let frame = ui.node_editor(editor, format!("##graph{slot}"), [0.0, 0.0]);
         if relayout {
             for (i, p) in layout(graph).into_iter().enumerate() {
