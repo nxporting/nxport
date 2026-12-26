@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) ff0d86c2 terrain sculpt brush, 78619a41 walks audit (placement index, per-array checks), 7405a943 nav viewer depth-tested: guest-side; Windows only a build.
 - (mac-worker) S3 parameter registry (ares/param_registry.rs PathOf, splatoon3/v1_0_0.rs): guest-side; Windows only a build.
 - (mac-worker) terrain normals re-rendered by the game's own pass after edits (engine/terrain/normal_map.rs): guest-side; Windows only a build.
 - (mac-worker) TerrainArc saves raise the RSTB entry (editor/height_save.rs): guest-side; Windows only a build.
