@@ -242,18 +242,57 @@ fn install_menu(app: &NSApplication, mtm: MainThreadMarker) {
         Entry::Note(text) => note(m, text),
         Entry::Separator => separator(m),
         Entry::Controls => {
-            command(m, "Controls…", id::CONTROLS);
+            command(m, "Edit Controls…", id::CONTROLS);
             command(m, "Reset Controls to Defaults", id::RESET_CONTROLS);
         }
         Entry::Sub(..) => {}
     };
+    // An item AppKit handles itself (the action goes up the responder chain to NSApplication / the key window).
+    let standard = |m: &NSMenu, title: &str, action: objc2::runtime::Sel, key: &str, modifiers: Option<objc2_app_kit::NSEventModifierFlags>| {
+        let i = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), &NSString::from_str(key))
+        };
+        if let Some(mask) = modifiers {
+            i.setKeyEquivalentModifierMask(mask);
+        }
+        m.addItem(&i);
+    };
     let bar = NSMenu::new(mtm);
-    // The app menu opens with the Controls window, as a Mac app's settings (⌘,).
+    // The app menu as every Mac app's: About, the settings window (Controls, ⌘,), Hide / Hide Others / Show All, then Quit.
+    let app_name = crate::profile::app_title();
     let head = |m: &NSMenu| {
+        standard(m, &format!("About {app_name}"), sel!(orderFrontStandardAboutPanel:), "", None);
+        separator(m);
         m.addItem(&new_item("Controls…", id::CONTROLS, ","));
         separator(m);
+        standard(m, &format!("Hide {app_name}"), sel!(hide:), "h", None);
+        standard(
+            m,
+            "Hide Others",
+            sel!(hideOtherApplications:),
+            "h",
+            Some(objc2_app_kit::NSEventModifierFlags::Command | objc2_app_kit::NSEventModifierFlags::Option),
+        );
+        standard(m, "Show All", sel!(unhideAllApplications:), "", None);
+        separator(m);
     };
-    fill(&bar, &menu::bar(), mtm, Some(&head), &leaf);
+    let entries = menu::bar();
+    fill(&bar, &entries, mtm, Some(&head), &leaf);
+    // The Window menu: Minimize (⌘M) and Zoom, before Help as on every Mac app; AppKit lists the open windows in it.
+    let window_menu = NSMenu::new(mtm);
+    window_menu.setTitle(&NSString::from_str("Window"));
+    standard(&window_menu, "Minimize", sel!(performMiniaturize:), "m", None);
+    standard(&window_menu, "Zoom", sel!(performZoom:), "", None);
+    let window_item = NSMenuItem::new(mtm);
+    window_item.setTitle(&NSString::from_str("Window"));
+    window_item.setSubmenu(Some(&window_menu));
+    let help_at = bar.numberOfItems() - 1;
+    bar.insertItem_atIndex(&window_item, help_at);
+    app.setWindowsMenu(Some(&window_menu));
+    // The last menu is Help (menu::bar): AppKit adds its search field there.
+    if let Some(help) = bar.itemAtIndex(bar.numberOfItems() - 1).and_then(|i| i.submenu()) {
+        app.setHelpMenu(Some(&help));
+    }
     app.setMainMenu(Some(&bar));
 }
 

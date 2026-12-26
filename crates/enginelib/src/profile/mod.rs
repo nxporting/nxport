@@ -483,6 +483,15 @@ pub fn presented_aspect() -> Option<f64> {
 
 /// The size the game renders its 3D scene at (resolution scaling's size classes), where its profile knows how to read
 /// it. None: unknown, so nothing scales.
+/// Whether the running game's profile reports its scene size, so Graphics > Rendering Resolution applies to it.
+pub fn reports_scene_size() -> bool {
+    match active().kind {
+        GameKind::BotW => botw::render_size::installed(),
+        GameKind::Splatoon3 => true,
+        _ => false,
+    }
+}
+
 pub fn scene_size() -> Option<(u32, u32)> {
     match active().kind {
         GameKind::BotW => botw::render_size::scene_size(),

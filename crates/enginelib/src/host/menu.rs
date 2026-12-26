@@ -1,17 +1,15 @@
 // The game window's menus, the same on every desktop host: what each item is, whether it is checked or available, and
-// what choosing it does. The hosts draw them (host/menu_win.rs with Win32, host/display.rs with AppKit) and handle the
-// few things only their window can do (Action). The menus follow the layers of a Switch title running here, so where an
-// option is says what it changes:
+// what choosing it does. The hosts draw them (host/menu_win.rs with Win32, host/display.rs with AppKit) and add what is
+// their platform's own (the Mac's app and Window menus, Windows' File > Exit). The menus are by task:
 //
-//   nxport    the app: folders, restart, quit
-//   System    what Horizon tells the title about the console (am: docked or handheld)
-//   Display   how frames reach the screen (vi, and the host's window and swapchain): vsync, the frame-rate limit
-//   Graphics  the GPU library the title calls (nvn): shader compilation
-//   Audio     audren / audout output on the host's device
-//   Input     hid: the controller layout the title sees, vibration, the touch screen, the key and controller bindings
-//   <title>   the running title's own code and data: nxport's patches for it, its mods and cheats, its save data
-//   Debug     the title's development switches: its debug camera, and what edit mode sets (HUD, weather, ...)
-//   Tools     diagnostics
+//   nxport / File  quitting (the Mac adds About, Controls…, Hide)
+//   Game           the console mode, restarting, mods and cheats, the running title's own options
+//   View           the window and what it shows over the game: full screen, size, overlays
+//   Graphics       how the picture is rendered and paced: resolution, filtering, shaders, frame rate, vsync
+//   Controls       bindings, button layout, vibration, mouse and touch
+//   Audio          mute and volume
+//   Debug          the title's development switches, where its profile has any
+//   Help           the log and the game's folders
 //
 // Switches apply at once and are kept in the game's settings file (host/live.rs, config::remember).
 
@@ -136,16 +134,95 @@ fn sub(label: impl Into<String>, entries: Vec<Entry>) -> Entry {
     Entry::Sub(label.into(), entries)
 }
 
-/// The menu bar every desktop host shows, as the running title and the app's mods make it now.
+/// The menu bar every desktop host shows, as the running title and the app's mods make it now. Menus are by task: the
+/// game and its options, what the window shows, how the GPU renders, the controls, the sound, then help.
 pub fn bar() -> Vec<Entry> {
     use Entry::Separator;
+    vec![
+        sub("nxport", vec![item("Quit", id::QUIT)]),
+        sub("Game", game()),
+        sub(
+            "View",
+            vec![
+                item("Full Screen", id::FULL_SCREEN),
+                sub("Window Size", SIZES.iter().map(|&h| item(&window_size_label(h), id::SIZE + h as u16)).collect()),
+                Separator,
+                item("Performance Overlay", id::PERF_OVERLAY),
+                item("Frame Rate in Title Bar", id::FPS_TITLE),
+                item("Shader Compile Progress", id::SHADER_INDICATOR),
+            ],
+        ),
+        sub("Graphics", graphics()),
+        sub(
+            "Controls",
+            vec![
+                Entry::Controls,
+                Separator,
+                sub(
+                    "Button Layout",
+                    vec![
+                        choice("Match Button Letters (A is the button marked A)", id::BY_LABEL),
+                        choice("Match Switch Positions (A is the right face button)", id::BY_POSITION),
+                    ],
+                ),
+                sub(
+                    "Vibration",
+                    std::iter::once(choice("Off", id::VIBRATION))
+                        .chain(STRENGTHS.iter().map(|&v| choice(format!("{v}%"), id::STRENGTH + v as u16)))
+                        .collect(),
+                ),
+                Separator,
+                item("Mouse Look (F8 releases the mouse)", id::MOUSE_LOOK),
+                item("Use Mouse as Touch Screen", id::TOUCH),
+                item("Right Stick Tilts the Controller", id::STICK_TILT),
+            ],
+        ),
+        sub("Audio", vec![item("Mute", id::MUTE), sub("Volume", VOLUMES.iter().map(|&v| choice(format!("{v}%"), id::VOLUME + v as u16)).collect())]),
+    ]
+    .into_iter()
+    .chain(debug())
+    .chain([sub("Help", help())])
+    .collect()
+}
+
+/// The Game menu: the console mode, restarting, mods and cheats, then the running title's own options.
+fn game() -> Vec<Entry> {
+    use Entry::Separator;
+    let mut entries = vec![
+        sub("Console Mode", vec![choice("Docked (1920 × 1080)", id::DOCKED), choice("Handheld (1280 × 720)", id::HANDHELD)]),
+        item("Restart Game", id::RESTART),
+        Separator,
+    ];
+    let mods = mods();
+    let mut listed: Vec<Entry> =
+        mods.iter().take(MODS as usize).enumerate().map(|(i, (name, code))| item(&mod_label(name, *code), id::MOD + i as u16)).collect();
+    if listed.is_empty() {
+        listed.push(Entry::Note("None installed".into()));
+    } else {
+        listed.extend([Separator, Entry::Note("Code mods that cannot change live apply after Restart Game".into())]);
+    }
+    entries.push(sub("Mods", listed));
+    let cheats = cheats();
+    if !cheats.is_empty() {
+        entries.push(sub("Cheats", cheats));
+    }
+    let title = title_options();
+    if !title.is_empty() {
+        entries.push(Separator);
+        entries.push(Entry::Note(title_label()));
+        entries.extend(title);
+    }
+    entries
+}
+
+/// The running title's own options (nxport's patches for it), as the Game menu lists them.
+fn title_options() -> Vec<Entry> {
     let mut title = Vec::new();
     if crate::profile::is_totk() {
         title.extend([
             item("Variable Frame Rate", id::REAL_TIME),
             item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT),
             item("Exact Mouse Aim (Experimental)", id::EXACT_MOUSE_AIM),
-            Separator,
         ]);
     } else if crate::profile::active().kind == crate::profile::GameKind::BotW {
         title.push(item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT));
@@ -164,19 +241,9 @@ pub fn bar() -> Vec<Entry> {
                     .collect(),
             ));
         }
-        if crate::profile::games::botw::render_size::installed() && crate::gpu::try_backend().is_some_and(|b| b.scales_render_targets()) {
-            title.push(sub(
-                "Resolution (next launch)",
-                RESOLUTIONS
-                    .iter()
-                    .map(|&k| choice(if k == 1 { "Game's own".to_string() } else { format!("{k}x") }, id::RESOLUTION + k as u16))
-                    .collect(),
-            ));
-        }
-        title.push(Separator);
     }
     if let Some(why) = crate::profile::engines::unity::detected().then(crate::profile::engines::unity::unavailable).flatten() {
-        title.extend([item(&format!("Unity settings: unavailable ({why})"), id::UNITY_UNAVAILABLE), Separator]);
+        title.push(item(&format!("Unity settings: unavailable ({why})"), id::UNITY_UNAVAILABLE));
     } else if crate::profile::engines::unity::detected() {
         title.extend([
             sub(
@@ -206,88 +273,78 @@ pub fn bar() -> Vec<Entry> {
                     .map(|(i, &p)| choice(if p == 100 { "Game's own".to_string() } else { format!("{p}%") }, id::UNITY_LOD_BIAS + i as u16))
                     .collect(),
             ),
-            Separator,
         ]);
     }
-    let mods = mods();
-    let mut listed: Vec<Entry> =
-        mods.iter().take(MODS as usize).enumerate().map(|(i, (name, code))| item(&mod_label(name, *code), id::MOD + i as u16)).collect();
-    if listed.is_empty() {
-        listed.push(Entry::Note("None".into()));
+    title
+}
+
+/// The Graphics menu: how sharp the picture is rendered, then how fast and how evenly frames reach the screen.
+fn graphics() -> Vec<Entry> {
+    use Entry::Separator;
+    let mut entries = Vec::new();
+    if crate::profile::reports_scene_size() && crate::gpu::try_backend().is_some_and(|b| b.scales_render_targets()) {
+        let mut sizes: Vec<Entry> = RESOLUTIONS.iter().map(|&k| choice(resolution_label(k), id::RESOLUTION + k as u16)).collect();
+        sizes.extend([Separator, Entry::Note("Applies after Restart Game".into())]);
+        entries.push(sub("Rendering Resolution", sizes));
     }
-    title.push(sub("Mods (code mods apply now where supported, else at the next launch)", listed));
-    let cheats = cheats();
-    if !cheats.is_empty() {
-        title.push(sub("Cheats", cheats));
+    entries.extend([
+        sub("Texture Filtering", ANISOTROPIES.iter().map(|&n| choice(anisotropy_label(n), id::ANISOTROPY + n as u16)).collect()),
+        item("Compile Shaders in Background", id::ASYNC_SHADERS),
+        Separator,
+        sub("Frame Rate Limit", LIMITS.iter().map(|&fps| choice(limit_label(fps), id::LIMIT + fps as u16)).collect()),
+        item("VSync", id::VSYNC),
+        sub(
+            "Frame Pacing",
+            [choice("Even", id::PRESENT), choice("Variable Refresh (VRR display, full screen)", id::PRESENT + 1)]
+                .into_iter()
+                // The display link is macOS's (gpu::metal::display_link).
+                .chain(cfg!(target_vendor = "apple").then(|| choice("Display-Synced", id::PRESENT + 2)))
+                .collect(),
+        ),
+        item("Reduce Input Lag", id::LOW_LATENCY),
+    ]);
+    entries
+}
+
+/// The Help menu: the log, the game's folders, and the frame-history capture where captures are on.
+fn help() -> Vec<Entry> {
+    use Entry::Separator;
+    let mut entries = vec![
+        item(&folder_label("Log"), id::LOG),
+        Separator,
+        item(&folder_label("Game Data"), id::DATA_FOLDER),
+        item(&folder_label("Save Data"), id::SAVE_FOLDER),
+        item(&folder_label("Shader Cache"), id::SHADER_CACHE),
+    ];
+    if crate::settings::get().dump.captures {
+        entries.extend([Separator, item("Capture Frame History", id::CAPTURE)]);
     }
-    title.push(item("Open Save Data Folder", id::SAVE_FOLDER));
-    vec![
-        sub("nxport", vec![item("Open Game Data Folder", id::DATA_FOLDER), Separator, item("Restart", id::RESTART), item("Quit", id::QUIT)]),
-        sub("System", vec![choice("Docked (1080p)", id::DOCKED), choice("Handheld (720p)", id::HANDHELD)]),
-        sub(
-            "Display",
-            vec![
-                item("VSync", id::VSYNC),
-                item("Low Latency", id::LOW_LATENCY),
-                item("Performance Overlay", id::PERF_OVERLAY),
-                item("Shader Compile Indicator", id::SHADER_INDICATOR),
-                sub("Frame Rate Limit", LIMITS.iter().map(|&fps| choice(limit_label(fps), id::LIMIT + fps as u16)).collect()),
-                sub(
-                    "Presentation",
-                    [
-                        choice("Standard", id::PRESENT),
-                        choice("Adaptive (variable-refresh displays, full screen)", id::PRESENT + 1),
-                    ]
-                    .into_iter()
-                    // The display link is macOS's (gpu::metal::display_link).
-                    .chain(cfg!(target_vendor = "apple").then(|| choice("Display Link", id::PRESENT + 2)))
-                    .collect(),
-                ),
-                Separator,
-                item("Full Screen", id::FULL_SCREEN),
-                sub("Window Size", SIZES.iter().map(|&h| item(&format!("{h}p"), id::SIZE + h as u16)).collect()),
-                item("Frame Rate in Title Bar", id::FPS_TITLE),
-            ],
-        ),
-        sub(
-            "Graphics",
-            vec![
-                item("Asynchronous Shader Compilation", id::ASYNC_SHADERS),
-                sub("Anisotropic Filtering", ANISOTROPIES.iter().map(|&n| choice(anisotropy_label(n), id::ANISOTROPY + n as u16)).collect()),
-                Separator,
-                item("Open Shader Cache Folder", id::SHADER_CACHE),
-            ],
-        ),
-        sub("Audio", vec![item("Mute", id::MUTE), sub("Volume", VOLUMES.iter().map(|&v| choice(format!("{v}%"), id::VOLUME + v as u16)).collect())]),
-        sub(
-            "Input",
-            vec![
-                sub(
-                    "Button Layout",
-                    vec![
-                        choice("By Label (A is the button marked A)", id::BY_LABEL),
-                        choice("By Position (as on a Switch controller)", id::BY_POSITION),
-                    ],
-                ),
-                item("Vibration", id::VIBRATION),
-                sub("Vibration Strength", STRENGTHS.iter().map(|&v| choice(format!("{v}%"), id::STRENGTH + v as u16)).collect()),
-                Separator,
-                item("Touch Screen with Mouse", id::TOUCH),
-                item("Mouse Look (F8 frees the mouse)", id::MOUSE_LOOK),
-                item("Right Stick Also Tilts the Controller", id::STICK_TILT),
-                Separator,
-                Entry::Controls,
-            ],
-        ),
-        sub(title_label(), title),
-    ]
-    .into_iter()
-    .chain(debug())
-    .chain([sub(
-        "Tools",
-        crate::settings::get().dump.captures.then(|| item("Capture Frame History", id::CAPTURE)).into_iter().chain([item("Open Log", id::LOG)]).collect(),
-    )])
-    .collect()
+    entries
+}
+
+/// "Show <what> in Finder" on macOS, "Open <what> Folder" elsewhere.
+fn folder_label(what: &str) -> String {
+    if cfg!(target_vendor = "apple") {
+        format!("Show {what} in Finder")
+    } else {
+        format!("Open {what} Folder")
+    }
+}
+
+/// A window size choice: the 16:9 size of that height.
+fn window_size_label(height: u32) -> String {
+    format!("{} × {height}", height * 16 / 9)
+}
+
+/// A rendering resolution choice: the screen size of the console mode times the scale.
+fn resolution_label(k: u32) -> String {
+    let (w, h) = if crate::horizon::oe::is_handheld() { (1280, 720) } else { (1920, 1080) };
+    let (w, h) = (w * k, h * k);
+    match k {
+        1 => format!("{w} × {h} (native)"),
+        _ if h == 2160 => format!("{w} × {h} (4K)"),
+        _ => format!("{w} × {h}"),
+    }
 }
 
 /// The title's development switches, where its profile has any.
@@ -445,7 +502,7 @@ pub fn unreachable(fps: u32) -> Option<&'static str> {
 
 pub fn limit_label(fps: u32) -> String {
     if fps == 30 {
-        "30 fps (stock)".to_string()
+        "30 fps (original)".to_string()
     } else {
         format!("{fps} fps")
     }
@@ -456,7 +513,7 @@ pub fn anisotropy_label(samples: u32) -> String {
     if samples <= 1 {
         "Game's own".to_string()
     } else {
-        format!("{samples}x")
+        format!("{samples}×")
     }
 }
 
@@ -531,8 +588,8 @@ pub fn checked(cmd: u16) -> Option<bool> {
         c if (id::VOLUME..id::VOLUME + 101).contains(&c) => (c - id::VOLUME) as u32 == live::volume(),
         id::BY_LABEL => !ab,
         id::BY_POSITION => ab,
-        id::VIBRATION => live::rumble(),
-        c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => (c - id::STRENGTH) as u32 == live::rumble_percent(),
+        id::VIBRATION => !live::rumble(),
+        c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => live::rumble() && (c - id::STRENGTH) as u32 == live::rumble_percent(),
         id::TOUCH => live::touch(),
         id::REAL_TIME => live::real_time_speed(),
         id::DYNAMIC_ASPECT => live::dynamic_aspect(),
@@ -564,7 +621,6 @@ pub fn checked(cmd: u16) -> Option<bool> {
 pub fn enabled(cmd: u16) -> bool {
     match cmd {
         c if (id::LIMIT..id::LIMIT + 200).contains(&c) => unreachable((c - id::LIMIT) as u32).is_none(),
-        c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => live::rumble(),
         // Exact aim works through mouse look.
         id::EXACT_MOUSE_AIM => live::mouse_look(),
         id::UNITY_UNAVAILABLE => false,
@@ -656,7 +712,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
             let k = (c - id::RESOLUTION) as u32;
             RESOLUTION_CHOSEN.store(k, std::sync::atomic::Ordering::Relaxed);
             crate::config::remember(|s| s.graphics.resolution_scale = Some(k));
-            println!("[+] Graphics: resolution {k}x from the next launch");
+            println!("[+] Graphics: rendering resolution {} after a restart", resolution_label(k));
         }
         c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => {
             let p = (c - id::DRAW_DISTANCE) as u32 * 25;
@@ -684,8 +740,11 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
             let p = cmd == id::BY_POSITION;
             live::set_swaps(p, p);
         }
-        id::VIBRATION => live::set_rumble(!live::rumble()),
-        c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => live::set_rumble_percent((c - id::STRENGTH) as u32),
+        id::VIBRATION => live::set_rumble(false),
+        c if (id::STRENGTH..id::STRENGTH + 201).contains(&c) => {
+            live::set_rumble(true);
+            live::set_rumble_percent((c - id::STRENGTH) as u32);
+        }
         id::TOUCH => live::set_touch(!live::touch()),
         id::REAL_TIME => live::set_real_time_speed(!live::real_time_speed()),
         id::DYNAMIC_ASPECT => live::set_dynamic_aspect(!live::dynamic_aspect()),

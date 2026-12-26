@@ -67,7 +67,8 @@ unsafe fn sub(parent: *mut c_void, text: &str, fill: impl FnOnce(*mut c_void)) {
     AppendMenuW(parent, MF_POPUP, m as usize, wide(text).as_ptr());
 }
 
-/// The menus of menu::bar as Win32 popups; the shortcuts shown beside items are Windows' own (F11, F9).
+/// The menus of menu::bar as Win32 popups; what is Windows' own: the shortcuts shown beside items (F11, F9, Alt+F4),
+/// the first menu as File with Exit, and the bindings listed in the menu (there is no Controls window).
 unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
     for e in entries {
         match e {
@@ -75,6 +76,7 @@ unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
                 let text = match *id {
                     id::FULL_SCREEN => format!("{label}\tF11"),
                     id::CAPTURE => format!("{label}\tF9"),
+                    id::QUIT => "Exit\tAlt+F4".to_string(),
                     _ => label.clone(),
                 };
                 if *choice {
@@ -89,7 +91,7 @@ unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
             menu::Entry::Separator => separator(menu_handle),
             menu::Entry::Sub(label, inner) => sub(menu_handle, label, |m| fill(m, inner)),
             // No Controls window here: each input in turn, set by the next key, mouse or controller button.
-            menu::Entry::Controls => sub(menu_handle, "Controls", |l| {
+            menu::Entry::Controls => sub(menu_handle, "Bindings", |l| {
                 for (i, s) in input::SWITCH_INPUTS.iter().enumerate() {
                     item(l, id::BIND + i as u16, &menu::bind_label(*s));
                 }
@@ -103,7 +105,12 @@ unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
 pub fn attach(hwnd: usize) {
     unsafe {
         let bar = CreateMenu();
-        fill(bar, &menu::bar());
+        let mut entries = menu::bar();
+        // The app's menu is Windows' File menu.
+        if let Some(menu::Entry::Sub(label, _)) = entries.first_mut() {
+            *label = "File".to_string();
+        }
+        fill(bar, &entries);
         BAR.store(bar as usize, Ordering::Relaxed);
         let wrapped: unsafe extern "system" fn(usize, u32, usize, isize) -> isize = window_proc;
         PREVIOUS.store(SetWindowLongPtrW(hwnd, GWLP_WNDPROC, wrapped as usize as isize), Ordering::Release);
