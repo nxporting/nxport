@@ -658,10 +658,6 @@ fn collision(ui: &Ui) {
         ui.text_disabled("Collision is hidden (View > Draw collision).");
         return;
     }
-    let (mut distance, farthest) = physics_draw::distance();
-    if ui.slider("Distance (m)", 0.0, farthest, &mut distance) {
-        physics_draw::set_distance(distance);
-    }
     for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
         let mut on = physics_draw::world_shown(world);
         if ui.checkbox(format!("{name}##col_world{world}"), &mut on) {
@@ -704,10 +700,6 @@ fn navmesh(ui: &Ui) {
     if !navmesh_draw::shown() {
         ui.text_disabled("The nav mesh is hidden (View).");
         return;
-    }
-    let (mut distance, farthest) = navmesh_draw::distance();
-    if ui.slider("Distance (m)", 0.0, farthest, &mut distance) {
-        navmesh_draw::set_distance(distance);
     }
     let (sections, materials) = navmesh_draw::stats();
     ui.text(format!("Sections loaded: {sections}"));

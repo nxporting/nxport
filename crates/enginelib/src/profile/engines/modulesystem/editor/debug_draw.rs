@@ -4,8 +4,10 @@
 // everything.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use crate::profile::engines::modulesystem::editor::physics_draw;
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
@@ -45,10 +47,60 @@ pub struct DrawnRail {
 
 static RAILS: Mutex<Vec<DrawnRail>> = Mutex::new(Vec::new());
 
-/// The rails drawn while the editor has focus.
+/// The rails drawn while the editor has focus. Each rail's curve is made into a retained mesh (physics_draw's line sets)
+/// when it first shows or changes, not every frame.
 pub fn show_rails(rails: Vec<DrawnRail>) {
+    use std::hash::{Hash, Hasher};
+    let hashes: Vec<u64> = rails
+        .iter()
+        .map(|r| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            r.selected.hash(&mut h);
+            for p in &r.pieces {
+                p.iter().flatten().map(|v| v.to_bits()).for_each(|b| b.hash(&mut h));
+            }
+            h.finish()
+        })
+        .collect();
+    let mut made = RAIL_HASHES.lock().unwrap();
+    let mut sets = Vec::new();
+    for (i, (r, h)) in rails.iter().zip(&hashes).enumerate() {
+        if made.get(i) == Some(h) {
+            continue;
+        }
+        let mut points: Vec<Vec3> = Vec::new();
+        let mut edges: Vec<[u32; 2]> = Vec::new();
+        for &[a, b, c, e] in &r.pieces {
+            // Straight where it has no handles.
+            let steps = if b == a && c == e { 1 } else { CIRCLE };
+            let at = |t: f32| -> Vec3 {
+                let u = 1.0 - t;
+                std::array::from_fn(|k| u * u * u * a[k] + 3.0 * u * u * t * b[k] + 3.0 * u * t * t * c[k] + t * t * t * e[k])
+            };
+            let mut prev = points.len() as u32;
+            points.push(a);
+            for i in 1..=steps {
+                points.push(at(i as f32 / steps as f32));
+                edges.push([prev, points.len() as u32 - 1]);
+                prev = points.len() as u32 - 1;
+            }
+        }
+        let Some(&origin) = points.first() else { continue };
+        let vertices = points.iter().map(|p| std::array::from_fn(|k| p[k] - origin[k])).collect();
+        sets.push((i as u64, physics_draw::LineSet { origin, vertices, edges }, if r.selected { SELECTED_COLOR } else { COLOR }));
+    }
+    *made = hashes;
+    let keep: std::collections::HashSet<u64> = (0..rails.len() as u64).collect();
+    let selected: BTreeSet<u64> = rails.iter().enumerate().filter(|(_, r)| r.selected).map(|(i, _)| i as u64).collect();
+    *SELECTED_RAILS.lock().unwrap() = selected;
+    physics_draw::retain_line_sets(RAIL_OWNER, sets, &keep);
     let _old = std::mem::replace(&mut *RAILS.lock().unwrap(), rails);
 }
+
+/// The owner of the rails among physics_draw's retained lines.
+const RAIL_OWNER: u8 = 2;
+static RAIL_HASHES: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static SELECTED_RAILS: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
 static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
@@ -341,27 +393,13 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
     }
     let view = (camera + l().camera_matrix) as *const [f32; 12];
     let proj = (projection + l().projection_matrix) as *const [f32; 16];
+    let selected = SELECTED_RAILS.lock().unwrap().clone();
     for on_top in [false, true] {
+        physics_draw::draw_line_sets(ctx, RAIL_OWNER, |id| selected.contains(&id) == on_top, on_top, view, proj);
         if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
             return;
         }
-        let color = if on_top { SELECTED_COLOR } else { COLOR };
         let width = width();
-        for piece in rails.iter().filter(|r| r.selected == on_top).flat_map(|r| &r.pieces) {
-            let [a, b, c, e] = *piece;
-            // Straight where it has no handles.
-            let steps = if b == a && c == e { 1 } else { CIRCLE };
-            let at = |t: f32| {
-                let u = 1.0 - t;
-                std::array::from_fn(|k| u * u * u * a[k] + 3.0 * u * u * t * b[k] + 3.0 * u * t * t * c[k] + t * t * t * e[k])
-            };
-            let mut prev = a;
-            for i in 1..=steps {
-                let next: Vec3 = at(i as f32 / steps as f32);
-                DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
-                prev = next;
-            }
-        }
         // The selected point's handle, through the point, over everything.
         if on_top {
             for [at, back, out] in rails.iter().filter_map(|r| r.handle) {
