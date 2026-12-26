@@ -43,6 +43,13 @@ pub fn height_at(tree: &TileTree, x: f32, z: f32) -> Option<(f32, f32)> {
     Some((low + (high - low) * (top * (1.0 - fv) + bottom * fv) / 65535.0, spacing))
 }
 
+/// `tile` as the loaded tiles have it now (its resource moves when the game loads it again), None where it is not loaded: the
+/// tile at its centre or one of those above it.
+fn loaded_as(tree: &TileTree, tile: &Tile) -> Option<Tile> {
+    let found = tree.tile_at(tile.center[0], tile.center[1])?;
+    std::iter::once(found.clone()).chain(tree.tiles_above(&found)).find(|t| t.entry == tile.entry)
+}
+
 /// The tiles edited since this was made.
 #[derive(Default)]
 pub struct HeightEdit {
@@ -146,7 +153,7 @@ impl HeightEdit {
         let tree = TileTree::current().ok_or("no terrain is loaded")?;
         let mut done = 0;
         for (tile, was) in undo.tiles.values() {
-            let Some(now) = tree.tile_at(tile.center[0], tile.center[1]).filter(|t| t.entry == tile.entry) else { continue };
+            let Some(now) = loaded_as(&tree, tile) else { continue };
             let view = now.resource.view(0).ok_or("a tile has no height view")?;
             for (&(col, row), &texel) in was {
                 // SAFETY: a texel of a loaded tile, in the game's texture memory.
@@ -211,9 +218,7 @@ impl HeightEdit {
     pub fn file_of(tile: &Tile) -> Result<Vec<u8>, String> {
         let tree = TileTree::current().ok_or("no terrain is loaded")?;
         let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
-        if tree.tile_at(tile.center[0], tile.center[1]).is_none_or(|t| t.entry != tile.entry) {
-            return Err("an edited tile is no longer loaded (move the camera back to it to save)".into());
-        }
+        let tile = &loaded_as(&tree, tile).ok_or("an edited tile is no longer loaded (move the camera back to it to save)")?;
         let view = tile.resource.view(0).ok_or("a tile has no height view")?;
         let heights = texels(&view).ok_or("a tile's heights could not be read")?;
         codec.encode(&heights, view.inner_width, (view.width - view.inner_width) / 2)
