@@ -2,7 +2,7 @@
 // ".gyml", as a file's $parent names its parent) is cut into its name and type and found among the files the game keeps,
 // loaded if it has none, and handed out counted. The game's own path for a file is its name, its type and ".bgyml".
 
-use crate::guest::memory::read_u64;
+use crate::guest::memory::{read_cstr, read_u64};
 use crate::profile::given::in_main;
 
 /// A parameter file the registry handed out, held until dropped.
@@ -36,13 +36,24 @@ impl ParamFile {
     /// The path in a pack of the file whose game object is `object`, built as the game builds it (name, type, ".bgyml").
     fn path_of(object: u64) -> Option<String> {
         let at = AT.get()?;
-        let mut text = [0u8; 0x100];
-        // The game's text buffer: its address and its size.
-        let mut buffer: [u64; 2] = [text.as_mut_ptr() as u64, 0x100];
-        // SAFETY: the game's formatter of a parameter file's path, with the file and a text buffer.
-        unsafe { crate::guest::call(in_main(at.path_of) as usize, &[object, buffer.as_mut_ptr() as u64]) };
-        let end = text.iter().position(|&b| b == 0)?;
-        std::str::from_utf8(&text[..end]).ok().map(str::to_string)
+        match at.path_of {
+            PathOf::Function(function) => {
+                let mut text = [0u8; 0x100];
+                // The game's text buffer: its address and its size.
+                let mut buffer: [u64; 2] = [text.as_mut_ptr() as u64, 0x100];
+                // SAFETY: the game's formatter of a parameter file's path, with the file and a text buffer.
+                unsafe { crate::guest::call(in_main(function) as usize, &[object, buffer.as_mut_ptr() as u64]) };
+                let end = text.iter().position(|&b| b == 0)?;
+                std::str::from_utf8(&text[..end]).ok().map(str::to_string)
+            }
+            PathOf::Parts { name, type_slot } => {
+                let content = read_u64(object + at.content)?;
+                let function = read_u64(read_u64(content)? + type_slot)?;
+                // SAFETY: the content's type name, a virtual function of no other argument.
+                let kind = unsafe { crate::guest::call(function as usize, &[content]) };
+                Some(format!("{}.{}.bgyml", read_cstr(read_u64(object + name)?, 0x100)?, read_cstr(kind, 0x100)?))
+            }
+        }
     }
 
     /// The paths of the file and of the files it takes values from ($parent, which the game resolved when it loaded the
@@ -72,6 +83,15 @@ impl Drop for ParamFile {
     }
 }
 
+/// How a version makes a file's path.
+pub enum PathOf {
+    /// A function of the game's: (file, text buffer).
+    Function(usize),
+    /// The game formats the file's name (the text pointer at `name` in the file) and the type its content names (the
+    /// content's virtual function at `type_slot`) itself, with ".bgyml".
+    Parts { name: u64, type_slot: u64 },
+}
+
 /// Where a version keeps them (main + offset).
 pub struct At {
     /// The static holding the registry.
@@ -80,8 +100,8 @@ pub struct At {
     pub by_reference: usize,
     /// Lets a counted reference go.
     pub release: usize,
-    /// Formats a file's path: (file, text buffer).
-    pub path_of: usize,
+    /// How a file's path is made.
+    pub path_of: PathOf,
     /// A file's content (its member in the file), and the member of the content that holds the parent file.
     pub content: u64,
     pub parent: u64,

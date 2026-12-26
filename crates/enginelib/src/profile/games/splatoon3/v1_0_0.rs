@@ -111,6 +111,19 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             apply_env_set: 0x371d7d8,
         },
     );
+    // The registry of parameter files (the static at main+0x599aec0, through the pointer at main+0x5790570 that main+0x2937fa8
+    // reads it by), its lookup by reference (cuts the name and type with main+0x38a406c, finds or loads with main+0x38a2248),
+    // its release; a file's name text is at +0x40 and its content at +0x158 (main+0x38b27d8 formats the path from them, the
+    // type from the content's virtual function at +0x60), the parent file's object at +0x10 of the content (main+0x131f254
+    // follows it as TotK 1.1.2's main+0xcfab74 does).
+    crate::profile::engines::modulesystem::ares::param_registry::AT.give(crate::profile::engines::modulesystem::ares::param_registry::At {
+        registry: 0x599aec0,
+        by_reference: 0x38a2518,
+        release: 0x38a15e8,
+        path_of: crate::profile::engines::modulesystem::ares::param_registry::PathOf::Parts { name: 0x40, type_slot: 0x60 },
+        content: 0x158,
+        parent: 0x10,
+    });
     crate::profile::engines::modulesystem::engine::module::module_system::install(
         base,
         mem_space,
