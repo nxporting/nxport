@@ -296,7 +296,8 @@ fn refresh() {
             .collect();
         *ORIGINS.lock().unwrap() = now;
     }
-    let now = actor_mgr::changes();
+    // Rebuilt when the registry changes or the editor adds / loses an entry.
+    let now = actor_mgr::changes().wrapping_add((super::live_edits::all().len() as u64) << 48);
     if LISTED_AT.swap(now, Ordering::Relaxed) == now {
         return;
     }
@@ -304,7 +305,7 @@ fn refresh() {
     let hidden = HIDDEN.lock().unwrap().clone();
     let mut types: std::collections::BTreeMap<String, usize> = Default::default();
     // SAFETY: as part of the game's frame, on its thread.
-    let list: Vec<(u64, u64, Arc<Primitive>)> = unsafe { mgr.placed() }
+    let mut list: Vec<(u64, u64, Arc<Primitive>)> = unsafe { mgr.placed() }
         .into_iter()
         .filter_map(|s| {
             let primitive = banc_primitive::lookup(&s.type_name)?;
@@ -312,6 +313,18 @@ fn refresh() {
             (!hidden.contains(&s.type_name)).then_some((s.pre_actor, s.hash, primitive))
         })
         .collect();
+    // Entries the editor added: their PreActors are not in a loaded map file's group, so the registry's list misses them.
+    for p in super::live_edits::all() {
+        if list.iter().any(|l| l.0 == p.0) {
+            continue;
+        }
+        let (Some(hash), Some(type_name)) = (p.hash(), p.type_name()) else { continue };
+        let Some(primitive) = banc_primitive::lookup(&type_name) else { continue };
+        *types.entry(type_name.clone()).or_default() += 1;
+        if !hidden.contains(&type_name) {
+            list.push((p.0, hash, primitive));
+        }
+    }
     *TYPES.lock().unwrap() = types.into_iter().collect();
     // Swapped, so the old list is freed after the lock: drawing waits on it.
     let _old = std::mem::replace(&mut *SHOWN.lock().unwrap(), list);
