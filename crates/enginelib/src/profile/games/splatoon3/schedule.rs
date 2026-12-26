@@ -47,6 +47,96 @@ pub struct At {
     pub match_types: usize,
     /// PosixTime -> CalendarTime (the shift id is its start as yyyymmddhhmmss).
     pub to_calendar: usize,
+    pub fest: FestClient,
+    pub schedule: ScheduleClient,
+}
+
+/// The fest client's members (offsets in the client), as its parsers set them.
+pub struct FestClient {
+    /// FixedSafeStrings: the fest id, the resource id, the revision.
+    pub fest_id: usize,
+    pub resource_id: usize,
+    pub revision: usize,
+    /// The five times, announce to result, each `time_size` after the last.
+    pub times: usize,
+    pub time_size: usize,
+    pub tricolor_stages: usize,
+    /// Four win points (i32).
+    pub win_points: usize,
+    /// Per team: five f32 results, `result_team_size` apart.
+    pub results: usize,
+    pub result_team_size: usize,
+    /// The winning teams at the intermediate and at the end (i32, -1 none).
+    pub intermediate_win: usize,
+    pub final_win: usize,
+    /// The status (1 answered, 2 failed) and the flag of a request under way.
+    pub status: usize,
+    pub status_answered: u32,
+    pub request_under_way: usize,
+}
+
+/// The schedule client's members: its battle entries, shifts and season, and the statuses of each part and of all
+/// (2 answered, 3 failed).
+pub struct ScheduleClient {
+    pub vs: Entries,
+    pub coop: Entries,
+    pub vs_entry: VsEntry,
+    pub coop_entry: CoopEntry,
+    /// The match-type value of Salmon Run.
+    pub coop_type: i32,
+    pub season_start: usize,
+    pub season_end: usize,
+    pub season_id: usize,
+    /// A word cleared with the season (u32), and its in-use byte.
+    pub season_cleared: usize,
+    pub season_valid: usize,
+    pub status_vs: usize,
+    pub status_coop: usize,
+    pub status_season: usize,
+    pub status_all: usize,
+}
+
+/// A client's array of entries: where the first is, how big each is and how many there are.
+pub struct Entries {
+    pub first: usize,
+    pub size: usize,
+    pub count: usize,
+}
+
+/// A battle entry: start, end (i64), the regular stages ([i32; 2]), two bankara rows and the x and league rows ([i32; 3]),
+/// the league id, an in-use byte; and the words an unused entry holds (offset, value).
+pub struct VsEntry {
+    pub start: usize,
+    pub end: usize,
+    pub regular: usize,
+    pub bankara: [usize; 2],
+    pub x: usize,
+    pub league: usize,
+    pub league_id: usize,
+    pub used: usize,
+    pub unused: &'static [(usize, u64)],
+}
+
+/// A shift: start, end (i64), stage, boss, weapons ([i32; 4]), the index in the match-type values, a word cleared before
+/// the reward gear's kind and id, an in-use byte, the three records after it (a word, then the unused marker at +8 and a
+/// byte at +0x10), the id string and its valid byte.
+pub struct CoopEntry {
+    pub start: usize,
+    pub end: usize,
+    pub stage: usize,
+    pub boss: usize,
+    pub weapons: usize,
+    pub match_type: usize,
+    pub cleared: usize,
+    pub gear_kind: usize,
+    pub gear_id: usize,
+    pub used: usize,
+    pub records: [usize; 3],
+    pub record_unused: u64,
+    pub id: usize,
+    pub valid: usize,
+    /// The reward gear kinds: head, clothes, shoes.
+    pub gear_kinds: [u32; 3],
 }
 
 pub static AT: Given<At> = Given::new();
@@ -156,132 +246,129 @@ fn in_main(offset: usize) -> usize {
     crate::guest::loader::main_base() + offset
 }
 
-// The fest client (Splatoon 3 1.0.0 vtable main+0x565bd30): FixedSafeStrings at +0x70 (fest id), +0x98 (resource
-// id), +0xd0 (revision); times +0x128..+0x148; +0x150 tricolor stage count; win points +0x15c; per-team results from
-// +0x16c (0x18 apart); status +0x60 (1 answered, 2 failed); +0x65 a request under way.
-
 unsafe extern "C" fn fest_ready(_client: usize) -> bool {
     true
 }
 
 unsafe extern "C" fn fest_request(client: usize) -> bool {
+    let a = &AT.get().unwrap().fest;
     let f = file().and_then(|f| f.fest.as_ref());
-    set_string(client + 0x70, f.map_or("", |f| &f.FestId));
-    set_string(client + 0x98, f.map_or("", |f| &f.FestInfo));
-    set_string(client + 0xd0, f.map_or("", |f| &f.Revision));
+    set_string(client + a.fest_id, f.map_or("", |f| &f.FestId));
+    set_string(client + a.resource_id, f.map_or("", |f| &f.FestInfo));
+    set_string(client + a.revision, f.map_or("", |f| &f.Revision));
     let times = f.map_or([0; 5], |f| [f.AnnounceTime, f.StartTime, f.IntermediateTime, f.EndTime, f.ResultTime]);
     for (k, t) in times.iter().enumerate() {
-        w(client + 0x128 + 8 * k, *t);
+        w(client + a.times + a.time_size * k, *t);
     }
-    w(client + 0x150, f.map_or(0, |f| f.TricolorStages));
+    w(client + a.tricolor_stages, f.map_or(0, |f| f.TricolorStages));
     for (k, p) in f.map_or([0; 4], |f| f.WinPoints).iter().enumerate() {
-        w(client + 0x15c + 4 * k, *p);
+        w(client + a.win_points + 4 * k, *p);
     }
     for (team, values) in f.map_or([[0.0; 5]; 3], |f| f.Results).iter().enumerate() {
         for (k, v) in values.iter().enumerate() {
-            w(client + 0x16c + 0x18 * team + 4 * k, *v);
+            w(client + a.results + a.result_team_size * team + 4 * k, *v);
         }
     }
-    w(client + 0x65, 0u8);
-    w(client + 0x60, 1u32);
+    w(client + a.request_under_way, 0u8);
+    w(client + a.status, a.status_answered);
     true
 }
 
 /// The fest's decryption keys: none (the delivery cache's packs are not encrypted); with them come the winning teams
-/// (+0x154 at the intermediate, +0x158 at the end; -1 none), which pick the result pack when there is no key.
+/// (-1 none), which pick the result pack when there is no key.
 unsafe extern "C" fn fest_key_request(client: usize, _fest_id: usize) -> bool {
+    let a = &AT.get().unwrap().fest;
     let f = file().and_then(|f| f.fest.as_ref());
-    w(client + 0x154, f.and_then(|f| f.IntermediateResult.as_ref()).map_or(-1, |r| r.WinTeam));
-    w(client + 0x158, f.and_then(|f| f.FinalResult.as_ref()).map_or(-1, |r| r.WinTeam));
-    w(client + 0x60, 1u32);
+    w(client + a.intermediate_win, f.and_then(|f| f.IntermediateResult.as_ref()).map_or(-1, |r| r.WinTeam));
+    w(client + a.final_win, f.and_then(|f| f.FinalResult.as_ref()).map_or(-1, |r| r.WinTeam));
+    w(client + a.status, a.status_answered);
     true
 }
-
-// The schedule client (vtable main+0x565ca38): twelve battle entries of 0x60 bytes from +0x50, ten shifts of 200 bytes
-// from +0x4d0, the season entry at +0xca0; statuses +0x12f4 (battles), +0x12f8 (shifts), +0x12fc (season) and
-// +0x12f0 (all): 2 answered, 3 failed.
 
 unsafe extern "C" fn schedule_ready(_client: usize) -> bool {
     true
 }
 
 unsafe extern "C" fn schedule_request(client: usize) {
+    let a = AT.get().unwrap();
+    let s = &a.schedule;
     let Some(f) = file() else {
-        w(client + 0x12f0, 3u32);
+        w(client + s.status_all, 3u32);
         return;
     };
-    let a = AT.get().unwrap();
-    for i in 0..12 {
-        let e = client + 0x50 + i * 0x60;
-        for (o, v) in [(0x10, 0xffff_ffff_0000_0000u64), (0x18, 0xffff_ffff), (0x20, u64::MAX), (0x28, 0xffff_ffff_0000_0000), (0x30, 0xffff_ffff), (0x38, u64::MAX), (0x40, 0xffff_ffff_0000_0000), (0x48, u64::MAX)] {
-            w(e + o, v);
+    for i in 0..s.vs.count {
+        let e = client + s.vs.first + i * s.vs.size;
+        let v = &s.vs_entry;
+        for &(o, word) in v.unused {
+            w(e + o, word);
         }
-        w(e + 0x50, 0u8);
-        let Some(v) = f.vs.get(i) else { continue };
-        w(e, v.start);
-        w(e + 8, v.end);
-        w(e + 0x14, v.regular);
-        w(e + 0x1c, v.bankara[0]);
-        w(e + 0x28, v.bankara[1]);
-        w(e + 0x34, v.x);
-        w(e + 0x40, v.league);
-        w(e + 0x4c, v.league_id);
-        w(e + 0x50, 1u8);
+        w(e + v.used, 0u8);
+        let Some(row) = f.vs.get(i) else { continue };
+        w(e + v.start, row.start);
+        w(e + v.end, row.end);
+        w(e + v.regular, row.regular);
+        w(e + v.bankara[0], row.bankara[0]);
+        w(e + v.bankara[1], row.bankara[1]);
+        w(e + v.x, row.x);
+        w(e + v.league, row.league);
+        w(e + v.league_id, row.league_id);
+        w(e + v.used, 1u8);
     }
     let vs_ok = f.vs.len() > 4 && f.vs.iter().all(|v| v.bankara.iter().chain([&v.x, &v.league]).all(|s| (1..=4).contains(&s[0])));
 
-    // A shift's match type is stored as its index in the game's match-type values (Coop = 9).
+    // A shift's match type is stored as its index in the game's match-type values.
     let table: usize = r(in_main(a.match_types));
     let (count, values): (u32, usize) = (r(table), r(table + 8));
-    let coop_index = (0..count).find(|&k| r::<i32>(values + 4 * k as usize) == 9);
-    for i in 0..10 {
-        let e = client + 0x4d0 + i * 200;
-        w(e + 0xb8, 0u8);
-        let (Some(c), Some(index)) = (f.coop.get(i), coop_index) else { continue };
-        w(e, c.start);
-        w(e + 8, c.end);
-        w(e + 0x10, c.stage);
-        w(e + 0x14, c.boss);
-        w(e + 0x18, c.weapons);
-        w(e + 0x28, index);
-        let gear = match c.gear.as_deref() {
-            Some("Head") => 1u32,
-            Some("Clothes") => 2,
-            Some("Shoes") => 3,
+    let coop_index = (0..count).find(|&k| r::<i32>(values + 4 * k as usize) == s.coop_type);
+    let c = &s.coop_entry;
+    for i in 0..s.coop.count {
+        let e = client + s.coop.first + i * s.coop.size;
+        w(e + c.valid, 0u8);
+        let (Some(row), Some(index)) = (f.coop.get(i), coop_index) else { continue };
+        w(e + c.start, row.start);
+        w(e + c.end, row.end);
+        w(e + c.stage, row.stage);
+        w(e + c.boss, row.boss);
+        w(e + c.weapons, row.weapons);
+        w(e + c.match_type, index);
+        let gear = match row.gear.as_deref() {
+            Some("Head") => c.gear_kinds[0],
+            Some("Clothes") => c.gear_kinds[1],
+            Some("Shoes") => c.gear_kinds[2],
             _ => 0,
         };
-        w(e + 0x30, 0u64);
-        w(e + 0x38, gear);
-        w(e + 0x3c, c.gear_id);
-        w(e + 0x40, 1u8);
-        for o in [0x48, 0x60, 0x78] {
+        w(e + c.cleared, 0u64);
+        w(e + c.gear_kind, gear);
+        w(e + c.gear_id, row.gear_id);
+        w(e + c.used, 1u8);
+        for o in c.records {
             w(e + o, 0u64);
-            w(e + o + 8, 0xffff_ffff_0000_0000u64);
+            w(e + o + 8, c.record_unused);
             w(e + o + 0x10, 0u8);
         }
         let mut cal = [0u32; 8];
-        let posix = c.start;
+        let posix = row.start;
         crate::guest::call(in_main(a.to_calendar), &[&raw const posix as u64, cal.as_mut_ptr() as u64]);
         let id = format!("{}{:02}{:02}{:02}{:02}{:02}", cal[0], cal[1], cal[2], cal[4], cal[5], cal[6]);
-        set_string(e + 0x90, &id);
-        w(e + 0xb8, 1u8);
+        set_string(e + c.id, &id);
+        w(e + c.valid, 1u8);
     }
     let coop_ok = coop_index.is_some() || f.coop.is_empty();
 
-    w(client + 0xcb8, 0u8);
-    if let Some(s) = &f.season {
-        w(client + 0xca0, s.start);
-        w(client + 0xca8, s.end);
-        w(client + 0xcb0, s.id);
-        w(client + 0xcb4, 0u32);
-        w(client + 0xcb8, 1u8);
+    w(client + s.season_valid, 0u8);
+    if let Some(se) = &f.season {
+        w(client + s.season_start, se.start);
+        w(client + s.season_end, se.end);
+        w(client + s.season_id, se.id);
+        w(client + s.season_cleared, 0u32);
+        w(client + s.season_valid, 1u8);
     }
     let status = |ok: bool| if ok { 2u32 } else { 3 };
     let (vs, coop, season) = (status(vs_ok), status(coop_ok), status(f.season.is_some()));
-    w(client + 0x12f4, vs);
-    w(client + 0x12f8, coop);
-    w(client + 0x12fc, season);
-    w(client + 0x12f0, if vs == 2 && coop == 2 && season == 2 { 2 } else { 3 });
+    w(client + s.status_vs, vs);
+    w(client + s.status_coop, coop);
+    w(client + s.status_season, season);
+    w(client + s.status_all, if vs == 2 && coop == 2 && season == 2 { 2 } else { 3 });
 }
 
 /// With a schedule file: the clients answer from it and the boot sequence runs the job.
