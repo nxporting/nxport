@@ -90,7 +90,9 @@ fn update() {
         let p = PreActor(id).read().filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);
         let around = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
-        Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| handle(at))))
+        Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| {
+            super::debug_draw::shape_bounds(id).map_or_else(|| handle(at), |(min, max)| Bounds { min, max })
+        })))
     });
     // Only while that PreActor is still the one selected: the game reuses a PreActor for another object once its own is unloaded.
     let units: Vec<u64> = selected.filter(|_| now.is_some()).map(|(id, _)| drawn_object::units(id).collect()).unwrap_or_default();
