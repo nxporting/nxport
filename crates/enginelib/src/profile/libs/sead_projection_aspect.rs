@@ -355,6 +355,17 @@ pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
             g[4] = (f32::from_bits(c.set[4]) * k).to_bits();
             g
         }
+        // The game wrote some fields (not the aspect: a camera with neither layer nor target keeps it): the fields it left
+        // are its kept values still.
+        Some(c) if c.vtable == vt => {
+            let mut g = cur;
+            for k in 0..n {
+                if cur[k] == c.wrote[k] {
+                    g[k] = c.set[k];
+                }
+            }
+            g
+        }
         _ => cur,
     };
     // The field of view first (the world camera in play), then the screen's shape.
