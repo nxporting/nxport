@@ -46,7 +46,9 @@ static HIDDEN: Mutex<BTreeSet<(usize, u32)>> = Mutex::new(BTreeSet::new());
 /// the world) around it.
 static BODIES: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
-type Drawn = (MeshKey, [f32; 12], [f32; 4], Vec3, f32);
+/// A mesh, its matrix, colour, bounding sphere, and for what moves the body whose transform (then the matrix from the
+/// body to the shape) it is drawn with: read again at each draw, as the game's step lands between refresh and draw.
+type Drawn = (MeshKey, [f32; 12], [f32; 4], Vec3, f32, Option<(HknpBody, [f32; 12])>);
 /// What to draw without a mesh program's data: lines in the world and their colour.
 static LINES: Mutex<Vec<(Vec3, Vec3, [f32; 4])>> = Mutex::new(Vec::new());
 /// Each world's layers (names, colours) and how many of its bodies are in each.
@@ -217,6 +219,8 @@ struct Placed {
     shape: HknpShape,
     surface: Arc<Surface>,
     to_world: [f32; 12],
+    /// From the body to the shape (its compound instances' matrices).
+    local: [f32; 12],
     body: HknpBody,
     world: usize,
     layer: u32,
@@ -248,6 +252,7 @@ pub fn install(addrs: At) {
     AT.give(addrs);
     crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
 }
+
 
 /// Whether collision is drawn.
 pub fn shown() -> bool {
@@ -334,7 +339,7 @@ fn refresh() {
                 continue;
             }
             let (Some(shape), Some((rot, pos))) = (body.shape(), body.transform()) else { continue };
-            let at = Where { body, world, layer, to_world: affine(rot, pos), instance: None };
+            let at = Where { body, world, layer, to_world: affine(rot, pos), local: affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3]), instance: None };
             let mut surface_of = |shape: HknpShape| {
                 seen.insert(shape.0);
                 let made = meshes.by_shape.entry(shape).or_insert_with(|| mesh(shape, level_of_detail));
@@ -421,7 +426,7 @@ fn refresh() {
         let Some(g) = c.mesh.groups.first() else { continue };
         if c.mesh.buffers.is_some() {
             let center = std::array::from_fn(|k| origin[k] + g.center[k]);
-            bodies.push((MeshKey::Cell(*key), affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], origin), color, center, g.radius));
+            bodies.push((MeshKey::Cell(*key), affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], origin), color, center, g.radius, None));
         }
     }
     for (n, p) in placed.iter().enumerate() {
@@ -434,7 +439,7 @@ fn refresh() {
         let Some(g) = mesh.groups.first() else { continue };
         if meshes_drawn {
             if mesh.buffers.is_some() {
-                bodies.push((MeshKey::Shape(p.shape), *m, color, apply34(m, g.center), g.radius * stretch(m)));
+                bodies.push((MeshKey::Shape(p.shape), *m, color, apply34(m, g.center), g.radius * stretch(m), Some((p.body, p.local))));
             }
         } else {
             let points: Vec<Vec3> = p.surface.vertices.iter().map(|&v| apply34(m, v)).collect();
@@ -683,6 +688,7 @@ struct Where {
     world: usize,
     layer: u32,
     to_world: [f32; 12],
+    local: [f32; 12],
     instance: Option<(HknpCompoundShape, u16)>,
 }
 
@@ -695,14 +701,16 @@ fn place(shape: HknpShape, at: Where, surface_of: &mut dyn FnMut(HknpShape) -> A
     if let Some(compound) = HknpCompoundShape::of(shape).filter(|_| depth < NESTING) {
         for i in compound.instances() {
             let t = &i.transform;
-            let to_world = mul34(&at.to_world, &instance_matrix(t.rotation, t.translation, t.scale));
+            let step = instance_matrix(t.rotation, t.translation, t.scale);
+            let to_world = mul34(&at.to_world, &step);
+            let local = mul34(&at.local, &step);
             let instance = at.instance.or(Some((compound, i.id)));
-            place(i.shape, Where { to_world, instance, ..at }, surface_of, out, depth + 1);
+            place(i.shape, Where { to_world, local, instance, ..at }, surface_of, out, depth + 1);
         }
         return;
     }
     let surface = surface_of(shape);
-    out.push(Placed { shape, surface, to_world: at.to_world, body: at.body, world: at.world, layer: at.layer, instance: at.instance });
+    out.push(Placed { shape, surface, to_world: at.to_world, local: at.local, body: at.body, world: at.world, layer: at.layer, instance: at.instance });
 }
 
 /// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
@@ -843,7 +851,16 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
         return;
     }
     let planes = frustum(&*view, &*projection);
-    for (key, matrix, color, center, radius) in bodies.iter() {
+    for (key, drawn, color, drawn_center, radius, follow) in bodies.iter() {
+        let mut matrix = *drawn;
+        let mut center = *drawn_center;
+        if let Some((body, local)) = follow {
+            if let Some((rot, pos)) = body.transform() {
+                matrix = mul34(&affine(rot, pos), local);
+                center = [0, 1, 2].map(|k| center[k] + matrix[k * 4 + 3] - drawn[k * 4 + 3]);
+            }
+        }
+        let (matrix, center) = (&matrix, &center);
         if !in_view(&planes, *center, *radius) {
             continue;
         }
