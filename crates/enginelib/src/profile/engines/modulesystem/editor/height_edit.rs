@@ -2,11 +2,13 @@
 // game's ground-height query reads and the terrain is drawn from, so a change written there shows at once. A tile's texels
 // include a border it shares with its neighbours, so a change is written to every tile that has the sample. What the
 // game derives from the texels (the pyramid of highest and lowest heights, the tile's range) is made again by the game's
-// own code, from the tile as the game's tool would save it. On the game's main thread, between frames.
+// own code, from the tile as the game's tool would save it; the normal maps, the game renders again. On the game's main thread,
+// between frames.
 
 use crate::guest::memory::read_u8;
 use crate::profile::engines::modulesystem::terrain::height_map_resource::HeightMapResource;
 use crate::profile::engines::modulesystem::terrain::image_resource::View;
+use crate::profile::engines::modulesystem::terrain::normal_map;
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
 use std::collections::BTreeMap;
 
@@ -151,7 +153,8 @@ impl HeightEdit {
     }
 
     /// Makes what the game derives from the edited tiles' texels again: the pyramid of each tile (decoded by the game from
-    /// the tile as its tool would encode it), and its range, and that of the tiles above it.
+    /// the tile as its tool would encode it), and its range, and that of the tiles above it, and the normal maps (the game
+    /// renders them again).
     pub fn refresh(&mut self) -> Result<(), String> {
         let tree = TileTree::current().ok_or("no terrain is loaded")?;
         let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
@@ -167,6 +170,10 @@ impl HeightEdit {
                 let (l, h) = codec.range(above.entry).ok_or("a tile's range could not be read")?;
                 codec.set_range(above.entry, l.min(low), h.max(high)).ok_or("a tile's range could not be set")?;
             }
+        }
+        // The game renders the normal map of a tile from its heights when the tile is loaded: asked to again.
+        for tile in self.tiles.values() {
+            normal_map::render_again(&tree, tile)?;
         }
         Ok(())
     }
