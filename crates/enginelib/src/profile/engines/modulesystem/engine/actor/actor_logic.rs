@@ -81,7 +81,16 @@ impl LogicContext {
         let entry = table + index as u64 * at.entry_size;
         let pool = file + u64::from(read_u32(file + at.file_strings)?);
         let name = read_u32(entry + at.entry_name).and_then(|o| read_cstr(pool + u64::from(o), 128)).unwrap_or_default();
-        let body = file + u64::from(read_u32(entry + at.entry_body)?);
+        // A made node's own accessor gives its body (as the driver asks it, main+0x9af684); a node not made yet has only the
+        // table's entry.
+        let body = match object {
+            Some(o) => {
+                let slot = read_u64(read_u64(o)? + at.object_body_slot)?;
+                // SAFETY: the node's own virtual, called between frames on the game's thread.
+                unsafe { crate::guest::call(slot as usize, &[o]) }
+            }
+            None => file + u64::from(read_u32(entry + at.entry_body)?),
+        };
         // The plugs that lead to children: how many, and where the first one's offset is among the body's offsets.
         let (plug_count, plug_base) = (u64::from(read_u8(body + at.body_plug_count)?), u64::from(read_u8(body + at.body_plug_base)?));
         let plugs = (0..plug_count)
@@ -134,6 +143,8 @@ pub struct At {
     pub body_plug_count: u64,
     pub body_plug_base: u64,
     pub body_plugs: u64,
+    /// The vtable slot of a node object's body accessor.
+    pub object_body_slot: u64,
     /// A node object's state word, the bit set on entering and cleared on leaving, and its current child plug.
     pub object_state: u64,
     pub state_entered: u32,
