@@ -67,6 +67,18 @@ pub struct Sites {
     /// The dirty check is inlined wherever a matrix is read (too many places to patch), each calling the matrix function
     /// through the vtable: the vtables' matrix entries take the screen's shape on the way instead.
     pub matrix_entries: bool,
+    /// Where the game writes a view's aspect from the shape of what it draws into (the camera update): see ScreenView.
+    pub screen_views: &'static [ScreenView],
+}
+
+/// A store of a projection's aspect (`str sN, [xM, #off]`, the camera in x19, the projection at x19 + 0x220) that the
+/// hook follows with a call telling which kind of view it is: `screen` when the aspect comes from the screen layer's
+/// rect (the camera's Main view, which the display's resize reshapes by a factor), else the view draws into a target of
+/// its own shape.
+pub struct ScreenView {
+    pub at: usize,
+    pub expected: u32,
+    pub screen: bool,
 }
 
 /// One dirty-flag check: the code the game has at `at` (the flag's `ldrb w8, [xN, #8]`, the moves around it, `cbz w8,
@@ -233,6 +245,30 @@ fn scaled_fovy(game: &[u32; PERSPECTIVE_FIELDS], percent: u32) -> Option<[u32; P
     Some(out)
 }
 
+/// The perspective projections whose aspect the game last wrote from the screen layer's shape (the display's resize
+/// multiplies that shape by a factor: the view is the screen's, whatever its shape).
+static SCREEN_VIEWS: Mutex<Option<std::collections::HashSet<usize>>> = Mutex::new(None);
+
+/// A camera wrote its projection's aspect (ScreenView): remembers whether it is the screen's view.
+pub unsafe extern "C" fn aspect_written(projection: usize, screen: u64) {
+    // A fresh value of the game's own: what was written over the last one is no longer there to be multiplied.
+    if let Some(map) = CHANGED.lock().unwrap().as_mut() {
+        map.remove(&projection);
+        ANY_CHANGED.store(!map.is_empty(), Ordering::Relaxed);
+    }
+    let mut set = SCREEN_VIEWS.lock().unwrap();
+    let set = set.get_or_insert_with(Default::default);
+    if screen != 0 {
+        set.insert(projection);
+    } else {
+        set.remove(&projection);
+    }
+}
+
+fn is_screen_view(p: usize) -> bool {
+    SCREEN_VIEWS.lock().unwrap().as_ref().is_some_and(|s| s.contains(&p))
+}
+
 /// The shape of the game's 16:9 views as the game computes it: 16 / 9 in float.
 fn is_sixteen_ninths(v: f32) -> bool {
     v == SIXTEEN_NINTHS
@@ -240,16 +276,19 @@ fn is_sixteen_ninths(v: f32) -> bool {
 
 /// What a projection of `n` fields with the game's values `game` becomes at the screen's aspect `a`, or None if it keeps
 /// them (not 16:9, or the screen is 16:9).
-fn widened(perspective: bool, game: &[u32; PERSPECTIVE_FIELDS], a: f32) -> Option<[u32; PERSPECTIVE_FIELDS]> {
+///
+/// A `screen` view (perspective only) is the screen's whatever its own shape: the game's reshape of the display makes it
+/// 16:9 times a factor, and it takes the screen's shape times that factor.
+fn widened(perspective: bool, game: &[u32; PERSPECTIVE_FIELDS], a: f32, screen: bool) -> Option<[u32; PERSPECTIVE_FIELDS]> {
     let f = |k: usize| f32::from_bits(game[k]);
     let mut out = *game;
     if perspective {
         let own = f(4);
-        if !is_sixteen_ninths(own) || a == own {
+        if !(screen || is_sixteen_ninths(own)) || a == SIXTEEN_NINTHS {
             return None;
         }
-        let s = a / own;
-        out[4] = a.to_bits();
+        let s = a / SIXTEEN_NINTHS;
+        out[4] = (own * s).to_bits();
         if s > 1.0 {
             out[5] = (f(5) / s).to_bits();
         } else {
@@ -330,7 +369,7 @@ pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
         }
     }
     if a != 0 {
-        want = widened(n == PERSPECTIVE_FIELDS, &want, f32::from_bits(a)).unwrap_or(want);
+        want = widened(n == PERSPECTIVE_FIELDS, &want, f32::from_bits(a), n == PERSPECTIVE_FIELDS && is_screen_view(p)).unwrap_or(want);
     }
     let out = (want != game).then_some(want);
     let write = out.unwrap_or(game);
@@ -363,7 +402,7 @@ pub unsafe extern "C" fn direct_update(p: usize, out: usize) {
         for (k, g) in game.iter_mut().enumerate() {
             *g = *fields.add(k);
         }
-        let w = widened(true, &game, f32::from_bits(a));
+        let w = widened(true, &game, f32::from_bits(a), false);
         if let Some(want) = w {
             for (k, w) in want.iter().enumerate() {
                 *fields.add(k) = *w;
@@ -391,6 +430,47 @@ pub unsafe extern "C" fn frustum_matrix(p: usize, out: usize) {
     crate::guest::call(FRUSTUM_MATRIX.load(Ordering::Relaxed), &[p as u64, out as u64]);
 }
 
+/// Replaces the store at the site by a block that calls aspect_written with the camera's projection (every register
+/// kept), then runs the store.
+#[cfg(nx_runtime)]
+unsafe fn install_screen_view(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, v: &ScreenView) -> Result<(), &'static str> {
+    let site = (base + v.at) as *mut u32;
+    if std::ptr::read(site) != v.expected {
+        return Err("unexpected code");
+    }
+    let tramp = mem_space.make_hle_trampoline(crate::hle!(aspect_written(_, _))) as usize;
+    let block = mem_space.make_code_block(40) as *mut u32;
+    let b = |from: usize, to: usize, link: bool| -> Result<u32, &'static str> {
+        let d = to as i64 - from as i64;
+        (d.abs() < 1 << 27).then(|| (if link { 0x9400_0000 } else { 0x1400_0000 }) | ((d >> 2) as u32 & 0x03ff_ffff)).ok_or("out of branch range")
+    };
+    let code: [u32; 37] = [
+        0xd105_03ff, // sub sp, sp, #0x140
+        0xa900_07e0, 0xa901_0fe2, 0xa902_17e4, 0xa903_1fe6, 0xa904_27e8, 0xa905_2fea, 0xa906_37ec, 0xa907_3fee, 0xa908_47f0, // stp x0..x17
+        0xd53b_4209, // mrs x9, nzcv
+        0xa909_27fe, // stp x30, x9, [sp, #0x90]
+        0xad05_07e0, 0xad06_0fe2, 0xad07_17e4, 0xad08_1fe6, // stp q0..q7
+        0x9108_8260, // add x0, x19, #0x220
+        0xd280_0001 | (v.screen as u32) << 5, // mov x1, #screen
+        b(block as usize + 18 * 4, tramp, true)?, // bl aspect_written
+        0xad48_1fe6, 0xad47_17e4, 0xad46_0fe2, 0xad45_07e0, // ldp q6..q0
+        0xa949_27fe, // ldp x30, x9
+        0xd51b_4209, // msr nzcv, x9
+        0xa948_47f0, 0xa947_3fee, 0xa946_37ec, 0xa945_2fea, 0xa944_27e8, 0xa943_1fe6, 0xa942_17e4, 0xa941_0fe2, 0xa940_07e0, // ldp x16..x0
+        0x9105_03ff, // add sp, sp, #0x140
+        v.expected, // the store
+        b(block as usize + 36 * 4, site as usize + 4, false)?,
+    ];
+    let to_block = b(site as usize, block as usize, false)?;
+    for (k, c) in code.iter().enumerate() {
+        std::ptr::write(block.add(k), *c);
+    }
+    std::ptr::write(site, to_block);
+    crate::platform::os::flush_icache(block as usize, 40 * 4);
+    crate::platform::os::flush_icache(site as usize, 4);
+    Ok(())
+}
+
 /// Installs the hook and, with the dynamic aspect ratio setting on, starts at the launch aspect (--launch-aspect, else
 /// 16:9). With it off the game keeps its own shape until set_aspect is called.
 #[cfg(nx_runtime)]
@@ -413,6 +493,11 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
                 Ok(o) => o.set(true),
                 Err(e) => return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", vt + 0x58),
             }
+        }
+    }
+    for v in s.screen_views {
+        if let Err(e) = install_screen_view(base, mem_space, v) {
+            return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", v.at);
         }
     }
     for &at in s.direct {

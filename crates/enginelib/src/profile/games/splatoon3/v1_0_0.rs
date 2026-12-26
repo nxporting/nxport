@@ -858,6 +858,12 @@ static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::prof
     // The dirty check is inlined at 44 places (each ends in the vtable's matrix entry and `strh #0x100` into the
     // flags); the one patched above is a point projection's.
     matrix_entries: true,
+    // The camera update's aspect stores (main+0x1010150): from the screen layer's rect (the Main view; the display's
+    // resize multiplies its shape by a factor, agl::lyr::Layer::calc_ main+0x36191e8), and from a target's size.
+    screen_views: &[
+        crate::profile::libs::sead_projection_aspect::ScreenView { at: 0x10104d4, expected: 0xbd02_d260, screen: true },
+        crate::profile::libs::sead_projection_aspect::ScreenView { at: 0x10105d4, expected: 0xbd02_d262, screen: false },
+    ],
 };
 
 /// The HUD's screens (layout names).
