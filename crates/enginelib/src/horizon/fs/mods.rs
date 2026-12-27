@@ -309,7 +309,7 @@ pub fn mods() -> &'static [(String, PathBuf)] {
             return Vec::new();
         }
         // What was saved into mods last time (mod_writer).
-        #[cfg(nx_native)]
+        #[cfg(any(nx_native, windows))]
         if let Some(root) = mod_roots().first() {
             super::mod_writer::start(root);
         }
@@ -399,7 +399,7 @@ pub(crate) fn mod_romfs_layers() -> &'static [RomfsLayer] {
     LAYERS.get_or_init(|| {
         let mut v = Vec::new();
         // What is saved into the default mod while the game runs.
-        #[cfg(nx_native)]
+        #[cfg(any(nx_native, windows))]
         if let Some(dir) = super::mod_writer::Project::current(super::mod_writer::DEFAULT_MOD).shown() {
             v.push(RomfsLayer::Dir(dir.join("romfs")));
         }
