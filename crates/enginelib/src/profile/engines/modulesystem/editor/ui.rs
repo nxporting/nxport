@@ -367,6 +367,11 @@ fn view(ui: &Ui, st: &mut State) {
         }
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
     }
+    if let Some(mut on) = super::with(|b| b.depths_lit()).flatten() {
+        if ui.menu_item_toggle_no_shortcut("Light the Depths", &mut on, true) {
+            super::with(|b| b.light_depths(on));
+        }
+    }
     let mut on = super::physics_draw::shown();
     if ui.menu_item_toggle_no_shortcut("Draw collision", &mut on, true) {
         super::physics_draw::show(on);

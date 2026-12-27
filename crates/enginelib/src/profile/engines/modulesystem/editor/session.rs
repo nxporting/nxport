@@ -52,6 +52,7 @@ pub fn leave() {
         b.load_around_camera(false);
         b.freeze(false);
         b.mark_selected(None);
+        b.light_depths(false);
         if b.free_camera() == Some(true) {
             b.set_free_camera(false);
         }

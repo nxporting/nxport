@@ -767,6 +767,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::engines::modulesystem::editor::physics_draw::install(
             crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
         );
+        #[cfg(nx_native)]
+        crate::profile::engines::modulesystem::editor::depths_light::LIGHT.give(crate::profile::engines::modulesystem::editor::depths_light::DepthsLight {
+            shown: model::lit_areas_shown,
+            set: model::show_lit_areas,
+        });
         // A face's material as the pathfinding query reads it (main+0x1b85ba0): the top bits, up to the last material.
         crate::profile::engines::modulesystem::editor::navmesh_draw::install(
             crate::profile::engines::modulesystem::editor::navmesh_draw::At { material_shift: 26, material_max: 0x18 },
@@ -1276,6 +1281,9 @@ unsafe fn install_native_hooks(base: usize, mem_space: &mut crate::guest::loader
     if d.native_font_draws || d.verify_font_draws {
         font_draw::install(base, mem_space);
     }
+
+    // The map mask's lit-area view (the editor's)
+    model::install_lit_areas(base, mem_space);
 
     // 6. The model renderer port (main+0x688c68)
     if d.verify_model_draws || d.native_model_draws || d.verify_render_lists || d.native_render_lists {

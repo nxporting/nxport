@@ -17,6 +17,7 @@ pub mod byml;
 pub mod camera;
 pub mod component_view;
 pub mod debug_draw;
+pub mod depths_light;
 pub mod drawn_object;
 pub mod freeze;
 pub mod height_edit;
@@ -241,6 +242,17 @@ impl ModuleSystemEditor {
 
     pub fn show_primitives(&self, on: bool) {
         crate::profile::engines::modulesystem::editor::debug_draw::show(on);
+    }
+
+    /// None where the game's map mask cannot be shown lit.
+    pub fn depths_lit(&self) -> Option<bool> {
+        depths_light::LIGHT.get().map(|l| (l.shown)())
+    }
+
+    pub fn light_depths(&self, on: bool) {
+        if let Some(l) = depths_light::LIGHT.get() {
+            (l.set)(on);
+        }
     }
 
     pub fn mark_runtime(&self, actor: Option<u64>) {

@@ -58,6 +58,8 @@ mod filter_draws;
 mod fxaa;
 mod mask_pass;
 mod mask_tile;
+mod mask_reveal;
+pub use mask_reveal::{show as show_lit_areas, shown as lit_areas_shown};
 mod freefall_objects;
 mod gather_callback;
 mod volume_mask_chain;
@@ -2943,6 +2945,15 @@ fn report() {
 
 extern "C" {
     fn sys_icache_invalidate(start: *mut libc::c_void, len: usize);
+}
+
+/// The hooks of the map mask's lit-area view (mask_reveal.rs).
+pub unsafe fn install_lit_areas(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
+    let pre = mem_space.make_hle_trampoline(crate::hle!(mask_reveal::on_tile_block(_, _, _, _, _, _, _, _))) as usize;
+    let post = mem_space.make_hle_trampoline(crate::hle!(mask_reveal::on_tile_block_end())) as usize;
+    hook_float(base, mem_space, 0xbdf1c0, 0xd10403ff, pre, post, "Lit areas (tile block)");
+    let pre = mem_space.make_hle_trampoline(crate::hle!(mask_reveal::on_tile_loop(_, _))) as usize;
+    hook(base, mem_space, 0xbdb6a8, 0xa9ba7bfd, pre, post, "Lit areas (tile loop)");
 }
 
 pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
