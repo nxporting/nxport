@@ -883,7 +883,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     crate::profile::engines::modulesystem::editor::load_around::install(
         base,
         mem_space,
-        crate::profile::engines::modulesystem::editor::load_around::At { kept: 0xb39be4, kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c] },
+        crate::profile::engines::modulesystem::editor::load_around::At { kept: 0xb39be4, kept_code: [0xb940_8b68, 0xf001_d797, 0xf940_0b73, 0x7100_011f, 0xf941_62f7, 0x5400_034c],
+            // The per-frame distribution of the focus actor's place (the section loader's centre, the nav mesh manager's, ...).
+            focus: 0xb3955c,
+            focus_code: 0x910a_d2ba,
+        },
     );
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::engine::module::game_tool_module::install(

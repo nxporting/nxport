@@ -68,9 +68,10 @@ pub fn want(on: bool) -> bool {
     WANTED.swap(on, Ordering::Relaxed) != on
 }
 
-/// Has the world stand still as wanted, or go on. On the game's main thread.
+/// Has the world stand still as wanted, or go on. It stands still on, after the editor lets go, while what was loaded
+/// around the player is not back (he would stand over ground that is not there). On the game's main thread.
 pub fn apply() {
-    let on = WANTED.load(Ordering::Relaxed);
+    let on = WANTED.load(Ordering::Relaxed) || (frozen() && super::load_around::player_area_pending());
     if frozen() == on {
         return;
     }
@@ -133,6 +134,9 @@ static GO_ON: Mutex<BTreeMap<Actor, u64>> = Mutex::new(BTreeMap::new());
 
 /// Each frame: actors waiting to start and moved ones go on while the world stands still; the rest get their groups back.
 pub fn update() {
+    if frozen() && !WANTED.load(Ordering::Relaxed) {
+        apply();
+    }
     let mut taken_out = TAKEN_OUT.lock().unwrap();
     let frozen = frozen();
     taken_out.retain(|&actor, t| {
