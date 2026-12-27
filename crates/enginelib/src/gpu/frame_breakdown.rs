@@ -62,12 +62,7 @@ pub fn sample_main_cpu() {
     if !enabled() || !on_main() {
         return;
     }
-    #[cfg(unix)]
-    unsafe {
-        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts);
-        MAIN_CPU_NS.store(ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64, Relaxed);
-    }
+    MAIN_CPU_NS.store(crate::platform::clock::thread_cpu_ns(), Relaxed);
 }
 
 pub fn add_encode_ns(ns: u64) {
