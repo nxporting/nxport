@@ -7,6 +7,8 @@ use std::sync::{Condvar, Mutex, OnceLock};
 
 use ash::vk;
 
+use super::gpu_clock;
+
 /// Occlusion query work of a submit, in recording order: the count since the last reset accumulates over submits.
 pub(super) enum Occl {
     /// A query ended: its samples count.
@@ -30,6 +32,8 @@ pub(super) struct Done {
     /// Two timestamps around the submit, then one per pass end with its description when profiling passes.
     pub timestamps: vk::QueryPool,
     pub pass_labels: Vec<String>,
+    /// The submit's command buffers and TIMESTAMP reports, by their queries (from exec::CLOCK_QUERIES).
+    pub clock: Vec<gpu_clock::Chunk>,
     /// Render-target write-back: (texture, level, copy of its texels, bytes), written to guest memory.
     pub rt_writebacks: Vec<(crate::nvn::api::NvnTexture, u32, usize, usize)>,
 }
@@ -49,7 +53,7 @@ pub(super) fn completed() -> u64 {
 }
 
 /// Starts the watcher (once, when the device is made).
-pub(super) fn start(device: ash::Device, timestamp_period: f32) {
+pub(super) fn start(device: ash::Device, timestamp_period: f32, calibration: Option<gpu_clock::Calibration>) {
     let (tx, rx) = std::sync::mpsc::channel::<Done>();
     if TX.set(Mutex::new(tx)).is_err() {
         return;
@@ -60,14 +64,15 @@ pub(super) fn start(device: ash::Device, timestamp_period: f32) {
             super::guard::watcher_thread();
             let mut carried = 0u64;
             let mut results: Vec<u64> = Vec::new();
+            let mut clock = calibration.map(|c| (c, gpu_clock::GameClock::default()));
             while let Ok(d) = rx.recv() {
-                unsafe { finish(&device, timestamp_period, &mut carried, &mut results, d) };
+                unsafe { finish(&device, timestamp_period, &mut carried, &mut results, &mut clock, d) };
             }
         })
         .expect("spawn vk-fence-watch");
 }
 
-unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: &mut Vec<u64>, d: Done) {
+unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: &mut Vec<u64>, clock: &mut Option<(gpu_clock::Calibration, gpu_clock::GameClock)>, d: Done) {
     let mut ok = !LOST.load(Ordering::Acquire);
     if d.fence != vk::Fence::null() {
         if let Err(e) = device.wait_for_fences(&[d.fence], true, u64::MAX) {
@@ -89,7 +94,7 @@ unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: 
             Occl::Query(q) => *carried += results.get(q as usize).copied().unwrap_or(0),
             Occl::Reset => *carried = 0,
             Occl::Report(addr) => {
-                super::exec::write_report(addr, *carried, true);
+                super::exec::write_report(addr, *carried, crate::platform::clock::now_ns());
                 let host = crate::nvn::api::translate_virtual(addr as usize);
                 crate::gpu::report_guard::close(host);
                 let frame = super::VULKAN.frames.load(Ordering::Relaxed) + 1;
@@ -111,6 +116,13 @@ unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: 
             // What memory holds right after the write-back: a CPU write before the submit retires shows as a difference
             // (texture.rs resettle).
             super::texture::note_written_back(t.storage, std::slice::from_raw_parts(t.storage as *const u8, total));
+        }
+    }
+    if let (true, Some((cal, clock)), false) = (ok, clock, d.clock.is_empty()) {
+        results.clear();
+        results.resize(gpu_clock::used(&d.clock), 0);
+        if device.get_query_pool_results(d.timestamps, super::exec::CLOCK_QUERIES, results, vk::QueryResultFlags::TYPE_64).is_ok() {
+            gpu_clock::resolve(cal, clock, &d.clock, results);
         }
     }
     if ok && d.timestamps != vk::QueryPool::null() {

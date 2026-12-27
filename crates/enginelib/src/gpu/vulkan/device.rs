@@ -15,6 +15,8 @@ pub struct Dev {
     pub family: u32,
     pub mem: vk::PhysicalDeviceMemoryProperties,
     pub limits: vk::PhysicalDeviceLimits,
+    /// VK_EXT_calibrated_timestamps: the queue's timestamps on the host clock.
+    pub(super) gpu_clock: Option<super::gpu_clock::Calibration>,
     pub name: String,
     /// VK_EXT_external_memory_host: guest memory pools are GPU buffers in place.
     pub host_memory: Option<(ash::ext::external_memory_host::Device, u64)>,
@@ -312,8 +314,8 @@ impl Dev {
                 .ok_or("no Vulkan device")?;
             let props = instance.get_physical_device_properties(pdev);
             let name = props.device_name_as_c_str().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let family = instance
-                .get_physical_device_queue_family_properties(pdev)
+            let families = instance.get_physical_device_queue_family_properties(pdev);
+            let family = families
                 .iter()
                 .position(|q| q.queue_flags.contains(vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE))
                 .ok_or("no graphics queue")? as u32;
@@ -347,6 +349,10 @@ impl Dev {
             let device_fault = has(&dev_exts, ash::ext::device_fault::NAME);
             if device_fault {
                 dexts.push(ash::ext::device_fault::NAME.as_ptr());
+            }
+            let calibrated = has(&dev_exts, ash::ext::calibrated_timestamps::NAME);
+            if calibrated {
+                dexts.push(ash::ext::calibrated_timestamps::NAME.as_ptr());
             }
             let push_descriptor = has(&dev_exts, ash::khr::push_descriptor::NAME);
             if push_descriptor {
@@ -545,6 +551,9 @@ impl Dev {
                 println!("[vulkan] bindless textures {what}");
             }
             let queue = device.get_device_queue(family, 0);
+            let gpu_clock = calibrated
+                .then(|| super::gpu_clock::Calibration::new(&entry, &instance, pdev, &device, families[family as usize].timestamp_valid_bits, props.limits.timestamp_period))
+                .flatten();
             let mem = instance.get_physical_device_memory_properties(pdev);
             let host_memory = host_memory.then(|| {
                 let mut hp = vk::PhysicalDeviceExternalMemoryHostPropertiesEXT::default();
@@ -607,6 +616,7 @@ impl Dev {
                 family,
                 mem,
                 limits: props.limits,
+                gpu_clock,
                 name,
                 host_memory,
                 depth_clip_control,

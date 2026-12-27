@@ -10,7 +10,7 @@ use sass2spv::types::AttributeType;
 use super::device::Dev;
 use super::shader::{self, Feed, Stage};
 use super::texture::{self, Textures};
-use super::{format, pipelines, state, Arena, Imports};
+use super::{format, gpu_clock, pipelines, state, Arena, Imports};
 use crate::gpu::{GpuOnlyTexture, Texels};
 use crate::nvn::api::NvnTexture;
 use crate::nvn::cmd::{AttribState, Cmd, RtRef};
@@ -324,11 +324,13 @@ pub struct Ctx {
     pub(super) driver_copies: rustc_hash::FxHashMap<(u64, usize), (vk::Buffer, u64)>,
     pub(super) ubo_epoch: u64,
     /// Two timestamps around each submit's commands: the GPU's own time for it (null if the queue has none); then, when
-    /// profiling passes, one at the end of each pass, with a description of the pass.
+    /// profiling passes, one at the end of each pass, with a description of the pass; from CLOCK_QUERIES, those of `marks`.
     timestamps: vk::QueryPool,
     timestamps_supported: bool,
     pub(super) profile_passes: bool,
     pass_labels: Vec<String>,
+    /// When the GPU ran each command buffer and TIMESTAMP report of this submit (gpu_clock.rs).
+    marks: gpu_clock::Marks,
     occl: Occlusion,
     /// The submit's command buffers already handed to the queue (the GPU starts on them while the rest is recorded: an
     /// idle GPU runs at a fraction of its speed), and when the current one began.
@@ -386,16 +388,15 @@ unsafe fn dev_sampler(dev: &Dev) -> vk::Sampler {
     dev.device.create_sampler(&vk::SamplerCreateInfo::default(), None).unwrap_or(vk::Sampler::null())
 }
 
-/// Writes a report (NVNcounterData: value, timestamp) when the command is recorded: what follows in the stream
+/// Writes a report (NVNcounterData: value, timestamp in ns) when the command is recorded: what follows in the stream
 /// (conditional rendering, uniform copies) sees it in order. Submits complete before they return, so the guest cannot
 /// observe it earlier than the GPU's own write.
-pub(super) unsafe fn write_report(addr: u64, value: u64, timestamp: bool) {
+pub(super) unsafe fn write_report(addr: u64, value: u64, time: u64) {
     let a = crate::nvn::api::translate_virtual(addr as usize);
     if a < 0x10000 {
         return;
     }
     super::guard::note_write(a, 16);
-    let time = if timestamp { crate::platform::clock::now_ns() } else { 0 };
     let mut report = [0u8; 16];
     report[..8].copy_from_slice(&value.to_le_bytes());
     report[8..].copy_from_slice(&time.to_le_bytes());
@@ -573,6 +574,8 @@ fn gpu_writes(dirty: &Ranges, inflight: &[(u64, Ranges)], a: usize, b: usize) ->
 
 /// Pass-end timestamps per submit when profiling passes.
 const PASS_TIMESTAMPS: u32 = 1000;
+/// The first of a submit's gpu_clock queries in its timestamp pool.
+pub(super) const CLOCK_QUERIES: u32 = 2 + PASS_TIMESTAMPS;
 
 /// --split-ms=T (default 1, 0 = one command buffer per submit): the command buffer is handed to the queue between
 /// passes once T ms were spent recording it. A tuning number: it trades submit overhead against how early the GPU can
@@ -682,7 +685,7 @@ impl Ctx {
         let occl = Occlusion::new(&dev);
         let timestamps_supported = dev.limits.timestamp_compute_and_graphics != 0;
         let timestamps = unsafe { new_timestamp_pool(&dev, timestamps_supported) };
-        super::inflight::start(dev.device.clone(), dev.limits.timestamp_period);
+        super::inflight::start(dev.device.clone(), dev.limits.timestamp_period, dev.gpu_clock);
         let free_pools: std::sync::Arc<std::sync::Mutex<Vec<vk::CommandPool>>> = Default::default();
         let (pool_tx, pool_rx) = std::sync::mpsc::channel::<(vk::CommandPool, Vec<vk::CommandBuffer>)>();
         {
@@ -833,6 +836,7 @@ impl Ctx {
             timestamps_supported,
             profile_passes: false,
             pass_labels: Vec::new(),
+            marks: Default::default(),
             occl,
             chunks: Vec::new(),
             chunk_start: std::time::Instant::now(),
@@ -895,6 +899,7 @@ impl Ctx {
             writebacks: Vec::new(),
             timestamps: vk::QueryPool::null(),
             pass_labels: Vec::new(),
+            clock: Vec::new(),
             rt_writebacks: Vec::new(),
         };
         self.retire();
@@ -945,10 +950,13 @@ impl Ctx {
             let (pool, n) = (self.timestamps, 2 + if self.profile_passes { PASS_TIMESTAMPS } else { 0 });
             self.rec.cmd(move |d, cb| {
                 d.device.cmd_reset_query_pool(cb, pool, 0, n);
+                d.device.cmd_reset_query_pool(cb, pool, CLOCK_QUERIES, gpu_clock::QUERIES);
                 d.device.cmd_write_timestamp(cb, vk::PipelineStageFlags::TOP_OF_PIPE, pool, 0);
             });
             self.pass_labels.clear();
         }
+        self.marks.begin_submit(self.timestamps != vk::QueryPool::null() && self.dev.gpu_clock.is_some());
+        self.mark_begin();
         self.record_rt_reads();
         let t0 = std::time::Instant::now();
         self.chunk_start = t0;
@@ -1003,6 +1011,7 @@ impl Ctx {
         if discrete {
             self.barrier();
         }
+        self.mark_end();
         // The chunks first, then this.
         self.rec.end_async();
         self.queue_chunks(true);
@@ -1057,6 +1066,7 @@ impl Ctx {
                 .collect(),
             timestamps,
             pass_labels: if self.profile_passes { std::mem::take(&mut self.pass_labels) } else { Vec::new() },
+            clock: self.marks.take(),
             rt_writebacks: std::mem::take(&mut self.rt_reads),
         });
         if self.lost && fence != vk::Fence::null() {
@@ -1604,19 +1614,27 @@ impl Ctx {
                 self.ubo_epoch += 1;
                 let a = report_overwriting(self.ubo_epoch, *addr);
                 self.ubo_wrote(a, 16);
-                write_report(*addr, *value as u64, true)
+                self.marks.superseded(a);
+                write_report(*addr, *value as u64, crate::platform::clock::now_ns())
             }
             Cmd::ReportCounter { counter, addr } => {
-                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) reports the time, TIMESTAMP_TOP (0x10) zero (games
+                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) reports the time (the CPU's now; the GPU's, once the
+                // work before it is done, replaces it when the submit completed: gpu_clock.rs), TIMESTAMP_TOP (0x10) zero (games
                 // reset the markers of conditional rendering with it). ZCULL_STATS (0xF) has no timestamp.
                 if *counter == 1 {
                     self.occlusion_report(*addr);
                 } else {
-                    let v = if *counter == 0 { crate::platform::clock::now_ns() } else { 0 };
+                    let now = crate::platform::clock::now_ns();
                     self.ubo_epoch += 1;
                     let a = report_overwriting(self.ubo_epoch, *addr);
                     self.ubo_wrote(a, 16);
-                    write_report(*addr, v, *counter != 0xF);
+                    write_report(*addr, if *counter == 0 { now } else { 0 }, if *counter == 0xF { 0 } else { now });
+                    if *counter == 0 && a != 0 {
+                        let q = self.marks.report(a, now);
+                        self.mark(vk::PipelineStageFlags::BOTTOM_OF_PIPE, q);
+                    } else {
+                        self.marks.superseded(a);
+                    }
                 }
             }
             Cmd::ResetCounter { counter: 1 } => self.occlusion_reset(),
@@ -1664,6 +1682,26 @@ impl Ctx {
         self.last_target = Some(target);
         self.last_sub = (level, layer);
         Some((t, view, fmt, extent, samples, image))
+    }
+
+    /// A gpu_clock timestamp into query `q` of the submit's.
+    unsafe fn mark(&mut self, stage: vk::PipelineStageFlags, q: Option<u32>) {
+        if let Some(q) = q {
+            let pool = self.timestamps;
+            self.rec.cmd(move |d, cb| d.device.cmd_write_timestamp(cb, stage, pool, CLOCK_QUERIES + q));
+        }
+    }
+
+    /// The command buffer just begun: when the GPU starts on it.
+    unsafe fn mark_begin(&mut self) {
+        let q = self.marks.begin_chunk();
+        self.mark(vk::PipelineStageFlags::TOP_OF_PIPE, q);
+    }
+
+    /// The command buffer about to end: when all its work is done.
+    unsafe fn mark_end(&mut self) {
+        let q = self.marks.end_chunk();
+        self.mark(vk::PipelineStageFlags::BOTTOM_OF_PIPE, q);
     }
 
     /// --profile (gpu-replay): a timestamp closing what ran since the previous one, under `label`.
@@ -1858,7 +1896,9 @@ impl Ctx {
     unsafe fn occlusion_report(&mut self, addr: u64) {
         self.end_query();
         self.occl.events.push(super::inflight::Occl::Report(addr));
-        super::guard::note_write(crate::nvn::api::translate_virtual(addr as usize), 16);
+        let host = crate::nvn::api::translate_virtual(addr as usize);
+        super::guard::note_write(host, 16);
+        self.marks.superseded(host);
         self.occl.reports.push(addr);
         self.begin_query();
     }
@@ -2049,6 +2089,7 @@ impl Ctx {
     /// The command buffer ends on vk-record and is queued once it has (at a later chunk or the submit's end): waiting for
     /// vk-record at every chunk (one a millisecond) would be a large share of the recording.
     unsafe fn submit_chunk(&mut self) {
+        self.mark_end();
         self.rec.end_async();
         let cbs = self.with_uploads(self.cb);
         let early = self.early_reports();
@@ -2064,7 +2105,10 @@ impl Ctx {
         self.bound = Bound::default();
         self.rec.op(record::Op::Unbound);
         match self.next_cb() {
-            Some(cb) => self.rec.op(record::Op::Begin(cb)),
+            Some(cb) => {
+                self.rec.op(record::Op::Begin(cb));
+                self.mark_begin();
+            }
             None => self.lost = true,
         }
         self.chunk_start = std::time::Instant::now();
@@ -2110,6 +2154,7 @@ impl Ctx {
                     writebacks: Vec::new(),
                     timestamps: vk::QueryPool::null(),
                     pass_labels: Vec::new(),
+                    clock: Vec::new(),
                     rt_writebacks: Vec::new(),
                 });
             }
@@ -2396,7 +2441,7 @@ unsafe fn new_timestamp_pool(dev: &Dev, supported: bool) -> vk::QueryPool {
         return vk::QueryPool::null();
     }
     dev.device
-        .create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 + PASS_TIMESTAMPS), None)
+        .create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(CLOCK_QUERIES + gpu_clock::QUERIES), None)
         .unwrap_or(vk::QueryPool::null())
 }
 

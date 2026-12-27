@@ -14,6 +14,7 @@ mod async_pipe;
 pub mod device;
 mod exec;
 pub mod format;
+mod gpu_clock;
 mod guard;
 mod history;
 mod inflight;
@@ -244,6 +245,7 @@ impl Backend for Vulkan {
                     writebacks: Vec::new(),
                     timestamps: vk::QueryPool::null(),
                     pass_labels: Vec::new(),
+                    clock: Vec::new(),
                     rt_writebacks: Vec::new(),
                 });
                 false
