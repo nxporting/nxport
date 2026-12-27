@@ -424,7 +424,7 @@ pub(super) type UboMemo = (u64, usize, usize, Option<(vk::Buffer, u64, u64, usiz
 #[derive(Default)]
 pub(super) struct Bound {
     pub(super) pipeline: vk::Pipeline,
-    pub(super) vertex: [(vk::Buffer, u64); pipelines::ZERO_STREAM as usize + 1],
+    pub(super) vertex: [(vk::Buffer, u64, u64); pipelines::ZERO_STREAM as usize + 1],
     pub(super) index: Option<(vk::Buffer, u64, vk::IndexType)>,
     /// Bindless textures: the global set, and the push constant words.
     pub(super) global: bool,

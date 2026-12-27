@@ -78,6 +78,8 @@ pub fn exit() -> u64 {
 
 /// Fragment input interpolation (header imap) per component: 2 bits each.
 pub const IMAP_PERSPECTIVE: u8 = 0b10_10_10_10;
+/// Flat: the provoking vertex's value.
+pub const IMAP_CONSTANT: u8 = 0b01_01_01_01;
 
 /// A vertex shader binary from its code.
 pub fn vertex(code: &[u64]) -> Vec<u8> {

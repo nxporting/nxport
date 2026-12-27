@@ -21,7 +21,8 @@ pub(super) enum Op {
     Pipeline(vk::PipelineBindPoint, vk::Pipeline),
     /// Binds a draw's or dispatch's descriptors (bind).
     Bind(Box<BindJob>),
-    VertexBuffer(u32, vk::Buffer, u64),
+    /// Binding, buffer, offset and size: fetches past the size read zero (Dev::zero_past_vertices).
+    VertexBuffer(u32, vk::Buffer, u64, u64),
     IndexBuffer(vk::Buffer, u64, vk::IndexType),
     Draw(u32, u32, u32, u32),
     DrawIndexed(u32, u32, u32, i32, u32),
@@ -332,7 +333,7 @@ unsafe fn run(dev: &Dev, cb: &mut vk::CommandBuffer, sets: &mut Sets, op: Op, en
         // Bound by the vk-record loop, which hands the job back.
         Op::Bind(_) => unreachable!(),
         Op::Words(..) => unreachable!(),
-        Op::VertexBuffer(binding, b, o) => d.cmd_bind_vertex_buffers(c, binding, &[b], &[o]),
+        Op::VertexBuffer(binding, b, o, size) => d.cmd_bind_vertex_buffers2(c, binding, &[b], &[o], Some(&[size]), None),
         Op::IndexBuffer(b, o, ty) => d.cmd_bind_index_buffer(c, b, o, ty),
         Op::Draw(n, i, first, base) => {
             crate::gpu::vulkan::count_for_overlay(&crate::gpu::vulkan::OVERLAY_DRAWS);

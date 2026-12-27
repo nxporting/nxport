@@ -58,8 +58,23 @@ fn support_template() -> &'static [u8; SUPPORT_SIZE] {
 
 /// Largest vertex stream kept repacked across submits.
 const REPACK_CACHE_MAX: usize = 8 << 20;
-/// Largest repacked vertex stream: an index may name any vertex up to 2^32, far past the bound buffer.
-const REPACK_MAX: usize = 64 << 20;
+
+/// How many of the `n` elements a draw fetches from stream `v` a repacked copy holds, of which the game bound `size` bytes.
+/// Elements that start past them read zero: the device's bounds check gives that (`zero_past`), else zeros in the copy,
+/// which is at most `max` bytes.
+fn repacked_elements(v: &VStream, size: usize, n: usize, base_instance: usize, zero_past: bool, max: usize) -> usize {
+    let n = n.min(max / v.stride.max(1) as usize);
+    if !zero_past || v.src_stride == 0 {
+        return n;
+    }
+    let source = size.div_ceil(v.src_stride as usize);
+    let elements = match source.checked_sub(base_instance) {
+        // Past the base instance, `divisor` elements share each source element.
+        Some(after) if v.per_instance && v.divisor > 1 => base_instance.saturating_add(after.saturating_mul(v.divisor as usize)),
+        _ => source,
+    };
+    n.min(elements)
+}
 
 /// A uniform buffer's copy for a stage reading its first `extent` bytes at literal offsets (negative: it indexes at run
 /// time, any of them), of which the game bound `bound`: the bytes to copy, and the copy's size. Reads past the bound
@@ -76,6 +91,29 @@ fn uniform_copy(extent: i32, bound: usize) -> (usize, usize) {
 
 /// The largest uniform buffer NVN binds.
 const UNIFORM_MAX: usize = 0x10000;
+
+#[cfg(test)]
+mod repacked_elements_tests {
+    use super::{repacked_elements, VStream};
+
+    fn stream(src_stride: u32, divisor: u32) -> VStream {
+        VStream { stream: 0, stride: 16, src_stride, divisor, per_instance: divisor != 0, repack: true, attrs: Vec::new() }
+    }
+
+    #[test]
+    fn a_copy_ends_with_the_bound_bytes_where_the_device_reads_zeros_past_it() {
+        let n = |v: &VStream, elements, base, zero_past| repacked_elements(v, 100, elements, base, zero_past, 1 << 20);
+        let v = stream(12, 0);
+        assert_eq!(n(&v, 4, 0, true), 4, "only what is drawn");
+        assert_eq!(n(&v, u32::MAX as usize, 0, true), 9, "100 bytes bound, the ninth element in part");
+        assert_eq!(n(&v, 50, 0, false), 50, "zeros in the copy");
+        assert_eq!(n(&v, u32::MAX as usize, 0, false), 1 << 16, "at most the device's largest allocation");
+        // Element b + i reads source element b + i / 3: the last one bound is 8.
+        assert_eq!(n(&stream(12, 3), 1000, 2, true), 2 + 7 * 3);
+        assert_eq!(n(&stream(12, 3), 1000, 20, true), 9, "the base instance is past the bound size");
+        assert_eq!(n(&stream(0, 0), 50, 0, true), 50, "no stride: every element is the first");
+    }
+}
 
 #[cfg(test)]
 mod uniform_copy_tests {
@@ -1830,14 +1868,15 @@ impl Ctx {
     }
 
     /// Binds vertex buffer `binding` unless the command buffer has it bound already (Bound).
-    fn vertex_buffer(&mut self, binding: u32, buf: vk::Buffer, off: u64) {
+    fn vertex_buffer(&mut self, binding: u32, buf: vk::Buffer, off: u64, size: usize) {
+        let size = size as u64;
         match self.bound.vertex.get_mut(binding as usize) {
-            Some(b) if *b == (buf, off) => {}
+            Some(b) if *b == (buf, off, size) => {}
             b => {
                 if let Some(b) = b {
-                    *b = (buf, off);
+                    *b = (buf, off, size);
                 }
-                self.rec.op(record::Op::VertexBuffer(binding, buf, off));
+                self.rec.op(record::Op::VertexBuffer(binding, buf, off, size));
             }
         }
     }
@@ -1851,24 +1890,24 @@ impl Ctx {
     }
 
     unsafe fn bind_vertex_buffers(&mut self, vl: &[VStream], call: &Draw, base_instance: i32, instances: i32) {
-        self.vertex_buffer(pipelines::ZERO_STREAM, self.zeros.buffer, 0);
+        self.vertex_buffer(pipelines::ZERO_STREAM, self.zeros.buffer, 0, self.zeros.size as usize);
         for v in vl {
             let (addr, size) = self.st.vertex_buffers.get(v.stream as usize).copied().unwrap_or((0, 0));
             let a = crate::nvn::api::translate_virtual(addr as usize);
             let bound = if a <= 0x10000 || size == 0 {
-                Some((self.zeros.buffer, 0))
+                Some((self.zeros.buffer, 0, self.zeros.size as usize))
             } else if !v.repack {
                 if let Some(&b) = self.vb_memo.get(&(a, size)) {
-                    self.vertex_buffer(v.stream, b.0, b.1);
+                    self.vertex_buffer(v.stream, b.0, b.1, size);
                     continue;
                 }
                 // What GPU work wrote: its shadow.
                 if let Some(b) = self.shadow(a, size, false) {
-                    self.vertex_buffer(v.stream, b.0, b.1);
+                    self.vertex_buffer(v.stream, b.0, b.1, size);
                     continue;
                 }
                 if let Some(b) = self.cached(a, size) {
-                    self.vertex_buffer(v.stream, b.0, b.1);
+                    self.vertex_buffer(v.stream, b.0, b.1, size);
                     continue;
                 }
                 // A copy, once per submit; never the imported pool in place. Vertex data read in place loses the device on
@@ -1887,7 +1926,7 @@ impl Ctx {
                 if let Some(b) = b {
                     self.vb_memo.insert((a, size), b);
                 }
-                b
+                b.map(|(b, o)| (b, o, size))
             } else {
                 // Elements to write: every vertex the draw can fetch, or every instance it draws.
                 let n = if v.per_instance {
@@ -1900,19 +1939,21 @@ impl Ctx {
                         }
                     }
                 };
-                let n = n.min(REPACK_MAX / v.stride.max(1) as usize);
+                let max = usize::try_from(self.dev.max_allocation).unwrap_or(usize::MAX);
+                let n = repacked_elements(v, size, n, base_instance.max(0) as usize, self.dev.zero_past_vertices, max);
+                let bytes = n * v.stride as usize;
                 // Per-vertex streams: repacked once for all their elements and kept across submits while the write
                 // tracking shows their guest bytes unchanged (most are static meshes).
                 if !v.per_instance && size <= REPACK_CACHE_MAX {
                     // Checked once per submit (guest memory does not change during one).
                     let skey = super::hash_of(&(a, size, v, n, u32::MAX - 1));
                     if let Some(&b) = self.repacked.get(&skey) {
-                        self.vertex_buffer(v.stream, b.0, b.1);
+                        self.vertex_buffer(v.stream, b.0, b.1, bytes);
                         continue;
                     }
                     if let Some(b) = self.cached_repack(a, size, v, n) {
                         self.repacked.insert(skey, (b, 0));
-                        self.vertex_buffer(v.stream, b, 0);
+                        self.vertex_buffer(v.stream, b, 0, bytes);
                         continue;
                     }
                 }
@@ -1920,11 +1961,11 @@ impl Ctx {
                 // one).
                 let key = super::hash_of(&(a, size, v, n, base_instance));
                 if let Some(&b) = self.repacked.get(&key) {
-                    self.vertex_buffer(v.stream, b.0, b.1);
+                    self.vertex_buffer(v.stream, b.0, b.1, bytes);
                     continue;
                 }
                 let src = std::slice::from_raw_parts(a as *const u8, size);
-                let mut data = vec![0u8; n * v.stride as usize];
+                let mut data = vec![0u8; bytes];
                 for e in 0..n {
                     // A stream stepping per `divisor` instances: element base + i reads source element base + i / d.
                     let from = if v.per_instance && v.divisor > 1 {
@@ -1945,10 +1986,10 @@ impl Ctx {
                 if let Some(b) = b {
                     self.repacked.insert(key, b);
                 }
-                b
+                b.map(|(b, o)| (b, o, bytes))
             };
-            if let Some((buf, off)) = bound {
-                self.vertex_buffer(v.stream, buf, off);
+            if let Some((buf, off, size)) = bound {
+                self.vertex_buffer(v.stream, buf, off, size);
             }
         }
     }
@@ -1982,7 +2023,8 @@ impl Ctx {
         }
         self.note_cpu_read_of_gpu_write("vertex repack", a, size);
         let stride = v.stride as usize;
-        let elems = n.max(size.div_ceil(v.src_stride.max(1) as usize)).min(REPACK_MAX / stride.max(1));
+        // The whole stream, for the draws after this one (a stream with no stride has one element, repeated).
+        let elems = if v.src_stride == 0 { n } else { n.max(size.div_ceil(v.src_stride as usize)) };
         let buf = self.dev.host_buffer((elems * stride).max(16) as u64, vk::BufferUsageFlags::VERTEX_BUFFER).ok()?;
         let dst = std::slice::from_raw_parts_mut(buf.ptr, elems * stride);
         dst.fill(0);

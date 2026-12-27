@@ -233,13 +233,17 @@ pub unsafe fn create(
         vp = vp.push_next(&mut dcc);
     }
     let (cull, front, pm, bias) = state::polygon(d.polygon, d.upper_left);
-    let rs = vk::PipelineRasterizationStateCreateInfo::default()
+    let mut last = vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT::default().provoking_vertex_mode(vk::ProvokingVertexModeEXT::LAST_VERTEX);
+    let mut rs = vk::PipelineRasterizationStateCreateInfo::default()
         .depth_clamp_enable(d.depth_clamp)
         .polygon_mode(pm)
         .cull_mode(cull)
         .front_face(front)
         .depth_bias_enable(bias)
         .line_width(1.0);
+    if dev.last_vertex_provokes {
+        rs = rs.push_next(&mut last);
+    }
     let samples = vk::SampleCountFlags::from_raw(d.samples);
     let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples).alpha_to_coverage_enable(d.multisample >> 1 & 1 != 0);
     let depth_fmt = vk::Format::from_raw(d.depth);

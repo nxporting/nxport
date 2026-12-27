@@ -22,6 +22,13 @@ pub struct Dev {
     pub host_memory: Option<(ash::ext::external_memory_host::Device, u64)>,
     /// VK_EXT_depth_clip_control: NVN's -1..1 depth range without shader changes.
     pub depth_clip_control: bool,
+    /// VK_EXT_provoking_vertex: a primitive's flat inputs come from its last vertex, as on the console (Vulkan's own rule
+    /// is the first).
+    pub last_vertex_provokes: bool,
+    /// robustBufferAccess2: vertex fetches past a bound range read zero, as NVN's do.
+    pub zero_past_vertices: bool,
+    /// Largest allocation the device makes.
+    pub max_allocation: u64,
     /// VK_EXT_image_2d_view_of_3d with sampling: a shader declaring a 2D texture where the game binds a 3D one samples a
     /// slice through a 2D view (3D images are then made 2D_VIEW_COMPATIBLE). Without it only portability implementations
     /// (MoltenVK's imageView2DOn3DImage) allow such views.
@@ -333,6 +340,7 @@ impl Dev {
             if depth_clip_control {
                 dexts.push(ash::ext::depth_clip_control::NAME.as_ptr());
             }
+            let has_provoking = has(&dev_exts, ash::ext::provoking_vertex::NAME);
             let robustness2 = has(&dev_exts, ash::ext::robustness2::NAME);
             if robustness2 {
                 dexts.push(ash::ext::robustness2::NAME.as_ptr());
@@ -374,6 +382,10 @@ impl Dev {
             let mut qcb = vk::PhysicalDeviceCustomBorderColorFeaturesEXT::default();
             let mut q23 = vk::PhysicalDeviceImage2DViewOf3DFeaturesEXT::default();
             let mut q2 = vk::PhysicalDeviceFeatures2::default().push_next(&mut q13).push_next(&mut q12).push_next(&mut q11);
+            let mut qpv = vk::PhysicalDeviceProvokingVertexFeaturesEXT::default();
+            if has_provoking {
+                q2 = q2.push_next(&mut qpv);
+            }
             if has_2d_of_3d {
                 q2 = q2.push_next(&mut q23);
             }
@@ -390,6 +402,22 @@ impl Dev {
             if view_2d_of_3d {
                 dexts.push(view_2d_of_3d_ext.as_ptr());
             }
+            // The game's pipelines share render passes with the engine's own, whose rule stays Vulkan's: chosen per pipeline.
+            let last_vertex_provokes = has_provoking && qpv.provoking_vertex_last != 0 && {
+                let mut pv = vk::PhysicalDeviceProvokingVertexPropertiesEXT::default();
+                let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut pv);
+                instance.get_physical_device_properties2(pdev, &mut p2);
+                pv.provoking_vertex_mode_per_pipeline != 0
+            };
+            if last_vertex_provokes {
+                dexts.push(ash::ext::provoking_vertex::NAME.as_ptr());
+            }
+            let max_allocation = {
+                let mut m3 = vk::PhysicalDeviceMaintenance3Properties::default();
+                let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut m3);
+                instance.get_physical_device_properties2(pdev, &mut p2);
+                m3.max_memory_allocation_size
+            };
             if q13.dynamic_rendering == 0 {
                 return Err(format!("{name}: no dynamic rendering"));
             }
@@ -531,6 +559,10 @@ impl Dev {
             if has_portability {
                 info = info.push_next(&mut port);
             }
+            let mut fpv = vk::PhysicalDeviceProvokingVertexFeaturesEXT::default().provoking_vertex_last(true);
+            if last_vertex_provokes {
+                info = info.push_next(&mut fpv);
+            }
             let mut f23 = vk::PhysicalDeviceImage2DViewOf3DFeaturesEXT::default()
                 .image2_d_view_of3_d(view_2d_of_3d)
                 .sampler2_d_view_of3_d(view_2d_of_3d);
@@ -620,6 +652,9 @@ impl Dev {
                 name,
                 host_memory,
                 depth_clip_control,
+                last_vertex_provokes,
+                zero_past_vertices: qr2.robust_buffer_access2 != 0,
+                max_allocation,
                 view_2d_of_3d,
                 validation,
                 // MoltenVK's bounds checking does not cover uniform buffers (reads past a binding return what lies

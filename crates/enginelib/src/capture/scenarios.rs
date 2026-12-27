@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -290,6 +290,30 @@ impl Env {
         cmd::hle_nvnCommandBufferBindVertexBuffer(self.cmd, 0, addr as u64, bytes.len());
     }
 
+    /// Positions in stream 0 and, in stream 1, varyings of which only the first `bound` are bound; one varying per
+    /// vertex, or per `divisor` instances.
+    unsafe fn split_vertices(&mut self, positions: &[[f32; 4]], varyings: &[[f32; 4]], bound: usize, divisor: i32) {
+        let attribs = self.alloc(0x40) as *mut state::VertexAttribState;
+        let streams = self.alloc(0x40) as *mut state::VertexStreamState;
+        for i in 0..2 {
+            let a = attribs.add(i);
+            state::hle_nvnVertexAttribStateSetDefaults(a);
+            state::hle_nvnVertexAttribStateSetFormat(a, RGBA32F, 0);
+            state::hle_nvnVertexAttribStateSetStreamIndex(a, i as i32);
+            let s = streams.add(i);
+            state::hle_nvnVertexStreamStateSetDefaults(s);
+            state::hle_nvnVertexStreamStateSetStride(s, 16);
+        }
+        state::hle_nvnVertexStreamStateSetDivisor(streams.add(1), divisor);
+        cmd::hle_nvnCommandBufferBindVertexAttribState(self.cmd, 2, attribs as *const u32);
+        cmd::hle_nvnCommandBufferBindVertexStreamState(self.cmd, 2, streams as *const u64);
+        for (i, (v, n)) in [(positions, positions.len()), (varyings, bound)].into_iter().enumerate() {
+            let bytes: Vec<u8> = v.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+            let addr = self.data(&bytes, 0x100);
+            cmd::hle_nvnCommandBufferBindVertexBuffer(self.cmd, i as i32, addr as u64, n * 16);
+        }
+    }
+
     unsafe fn draw(&mut self, program: usize, v: &[[f32; 8]]) {
         cmd::hle_nvnCommandBufferBindProgram(self.cmd, program, STAGES_VERTEX_FRAGMENT);
         self.vertices(v);
@@ -327,9 +351,14 @@ fn passthrough_vs() -> Vec<u8> {
 
 /// Fragment shader: color target 0 = varying 0.
 fn varying_fs() -> Vec<u8> {
+    varying_fs_as(mx::IMAP_PERSPECTIVE)
+}
+
+/// varying_fs with the interpolation `imap`.
+fn varying_fs_as(imap: u8) -> Vec<u8> {
     mx::fragment(
         &[mx::ipa(0, attr(0)), mx::ipa(1, attr(0) + 4), mx::ipa(2, attr(0) + 8), mx::ipa(3, attr(0) + 12), mx::exit()],
-        &[(0, mx::IMAP_PERSPECTIVE)],
+        &[(0, imap)],
         0xF,
     )
 }
@@ -395,6 +424,71 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.draw(p, &quad(-1.0, -1.0, -0.375, 1.0, 0.0, [1.0, 0.5, 0.0, 1.0]));
             let region = [20i32, 10, 0, 8, 40, 1];
             cmd::hle_typed_cb_ClearTexture(e.cmd, t, std::ptr::null(), region.as_ptr(), [1.0f32, 1.0, 1.0, 1.0].as_ptr(), 0x2);
+            e.end();
+            (t, vec![])
+        }
+        // Vertex fetches past the bound size read zeros, not the memory after it: the second triangle's colors, then those
+        // of an instance past a stream that steps every second instance.
+        "vertex_bounds" => {
+            const BOUND: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+            const PAST: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            // The quad's second triangle lies FAR vertices in: past what is bound, and past any padding a copy of it has.
+            const FAR: usize = 16;
+            let corners: Vec<[f32; 4]> = quad(-0.8, -0.8, 0.8, 0.8, 0.0, BOUND).iter().map(|v| [v[0], v[1], v[2], v[3]]).collect();
+            let mut positions = vec![[1.0f32; 4]; FAR + 3];
+            positions[..3].copy_from_slice(&corners[..3]);
+            positions[FAR..].copy_from_slice(&corners[3..]);
+            let mut colors = vec![PAST; FAR + 3];
+            colors[..3].fill(BOUND);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            e.viewport(0, 0, size / 2, size);
+            e.split_vertices(&positions, &colors, 3, 0);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, 3);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, FAR as i32, 3);
+            e.split_vertices(&corners, &[BOUND, PAST, PAST, PAST], 1, 2);
+            for instance in 0..2 {
+                e.viewport(size / 2, instance * size / 2, size / 2, size / 2);
+                cmd::hle_typed_cb_DrawArraysInstanced(e.cmd, TRIANGLES, 0, 6, instance, 1);
+            }
+            e.end();
+            (t, vec![])
+        }
+        // A flat input is the primitive's last vertex's, in each mode that shares vertices between primitives.
+        "provoking_vertex" => {
+            const COLORS: [[f32; 4]; 6] = [
+                [1.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0],
+                [1.0, 1.0, 0.0, 1.0],
+                [0.0, 1.0, 1.0, 1.0],
+                [1.0, 0.0, 1.0, 1.0],
+            ];
+            const AROUND: [(f32, f32); 4] = [(-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)];
+            const ZIGZAG: [(f32, f32); 6] = [(-0.9, -0.9), (-0.9, 0.9), (0.0, -0.9), (0.0, 0.9), (0.9, -0.9), (0.9, 0.9)];
+            // Lists, strips, fans, quads and quad strips.
+            let draws: [(i32, &[(f32, f32)]); 5] = [(TRIANGLES, &ZIGZAG[..3]), (5, &ZIGZAG), (6, &AROUND), (7, &AROUND), (8, &ZIGZAG)];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs_as(mx::IMAP_CONSTANT));
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            for (i, (mode, at)) in draws.into_iter().enumerate() {
+                let i = i as i32;
+                e.viewport(i % 2 * size / 2, i / 2 * 20, size / 2, 20);
+                let v: Vec<[f32; 8]> = at.iter().zip(COLORS).map(|(&(x, y), c)| vtx(x, y, 0.0, c)).collect();
+                e.vertices(&v);
+                cmd::hle_nvnCommandBufferDrawArrays(e.cmd, mode, 0, v.len() as i32);
+            }
             e.end();
             (t, vec![])
         }

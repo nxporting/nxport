@@ -119,7 +119,8 @@ pub fn emulated_mode(mode: i32) -> bool {
 }
 
 /// The list (lines for a line loop and the line adjacency modes, else triangles) that draws `vertices` in NVN primitive
-/// mode `mode`, restarting at each `restart` value (GL rules: the unfinished primitive is dropped).
+/// mode `mode`, restarting at each `restart` value (GL rules: the unfinished primitive is dropped). A quad's triangles
+/// both end in its last vertex, which flat inputs come from.
 pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart: Option<u32>) -> Vec<u32> {
     let mut out = Vec::new();
     let mut seg: Vec<u32> = Vec::new();
@@ -138,13 +139,13 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
             }
             7 => {
                 for q in s.chunks_exact(4) {
-                    out.extend_from_slice(&[q[0], q[1], q[2], q[0], q[2], q[3]]);
+                    out.extend_from_slice(&[q[0], q[1], q[3], q[1], q[2], q[3]]);
                 }
             }
             8 => {
                 for i in (0..s.len().saturating_sub(3)).step_by(2) {
                     let (a, b, c, d) = (s[i], s[i + 1], s[i + 3], s[i + 2]);
-                    out.extend_from_slice(&[a, b, c, a, c, d]);
+                    out.extend_from_slice(&[a, b, c, d, a, c]);
                 }
             }
             // LINES_ADJACENCY: each 4 vertices, the line from the second to the third.
@@ -222,12 +223,12 @@ mod emulated_tests {
     use super::emulated_indices as e;
     #[test]
     fn modes() {
-        assert_eq!(e(7, 0..8, None), vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+        assert_eq!(e(7, 0..8, None), vec![0, 1, 3, 1, 2, 3, 4, 5, 7, 5, 6, 7]);
         assert_eq!(e(6, 0..5, None), vec![0, 1, 2, 0, 2, 3, 0, 3, 4]);
-        assert_eq!(e(8, 0..6, None), vec![0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]);
+        assert_eq!(e(8, 0..6, None), vec![0, 1, 3, 2, 0, 3, 2, 3, 5, 4, 2, 5]);
         assert_eq!(e(2, 0..3, None), vec![0, 1, 1, 2, 2, 0]);
         assert_eq!(e(6, [0, 1, 2, 9, 3, 4, 5, 6].into_iter(), Some(9)), vec![0, 1, 2, 3, 4, 5, 3, 5, 6]);
-        assert_eq!(e(7, 0..6, None), vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(e(7, 0..6, None), vec![0, 1, 3, 1, 2, 3]);
         assert_eq!(e(10, 0..8, None), vec![1, 2, 5, 6]);
         assert_eq!(e(11, 0..5, None), vec![1, 2, 2, 3]);
         assert_eq!(e(12, 0..12, None), vec![0, 2, 4, 6, 8, 10]);
