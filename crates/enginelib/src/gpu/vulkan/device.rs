@@ -178,6 +178,8 @@ pub struct Surfaces {
     #[cfg(windows)]
     pub win32: ash::khr::win32_surface::Instance,
     pub swapchain: ash::khr::swapchain::Device,
+    /// Where the device can tell when a present reached the screen (vulkan/present_times.rs).
+    pub present_wait: Option<ash::khr::present_wait::Device>,
 }
 
 /// The extension that makes surfaces on the host's windows (vulkan/window.rs): on the CAMetalLayer of Apple hosts, on the
@@ -375,6 +377,7 @@ impl Dev {
             if custom_border {
                 dexts.push(ash::ext::custom_border_color::NAME.as_ptr());
             }
+            let has_present_wait = swapchain && has(&dev_exts, ash::khr::present_id::NAME) && has(&dev_exts, ash::khr::present_wait::NAME);
             let view_2d_of_3d_ext = c"VK_EXT_image_2d_view_of_3d";
             let has_2d_of_3d = has(&dev_exts, view_2d_of_3d_ext);
             let prio = [1.0f32];
@@ -400,8 +403,18 @@ impl Dev {
             if custom_border {
                 q2 = q2.push_next(&mut qcb);
             }
+            let mut qpi = vk::PhysicalDevicePresentIdFeaturesKHR::default();
+            let mut qpw = vk::PhysicalDevicePresentWaitFeaturesKHR::default();
+            if has_present_wait {
+                q2 = q2.push_next(&mut qpi).push_next(&mut qpw);
+            }
             instance.get_physical_device_features2(pdev, &mut q2);
             let supported = q2.features;
+            let present_wait = has_present_wait && qpi.present_id != 0 && qpw.present_wait != 0;
+            if present_wait {
+                dexts.push(ash::khr::present_id::NAME.as_ptr());
+                dexts.push(ash::khr::present_wait::NAME.as_ptr());
+            }
             // Both features or none: sampling slices is what the game needs.
             let view_2d_of_3d = has_2d_of_3d && q23.image2_d_view_of3_d != 0 && q23.sampler2_d_view_of3_d != 0;
             if view_2d_of_3d {
@@ -581,6 +594,11 @@ impl Dev {
             if view_2d_of_3d {
                 info = info.push_next(&mut f23);
             }
+            let mut fpi = vk::PhysicalDevicePresentIdFeaturesKHR::default().present_id(true);
+            let mut fpw = vk::PhysicalDevicePresentWaitFeaturesKHR::default().present_wait(true);
+            if present_wait {
+                info = info.push_next(&mut fpi).push_next(&mut fpw);
+            }
             let device = instance.create_device(pdev, &info, None).map_err(|e| format!("vkCreateDevice: {e}"))?;
             let bindless = if bindless {
                 let mut ip = vk::PhysicalDeviceDescriptorIndexingProperties::default();
@@ -648,6 +666,7 @@ impl Dev {
                 #[cfg(windows)]
                 win32: ash::khr::win32_surface::Instance::new(&entry, &instance),
                 swapchain: ash::khr::swapchain::Device::new(&instance, &device),
+                present_wait: present_wait.then(|| ash::khr::present_wait::Device::new(&instance, &device)),
             });
             Ok(Dev {
                 surfaces,

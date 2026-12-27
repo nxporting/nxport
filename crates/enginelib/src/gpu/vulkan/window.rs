@@ -40,6 +40,8 @@ pub(super) struct Window {
     /// Swapchains a resize replaced, with the presents left before their last frames are certainly done (each present
     /// first waits for the slot it reuses): destroyed then, so a resize never waits for the frames in flight.
     retired: Vec<(vk::SwapchainKHR, usize)>,
+    /// When the frames reach the screen, where the device can tell.
+    times: Option<super::present_times::PresentTimes>,
 }
 
 struct Slot {
@@ -97,6 +99,7 @@ impl Window {
             done: Vec::new(),
             content: (0, 0),
             retired: Vec::new(),
+            times: s.present_wait.clone().and_then(super::present_times::PresentTimes::new),
         };
         w.recreate(dev)?;
         println!("[vulkan] presenting to the window ({}x{})", w.extent.width, w.extent.height);
@@ -217,6 +220,9 @@ impl Window {
         self.retired.retain_mut(|(chain, left)| {
             *left -= 1;
             if *left == 0 {
+                if let Some(t) = &self.times {
+                    t.forget(*chain);
+                }
                 s.swapchain.destroy_swapchain(*chain, None);
             }
             *left > 0
@@ -340,8 +346,17 @@ impl Window {
             return;
         }
         let (chains, indices) = ([self.swapchain], [index]);
-        let present = vk::PresentInfoKHR::default().wait_semaphores(&signals).swapchains(&chains).image_indices(&indices);
-        match s.swapchain.queue_present(dev.queue, &present) {
+        let mut present = vk::PresentInfoKHR::default().wait_semaphores(&signals).swapchains(&chains).image_indices(&indices);
+        let ids = [self.times.as_mut().map_or(0, |t| t.next_id())];
+        let mut numbered = vk::PresentIdKHR::default().present_ids(&ids);
+        if self.times.is_some() {
+            present = present.push_next(&mut numbered);
+        }
+        let result = s.swapchain.queue_present(dev.queue, &present);
+        if let Some(t) = self.times.as_ref().filter(|_| result.is_ok()) {
+            t.presented(chains[0], ids[0]);
+        }
+        match result {
             Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
                 let _ = self.recreate(dev);
             }

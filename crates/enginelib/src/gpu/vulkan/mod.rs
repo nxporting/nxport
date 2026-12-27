@@ -28,6 +28,7 @@ pub mod state;
 pub mod texture;
 mod pass_dump;
 mod window;
+mod present_times;
 mod overlay;
 mod outline_paint;
 
