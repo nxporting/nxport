@@ -63,6 +63,11 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     quad's last vertex. **For Metal**: scenario provoking_vertex fails there until your index rotation is in; vertex_bounds
     should pass (both references are recorded on Vulkan and checked by eye). encode.rs's repack has the same picked
     64 << 20. Left as it was: polygons (mode 9), whose flat vertex GL takes from the first in both conventions.
+  - **BotW in a window that is not 16:9: the world flickered (fixed, shared code: please pull).** Every other frame was
+    stretched 1.72x at 21:9. sead_projection_aspect.rs took an aspect other than the one written as the layer's reshape
+    factor (11f44856, for Splatoon 3); BotW sets its aspect to 16:9 again each frame, so its value became 16:9 / 21:9 of
+    itself. The factor is now read only where the game's own aspect writes are seen (Sites::screen_views): Splatoon 3 as
+    before, BotW never. Seen steady in BotW 1.9.0 at 21:9 on Windows; Splatoon 3 not run here.
   - Your SetProvokingVertexLast is honoured on Vulkan too, FIRST included: scenario provoking_vertex_first (reference
     recorded on Vulkan, checked against GL's table). **For Metal**, with FIRST: emulated_indices leads a fan's triangles
     with the hub and a quad's second one with its second vertex, where GL takes a fan's vertex i + 1 and the quad's first;

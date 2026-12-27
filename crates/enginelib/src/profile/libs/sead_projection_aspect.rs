@@ -320,6 +320,30 @@ fn widened(perspective: bool, game: &[u32; PERSPECTIVE_FIELDS], a: f32, screen: 
     Some(out)
 }
 
+/// Whether the game's own writes of a view's aspect are seen (Sites::screen_views): each drops what is kept of the
+/// projection (aspect_written).
+static ASPECT_WRITES_KNOWN: AtomicBool = AtomicBool::new(false);
+
+/// The game's values of a changed projection of `n` fields that now holds `cur`: those kept for what still is as it was
+/// written, the game's new ones for the rest. An aspect other than the one written is a new one too, unless the game's
+/// own writes of it are seen (`writes_known`): then it is the one written, multiplied by the layer's reshape
+/// (agl::lyr::Layer::calc_, main+0x36191e8 in Splatoon 3 1.0.0), and the game's is its kept one multiplied the same.
+fn game_values(c: &Changed, cur: &[u32; PERSPECTIVE_FIELDS], n: usize, writes_known: bool) -> [u32; PERSPECTIVE_FIELDS] {
+    if writes_known && n == PERSPECTIVE_FIELDS && cur[4] != c.wrote[4] && (0..n).all(|k| k == 4 || c.wrote[k] == cur[k]) {
+        let k = f32::from_bits(cur[4]) / f32::from_bits(c.wrote[4]);
+        let mut g = c.set;
+        g[4] = (f32::from_bits(c.set[4]) * k).to_bits();
+        return g;
+    }
+    let mut g = *cur;
+    for k in 0..n {
+        if cur[k] == c.wrote[k] {
+            g[k] = c.set[k];
+        }
+    }
+    g
+}
+
 /// sead::Projection::updateMatrixImpl's check of the dirty flag (x0 = the projection): a dirty 16:9 view takes the
 /// screen's shape before its matrix is made. Returns the flag.
 pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
@@ -346,26 +370,7 @@ pub unsafe extern "C" fn projection_update(p: usize) -> u64 {
     let map = changed.get_or_insert_with(HashMap::new);
     // The game's values: those kept when the projection still holds what was written, else its own.
     let game = match map.get(&p) {
-        Some(c) if c.vtable == vt && c.wrote == cur => c.set,
-        // Only the aspect changed from what was written: the layer's reshape multiplied it (agl::lyr::Layer::calc_,
-        // main+0x36191e8 in Splatoon 3 1.0.0): the game's value multiplied the same.
-        Some(c) if n == PERSPECTIVE_FIELDS && c.vtable == vt && (0..n).all(|k| k == 4 || c.wrote[k] == cur[k]) => {
-            let k = f32::from_bits(cur[4]) / f32::from_bits(c.wrote[4]);
-            let mut g = c.set;
-            g[4] = (f32::from_bits(c.set[4]) * k).to_bits();
-            g
-        }
-        // The game wrote some fields (not the aspect: a camera with neither layer nor target keeps it): the fields it left
-        // are its kept values still.
-        Some(c) if c.vtable == vt => {
-            let mut g = cur;
-            for k in 0..n {
-                if cur[k] == c.wrote[k] {
-                    g[k] = c.set[k];
-                }
-            }
-            g
-        }
+        Some(c) if c.vtable == vt => game_values(c, &cur, n, ASPECT_WRITES_KNOWN.load(Ordering::Relaxed)),
         _ => cur,
     };
     // The field of view first (the world camera in play), then the screen's shape.
@@ -511,6 +516,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
             return println!("[!] Aspect: main+{:#x}: {e}; the picture stays 16:9", v.at);
         }
     }
+    ASPECT_WRITES_KNOWN.store(!s.screen_views.is_empty(), Ordering::Relaxed);
     for &at in s.direct {
         let bl = 0x9400_0000 | (((base + s.perspective.1) as i64 - (base + at) as i64) >> 2) as u32 & 0x03ff_ffff;
         let hle = crate::hle!(direct_update(_, _));
@@ -541,5 +547,54 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         }
     } else {
         println!("[+] Aspect: hook installed; the game keeps its 16:9 shape (the dynamic aspect ratio setting is off)");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WIDE: f32 = 21.0 / 9.0;
+
+    fn perspective(fovy: f32, aspect: f32) -> [u32; PERSPECTIVE_FIELDS] {
+        let half = fovy / 2.0;
+        [fovy, half.sin(), half.cos(), half.tan(), aspect, 0.0, 0.0].map(f32::to_bits)
+    }
+
+    fn widened_from(set: [u32; PERSPECTIVE_FIELDS]) -> Changed {
+        Changed { vtable: 0, set, wrote: widened(true, &set, WIDE, false).unwrap() }
+    }
+
+    /// A game that sets its view's aspect to 16:9 again and leaves the rest gets the same view each time.
+    #[test]
+    fn an_aspect_set_again_is_the_games() {
+        let set = perspective(0.8, SIXTEEN_NINTHS);
+        let c = widened_from(set);
+        let mut cur = c.wrote;
+        cur[4] = SIXTEEN_NINTHS.to_bits();
+        let game = game_values(&c, &cur, PERSPECTIVE_FIELDS, false);
+        assert_eq!(game, set);
+        assert_eq!(widened(true, &game, WIDE, false), Some(c.wrote));
+    }
+
+    #[test]
+    fn fields_left_as_written_are_the_kept_ones() {
+        let c = widened_from(perspective(0.8, SIXTEEN_NINTHS));
+        for known in [false, true] {
+            assert_eq!(game_values(&c, &c.wrote, PERSPECTIVE_FIELDS, known), c.set);
+            // Another field of view, the aspect left.
+            let mut cur = perspective(0.9, 0.0);
+            cur[4] = c.wrote[4];
+            assert_eq!(game_values(&c, &cur, PERSPECTIVE_FIELDS, known), perspective(0.9, SIXTEEN_NINTHS));
+        }
+    }
+
+    /// Where the game's own writes are seen, any other change of the aspect is the layer's factor.
+    #[test]
+    fn a_reshape_multiplies_the_games_aspect() {
+        let c = widened_from(perspective(0.8, SIXTEEN_NINTHS));
+        let mut cur = c.wrote;
+        cur[4] = (f32::from_bits(c.wrote[4]) * 0.5).to_bits();
+        assert_eq!(f32::from_bits(game_values(&c, &cur, PERSPECTIVE_FIELDS, true)[4]), SIXTEEN_NINTHS * 0.5);
     }
 }
