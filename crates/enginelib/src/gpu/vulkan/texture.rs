@@ -96,6 +96,8 @@ pub struct Image {
     /// The write sequence its contents are as of: its last GPU write, or the upload. A GPU write over the same memory with a
     /// later one has made them stale; the memory's bytes need not be looked at to know.
     content_seq: u64,
+    /// When it was last uploaded, in the same order (memory the CPU cannot reach only).
+    uploaded_seq: u64,
     /// Hashes of its guest bytes per band (layout::level0_bands) as last uploaded, for images that upload by band (one
     /// level, one layer, 2D, block-linear): a CPU change uploads only the bands that differ (TotK's font thread adds a few
     /// glyphs to its 8 MiB atlas at a time).
@@ -466,7 +468,10 @@ impl Textures {
             // Memory the CPU cannot reach is not rebuilt from the images written over it later: Super Mario Odyssey's
             // post-processing targets share scratch memory every frame, and a rebuild there would show a frame of solid
             // blocks every few hundred frames.
-            if first {
+            // The engine's own writes there (a movie's frames) replace what an image no GPU work wrote holds.
+            let written = crate::nvn::api::no_access_write_order(d.storage, img.guest_len) > img.uploaded_seq;
+            if first || written && !img.gpu_written {
+                img.uploaded_seq = crate::nvn::api::next_order();
                 self.flush_overlaps(dev, d);
                 self.upload(dev, d);
             }
@@ -1273,6 +1278,7 @@ impl Textures {
             for_target: false,
             interior_token: None,
             content_seq: 0,
+            uploaded_seq: 0,
             bands: Vec::new(),
         })
     }
@@ -1405,7 +1411,9 @@ impl Textures {
         if regions.is_empty() {
             return;
         }
-        let bands = if levels == 1 && layers == 1 && !is3d && !linear { band_hashes(d).unwrap_or_default() } else { Vec::new() };
+        // Only the refresh of CPU-writable memory compares them.
+        let banded = img.cpu_writable.1 && levels == 1 && layers == 1 && !is3d && !linear;
+        let bands = if banded { band_hashes(d).unwrap_or_default() } else { Vec::new() };
         if let Some(img) = self.images.get_mut(d) {
             img.bands = bands;
         }

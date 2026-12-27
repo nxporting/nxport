@@ -1476,8 +1476,32 @@ pub unsafe fn guest_write_level(t: &NvnTexture, level: usize, data: &[u8]) {
     texture_write_texels(t, &view, &region, data.as_ptr(), false);
 }
 
-/// `mark`: the texture's Metal copy is stale afterwards (the game wrote texels); false when the texels came from it.
+/// Textures in memory the CPU cannot reach whose texels the engine wrote (a movie's frames, which the console's video
+/// decoder writes): their storage, and when (next_order).
+static NO_ACCESS_WRITES: std::sync::Mutex<std::collections::BTreeMap<usize, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// When the engine last wrote texels of a texture that starts in `len` bytes at `start`, memory the CPU cannot reach (in
+/// next_order's order; 0: never).
+pub fn no_access_write_order(start: usize, len: usize) -> u64 {
+    NO_ACCESS_WRITES.lock().unwrap().range(start..start + len.max(1)).map(|(_, &order)| order).max().unwrap_or(0)
+}
+
+/// `mark`: the texture's GPU copy is stale afterwards (the game wrote texels); false when the texels came from it.
 pub(crate) unsafe fn texture_write_texels(
+    tex: *const NvnTexture,
+    view: *const NvnTextureView,
+    region: *const NvnCopyRegion,
+    data: *const u8,
+    mark: bool,
+) {
+    write_texels(tex, view, region, data, mark);
+    if mark && !tex.is_null() && (*tex).storage != 0 && !memory_pool_cpu_writable((*tex).storage) {
+        NO_ACCESS_WRITES.lock().unwrap().insert((*tex).storage, next_order());
+    }
+}
+
+unsafe fn write_texels(
     tex: *const NvnTexture,
     view: *const NvnTextureView,
     region: *const NvnCopyRegion,
