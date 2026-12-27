@@ -19,6 +19,14 @@ pub struct Bounds {
 /// What was picked last, until it is asked for: an id, or none.
 static PICKED: Mutex<Option<Option<super::objects::Picked>>> = Mutex::new(None);
 
+/// How far ahead of the eye what was drawn at the last pick's place is, where the view's planes are known.
+static PICKED_AHEAD: Mutex<Option<f32>> = Mutex::new(None);
+
+/// Whether a place `ahead` of the eye is seen at the last pick's place: nothing drawn there is nearer.
+pub fn seen_at_pick(ahead: f32) -> bool {
+    PICKED_AHEAD.lock().unwrap().is_none_or(|drawn| ahead <= drawn)
+}
+
 /// The bounds of the one selected in the editor, by its hash.
 static SELECTED: Mutex<Option<(u64, Bounds)>> = Mutex::new(None);
 /// Whether a pick is under way, whether the selected one is outlined, and whether what is drawn is named for either.
@@ -81,13 +89,14 @@ fn update() {
         runtime = None;
     }
     super::live_edits::track_runtime(runtime);
-    if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
+    if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
         let by = of_drawn_by(drawn, &blocks);
         let picked = by.map(|(p, _)| p);
         if crate::settings::get().log.log_picks {
-            log_pick(drawn, _depth, &blocks, picked, by.map_or("", |b| b.1));
+            log_pick(drawn, depth, &blocks, picked, by.map_or("", |b| b.1));
         }
+        *PICKED_AHEAD.lock().unwrap() = super::super::terrain::terrain_edit_camera::depth_range().map(|r| super::super::terrain::terrain_edit_camera::distance_of(depth, r));
         *PICKED.lock().unwrap() = Some(picked);
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());

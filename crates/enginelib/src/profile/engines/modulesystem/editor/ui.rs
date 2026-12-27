@@ -386,25 +386,33 @@ fn view(ui: &Ui, st: &mut State) {
 /// Where the version's rail manager is not known, those of every file read.
 fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
     let selected = doc.selected_rail();
-    let mgr = super::super::engine::rail_mgr::RailMgr::instance();
     let mut out = Vec::new();
     for (file, placed) in doc.rail_files() {
         let rails = doc.rails(&file).unwrap_or_default();
-        let loaded = match mgr {
-            Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
-            None => true,
-        };
-        if !loaded {
+        if !rails_loaded(rails) {
             continue;
         }
         for rail in rails {
             let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| objects::placed_at(&placed, p))).collect();
             let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
             let handle = if selected { doc.selected_handle() } else { None };
-            out.push(super::debug_draw::DrawnRail { pieces, selected, handle });
+            let points = if selected {
+                Vec::new()
+            } else {
+                super::rails::points(rail).iter().filter_map(super::rails::position).map(|p| objects::placed_at(&placed, p)).collect()
+            };
+            out.push(super::debug_draw::DrawnRail { pieces, selected, points, handle });
         }
     }
     out
+}
+
+/// Whether a map file's rails are ones the game has loaded.
+fn rails_loaded(rails: &[super::byml::Byml]) -> bool {
+    match super::super::engine::rail_mgr::RailMgr::instance() {
+        Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
+        None => true,
+    }
 }
 
 /// How much is unsaved, and what was done last, at the end of the menu bar.
@@ -972,11 +980,11 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
     under
 }
 
-/// Dots on the points of the rails drawn (debug_draw), as origin dots: the selected rail's in its colour, its selected point
-/// larger, and the ends of the selected point's handle. The point or handle end under `mouse`, if any: (map file, rail,
+/// Dots on the selected rail's points, in its colour, its selected point larger, and the ends of that point's handle (the
+/// other rails' points are drawn in the scene: debug_draw). The point or handle end under `mouse`, if any: (map file, rail,
 /// point, handle end).
 fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usize, Option<super::document::HandleEnd>)> {
-    const POINT_SIZE: f32 = 6.0;
+    const POINT_SIZE: f32 = super::debug_draw::POINT_SIZE;
     const SELECTED: [f32; 4] = [1.0, 0.75, 0.1, 1.0];
     // debug_draw's handle colour.
     const HANDLE: [f32; 4] = [0.3, 0.8, 1.0, 1.0];
@@ -992,7 +1000,11 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
     let selected = st.document.selected_rail();
     let mut under = None;
     for (file, placed) in st.document.rail_files() {
-        for rail in st.document.rails(&file).unwrap_or_default() {
+        let rails = st.document.rails(&file).unwrap_or_default();
+        if !rails_loaded(rails) {
+            continue;
+        }
+        for rail in rails {
             let Some(hash) = super::rails::hash(rail) else { continue };
             let ours = selected.filter(|s| s.file == file && s.hash == hash);
             for (i, p) in super::rails::points(rail).iter().enumerate() {
@@ -1002,8 +1014,10 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
                     continue;
                 }
                 let r = if ours.is_some_and(|s| s.point == Some(i)) { POINT_SIZE } else { POINT_SIZE / 2.0 };
-                draw.add_circle(c, r, if ours.is_some() { SELECTED } else { [1.0, 1.0, 1.0, 0.9] }).filled(true).build();
-                draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+                if ours.is_some() {
+                    draw.add_circle(c, r, SELECTED).filled(true).build();
+                    draw.add_circle(c, r, [0.0, 0.0, 0.0, 0.9]).thickness(1.0).build();
+                }
                 if under.is_none() && (mouse[0] - c[0]).hypot(mouse[1] - c[1]) <= r.max(POINT_SIZE / 2.0) {
                     under = Some((file.clone(), hash, i, None));
                 }
@@ -1029,9 +1043,10 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
 }
 
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
-    // A click on collision, answered: the map entry that owns what it met is selected.
+    // A click on collision, answered: the map entry it is of is selected, or the live actor that has none.
     if let Some(hit) = super::physics_draw::take_hit() {
-        st.press_pick = Some((Some(hit.and_then(|h| h.owner).map(objects::Picked::Entry)), true));
+        let found = hit.and_then(|h| h.owner.map(objects::Picked::Entry).or(h.actor.map(|a| objects::Picked::Runtime(a.0))));
+        st.press_pick = Some((Some(found), true));
     }
     if let Some(found) = super::with(|b| b.picked()).flatten() {
         if let Some(p) = st.press_pick.as_mut() {
@@ -1048,9 +1063,14 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         let [x, y, w, h] = st.game;
         st.press_point = None;
         if st.pressed.is_some() && point.is_some() {
-            // A rail's point takes the click, as an origin dot does.
+            // A rail's point takes the click, as an origin dot does: the selected rail's at once, another's where it is seen.
+            let selected = point.as_ref().is_some_and(|p| st.document.selected_rail().is_some_and(|s| s.file == p.0 && s.hash == p.1));
             st.press_point = point;
             st.press_pick = None;
+            if !selected && w > 0.0 && h > 0.0 {
+                super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+                st.press_pick = Some((None, false));
+            }
         } else if st.pressed.is_some() && origin.is_some() {
             // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
@@ -1071,15 +1091,20 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             Some(p) if click => p.1 = true,
             _ => st.press_pick = None,
         }
-        if let Some((file, rail, i, end)) = st.press_point.take().filter(|_| click) {
-            st.document.select_rail(&file, rail, Some(i));
-            st.document.set_rail_handle(end);
-            st.insp_sel = None;
-            crate::host::workspace::show("ed_selected");
+        if !click {
+            st.press_point = None;
+        } else if st.press_pick.is_none() {
+            select_point(st);
         }
     }
     let Some((Some(found), true)) = st.press_pick else { return };
     st.press_pick = None;
+    if let Some((file, rail, i, _)) = &st.press_point {
+        if super::with(|b| b.view()).flatten().is_some_and(|v| point_seen(&st.document, &v, st.game[3], file, *rail, *i)) {
+            return select_point(st);
+        }
+        st.press_point = None;
+    }
     match found {
         Some(objects::Picked::Runtime(actor)) => {
             st.document.select_runtime(actor);
@@ -1098,6 +1123,27 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             st.insp_sel = None;
         }
     }
+}
+
+/// Selects the rail point pressed.
+fn select_point(st: &mut State) {
+    let Some((file, rail, i, end)) = st.press_point.take() else { return };
+    st.document.select_rail(&file, rail, Some(i));
+    st.document.set_rail_handle(end);
+    st.insp_sel = None;
+    crate::host::workspace::show("ed_selected");
+}
+
+/// Whether point `i` of a rail is seen where it was clicked, in a picture `height` high: nothing drawn there is in front of
+/// it, give or take the size it is drawn with (it may be halfway in the ground it is on).
+fn point_seen(doc: &Document, view: &objects::View, height: f32, file: &str, rail: u64, i: usize) -> bool {
+    let Some((_, placed)) = doc.rail_files().into_iter().find(|f| f.0 == file) else { return false };
+    let rails = doc.rails(file).unwrap_or_default();
+    let Some(rail) = rails.iter().find(|r| super::rails::hash(r) == Some(rail)) else { return false };
+    let Some(at) = super::rails::points(rail).get(i).and_then(super::rails::position) else { return false };
+    let ahead = view.distance_ahead(objects::placed_at(&placed, at));
+    let size = super::debug_draw::POINT_SIZE * 2.0 * view.up * ahead / height.max(1.0);
+    super::picking::seen_at_pick(ahead - size)
 }
 
 /// How the free camera is moved, whether the game loads the world around it, and whether the world stands still meanwhile.

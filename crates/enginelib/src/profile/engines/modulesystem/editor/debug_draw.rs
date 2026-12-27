@@ -41,6 +41,8 @@ const CIRCLE: usize = 24;
 pub struct DrawnRail {
     pub pieces: Vec<[Vec3; 4]>,
     pub selected: bool,
+    /// Its points, where the scene may hide them (the selected rail's are drawn over everything, by the editor's UI).
+    pub points: Vec<Vec3>,
     /// The selected point's handle: the point and the handle's two ends.
     pub handle: Option<[Vec3; 3]>,
 }
@@ -97,6 +99,12 @@ pub fn show_rails(rails: Vec<DrawnRail>) {
     }
     let _old = std::mem::replace(&mut *shown, rails);
 }
+
+/// How big a rail's point is drawn, in pixels of the window, and its dark edge.
+pub const POINT_SIZE: f32 = 6.0;
+const POINT_EDGE: f32 = 1.0;
+const POINT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 0.9];
+const POINT_EDGE_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.9];
 
 /// Dash and gap lengths along a rail, in metres.
 const DASH: f32 = 1.2;
@@ -491,6 +499,25 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
                 let mid = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
                 if physics_draw::in_view(&planes, mid, DASH) {
                     DevTools::draw_line_imm(ctx, a, b, &color, width);
+                }
+            }
+        }
+        // The points: squares facing the view, each a line as long as it is wide.
+        if !on_top {
+            let (m, p) = (&*view, &*proj);
+            let Some((_, _, _, height)) = super::main_view::viewport() else { continue };
+            let pixel = width / crate::gpu::outline_width();
+            for at in rails.iter().flat_map(|r| &r.points) {
+                let ahead = -(m[8] * at[0] + m[9] * at[1] + m[10] * at[2] + m[11]);
+                if ahead <= 0.0 || !physics_draw::in_view(&planes, *at, 0.0) {
+                    continue;
+                }
+                for (size, color) in [(POINT_SIZE + 2.0 * POINT_EDGE, &POINT_EDGE_COLOR), (POINT_SIZE, &POINT_COLOR)] {
+                    let size = size * pixel;
+                    // Half of it in the world: the picture is 2 / proj[1][1] high a metre ahead.
+                    let half = size * ahead / (p[5].abs() * height as f32);
+                    let end = |s: f32| -> Vec3 { std::array::from_fn(|k| at[k] + s * half * m[k]) };
+                    DevTools::draw_line_imm(ctx, &end(-1.0), &end(1.0), color, size);
                 }
             }
         }

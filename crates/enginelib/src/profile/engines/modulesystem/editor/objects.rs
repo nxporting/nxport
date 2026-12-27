@@ -180,6 +180,12 @@ impl View {
         [0, 1, 2].map(|k| right * r[k] + up * u[k] + a[k])
     }
 
+    /// How far ahead of the eye a place in the world is (negative behind it).
+    pub fn distance_ahead(&self, at: [f32; 3]) -> f32 {
+        let a = self.ahead();
+        (0..3).map(|k| a[k] * (at[k] - self.eye[k])).sum()
+    }
+
     /// Where a place in the world is in a picture of `size`; None behind the eye.
     pub fn project(&self, at: [f32; 3], [w, h]: [f32; 2]) -> Option<[f32; 2]> {
         let d = [0, 1, 2].map(|k| at[k] - self.eye[k]);
