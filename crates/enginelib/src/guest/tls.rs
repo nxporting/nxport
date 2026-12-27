@@ -37,8 +37,12 @@ pub fn current_fake_tlr() -> usize {
 static TLS_TEMPLATE: std::sync::Mutex<(Vec<u8>, usize)> = std::sync::Mutex::new((Vec::new(), 16));
 
 /// `image`: the segment's initialized part; `size`: the whole segment (.tdata and .tbss), which must fit below the thread
-/// pointers. A segment that does not is reported and left out (nothing in the block would be its own).
+/// pointers. A segment that does not is reported and left out (nothing in the block would be its own). A module without
+/// thread-local data (those a game loads at run time register too) leaves the main module's in place.
 pub fn set_module_tls_template(image: Vec<u8>, align: usize, size: usize) {
+    if size == 0 {
+        return;
+    }
     let off = (16 + align.max(1) - 1) / align.max(1) * align.max(1);
     let image = if off + size.max(image.len()) <= TLS_END {
         image
@@ -98,4 +102,17 @@ pub fn mark_guest_thread() {
 /// Whether this thread runs guest code. Signal-safe.
 pub fn is_guest_thread() -> bool {
     GUEST_THREAD.with(|g| g.get())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_module_without_thread_locals_keeps_the_main_modules_template() {
+        set_module_tls_template(vec![0xAB; 4], 8, 12);
+        set_module_tls_template(Vec::new(), 1, 0);
+        let first = std::thread::spawn(|| unsafe { *((thread_block() + 16) as *const u32) }).join().unwrap();
+        assert_eq!(first, 0xABAB_ABAB);
+    }
 }

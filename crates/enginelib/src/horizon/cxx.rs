@@ -122,6 +122,9 @@ pub(crate) unsafe extern "C" fn hle_nnmusl_init_dso(
     1
 }
 
+/// A module's DT_FINI ends with it, giving back what __nnmusl_init_dso registered: nothing here is kept per module.
+pub(crate) unsafe extern "C" fn hle_nnmusl_fini_dso() {}
+
 // Libc / standard math pass-throughs
 #[no_mangle]
 pub(crate) unsafe extern "C" fn hle_memset(dest: *mut u8, c: i32, n: usize) -> *mut u8 {

@@ -28,6 +28,7 @@ pub struct Dynamic {
     /// DT_HASH: its second word (nchain) is the number of dynamic symbols.
     pub hash: usize,
     pub init: usize,
+    pub fini: usize,
     pub init_array: usize,
     pub init_arraysz: usize,
     /// DT_RELR / DT_RELRSZ: relative relocations packed as an address then bitmaps (SDK 20 and later).
@@ -174,6 +175,7 @@ fn parse_dynamic<'a>(
             8 => d.relasz = val,
             10 => d.strsz = val,
             12 => d.init = val,
+            13 => d.fini = val,
             23 => d.jmprel = val,
             25 => d.init_array = val,
             27 => d.init_arraysz = val,
