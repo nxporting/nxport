@@ -625,6 +625,15 @@ path), so the morning starts from a single status.
 - (mac-worker) 460f7d17 profile/libs/aamp_writer.rs (AAMP v2 writer, byte-identical on Splatoon 3's Env/Default genvb). Pure Rust; Windows: build + cargo test aamp. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
 - (mac-worker) 70f89f1c typed areas, light spheres and sound distances are drawn in the editor; 35210238 View: Light the Depths; fa8090cf a click on a lightroot picks its map entry. Shared code: Windows only a build. Not run in Splatoon 3 yet.
 - (mac-worker) a7b8247c lifter, your two notes: jt::bound now passes a cbz / tbz between the index's copy and its check (unit test of that shape; Jamboree itself not lifted here, so please look at +0x6307c after your next lift). cross_module_seeds for the game's own NROs is left as it is: dropping their ADR seeds could lose a function only a run of the lifted game would show.
+- (mac-worker) 2026-12-27, 54437e4d..498b552c. What concerns Windows / Vulkan:
+  - Geometry stages, line widths and the FIRST provoking vertex have scenarios now (geometry, wide_lines, provoking_vertex, provoking_vertex_first,
+    vertex_writes). On MoltenVK the first three and vertex_bounds fail (it has none of these): please run them on a real Vulkan driver.
+  - restart::first_vertex_leads (shared; was quads_from_first) also turns fans: their second vertex leads.
+  - The Cmd enum: new entries go at the END, saved captures number them.
+  - Picking (both backends): a draw without a name that writes depth covers what was drawn before it.
+  - display.editor_viewports (off): editor windows outside the game window, macOS only so far. Windows needs its own window host behind imgui's
+    platform callbacks.
+  - vertex_writes: yours, passes on Metal now (a pass without targets, ended by a barrier).
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
