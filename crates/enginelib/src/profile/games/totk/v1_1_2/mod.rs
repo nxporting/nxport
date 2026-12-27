@@ -32,7 +32,16 @@ pub static PROFILE: VersionProfile = VersionProfile {
     pacing_log: Some(pacing_log),
     #[cfg(not(nx_runtime))]
     pacing_log: None,
+    nvn_coverage: Some(nvn_coverage),
 };
+
+mod nvn_funcs;
+
+/// --log-nvn-coverage: the functions of main that issue NVN calls (nvn::coverage).
+fn nvn_coverage() -> Option<(&'static [(u32, u8)], bool)> {
+    let d = &crate::settings::get().totk.diagnostics;
+    d.log_nvn_coverage.then_some((&nvn_funcs::NVN_FUNCS[..], d.native_render_lists))
+}
 
 /// --log-pacing (every 10th call from the pacer): its inputs. The pacer (main+0x8f6670) is called from SITES.input
 /// (main+0x8f633c) with its object in the caller's saved x19 (at the caller's frame pointer + 0x38): the measured frame

@@ -933,7 +933,13 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
             (mem_space.base_ptr as usize, mem_space.bss_off),
             (sdk_mod.base, sdk_mod.data_off),
         ];
-        nvn::api::set_guest_entries(&images, &mut |f| mem_space.make_hle_trampoline(f) as usize);
+        match profile::active_version().and_then(|v| v.nvn_coverage).and_then(|f| f()) {
+            Some((funcs, port_applied)) => {
+                nvn::coverage::enable(funcs, port_applied);
+                nvn::api::set_guest_entries(&images, &mut |f| mem_space.make_hle_trampoline_lr(f) as usize);
+            }
+            None => nvn::api::set_guest_entries(&images, &mut |f| mem_space.make_hle_trampoline(f) as usize),
+        }
     }
 
     // 4a''. Mod modules (exefs/subsdk0..9 of the enabled mods, e.g. exlaunch plugins like UltraCam). Their imports

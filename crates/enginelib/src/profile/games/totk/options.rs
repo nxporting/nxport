@@ -46,6 +46,9 @@ crate::settings::group! {
         verify_render_lists: bool = false,
         /// Render lists drawn by the port (model units through the model port)
         native_render_lists: bool = false,
+        /// Count every NVN call by the game function that makes it (every 300 frames; with the render-list port, a
+        /// call from a function the port does not cover is logged with its call chain)
+        log_nvn_coverage: bool = false,
         /// Port hooks not installed: main+ offsets in hex (the game's own function then runs)
         no_port_hook: Vec<String> = Vec::new(),
         /// Apply mode: this port (its summary name) and the game take turns; both command lists are printed ([compare])

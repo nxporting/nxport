@@ -309,6 +309,7 @@ pub fn containing_pool(addr: usize, len: usize) -> Option<(usize, usize)> {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetDefaults(builder: *mut NvnMemoryPoolBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderSetDefaults");
     if !builder.is_null() {
         // SetDefaults keeps the device SetDevice set.
@@ -323,6 +324,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetDevice(
     builder: *mut NvnMemoryPoolBuilder,
     device: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderSetDevice");
     if !builder.is_null() {
         (*builder).device = device;
@@ -335,6 +337,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetStorage(
     memory: usize,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderSetStorage");
     if !builder.is_null() {
         (*builder).memory = memory;
@@ -347,6 +350,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetFlags(
     builder: *mut NvnMemoryPoolBuilder,
     flags: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderSetFlags");
     if !builder.is_null() {
         (*builder).flags = flags;
@@ -357,6 +361,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetFlags(
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetDevice(
     builder: *const NvnMemoryPoolBuilder,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderGetDevice");
     if builder.is_null() {
         0
@@ -369,6 +374,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetDevice(
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetMemory(
     builder: *const NvnMemoryPoolBuilder,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderGetMemory");
     if builder.is_null() {
         0
@@ -381,6 +387,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetMemory(
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetSize(
     builder: *const NvnMemoryPoolBuilder,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderGetSize");
     if builder.is_null() {
         0
@@ -393,6 +400,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetSize(
 pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderGetFlags(
     builder: *const NvnMemoryPoolBuilder,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolBuilderGetFlags");
     if builder.is_null() {
         0
@@ -406,6 +414,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
     pool: *mut NvnMemoryPool,
     builder: *const NvnMemoryPoolBuilder,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     let lr = crate::guest_reg!(x30);
     let fp = crate::guest_reg!(x29);
     record_hle_call("hle_nvnMemoryPoolInitialize");
@@ -475,6 +484,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
+    crate::nvn::coverage::enter();
     let lr = crate::guest_reg!(x30);
     record_hle_call("hle_nvnMemoryPoolFinalize");
     if pool.is_null() {
@@ -505,6 +515,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolMap(pool: *const NvnMemoryPool) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolMap");
     // Real NVN only allows mapping pools without CPU_NO_ACCESS; we're always
     // host-memory-backed (no discrete VRAM to be inaccessible from), so just
@@ -518,6 +529,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolMap(pool: *const NvnMemoryPool) -> usi
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolGetBufferAddress(pool: *const NvnMemoryPool) -> u64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolGetBufferAddress");
     // No separate GPU virtual address space exists here -- the host pointer
     // *is* the "GPU address" by our own internal convention, consistent with
@@ -534,12 +546,14 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolSetDebugLabel(
     _pool: *mut NvnMemoryPool,
     _label: *const c_char,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolSetDebugLabel");
     // Debug-only on real hardware too; no functional effect.
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolGetFlags(pool: *const NvnMemoryPool) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolGetFlags");
     if pool.is_null() {
         0
@@ -600,6 +614,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolMapVirtual(
     num_requests: i32,
     requests: *const NvnMappingRequest,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolMapVirtual");
     if pool.is_null() || requests.is_null() || num_requests < 0 {
         return 0;
@@ -663,6 +678,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFlushMappedRange(
     _offset: i64,
     _size: i64,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolFlushMappedRange");
     // Apple Silicon is a unified-memory architecture -- there's no CPU/GPU
     // cache-coherency gap to flush across, unlike the Tegra X1's split
@@ -676,6 +692,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInvalidateMappedRange(
     offset: i64,
     size: i64,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolInvalidateMappedRange");
     if !pool.is_null() && offset >= 0 && size > 0 {
         crate::gpu::backend().invalidate_mapped_range(pool_object(pool).memory + offset as usize, size as usize);
@@ -685,6 +702,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInvalidateMappedRange(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolGetSize(pool: *const NvnMemoryPool) -> usize {
+    crate::nvn::coverage::enter();
     if pool.is_null() {
         0
     } else {

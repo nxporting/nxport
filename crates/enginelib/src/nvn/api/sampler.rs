@@ -42,6 +42,7 @@ pub struct NvnSampler {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderSetDefaults(b: *mut NvnSamplerBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetDefaults");
     // NVN's defaults: LINEAR filters, REPEAT wraps, LOD clamp 0..1000, bias 0, compare mode NONE with func LESS, border
     // 0, anisotropy 1, AVERAGE reduction. The device stays as SetDevice set it.
@@ -62,6 +63,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetDefaults(b: *mut NvnSamplerBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderSetDevice(b: *mut NvnSamplerBuilder, device: usize) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetDevice");
     if !b.is_null() {
         (*b).device = device;
@@ -74,6 +76,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetMinMagFilter(
     min_f: i32,
     mag_f: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetMinMagFilter");
     if !b.is_null() {
         (*b).min_filter = min_f;
@@ -88,6 +91,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetWrapMode(
     t: i32,
     r: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetWrapMode");
     if !b.is_null() {
         (*b).wrap_s = s;
@@ -101,6 +105,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetBorderColor(
     b: *mut NvnSamplerBuilder,
     color: *const f32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetBorderColor");
     if !b.is_null() && !color.is_null() {
         (*b).border_color = std::slice::from_raw_parts(color, 4).try_into().unwrap();
@@ -112,6 +117,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetMaxAnisotropy(
     b: *mut NvnSamplerBuilder,
     max_aniso: f32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetMaxAnisotropy");
     if !b.is_null() {
         (*b).max_anisotropy = max_aniso;
@@ -124,6 +130,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetLodClamp(
     lod_min: f32,
     lod_max: f32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetLodClamp");
     if !b.is_null() {
         (*b).lod_min = lod_min;
@@ -133,6 +140,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetLodClamp(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderSetLodBias(b: *mut NvnSamplerBuilder, bias: f32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetLodBias");
     if !b.is_null() {
         (*b).lod_bias = bias;
@@ -145,6 +153,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetCompare(
     mode: i32,
     func: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetCompare");
     if !b.is_null() {
         (*b).compare_mode = mode as i8;
@@ -157,6 +166,7 @@ pub unsafe extern "C" fn hle_nvnSamplerInitialize(
     s: *mut NvnSampler,
     builder: *const NvnSamplerBuilder,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerInitialize");
     if s.is_null() || builder.is_null() {
         return 0;
@@ -188,6 +198,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetReductionFilter(
     b: *mut NvnSamplerBuilder,
     filter: i32,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).reduction_filter = filter as i16;
     }
@@ -195,6 +206,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderSetReductionFilter(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerGetReductionFilter(s: *const NvnSampler) -> i32 {
+    crate::nvn::coverage::enter();
     if s.is_null() {
         0
     } else {
@@ -204,6 +216,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetReductionFilter(s: *const NvnSampler) 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerGetMaxAnisotropy(s: *const NvnSampler) -> f32 {
+    crate::nvn::coverage::enter();
     if s.is_null() {
         1.0
     } else {
@@ -217,6 +230,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetLodClamp(
     lod_min: *mut f32,
     lod_max: *mut f32,
 ) {
+    crate::nvn::coverage::enter();
     if s.is_null() {
         return;
     }
@@ -230,6 +244,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetLodClamp(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerGetLodBias(s: *const NvnSampler) -> f32 {
+    crate::nvn::coverage::enter();
     if s.is_null() {
         0.0
     } else {
@@ -243,6 +258,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetCompare(
     mode: *mut i32,
     func: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     if s.is_null() {
         return;
     }
@@ -256,6 +272,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetCompare(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerGetBorderColor(s: *const NvnSampler, color: *mut f32) {
+    crate::nvn::coverage::enter();
     if s.is_null() || color.is_null() {
         return;
     }
@@ -266,6 +283,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetBorderColor(s: *const NvnSampler, colo
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerFinalize(s: *mut NvnSampler) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerFinalize");
     if !s.is_null() {
         std::ptr::write_bytes(s, 0, 1);
@@ -274,6 +292,7 @@ pub unsafe extern "C" fn hle_nvnSamplerFinalize(s: *mut NvnSampler) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderGetDevice(b: *const NvnSamplerBuilder) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -287,6 +306,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetMinMagFilter(
     min: *mut i32,
     mag: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         return;
     }
@@ -305,6 +325,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetWrapMode(
     t: *mut i32,
     r: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         return;
     }
@@ -325,6 +346,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetLodClamp(
     min: *mut f32,
     max: *mut f32,
 ) {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         return;
     }
@@ -338,6 +360,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetLodClamp(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderGetLodBias(b: *const NvnSamplerBuilder) -> f32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0.0
     } else {
@@ -351,6 +374,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetCompare(
     mode: *mut i32,
     func: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         return;
     }
@@ -369,6 +393,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetBorderColor(
     b: *const NvnSamplerBuilder,
     color: *mut f32,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() && !color.is_null() {
         std::ptr::copy_nonoverlapping((*b).border_color.as_ptr(), color, 4);
     }
@@ -376,6 +401,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetBorderColor(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderGetMaxAnisotropy(b: *const NvnSamplerBuilder) -> f32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         1.0
     } else {
@@ -387,6 +413,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetMaxAnisotropy(b: *const NvnSamp
 pub unsafe extern "C" fn hle_nvnSamplerBuilderGetReductionFilter(
     b: *const NvnSamplerBuilder,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -396,6 +423,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetReductionFilter(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerCompare(a: *const NvnSampler, b: *const NvnSampler) -> u8 {
+    crate::nvn::coverage::enter();
     if a.is_null() || b.is_null() {
         return (a == b) as u8;
     }
@@ -410,6 +438,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetMinMagFilter(
     min: *mut i32,
     mag: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerGetMinMagFilter");
     if !s.is_null() {
         if !min.is_null() {
@@ -428,6 +457,7 @@ pub unsafe extern "C" fn hle_nvnSamplerGetWrapMode(
     wrap_t: *mut i32,
     wrap_r: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerGetWrapMode");
     if !s.is_null() {
         if !wrap_s.is_null() {
@@ -447,5 +477,6 @@ pub unsafe extern "C" fn hle_nvnSamplerSetDebugLabel(
     _s: *mut NvnSampler,
     _label: *const libc::c_char,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerSetDebugLabel");
 }

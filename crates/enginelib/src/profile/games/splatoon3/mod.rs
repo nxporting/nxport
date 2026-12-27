@@ -28,6 +28,7 @@ pub static V1_0_0: VersionProfile = VersionProfile {
     allocator_pool_offset: None,
     draw_item: None,
     pacing_log: None,
+    nvn_coverage: None,
 };
 
 fn options() -> crate::settings::SettingsPatch {

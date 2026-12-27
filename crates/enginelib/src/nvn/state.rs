@@ -76,6 +76,7 @@ const _: () = assert!(std::mem::size_of::<BlendState>() == 8);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetDefaults(s: *mut BlendState) {
+    crate::nvn::coverage::enter();
     let mut b = 0u64;
     put(&mut b, 4, 6, BLEND_FUNC_ONE);
     put(&mut b, 10, 6, BLEND_FUNC_ZERO);
@@ -90,6 +91,7 @@ pub unsafe extern "C" fn hle_nvnBlendStateSetDefaults(s: *mut BlendState) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetBlendTarget(s: *mut BlendState, target: c_int) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 0, 4, target as u64);
 }
 #[no_mangle]
@@ -100,6 +102,7 @@ pub unsafe extern "C" fn hle_nvnBlendStateSetBlendFunc(
     src_a: c_int,
     dst_a: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 4, 6, blend_func_encode(src as u64));
     setbits!(*s, 10, 6, blend_func_encode(dst as u64));
     setbits!(*s, 16, 6, blend_func_encode(src_a as u64));
@@ -111,31 +114,37 @@ pub unsafe extern "C" fn hle_nvnBlendStateSetBlendEquation(
     rgb: c_int,
     alpha: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 28, 4, rgb as u64);
     setbits!(*s, 32, 4, alpha as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedMode(s: *mut BlendState, mode: c_int) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 36, 6, mode as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedOverlap(s: *mut BlendState, overlap: c_int) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 42, 3, overlap as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedPremultipliedSrc(s: *mut BlendState, v_raw: u32) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let v = v_raw as u8;
     setbits!(*s, 45, 1, (v != 0) as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateSetAdvancedNormalizedDst(s: *mut BlendState, v_raw: u32) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let v = v_raw as u8;
     setbits!(*s, 46, 1, (v != 0) as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateGetBlendTarget(s: *const BlendState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 0, 4) as c_int
 }
 #[no_mangle]
@@ -146,6 +155,7 @@ pub unsafe extern "C" fn hle_nvnBlendStateGetBlendFunc(
     src_a: *mut c_int,
     dst_a: *mut c_int,
 ) {
+    crate::nvn::coverage::enter();
     let b = (*s).bits;
     if !src.is_null() {
         *src = blend_func_decode(get(b, 4, 6)) as c_int;
@@ -166,6 +176,7 @@ pub unsafe extern "C" fn hle_nvnBlendStateGetBlendEquation(
     rgb: *mut c_int,
     alpha: *mut c_int,
 ) {
+    crate::nvn::coverage::enter();
     let b = (*s).bits;
     if !rgb.is_null() {
         *rgb = get(b, 28, 4) as c_int;
@@ -176,18 +187,22 @@ pub unsafe extern "C" fn hle_nvnBlendStateGetBlendEquation(
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateGetAdvancedMode(s: *const BlendState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 36, 6) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateGetAdvancedOverlap(s: *const BlendState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 42, 3) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateGetAdvancedPremultipliedSrc(s: *const BlendState) -> u8 {
+    crate::nvn::coverage::enter();
     get((*s).bits, 45, 1) as u8
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBlendStateGetAdvancedNormalizedDst(s: *const BlendState) -> u8 {
+    crate::nvn::coverage::enter();
     get((*s).bits, 46, 1) as u8
 }
 
@@ -200,6 +215,7 @@ const _: () = assert!(std::mem::size_of::<ChannelMaskState>() == 4);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnChannelMaskStateSetDefaults(s: *mut ChannelMaskState) {
+    crate::nvn::coverage::enter();
     (*s).bits = 0xFFFF_FFFF;
 }
 #[no_mangle]
@@ -211,6 +227,7 @@ pub unsafe extern "C" fn hle_nvnChannelMaskStateSetChannelMask(
     b_raw: u32,
     a_raw: u32,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let r = r_raw as u8;
     let g = g_raw as u8;
@@ -233,6 +250,7 @@ pub unsafe extern "C" fn hle_nvnChannelMaskStateGetChannelMask(
     b: *mut u8,
     a: *mut u8,
 ) {
+    crate::nvn::coverage::enter();
     if !(0..8).contains(&index) {
         return;
     }
@@ -260,6 +278,7 @@ const _: () = assert!(std::mem::size_of::<ColorState>() == 4);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateSetDefaults(s: *mut ColorState) {
+    crate::nvn::coverage::enter();
     let mut b = 0u64;
     put(&mut b, 8, 5, LOGIC_OP_COPY);
     put(&mut b, 13, 4, ALPHA_FUNC_ALWAYS);
@@ -271,6 +290,7 @@ pub unsafe extern "C" fn hle_nvnColorStateSetBlendEnable(
     index: c_int,
     enable_raw: u32,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let enable = enable_raw as u8;
     if !(0..8).contains(&index) {
@@ -285,18 +305,21 @@ pub unsafe extern "C" fn hle_nvnColorStateSetBlendEnable(
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateSetLogicOp(s: *mut ColorState, op: c_int) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 8, 5, op as u64);
     (*s).bits = b as u32;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateSetAlphaTest(s: *mut ColorState, func: c_int) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 13, 4, func as u64);
     (*s).bits = b as u32;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateGetBlendEnable(s: *const ColorState, index: c_int) -> u8 {
+    crate::nvn::coverage::enter();
     if !(0..8).contains(&index) {
         return 0;
     }
@@ -304,10 +327,12 @@ pub unsafe extern "C" fn hle_nvnColorStateGetBlendEnable(s: *const ColorState, i
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateGetLogicOp(s: *const ColorState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 8, 5) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnColorStateGetAlphaTest(s: *const ColorState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 13, 4) as c_int
 }
 
@@ -329,6 +354,7 @@ pub(crate) const DS_DEFINED: u64 = (1 << (DS_BACK + 16)) - 1;
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDefaults(s: *mut DepthStencilState) {
+    crate::nvn::coverage::enter();
     let mut b = 0u64;
     put(&mut b, 1, 1, 1); // depth write
     put(&mut b, 2, 4, DEPTH_FUNC_LESS);
@@ -345,6 +371,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthTestEnable(
     s: *mut DepthStencilState,
     e_raw: u32,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let e = e_raw as u8;
     setbits!(*s, 0, 1, (e != 0) as u64);
@@ -354,12 +381,14 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthWriteEnable(
     s: *mut DepthStencilState,
     e_raw: u32,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let e = e_raw as u8;
     setbits!(*s, 1, 1, (e != 0) as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateSetDepthFunc(s: *mut DepthStencilState, f: c_int) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 2, 4, f as u64);
 }
 #[no_mangle]
@@ -367,6 +396,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetStencilTestEnable(
     s: *mut DepthStencilState,
     e_raw: u32,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let e = e_raw as u8;
     setbits!(*s, 6, 1, (e != 0) as u64);
@@ -377,6 +407,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetStencilFunc(
     face: c_int,
     f: c_int,
 ) {
+    crate::nvn::coverage::enter();
     if face & FACE_FRONT != 0 {
         setbits!(*s, DS_FRONT, 4, f as u64);
     }
@@ -392,6 +423,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetStencilOp(
     depth_fail: c_int,
     pass: c_int,
 ) {
+    crate::nvn::coverage::enter();
     for (mask, base) in [(FACE_FRONT, DS_FRONT), (FACE_BACK, DS_BACK)] {
         if face & mask != 0 {
             setbits!(*s, base + 4, 4, fail as u64);
@@ -404,24 +436,28 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateSetStencilOp(
 pub unsafe extern "C" fn hle_nvnDepthStencilStateGetDepthTestEnable(
     s: *const DepthStencilState,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     get((*s).bits, 0, 1) as u8
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateGetDepthWriteEnable(
     s: *const DepthStencilState,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     get((*s).bits, 1, 1) as u8
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateGetDepthFunc(
     s: *const DepthStencilState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 2, 4) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDepthStencilStateGetStencilTestEnable(
     s: *const DepthStencilState,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     get((*s).bits, 6, 1) as u8
 }
 #[no_mangle]
@@ -429,6 +465,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateGetStencilFunc(
     s: *const DepthStencilState,
     face: c_int,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     let base = if face == FACE_BACK { DS_BACK } else { DS_FRONT };
     get((*s).bits, base, 4) as c_int
 }
@@ -440,6 +477,7 @@ pub unsafe extern "C" fn hle_nvnDepthStencilStateGetStencilOp(
     depth_fail: *mut c_int,
     pass: *mut c_int,
 ) {
+    crate::nvn::coverage::enter();
     let base = if face == FACE_BACK { DS_BACK } else { DS_FRONT };
     let b = (*s).bits;
     if !fail.is_null() {
@@ -462,6 +500,7 @@ const _: () = assert!(std::mem::size_of::<PolygonState>() == 4);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateSetDefaults(s: *mut PolygonState) {
+    crate::nvn::coverage::enter();
     let mut b = 0u64;
     put(&mut b, 2, 1, FRONT_FACE_CCW);
     put(&mut b, 3, 2, POLYGON_MODE_FILL);
@@ -469,18 +508,21 @@ pub unsafe extern "C" fn hle_nvnPolygonStateSetDefaults(s: *mut PolygonState) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateSetCullFace(s: *mut PolygonState, face: c_int) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 0, 2, face as u64);
     (*s).bits = b as u32;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateSetFrontFace(s: *mut PolygonState, face: c_int) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 2, 1, face as u64);
     (*s).bits = b as u32;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateSetPolygonMode(s: *mut PolygonState, mode: c_int) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 3, 2, mode as u64);
     (*s).bits = b as u32;
@@ -490,26 +532,31 @@ pub unsafe extern "C" fn hle_nvnPolygonStateSetPolygonOffsetEnables(
     s: *mut PolygonState,
     enables: c_int,
 ) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 5, 3, enables as u64);
     (*s).bits = b as u32;
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateGetCullFace(s: *const PolygonState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 0, 2) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateGetFrontFace(s: *const PolygonState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 2, 1) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateGetPolygonMode(s: *const PolygonState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 3, 2) as c_int
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnPolygonStateGetPolygonOffsetEnables(
     s: *const PolygonState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits as u64, 5, 3) as c_int
 }
 
@@ -522,6 +569,7 @@ const _: () = assert!(std::mem::size_of::<VertexAttribState>() == 4);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnVertexAttribStateSetDefaults(s: *mut VertexAttribState) {
+    crate::nvn::coverage::enter();
     (*s).bits = 0;
 }
 #[no_mangle]
@@ -530,6 +578,7 @@ pub unsafe extern "C" fn hle_nvnVertexAttribStateSetFormat(
     format: c_int,
     rel_offset: isize,
 ) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 5, 9, format as u64);
     put(&mut b, 14, 18, rel_offset as u64);
@@ -540,6 +589,7 @@ pub unsafe extern "C" fn hle_nvnVertexAttribStateSetStreamIndex(
     s: *mut VertexAttribState,
     index: c_int,
 ) {
+    crate::nvn::coverage::enter();
     let mut b = (*s).bits as u64;
     put(&mut b, 0, 5, (index as u64) & 31);
     (*s).bits = b as u32;
@@ -550,6 +600,7 @@ pub unsafe extern "C" fn hle_nvnVertexAttribStateGetFormat(
     format: *mut c_int,
     rel_offset: *mut isize,
 ) {
+    crate::nvn::coverage::enter();
     let b = (*s).bits as u64;
     if !format.is_null() {
         *format = get(b, 5, 9) as c_int;
@@ -562,6 +613,7 @@ pub unsafe extern "C" fn hle_nvnVertexAttribStateGetFormat(
 pub unsafe extern "C" fn hle_nvnVertexAttribStateGetStreamIndex(
     s: *const VertexAttribState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     (get((*s).bits as u64, 0, 5) & 31) as c_int
 }
 
@@ -574,6 +626,7 @@ const _: () = assert!(std::mem::size_of::<VertexStreamState>() == 8);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnVertexStreamStateSetDefaults(s: *mut VertexStreamState) {
+    crate::nvn::coverage::enter();
     (*s).bits = 0;
 }
 #[no_mangle]
@@ -581,6 +634,7 @@ pub unsafe extern "C" fn hle_nvnVertexStreamStateSetStride(
     s: *mut VertexStreamState,
     stride: isize,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 0, 32, stride as u32 as u64);
 }
 #[no_mangle]
@@ -588,14 +642,17 @@ pub unsafe extern "C" fn hle_nvnVertexStreamStateSetDivisor(
     s: *mut VertexStreamState,
     divisor: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 32, 32, divisor as u32 as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnVertexStreamStateGetStride(s: *const VertexStreamState) -> isize {
+    crate::nvn::coverage::enter();
     get((*s).bits, 0, 32) as u32 as isize
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnVertexStreamStateGetDivisor(s: *const VertexStreamState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 32, 32) as u32 as c_int
 }
 
@@ -612,6 +669,7 @@ const _: () = assert!(std::mem::size_of::<MultisampleState>() == 24);
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateSetDefaults(s: *mut MultisampleState) {
+    crate::nvn::coverage::enter();
     let mut b = 0u64;
     put(&mut b, 0, 1, 1); // multisample enable
     put(&mut b, 2, 1, 1); // alpha-to-coverage dither
@@ -665,10 +723,12 @@ ms_flag!(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateSetSamples(s: *mut MultisampleState, n: c_int) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 3, 5, n as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateGetSamples(s: *const MultisampleState) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 3, 5) as c_int
 }
 #[no_mangle]
@@ -676,12 +736,14 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateSetRasterSamples(
     s: *mut MultisampleState,
     n: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 8, 5, n as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateGetRasterSamples(
     s: *const MultisampleState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 8, 5) as c_int
 }
 #[no_mangle]
@@ -689,12 +751,14 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateSetCoverageModulationMode(
     s: *mut MultisampleState,
     m: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 13, 3, m as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateGetCoverageModulationMode(
     s: *const MultisampleState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 13, 3) as c_int
 }
 #[no_mangle]
@@ -702,12 +766,14 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateSetCoverageToColorOutput(
     s: *mut MultisampleState,
     c: c_int,
 ) {
+    crate::nvn::coverage::enter();
     setbits!(*s, 17, 3, c as u64);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMultisampleStateGetCoverageToColorOutput(
     s: *const MultisampleState,
 ) -> c_int {
+    crate::nvn::coverage::enter();
     get((*s).bits, 17, 3) as c_int
 }
 #[no_mangle]
@@ -716,6 +782,7 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateGetSampleLocationsGrid(
     w: *mut c_int,
     h: *mut c_int,
 ) {
+    crate::nvn::coverage::enter();
     // The standard sample-location grid is 1x1 pixels.
     if !w.is_null() {
         *w = 1;
@@ -731,6 +798,7 @@ pub unsafe extern "C" fn hle_nvnMultisampleStateSetSampleLocations(
     count: c_int,
     values: *const f32,
 ) {
+    crate::nvn::coverage::enter();
     if values.is_null() {
         return;
     }
@@ -751,6 +819,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetTextureHandle(
     texture_id: c_int,
     sampler_id: c_int,
 ) -> u64 {
+    crate::nvn::coverage::enter();
     (texture_id as u32 as u64 & 0xFFFFF) | ((sampler_id as u32 as u64 & 0xFFF) << 20)
 }
 #[no_mangle]
@@ -758,10 +827,12 @@ pub unsafe extern "C" fn hle_nvnDeviceGetTexelFetchHandle(
     _device: *const u8,
     texture_id: c_int,
 ) -> u64 {
+    crate::nvn::coverage::enter();
     texture_id as u32 as u64 & 0xFFFFF
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetImageHandle(_device: *const u8, image_id: c_int) -> u64 {
+    crate::nvn::coverage::enter();
     image_id as u32 as u64 & 0xFFFFF
 }
 #[no_mangle]
@@ -769,6 +840,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetSeparateTextureHandle(
     _device: *const u8,
     texture_id: c_int,
 ) -> u64 {
+    crate::nvn::coverage::enter();
     texture_id as u32 as u64 & 0xFFFFF
 }
 #[no_mangle]
@@ -776,6 +848,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetSeparateSamplerHandle(
     _device: *const u8,
     sampler_id: c_int,
 ) -> u64 {
+    crate::nvn::coverage::enter();
     (sampler_id as u32 as u64 & 0xFFF) << 20
 }
 

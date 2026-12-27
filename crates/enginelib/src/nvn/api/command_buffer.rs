@@ -413,6 +413,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferInitialize(
     cmd: *mut NvnCommandBuffer,
     device: usize,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferInitialize");
     if cmd.is_null() {
         return 0;
@@ -436,6 +437,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferInitialize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferFinalize(cmd: *mut NvnCommandBuffer) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferFinalize");
     if cmd.is_null() {
         return;
@@ -454,6 +456,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferAddCommandMemory(
     offset: i64,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferAddCommandMemory");
     if !cmd.is_null() {
         // Recording continues at the first byte of the new block; the queries describe only this block.
@@ -580,6 +583,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferAddControlMemory(
     _memory: *mut libc::c_void, // control memory is plain CPU memory, not a pool range like command memory
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferAddControlMemory");
     if !cmd.is_null() {
         (*cmd).control_size = size;
@@ -589,6 +593,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferAddControlMemory(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBeginRecording(cmd: *mut NvnCommandBuffer) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferBeginRecording");
     if cmd.is_null() {
         return;
@@ -616,6 +621,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBeginRecording(cmd: *mut NvnCommand
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBuffer) -> u64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferEndRecording");
     RECORDING_HERE.with(|r| r.borrow_mut().retain(|&c| c != cmd as usize));
     if cmd.is_null() || (*cmd).ops == 0 {
@@ -736,6 +742,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferIsRecording(cmd: *const NvnCommandBuffer) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferIsRecording");
     if cmd.is_null() {
         0
@@ -748,6 +755,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferIsRecording(cmd: *const NvnCommandB
 pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemoryUsed(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCommandMemoryUsed");
     if cmd.is_null() {
         0
@@ -760,6 +768,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemoryUsed(
 pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemoryFree(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCommandMemoryFree");
     if cmd.is_null() {
         0
@@ -772,6 +781,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemoryFree(
 pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemorySize(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCommandMemorySize");
     if cmd.is_null() {
         0
@@ -784,6 +794,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetCommandMemorySize(
 pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemoryUsed(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetControlMemoryUsed");
     if cmd.is_null() {
         0
@@ -796,6 +807,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemoryUsed(
 pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemoryFree(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetControlMemoryFree");
     if cmd.is_null() {
         0
@@ -808,6 +820,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemoryFree(
 pub unsafe extern "C" fn hle_nvnCommandBufferGetControlMemorySize(
     cmd: *const NvnCommandBuffer,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetControlMemorySize");
     if cmd.is_null() {
         0
@@ -1219,16 +1232,19 @@ fn command_cost(name: &str) -> usize {
 // Commands with a float argument: it comes in s0, not in the x registers the generic recorders read.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetAlphaRef(cmd: *mut NvnCommandBuffer, reference: f32) {
+    crate::nvn::coverage::enter();
     record_generic("nvnCommandBufferSetAlphaRef", cmd, reference.to_bits() as u64, 0, 0, 0, 0);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetLineWidth(cmd: *mut NvnCommandBuffer, width: f32) {
+    crate::nvn::coverage::enter();
     record_generic("nvnCommandBufferSetLineWidth", cmd, width.to_bits() as u64, 0, 0, 0, 0);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetConservativeRasterDilate(cmd: *mut NvnCommandBuffer, dilate: f32) {
+    crate::nvn::coverage::enter();
     record_generic("nvnCommandBufferSetConservativeRasterDilate", cmd, dilate.to_bits() as u64, 0, 0, 0, 0);
 }
 
@@ -1236,12 +1252,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetConservativeRasterDilate(cmd: *m
 // kept: the getters answer null.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferGetMemoryCallback() -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetMemoryCallback");
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferGetMemoryCallbackData() -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetMemoryCallbackData");
     0
 }
@@ -1249,6 +1267,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetMemoryCallbackData() -> usize {
 /// The row stride SetCopyRowStride set (0, the default: tightly packed rows).
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyRowStride(cmd: *const NvnCommandBuffer) -> isize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCopyRowStride");
     crate::nvn::cmd::copy_strides(cmd as usize).0
 }
@@ -1256,6 +1275,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyRowStride(cmd: *const NvnCom
 /// The image stride SetCopyImageStride set (0, the default: tightly packed images).
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyImageStride(cmd: *const NvnCommandBuffer) -> isize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCopyImageStride");
     crate::nvn::cmd::copy_strides(cmd as usize).1
 }
