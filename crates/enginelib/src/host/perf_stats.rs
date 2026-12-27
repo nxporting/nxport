@@ -186,9 +186,11 @@ pub fn draw_window(ui: &imgui::Ui, w: f32, stats: &FrameStats, times: &[f32], co
     let _rounding = ui.push_style_var(imgui::StyleVar::WindowRounding(6.0));
     let _padding = ui.push_style_var(imgui::StyleVar::WindowPadding([10.0, 8.0]));
 
+    // With viewports the game window is not at the desktop's origin.
+    let [ox, oy] = ui.main_viewport().pos();
     unsafe {
         imgui::sys::igSetNextWindowPos(
-            imgui::sys::ImVec2 { x: w - 16.0, y: 16.0 },
+            imgui::sys::ImVec2 { x: ox + w - 16.0, y: oy + 16.0 },
             imgui::Condition::Always as i32,
             imgui::sys::ImVec2 { x: 1.0, y: 0.0 },
         );
@@ -275,9 +277,10 @@ pub fn draw_shader_progress(ui: &imgui::Ui, w: f32, h: f32, done: usize, total: 
     let _rounding = ui.push_style_var(imgui::StyleVar::WindowRounding(5.0 * s));
     let _padding = ui.push_style_var(imgui::StyleVar::WindowPadding([9.0 * s, 5.0 * s]));
     let _border = ui.push_style_var(imgui::StyleVar::WindowBorderSize(0.0));
+    let [ox, oy] = ui.main_viewport().pos();
     unsafe {
         imgui::sys::igSetNextWindowPos(
-            imgui::sys::ImVec2 { x: w - 14.0 * s, y: 14.0 * s },
+            imgui::sys::ImVec2 { x: ox + w - 14.0 * s, y: oy + 14.0 * s },
             imgui::Condition::Always as i32,
             imgui::sys::ImVec2 { x: 1.0, y: 0.0 },
         );

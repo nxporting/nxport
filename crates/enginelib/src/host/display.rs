@@ -387,6 +387,9 @@ pub fn run_main_thread() -> ! {
     window.makeKeyAndOrderFront(None);
     app.activate();
     crate::host::controls_ui::install(mtm, Some(&window));
+    if crate::settings::get().display.editor_viewports && crate::settings::get().graphics.gpu != crate::settings::GpuBackend::Vulkan {
+        crate::host::ui::viewports::install_main(mtm, &window);
+    }
 
     // The Vulkan backend presents to the layer itself (vulkan/window.rs).
     if crate::settings::get().graphics.gpu != crate::settings::GpuBackend::Vulkan {

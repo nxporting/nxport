@@ -94,14 +94,7 @@ define_class!(
             // F7: give the workspace focus, or take it back. When it takes focus, free the mouse so its windows can be clicked.
             if code == KEY_F7 {
                 if !repeat {
-                    let on = crate::host::workspace::toggle();
-                    // Drop any held game keys so none is stuck across the handover (workspace::toggle is host-free).
-                    input::clear_keys();
-                    if on {
-                        hold_mouse(false);
-                    } else {
-                        steer(false);
-                    }
+                    toggle_workspace();
                 }
                 return;
             }
@@ -226,15 +219,7 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
             if crate::host::workspace::is_active() {
-                // A trackpad goes on scrolling by itself after it is let go: not where it steers.
-                if crate::host::workspace::steers() && event.momentumPhase().0 != 0 {
-                    return;
-                }
-                let k = if event.hasPreciseScrollingDeltas() { 1.0 / 40.0 } else { 1.0 };
-                crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseWheel(
-                    (event.scrollingDeltaX() * k) as f32,
-                    (event.scrollingDeltaY() * k) as f32,
-                ));
+                workspace_scroll(event);
                 return;
             }
             if direct_mouse() {
@@ -356,38 +341,91 @@ impl GameView {
 
     /// Queue a key (and any typed character) for the workspace's Dear ImGui context.
     fn workspace_key(&self, event: &NSEvent, down: bool) {
-        use crate::host::workspace::{push_input, InputEvent};
-        push_input(InputEvent::Key(event.keyCode(), down));
-        if down && !event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Command) {
-            if let Some(chars) = event.characters() {
-                for c in chars.to_string().chars() {
-                    if !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c) {
-                        push_input(InputEvent::Char(c as u32));
-                    }
-                }
-            }
-        }
+        workspace_key(event, down);
     }
 
     /// Queue the modifier-key state for the workspace.
     fn workspace_mods(&self, event: &NSEvent) {
-        use objc2_app_kit::NSEventModifierFlags as M;
-        let f = event.modifierFlags();
-        crate::host::workspace::push_input(crate::host::workspace::InputEvent::Mods {
-            shift: f.contains(M::Shift),
-            ctrl: f.contains(M::Control),
-            alt: f.contains(M::Option),
-            sup: f.contains(M::Command),
-        });
+        workspace_mods(event);
     }
 
     /// Queue the mouse position for the workspace as a fraction (0..1, top-left origin) of the rendered picture, the same
     /// mapping the game's own mouse uses (game_position) so it is letterboxing- and backing-scale-independent. The
     /// overlay scales it by the Dear ImGui display size, which matches the render target the overlay draws into.
     fn workspace_mouse_pos(&self, event: &NSEvent) {
+        // With viewports the mouse is in screen coordinates, whichever window it is over.
+        if crate::host::workspace::viewports::active() {
+            if let Some([x, y]) = crate::host::ui::viewports::screen_point(event) {
+                crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseScreen(x, y));
+            }
+            return;
+        }
         let (x, y) = self.game_position(event);
         crate::host::workspace::push_input(crate::host::workspace::InputEvent::MousePos(x as f32, y as f32));
     }
+}
+
+/// F7: gives the workspace focus, or takes it back (from the game window or one of the workspace's own).
+pub fn toggle_workspace() {
+    let on = crate::host::workspace::toggle();
+    // Drop any held game keys so none is stuck across the handover (workspace::toggle is host-free).
+    input::clear_keys();
+    if on {
+        hold_mouse(false);
+    } else {
+        steer(false);
+    }
+}
+
+/// A key press of a window of the workspace: F7 hands the workspace back, anything else is Dear ImGui's.
+pub fn workspace_key_down(event: &NSEvent) {
+    if event.keyCode() == KEY_F7 {
+        if !event.isARepeat() {
+            toggle_workspace();
+        }
+        return;
+    }
+    workspace_key(event, true);
+}
+
+/// Queue a key (and any typed character) for the workspace's Dear ImGui context.
+pub fn workspace_key(event: &NSEvent, down: bool) {
+    use crate::host::workspace::{push_input, InputEvent};
+    push_input(InputEvent::Key(event.keyCode(), down));
+    if down && !event.modifierFlags().contains(objc2_app_kit::NSEventModifierFlags::Command) {
+        if let Some(chars) = event.characters() {
+            for c in chars.to_string().chars() {
+                if !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c) {
+                    push_input(InputEvent::Char(c as u32));
+                }
+            }
+        }
+    }
+}
+
+/// Queue the modifier-key state for the workspace.
+pub fn workspace_mods(event: &NSEvent) {
+    use objc2_app_kit::NSEventModifierFlags as M;
+    let f = event.modifierFlags();
+    crate::host::workspace::push_input(crate::host::workspace::InputEvent::Mods {
+        shift: f.contains(M::Shift),
+        ctrl: f.contains(M::Control),
+        alt: f.contains(M::Option),
+        sup: f.contains(M::Command),
+    });
+}
+
+/// A wheel or trackpad scroll for the workspace.
+pub fn workspace_scroll(event: &NSEvent) {
+    // A trackpad goes on scrolling by itself after it is let go: not where it steers.
+    if crate::host::workspace::steers() && event.momentumPhase().0 != 0 {
+        return;
+    }
+    let k = if event.hasPreciseScrollingDeltas() { 1.0 / 40.0 } else { 1.0 };
+    crate::host::workspace::push_input(crate::host::workspace::InputEvent::MouseWheel(
+        (event.scrollingDeltaX() * k) as f32,
+        (event.scrollingDeltaY() * k) as f32,
+    ));
 }
 
 static STEERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

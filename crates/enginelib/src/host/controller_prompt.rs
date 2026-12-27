@@ -77,9 +77,10 @@ pub fn draw(ui: &imgui::Ui, w: f32, h: f32) {
     let _bg = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.8]);
     let _rounding = ui.push_style_var(imgui::StyleVar::WindowRounding(8.0 * s));
     let _padding = ui.push_style_var(imgui::StyleVar::WindowPadding([16.0 * s, 12.0 * s]));
+    let [ox, oy] = ui.main_viewport().pos();
     unsafe {
         imgui::sys::igSetNextWindowPos(
-            imgui::sys::ImVec2 { x: w / 2.0, y: h / 2.0 },
+            imgui::sys::ImVec2 { x: ox + w / 2.0, y: oy + h / 2.0 },
             imgui::Condition::Always as i32,
             imgui::sys::ImVec2 { x: 0.5, y: 0.5 },
         );

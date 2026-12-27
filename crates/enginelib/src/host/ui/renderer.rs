@@ -203,7 +203,8 @@ impl Renderer {
         Ok(())
     }
 
-    fn encode(
+    /// Encodes `draw` into `target`, cleared to `clear` first or drawn over its contents with None.
+    pub fn encode(
         &self,
         draw: &imgui::render::DrawData,
         cb: &ProtocolObject<dyn MTLCommandBuffer>,

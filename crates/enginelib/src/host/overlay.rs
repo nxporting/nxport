@@ -108,6 +108,24 @@ mod render_impl {
     struct OverlayState {
         ctx: imgui::Context,
         renderer: Renderer,
+        /// The workspace's windows may leave the game window (host/workspace/viewports.rs).
+        viewports: bool,
+    }
+
+    /// Whether a context made now runs with viewports: the setting, the workspace open on the thread that refreshes the
+    /// window (gpu/metal/ui_present.rs: not in display-link mode), the Metal backend, and the host's windows up.
+    #[cfg(target_os = "macos")]
+    fn wants_viewports(workspace: bool) -> bool {
+        let s = crate::settings::get();
+        workspace
+            && s.display.editor_viewports
+            && s.graphics.gpu == crate::settings::GpuBackend::Metal
+            && crate::host::live::present_mode() != crate::settings::PresentMode::DisplayLink
+            && crate::host::workspace::viewports::main_surface().is_some()
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn wants_viewports(_workspace: bool) -> bool {
+        false
     }
 
     thread_local! {
@@ -136,8 +154,17 @@ mod render_impl {
             let mut lock = st.borrow_mut();
             if lock.is_none() {
                 let mut ctx = imgui::Context::create();
+                let viewports = wants_viewports(workspace);
+                // Before the layout file is read: positions in it are screen positions with viewports.
+                #[cfg(target_os = "macos")]
+                if viewports {
+                    crate::host::ui::viewports::use_device(device);
+                    crate::host::workspace::viewports::enable(&mut ctx);
+                }
                 // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name).
                 let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
+                #[cfg(target_os = "macos")]
+                let layout = if viewports { layout.map(|f| crate::host::workspace::viewports::layout_file(&f)) } else { layout };
                 let _ = ctx.set_ini_filename(layout);
                 ctx.io_mut().set_config_macosx_behaviors(true);
                 // The workspace docks its windows (host/workspace/ui.rs). Docking must be enabled before the first frame
@@ -154,10 +181,16 @@ mod render_impl {
 
                 let renderer = match Renderer::new(device, &mut ctx, MTLPixelFormat::BGRA8Unorm) {
                     Ok(r) => r,
-                    Err(_) => return,
+                    Err(_) => {
+                        #[cfg(target_os = "macos")]
+                        if viewports {
+                            crate::host::workspace::viewports::shutdown(&mut ctx);
+                        }
+                        return;
+                    }
                 };
                 crate::host::node_canvas::register(&ctx);
-                *lock = Some(OverlayState { ctx, renderer });
+                *lock = Some(OverlayState { ctx, renderer, viewports });
             }
 
             let Some(state) = lock.as_mut() else { return };
@@ -184,6 +217,10 @@ mod render_impl {
             if workspace {
                 crate::host::workspace::images::register(&mut state.ctx);
             }
+            #[cfg(target_os = "macos")]
+            if state.viewports {
+                crate::host::workspace::viewports::begin_frame(&mut state.ctx);
+            }
             let frame = state.ctx.begin_frame();
             {
                 let ui = frame.ui();
@@ -201,6 +238,11 @@ mod render_impl {
 
             let pending = frame.render(state.renderer.consumer());
             let _ = state.renderer.render(pending, cb, target, None);
+            #[cfg(target_os = "macos")]
+            if state.viewports {
+                crate::host::workspace::viewports::end_frame(&mut state.ctx);
+                crate::host::ui::viewports::draw(&state.ctx, &state.renderer, &cb.commandQueue());
+            }
         });
     }
 
@@ -209,6 +251,10 @@ mod render_impl {
     pub fn drop_thread_state() {
         crate::host::node_canvas::release();
         OVERLAY_STATE.with(|st| {
+            #[cfg(target_os = "macos")]
+            if let Some(state) = st.borrow_mut().as_mut().filter(|s| s.viewports) {
+                crate::host::workspace::viewports::shutdown(&mut state.ctx);
+            }
             *st.borrow_mut() = None;
         });
     }

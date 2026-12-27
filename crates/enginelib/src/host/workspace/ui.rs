@@ -175,7 +175,10 @@ fn game_window(ui: &Ui, st: &mut State, key: &WindowKey) {
     });
     drop(padding);
     let [dw, dh] = ui.io().display_size();
+    // With viewports the area is on the desktop: relative to the game window, as the picture's area is.
+    let [ox, oy] = ui.main_viewport().pos();
     let [x, y, w, h] = st.game.area;
+    let (x, y) = (x - ox, y - oy);
     let docked = st.game_docked == Some(true) && dw > 0.0 && dh > 0.0;
     super::set_picture_area(docked.then_some([x / dw, y / dh, w / dw, h / dh]));
     #[cfg(target_os = "macos")]
@@ -188,6 +191,14 @@ fn virtual_pos() -> &'static Mutex<[f32; 2]> {
     &P
 }
 
+/// Where the game window's area starts in Dear ImGui's coordinates: its place on the desktop with viewports, else zero.
+fn origin() -> [f32; 2] {
+    #[cfg(target_os = "macos")]
+    return super::viewports::main_origin();
+    #[cfg(not(target_os = "macos"))]
+    [0.0; 2]
+}
+
 /// The queued input, applied to the overlay's Dear ImGui io (Presentation Thread, before the frame).
 pub fn apply_input(io: &mut Io) {
     super::CANVAS_STEERS.store(super::CANVAS_ASK.swap(false, std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
@@ -195,8 +206,13 @@ pub fn apply_input(io: &mut Io) {
         match ev {
             InputEvent::MousePos(x, y) => {
                 let [w, h] = io.display_size();
-                io.add_mouse_pos_event([x * w, y * h]);
-                *virtual_pos().lock().unwrap() = [x * w, y * h];
+                let [ox, oy] = origin();
+                io.add_mouse_pos_event([ox + x * w, oy + y * h]);
+                *virtual_pos().lock().unwrap() = [ox + x * w, oy + y * h];
+            }
+            InputEvent::MouseScreen(x, y) => {
+                io.add_mouse_pos_event([x, y]);
+                *virtual_pos().lock().unwrap() = [x, y];
             }
             InputEvent::MouseButton(b, down) => {
                 let btn = match b {
@@ -210,7 +226,8 @@ pub fn apply_input(io: &mut Io) {
                 let [w, h] = io.display_size();
                 if super::canvas_steers() {
                     let mut at = virtual_pos().lock().unwrap();
-                    *at = [(at[0] + x * w).clamp(0.0, w), (at[1] + y * h).clamp(0.0, h)];
+                    let [ox, oy] = origin();
+                    *at = [(at[0] + x * w).clamp(ox, ox + w), (at[1] + y * h).clamp(oy, oy + h)];
                     io.add_mouse_pos_event(*at);
                     continue;
                 }

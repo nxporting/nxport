@@ -7,6 +7,8 @@
 pub mod ui;
 
 pub mod images;
+#[cfg(target_os = "macos")]
+pub mod viewports;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -197,6 +199,8 @@ pub enum InputEvent {
     MouseButton(u8, bool),
     /// Mouse movement while it steers (hidden, where it was), as fractions of the window's picture.
     MouseSteer(f32, f32),
+    /// Mouse position in the host's screen coordinates (points, platform space), while viewports are on.
+    MouseScreen(f32, f32),
     /// Wheel delta in lines (x, y).
     MouseWheel(f32, f32),
     /// A key by its macOS virtual key code; down or up.

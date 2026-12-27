@@ -6,3 +6,5 @@ pub use dear_imgui_rs as imgui;
 pub mod renderer;
 #[cfg(target_os = "macos")]
 pub mod window;
+#[cfg(target_os = "macos")]
+pub mod viewports;
