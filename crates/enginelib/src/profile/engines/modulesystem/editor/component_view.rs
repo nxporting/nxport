@@ -3,8 +3,10 @@
 // (the gear its holder made) or be held by one (what a ModelBind binds to): the object tree shows those under it. The
 // engine's components are viewed here; a version adds the views of its game's own. On the game's main thread.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use crate::profile::engines::modulesystem::engine::component;
 use crate::profile::given::Given;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +56,42 @@ fn viewers() -> impl Iterator<Item = &'static Viewer> {
 /// The components of `actor` there are views of.
 pub fn views(actor: u64) -> Vec<View> {
     viewers().filter_map(|v| (v.view)(actor)).collect()
+}
+
+/// The actor whose components are named, whether a window asked for them since the last read, and what was read.
+static WATCHED: AtomicU64 = AtomicU64::new(0);
+static ASKED: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
+static NAMES: Mutex<(u64, Vec<(usize, String)>)> = Mutex::new((0, Vec::new()));
+
+/// Between two frames, while a window shows them: the names of the watched actor's components.
+fn read_names() {
+    if !ASKED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let actor = WATCHED.load(Ordering::Relaxed);
+    let all = component::all(actor).unwrap_or_default();
+    // SAFETY: the actor's own components, on the game's thread.
+    let label = |c| {
+        let own = unsafe { component::name(c) }?;
+        Some(match component::class(c).and_then(super::systems::english) {
+            Some(english) => format!("{english}  ({own})"),
+            None => own,
+        })
+    };
+    let names = all.into_iter().filter_map(|(slot, c)| Some((slot, label(c)?))).collect();
+    *NAMES.lock().unwrap() = (actor, names);
+}
+
+/// All of the components of `actor`, by slot and the name each gives itself, once they are read.
+pub fn names(actor: u64) -> Vec<(usize, String)> {
+    if !STARTED.swap(true, Ordering::Relaxed) {
+        crate::profile::game_thread::between_frames(read_names);
+    }
+    WATCHED.store(actor, Ordering::Relaxed);
+    ASKED.store(true, Ordering::Relaxed);
+    let names = NAMES.lock().unwrap();
+    if names.0 == actor { names.1.clone() } else { Vec::new() }
 }
 
 /// A change: the actor, its component and field, and the values before and after.

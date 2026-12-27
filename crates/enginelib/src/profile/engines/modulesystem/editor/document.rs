@@ -529,6 +529,16 @@ impl Document {
         self.naming(file, links::FIELD, hash)
     }
 
+    /// The logic groups that work on the entry `hash`, in the map files read (a group's entries may be in the map file
+    /// beside its own).
+    pub fn logic_groups(&self, hash: u64) -> Vec<&Byml> {
+        let areas = self.areas.values().filter_map(|a| match a {
+            AreaRead::Read(a) => Some(&a.groups),
+            _ => None,
+        });
+        areas.flatten().filter(|g| links::group_members(g).iter().any(|m| m.0 == hash)).collect()
+    }
+
     /// The entries of the map file `file` that name the rail `hash`, as they are now: (entry, record).
     pub fn rail_users(&self, file: &str, hash: u64) -> Vec<(u64, Byml)> {
         self.naming(file, rails::FIELD, hash)

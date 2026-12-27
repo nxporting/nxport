@@ -39,6 +39,8 @@ impl Added {
 struct Edit {
     place: Option<Transform>,
     out: bool,
+    /// Added here: no map section's static compound has its collision.
+    added: bool,
     /// The entry it is a copy of.
     copy_of: Option<u64>,
 }
@@ -90,6 +92,11 @@ pub fn added(hash: u64) -> Option<PreActor> {
     WORLD.lock().unwrap().added.iter().find(|a| a.hash == hash && a.lives()).map(|a| a.pre_actor)
 }
 
+/// The PreActor added whose actor is `actor`. It is in no map file's group, where the PreActors of loaded files are.
+pub fn added_with(actor: u64) -> Option<PreActor> {
+    WORLD.lock().unwrap().added.iter().find(|a| a.lives() && a.pre_actor.actor() == Some(actor)).map(|a| a.pre_actor)
+}
+
 /// The PreActors added.
 pub fn all() -> Vec<PreActor> {
     WORLD.lock().unwrap().added.iter().filter(|a| a.lives()).map(|a| a.pre_actor).collect()
@@ -106,7 +113,7 @@ fn edit(hash: u64, change: impl FnOnce(&mut Edit)) {
 
 /// Adds the entry `hash`, a copy of the entry `from_hash`.
 pub fn add(from_hash: u64, hash: u64, t: &Transform) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, copy_of: Some(from_hash) });
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: Some(from_hash) });
     make(from_hash, hash, t);
 }
 
@@ -147,6 +154,7 @@ unsafe extern "C" fn fill_in(this: u64, pre_actor: u64) {
     let p = PreActor(pre_actor);
     p.copy_entry_from(*from);
     p.write_placement(t.position, rotation_matrix(t.rotation), t.scale, *hash);
+    p.make_own_bodies();
 }
 
 
@@ -162,7 +170,7 @@ unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _ex
 /// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
 /// fields besides its name, hash and place.
 pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<String, Byml>) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, copy_of: None });
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: None });
     let Some(mgr) = PlacementMgr::instance() else { return };
     if mgr.find(hash).is_some() {
         // Saved since, and loaded from its map file.
@@ -364,6 +372,9 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
     }
     let base = crate::guest::loader::main_base();
     crate::guest::call(base + at.fill_in, &[delegate, pre_actor]);
+    if edit.is_some_and(|e| e.added) {
+        PreActor(pre_actor).make_own_bodies();
+    }
     // One the editor adds (add_new: its last delegate is ours), not one the loader read: nothing more to do.
     let nothing = NOTHING.load(Ordering::Relaxed);
     if let Some(new) = at.new.as_ref().filter(|_| nothing != 0) {

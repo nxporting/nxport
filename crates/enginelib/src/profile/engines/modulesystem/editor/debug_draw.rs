@@ -173,7 +173,9 @@ pub fn select(selected: Option<(u64, u64)>) {
 pub fn install(addrs: At) {
     AT.give(addrs);
     start_refresh();
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
+    use crate::profile::libs::gsys::{add_debug_drawer, Drawer};
+    add_debug_drawer(Drawer { wants, draw, last: false });
+    add_debug_drawer(Drawer { wants: wants_selected, draw: draw_selected, last: true });
 }
 
 /// Whether primitive models are drawn.
@@ -410,8 +412,6 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let list = SHOWN.lock().unwrap();
     let selected = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()).map(|s| s.0);
     let one = ONE.lock().unwrap().clone().filter(|e| Some(e.0) == selected);
-    // A selected primitive model is shown in the selection's colour (no box of its own then).
-    let selected_shown = one.is_some();
     let shown = SHOW.load(Ordering::Relaxed);
     if shown && !list.is_empty() {
         draw_primitives(d.ctx, d.camera, d.projection, &list, selected);
@@ -421,13 +421,24 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     }
     drop(list);
     if crate::host::workspace::is_active() {
-        draw_rails(d.ctx, d.camera, d.projection);
+        draw_rails(d.ctx, d.camera, d.projection, false);
     }
-    if crate::host::workspace::is_active() {
-        draw_bones(d.ctx, d.camera, d.projection);
-    }
-    if let Some((pre_actor, hash)) = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()) {
-        draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash, !selected_shown);
+}
+
+fn wants_selected(layer: &str) -> bool {
+    wants(layer) && crate::host::workspace::is_active()
+}
+
+/// What is over everything, the other drawers' lines too: the selected rail and point, the bones, and the axes of the
+/// one selected.
+unsafe fn draw_selected(d: &crate::profile::libs::gsys::DebugDraw) {
+    draw_rails(d.ctx, d.camera, d.projection, true);
+    draw_bones(d.ctx, d.camera, d.projection);
+    let selected = *SELECTED.lock().unwrap();
+    if let Some((pre_actor, hash)) = selected {
+        // A selected primitive model is shown in the selection's colour (no box of its own then).
+        let shown = ONE.lock().unwrap().as_ref().is_some_and(|e| e.0 == pre_actor);
+        draw_axes(d.ctx, d.camera, d.projection, pre_actor, hash, !shown);
     }
 }
 
@@ -477,8 +488,8 @@ unsafe fn draw_bones(ctx: u64, camera: u64, projection: u64) {
     }
 }
 
-/// The rails shown: hidden by the scene, the one selected over everything.
-unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
+/// The rails shown: hidden by the scene, or (`on_top`) the one selected, over everything.
+unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64, on_top: bool) {
     let rails = RAILS.lock().unwrap();
     if rails.is_empty() {
         return;
@@ -488,46 +499,44 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
     let selected = SELECTED_RAILS.lock().unwrap().clone();
     let dashed = DASHED.lock().unwrap();
     let planes = physics_draw::frustum(&*view, &*proj);
-    for on_top in [false, true] {
-        if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
-            return;
-        }
-        let width = width();
-        for (i, d) in dashed.iter().enumerate().filter(|(i, _)| selected.contains(&(*i as u64)) == on_top) {
-            let color = if rails.get(i).is_some_and(|r| r.selected) { SELECTED_COLOR } else { COLOR };
-            for (a, b) in d {
-                let mid = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
-                if physics_draw::in_view(&planes, mid, DASH) {
-                    DevTools::draw_line_imm(ctx, a, b, &color, width);
-                }
+    if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
+        return;
+    }
+    let width = width();
+    for (i, d) in dashed.iter().enumerate().filter(|(i, _)| selected.contains(&(*i as u64)) == on_top) {
+        let color = if rails.get(i).is_some_and(|r| r.selected) { SELECTED_COLOR } else { COLOR };
+        for (a, b) in d {
+            let mid = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
+            if physics_draw::in_view(&planes, mid, DASH) {
+                DevTools::draw_line_imm(ctx, a, b, &color, width);
             }
         }
-        // The points: squares facing the view, each a line as long as it is wide.
-        if !on_top {
-            let (m, p) = (&*view, &*proj);
-            let Some((_, _, _, height)) = super::main_view::viewport() else { continue };
-            let pixel = width / crate::gpu::outline_width();
-            for at in rails.iter().flat_map(|r| &r.points) {
-                let ahead = -(m[8] * at[0] + m[9] * at[1] + m[10] * at[2] + m[11]);
-                if ahead <= 0.0 || !physics_draw::in_view(&planes, *at, 0.0) {
-                    continue;
-                }
-                for (size, color) in [(POINT_SIZE + 2.0 * POINT_EDGE, &POINT_EDGE_COLOR), (POINT_SIZE, &POINT_COLOR)] {
-                    let size = size * pixel;
-                    // Half of it in the world: the picture is 2 / proj[1][1] high a metre ahead.
-                    let half = size * ahead / (p[5].abs() * height as f32);
-                    let end = |s: f32| -> Vec3 { std::array::from_fn(|k| at[k] + s * half * m[k]) };
-                    DevTools::draw_line_imm(ctx, &end(-1.0), &end(1.0), color, size);
-                }
+    }
+    // The points: squares facing the view, each a line as long as it is wide.
+    if !on_top {
+        let (m, p) = (&*view, &*proj);
+        let Some((_, _, _, height)) = super::main_view::viewport() else { return };
+        let pixel = width / crate::gpu::outline_width();
+        for at in rails.iter().flat_map(|r| &r.points) {
+            let ahead = -(m[8] * at[0] + m[9] * at[1] + m[10] * at[2] + m[11]);
+            if ahead <= 0.0 || !physics_draw::in_view(&planes, *at, 0.0) {
+                continue;
+            }
+            for (size, color) in [(POINT_SIZE + 2.0 * POINT_EDGE, &POINT_EDGE_COLOR), (POINT_SIZE, &POINT_COLOR)] {
+                let size = size * pixel;
+                // Half of it in the world: the picture is 2 / proj[1][1] high a metre ahead.
+                let half = size * ahead / (p[5].abs() * height as f32);
+                let end = |s: f32| -> Vec3 { std::array::from_fn(|k| at[k] + s * half * m[k]) };
+                DevTools::draw_line_imm(ctx, &end(-1.0), &end(1.0), color, size);
             }
         }
-        // The selected point's handle, through the point, over everything.
-        if on_top {
-            for [at, back, out] in rails.iter().filter_map(|r| r.handle) {
-                DevTools::draw_line_imm(ctx, &back, &out, &HANDLE_COLOR, width);
-                DevTools::draw_axis_imm(ctx, &[1.0, 0.0, 0.0, out[0], 0.0, 1.0, 0.0, out[1], 0.0, 0.0, 1.0, out[2]], HANDLE_TIP, width, 1.0);
-                let _ = at;
-            }
+    }
+    // The selected point's handle, through the point, over everything.
+    if on_top {
+        for [at, back, out] in rails.iter().filter_map(|r| r.handle) {
+            DevTools::draw_line_imm(ctx, &back, &out, &HANDLE_COLOR, width);
+            DevTools::draw_axis_imm(ctx, &[1.0, 0.0, 0.0, out[0], 0.0, 1.0, 0.0, out[1], 0.0, 0.0, 1.0, out[2]], HANDLE_TIP, width, 1.0);
+            let _ = at;
         }
     }
 }

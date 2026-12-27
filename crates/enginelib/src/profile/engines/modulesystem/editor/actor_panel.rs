@@ -192,6 +192,28 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
             }
         }
     }
+    let groups = doc.logic_groups(hash);
+    if !groups.is_empty() {
+        ui.text_disabled(format!("Map logic ({})", groups.len()));
+        for (i, group) in groups.into_iter().enumerate() {
+            let graphs = links::group_graphs(group);
+            let file_name = |g: &str| g.rsplit('/').next().unwrap_or(g).split('.').next().unwrap_or(g).to_string();
+            let title = graphs.iter().map(|g| file_name(g)).collect::<Vec<_>>().join(", ");
+            let open = ui.tree_node(format!("{title}###group{i}"));
+            if ui.is_item_hovered() {
+                ui.tooltip_text(graphs.join("\n"));
+            }
+            if let Some(_open) = open {
+                for (j, (member, called)) in links::group_members(group).into_iter().enumerate() {
+                    let what = doc.entry_label(member).unwrap_or_else(|| "in a map file not read".to_string());
+                    let called = if called.is_empty() { String::new() } else { format!("{called}: ") };
+                    if ui.selectable_config(format!("{called}{what}###member{j}")).selected(member == hash).build() {
+                        go = Some(member);
+                    }
+                }
+            }
+        }
+    }
     go.and_then(|h| doc.select_entry(h, project))
 }
 
@@ -396,6 +418,18 @@ fn components(ui: &Ui, actor: u64) -> Option<u64> {
     use super::component_view::Value;
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     super::model_panel::section(ui, actor);
+    let names = super::component_view::names(actor);
+    if !names.is_empty() {
+        ui.separator();
+        if let Some(_open) = ui.tree_node(format!("Components ({})###components", names.len())) {
+            for (slot, name) in &names {
+                ui.text(name);
+                if ui.is_item_hovered() {
+                    ui.tooltip_text(format!("slot {slot}"));
+                }
+            }
+        }
+    }
     for view in super::component_view::views(actor) {
         ui.separator();
         ui.text(view.component);
