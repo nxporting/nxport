@@ -657,6 +657,29 @@ mod tests {
         assert!(dir.join("c/cpu.h").is_file() && dir.join("c/main_table.c").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Hook code outside the game's (guest_modules' hook_code_<n>): lifted code enters it and comes back only at function
+    /// starts, so the branch into it and the one back are both seeds.
+    #[cfg(any(target_vendor = "apple", windows))]
+    #[test]
+    fn a_hooks_code_block_and_its_way_back_are_function_starts() {
+        let module = |name: &str, base: u64, code: &[u32]| nxport_enginelib::GuestModule {
+            name: name.into(),
+            base,
+            image: code.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            text: base..base + code.len() as u64 * 4,
+            dynamic: false,
+            patched: Vec::new(),
+        };
+        let b = |from: u64, to: u64| 0x1400_0000 | ((to.wrapping_sub(from) >> 2) as u32 & 0x03ff_ffff);
+        const NOP: u32 = 0xd503_201f;
+        const RET: u32 = 0xd65f_03c0;
+        let (main, block) = (0x1000, 0x9000);
+        let modules = [module("main", main, &[NOP, b(main + 4, block), NOP, RET]), module("hook_code_0", block, &[NOP, b(block + 4, main + 8)])];
+        let seeds = cross_module_seeds(&modules);
+        assert!(seeds[0].contains(&(main + 8)), "the instruction after the hook");
+        assert!(seeds[1].contains(&block));
+    }
 }
 
 #[cfg(test)]

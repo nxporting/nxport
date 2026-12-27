@@ -61,8 +61,9 @@ fn mod_module_name(label: &str) -> String {
 
 /// The game's code loaded and patched with `settings` (as guest_image), as modules to lift: main, the sdk module, the
 /// plugin mods' modules, then every other code region the load made (islands, stubs), except the HLE trampolines,
-/// which lifted code reaches through the host (guest::exec::lifted::host_call). The guest sits at its fixed base, so the addresses
-/// hold in the run that uses the lifted code. Once per process.
+/// which lifted code reaches through the host (guest::exec::lifted::host_call), but with the hook code between them
+/// (make_code_block). The guest sits at its fixed base, so the addresses hold in the run that uses the lifted code. Once
+/// per process.
 ///
 /// Plugin mods patch the game's code from their initialisers and early hooks, so a load does not hold their patches: a
 /// first lift without them runs the game to an image (`--aot-dump` on a lifted run), and `patched` (that image) then
@@ -142,6 +143,14 @@ pub fn guest_modules(s: settings::Settings, patched: Option<&[u8]>) -> Result<Ve
         })
         .collect();
     modules.extend(extra);
+    modules.extend(l.mem_space.code_blocks.iter().enumerate().map(|(i, &(start, len))| GuestModule {
+        name: format!("hook_code_{i}"),
+        base: start as u64,
+        image: copy(start, len),
+        text: start as u64..(start + len) as u64,
+        dynamic: false,
+        patched: Vec::new(),
+    }));
     if let Some(img) = patched {
         // The image's regions carry the names this load registered (the same modules at the same fixed addresses).
         let mut changed = 0;

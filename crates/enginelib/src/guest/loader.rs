@@ -131,6 +131,8 @@ pub struct GuestMemorySpace {
     // Each entry is TRAMPOLINE_WORDS (8) words. See make_hle_trampoline().
     trampoline_pool: *mut u32,
     trampoline_next: usize,
+    /// The code blocks in the pool (make_code_block): address and bytes. Guest code, which a lift takes in with the game's.
+    pub code_blocks: Vec<(usize, usize)>,
     /// shared_hle_trampoline's trampolines by function.
     trampolines: std::collections::HashMap<&'static str, usize>,
     trampoline_capacity: usize,
@@ -235,6 +237,7 @@ impl GuestMemorySpace {
             got_map: Default::default(),
             trampoline_pool: ptr::null_mut(),
             trampoline_next: 0,
+            code_blocks: Vec::new(),
             trampolines: std::collections::HashMap::new(),
             trampoline_capacity: 0,
             guest_x9_value: 0,
@@ -732,6 +735,7 @@ impl GuestMemorySpace {
             unsafe { ptr::write(base.add(w), 0xD420_0000u32) }; // brk #0
         }
         self.trampoline_next += entries;
+        self.code_blocks.push((base as usize, words * 4));
         base
     }
 
