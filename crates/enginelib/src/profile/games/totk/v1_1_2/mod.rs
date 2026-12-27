@@ -37,10 +37,13 @@ pub static PROFILE: VersionProfile = VersionProfile {
 
 mod nvn_funcs;
 
-/// --log-nvn-coverage: the functions of main that issue NVN calls (nvn::coverage).
-fn nvn_coverage() -> Option<(&'static [(u32, u8)], bool)> {
+/// Every function start of main, ascending: varint deltas in units of 4 bytes.
+static MAIN_FUNCS: &[u8] = include_bytes!("main_funcs.bin");
+
+/// --log-nvn-coverage: the functions of main that issue NVN calls and all function starts of main (nvn::coverage).
+fn nvn_coverage() -> Option<(&'static [(u32, u8)], &'static [u8], bool)> {
     let d = &crate::settings::get().totk.diagnostics;
-    d.log_nvn_coverage.then_some((&nvn_funcs::NVN_FUNCS[..], d.native_render_lists))
+    d.log_nvn_coverage.then_some((&nvn_funcs::NVN_FUNCS[..], MAIN_FUNCS, d.native_render_lists))
 }
 
 /// --log-pacing (every 10th call from the pacer): its inputs. The pacer (main+0x8f6670) is called from SITES.input

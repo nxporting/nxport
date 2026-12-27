@@ -934,8 +934,8 @@ fn load() -> Result<Loaded, Box<dyn std::error::Error>> {
             (sdk_mod.base, sdk_mod.data_off),
         ];
         match profile::active_version().and_then(|v| v.nvn_coverage).and_then(|f| f()) {
-            Some((funcs, port_applied)) => {
-                nvn::coverage::enable(funcs, port_applied);
+            Some((sites, starts, port_applied)) => {
+                nvn::coverage::enable(sites, starts, port_applied);
                 nvn::api::set_guest_entries(&images, &mut |f| mem_space.make_hle_trampoline_lr(f) as usize);
             }
             None => nvn::api::set_guest_entries(&images, &mut |f| mem_space.make_hle_trampoline(f) as usize),

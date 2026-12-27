@@ -2,8 +2,9 @@
 //
 // The call's origin is the guest return address the entry's trampoline leaves in x17 (guest/loader.rs
 // make_hle_trampoline_lr; a call made by engine code, such as the render port's, arrives without an HLE stub as its
-// return address). The containing function is the nearest start at or below it in the profile's table of functions that
-// issue NVN calls; a tail-called wrapper's caller is attributed to the function containing the call to the wrapper.
+// return address). The containing function is the nearest start at or below it in the profile's table of all function
+// starts of main; the functions that issue NVN calls carry their port class, the others (callers of NVN wrappers) count
+// as untouched. A tail-called wrapper's caller is attributed to the function containing the call to the wrapper.
 // Every 300 presented frames the window is reported; with a port applied, a call from a function it does not
 // cover is logged once per call site with its call chain.
 
@@ -20,7 +21,8 @@ const MAX_SPAN: usize = 0x10000;
 static ON: AtomicBool = AtomicBool::new(false);
 
 struct Meter {
-    funcs: &'static [(u32, u8)],
+    /// Function starts of main and their class (0 untouched, 1 port entry, 2 callee), both ascending by start.
+    funcs: Vec<(u32, u8)>,
     port_applied: bool,
     window: Vec<AtomicU64>,
     total: Vec<AtomicU64>,
@@ -38,8 +40,21 @@ struct Meter {
 
 static METER: OnceLock<Meter> = OnceLock::new();
 
-pub(crate) fn enable(funcs: &'static [(u32, u8)], port_applied: bool) {
-    let zeros = || (0..funcs.len()).map(|_| AtomicU64::new(0)).collect();
+pub(crate) fn enable(sites: &'static [(u32, u8)], starts: &[u8], port_applied: bool) {
+    let mut funcs = Vec::new();
+    let (mut at, mut d, mut shift) = (0u32, 0u32, 0);
+    for &b in starts {
+        d |= ((b & 0x7f) as u32) << shift;
+        shift += 7;
+        if b & 0x80 == 0 {
+            at += d << 2;
+            let class = sites.binary_search_by_key(&at, |s| s.0).map_or(0, |i| sites[i].1);
+            funcs.push((at, class));
+            (d, shift) = (0, 0);
+        }
+    }
+    let (n, n_funcs) = (sites.len(), funcs.len());
+    let zeros = || (0..n_funcs).map(|_| AtomicU64::new(0)).collect();
     let _ = METER.set(Meter {
         funcs,
         port_applied,
@@ -57,7 +72,7 @@ pub(crate) fn enable(funcs: &'static [(u32, u8)], port_applied: bool) {
         next_report: AtomicU64::new(WINDOW),
     });
     ON.store(true, Relaxed);
-    println!("[nvn-cov] meter on: {} functions with NVN sites, port applied: {port_applied}", funcs.len());
+    println!("[nvn-cov] meter on: {n_funcs} function starts, {n} with NVN sites, port applied: {port_applied}");
 }
 
 /// First statement of every NVN entry point.
@@ -147,14 +162,13 @@ fn report(m: &Meter, to: u64) {
     let unattributed = m.unattributed.swap(0, Relaxed);
     println!(
         "[nvn-cov] frames {from}-{to}: {} NVN calls/frame (game {:.0}, engine through the game's pointers {:.0}, engine direct {:.0}, other modules {:.0}, unattributed {:.0}); \
-         {called} of {} functions called ({fresh} first seen in this window); traps so far {}",
+         {called} functions called ({fresh} first seen in this window); traps so far {}",
         ((guest + direct + via_engine + outside + unattributed) as f64 / frames).round(),
         guest as f64 / frames,
         via_engine as f64 / frames,
         direct as f64 / frames,
         outside as f64 / frames,
         unattributed as f64 / frames,
-        m.funcs.len(),
         m.traps.load(Relaxed),
     );
     for (name, c) in ["untouched", "port entry", "called by port"].iter().zip(classes) {
