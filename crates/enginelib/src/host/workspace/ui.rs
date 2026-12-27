@@ -234,6 +234,7 @@ fn key_for(code: u16) -> Option<Key> {
         78 => Key::KeypadSubtract,
         47 => Key::Period,
         27 => Key::Minus,
+        24 => Key::Equal,
         123 => Key::LeftArrow,
         124 => Key::RightArrow,
         125 => Key::DownArrow,

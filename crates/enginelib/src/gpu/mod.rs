@@ -17,8 +17,23 @@ pub mod scale;
 pub mod vulkan;
 
 
-/// How wide the editor's selection outline is, in pixels of the picture shown.
+/// How wide the editor's selection outline is at thickness 1, in pixels of the picture shown.
 pub const OUTLINE_WIDTH: f32 = 2.5;
+static LINE_THICKNESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// The factor on the width of every debug line and outline the editor draws.
+pub fn line_thickness() -> f32 {
+    f32::from_bits(LINE_THICKNESS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub fn set_line_thickness(t: f32) {
+    LINE_THICKNESS.store(t.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The selection outline's width in pixels of the picture shown.
+pub fn outline_width() -> f32 {
+    OUTLINE_WIDTH * line_thickness()
+}
 static PICTURE_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The width of the picture last shown with an outline, in pixels.

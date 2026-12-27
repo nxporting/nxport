@@ -228,6 +228,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     }
     super::with(|b| b.mark_runtime(st.document.runtime()));
     let io = ui.io();
+    line_thickness_keys(ui);
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
             if super::sculpt_panel::active() && super::sculpt::output().strokes > 0 {
@@ -300,8 +301,48 @@ fn menus(ui: &Ui, st: &mut State) {
     });
 }
 
+const THICKNESS_STEP: f32 = 0.25;
+const THICKNESS_RANGE: (f32, f32) = (0.25, 6.0);
+
+fn thickness_file() -> Option<std::path::PathBuf> {
+    Some(crate::config::support_dir()?.join("editor_line_thickness.txt"))
+}
+
+/// Sets the thickness of every debug line and outline (a factor on their width) and keeps it for the next run.
+fn set_line_thickness(t: f32) {
+    let t = t.clamp(THICKNESS_RANGE.0, THICKNESS_RANGE.1);
+    crate::gpu::set_line_thickness(t);
+    if let Some(f) = thickness_file() {
+        let _ = std::fs::write(f, t.to_string());
+    }
+}
+
+/// Ctrl+Alt+= and Ctrl+Alt+- change the thickness; the saved value is read on the first frame.
+fn line_thickness_keys(ui: &Ui) {
+    static LOADED: std::sync::Once = std::sync::Once::new();
+    LOADED.call_once(|| {
+        if let Some(t) = thickness_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse::<f32>().ok()) {
+            crate::gpu::set_line_thickness(t.clamp(THICKNESS_RANGE.0, THICKNESS_RANGE.1));
+        }
+    });
+    let io = ui.io();
+    if !(io.key_ctrl() && io.key_alt()) || io.want_text_input() {
+        return;
+    }
+    let t = crate::gpu::line_thickness();
+    if ui.is_key_pressed(Key::Equal) {
+        set_line_thickness(t + THICKNESS_STEP);
+    } else if ui.is_key_pressed(Key::Minus) {
+        set_line_thickness(t - THICKNESS_STEP);
+    }
+}
+
 /// The camera and the primitive models, in View.
 fn view(ui: &Ui, st: &mut State) {
+    let mut t = crate::gpu::line_thickness();
+    if ui.slider_f32("Line thickness (Ctrl+Alt +/-)", &mut t, THICKNESS_RANGE.0, THICKNESS_RANGE.1) {
+        set_line_thickness(t);
+    }
     if let Some(mut on) = super::with(|b| b.free_camera()).flatten() {
         if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
             super::with(|b| b.set_free_camera(on));
