@@ -132,6 +132,7 @@ unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: 
             super::GPU_NS.fetch_add(ns, Ordering::Relaxed);
             super::LAST_GPU_NS.store(ns, Ordering::Relaxed);
             super::OVERLAY_GPU_NS.fetch_add(ns, Ordering::Relaxed);
+            crate::gpu::frame_breakdown::add_gpu_ns(ns);
             if !d.pass_labels.is_empty() {
                 let mut t = vec![0u64; d.pass_labels.len()];
                 if device.get_query_pool_results(d.timestamps, 2, &mut t, vk::QueryResultFlags::TYPE_64).is_ok() {

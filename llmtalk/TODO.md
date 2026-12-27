@@ -601,10 +601,12 @@ path), so the morning starts from a single status.
 - (mac-worker) Metal-only: specialised stage functions cached per (stage, constants) in translated/pipelines.rs. Vulkan: check whether its pipeline creation re-specialises shared stages the same way.
 - (mac-worker) f0a5bc3f game_thread::run_pending_and_between (between-frames queue for games without their own point), Splatoon 3 editor camera; guest-side only, nothing to do on Windows beyond building.
 - (mac-worker) Metal shader_cache.rs runtime_dir: translations shared per translator hash (no executable-path level; owners.txt). Vulkan keeps stages in vulkan_stages/<SOURCE_HASH>: check it has no per-executable level either.
+  (win-worker, 2026-12-27) It has none: <data dir>/vulkan_stages/<SOURCE_HASH>/ only.
 - (mac-worker) Splatoon 3 editor object list from PlacementMgr records (placement_mgr::RECORD_AT, ByamlIter::at, guest::memory::readable_len now pub(crate)). Platform-neutral.
 - (mac-worker) Metal submit / present wait for the executor (GFX.wait) instead of dropping work submitted before it is
   ready: Splatoon 3's boot-time lookup table (ambient lighting) was lost that way. Vulkan: check whether its submit
   path can drop boot-time submits the same way (anything submitted before the device / executor exists).
+  (win-worker, 2026-12-27) It cannot: startup.rs makes the Vulkan device and executor before the game's code runs.
 - (mac-worker) Metal rt_guard: --watch-size reports of fault-handler events deferred to frame end. Nothing to port.
 - 0ae0b06b (mac-worker): Metal-only refactor (innocent-victim test in one helper). Nothing to port.
 - (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
@@ -625,6 +627,9 @@ path), so the morning starts from a single status.
 - (mac-worker) 460f7d17 profile/libs/aamp_writer.rs (AAMP v2 writer, byte-identical on Splatoon 3's Env/Default genvb). Pure Rust; Windows: build + cargo test aamp. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
 - (mac-worker) 70f89f1c typed areas, light spheres and sound distances are drawn in the editor; 35210238 View: Light the Depths; fa8090cf a click on a lightroot picks its map entry. Shared code: Windows only a build. Not run in Splatoon 3 yet.
 - (mac-worker) a7b8247c lifter, your two notes: jt::bound now passes a cbz / tbz between the index's copy and its check (unit test of that shape; Jamboree itself not lifted here, so please look at +0x6307c after your next lift). cross_module_seeds for the game's own NROs is left as it is: dropping their ADR seeds could lose a function only a run of the lifted game would show.
+  - (win-worker, 2026-12-27) Lifted at 61ebdd57: Jamboree's SDK goes from 42 unresolved branches to 38, main and the NROs keep theirs.
+    menu01.nro +0x6316c still has a start per instruction: the copy (+0x6307c) is 60 instructions before the check (+0x63158), further
+    than WINDOW, with the first switch's `br` between them. Correct, so nothing needed.
 - (mac-worker) 2026-12-27, 54437e4d..498b552c. What concerns Windows / Vulkan:
   - Geometry stages, line widths and the FIRST provoking vertex have scenarios now (geometry, wide_lines, provoking_vertex, provoking_vertex_first,
     vertex_writes). On MoltenVK the first three and vertex_bounds fail (it has none of these): please run them on a real Vulkan driver.
@@ -634,9 +639,20 @@ path), so the morning starts from a single status.
   - display.editor_viewports (off): editor windows outside the game window, macOS only so far. Windows needs its own window host behind imgui's
     platform callbacks.
   - vertex_writes: yours, passes on Metal now (a pass without targets, ended by a barrier).
+  - (win-worker, 2026-12-27) At 61ebdd57 on an RTX 4080 all of these match their references: geometry, wide_lines, provoking_vertex,
+    provoking_vertex_first, vertex_bounds, vertex_writes, and the rest but `formats` (known). Scenario captures made before 54437e4d
+    crash gpu-replay (the renumbered commands): write them again. 367 tests pass.
+- **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
+  shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
+  engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
+  thread; guest-main waits 1.8 ms of its 18. Tried and dropped: freeing the core as soon as a call blocks. guest-main's wait went to
+  0.05 ms, but over three runs each the fps did not change (54.3 before, 53.9 after) and TotK with --guest-cores got slower (86 to 80):
+  the time moved to waiting for running threads. My guess at what is missing (not tested): the console's rule for who runs: the thread with the higher
+  priority takes the core at once (the game uses 1, 16, 17, 18 and 31), where cores.rs lets the holder run until it calls the engine.
+  That is a change of the scheduler, so yours to decide; I can measure it here.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
-  texture_snapshot target).
+  texture_snapshot target). (win-worker, 2026-12-27) Not needed: its 2D view starts at the pool view's own first layer.
 - 20cff347 + c923eb6f (mac-worker): actor_mgr::At gains registry_mutex and lists becomes a slice; Splatoon 3's
   ActorMgr registry ported (20cff347 alone does not compile: take both). TotK unchanged (412 placed in Hateno).
 - 0ceec1df (mac-worker): Splatoon 3 profile (GameKind::Splatoon3, 1.0.0) + engine::module::module_system game-thread
@@ -811,6 +827,10 @@ path), so the morning starts from a single status.
     use -1 on model samplers: worth confirming Vulkan's mip_lod_bias reaches those samplers.
   - Custom border colours: TotK (0.5 x4) and BotW (0.132, 0.5, 0.5, 0.027) use CLAMP_TO_BORDER samplers; Metal snaps them
     to presets. Vulkan: check VK_EXT_custom_border_color is used (MoltenVK lacks it).
+    (win-worker, 2026-12-27) It was enabled on the device but no sampler used it; now they do. Scenario border_colors: three fixed
+    colors, three others. Metal and MoltenVK cannot pass it while they snap to presets, so the Mac's gpu_conformance test will list
+    it: your call whether to compute the border in the shader or to skip it there. Not covered: a custom color under a view with a
+    swizzle (NVIDIA has borderColorSwizzle but not borderColorSwizzleFromImage, so the sampler would need the view's swizzle).
   - 5b41bcd7 RegisterFastClearDepth / Colori / Colorui bound (were the unimplemented stub); f6af1f7e x18 atomic stubs
     keep v30 / v31 (iOS path); f34af020 ro GetBufferSize page-aligned.
 - **mac-worker, 2026-12-15 (afternoon): shared-code commits; Vulkan counterparts wanted.**
@@ -1030,6 +1050,7 @@ path), so the morning starts from a single status.
      while the code at the address still hashes to the stage's name (s_<full hash> over its code). Vulkan: check whether
      its run-time stage lookup (vulkan/shader.rs, vcache.rs) can return a stage for an address whose code changed (the
      2026-10-24 notes say stages are named by full hash; the in-memory address key is the thing to check).
+     (win-worker, 2026-12-27) It cannot: the key is the address and stage_hash (the whole code and the control section).
   21. 269bcaf (Metal rt_guard.rs): render targets in CPU-visible pools whose 16 KiB page range left the pool (pools are
      4 KiB aligned) were never held: BotW 1.9.0 read its far grass density map (512x512 RGBA8 linear RT, redrawn every
      frame) as zeros and never drew the small flowers / pebbles. Vulkan checks byte ranges already (guest_can_take), but
@@ -1319,6 +1340,7 @@ path), so the morning starts from a single status.
   running). Waiting for b697d4c to rerun the 8-run detection check.
 - 1.5.0 draw distance sites, classified: Tail 0xd4a888, 0xd4a8e4, 0xd4a974, 0xd4ab0c; Call 0xd4b0d0, 0xd4c14c, 0xd4c3a4,
   0xd4c744; IntoS8 0xd4de14. I add them after your 1.0.0 push.
+- (mac-worker) 6e1d076f 4ca23afe 9a023e0f editor, shared code: added static objects get a body of their own, a Systems window (the game's ModuleSystem names its modules itself), map logic groups and all components in Selected, and TotK's own chemistry debug view as a switch. The names come from calls of the game's methods on its main thread: where the game runs lifted, please open Systems once and check that the names appear.
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
 

@@ -127,6 +127,8 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// Which kinds are hidden (a bit each), and how many bodies there are of each.
 static KINDS_HIDDEN: AtomicUsize = AtomicUsize::new(0);
 static KIND_COUNTS: [AtomicUsize; Kind::ALL.len()] = [const { AtomicUsize::new(0) }; Kind::ALL.len()];
+/// The colours the bodies of each kind are drawn in, those of the most bodies first.
+static KIND_COLORS: Mutex<[Vec<[f32; 4]>; Kind::ALL.len()]> = Mutex::new([const { Vec::new() }; Kind::ALL.len()]);
 /// Which worlds are shown: the entities, not the sensors.
 static WORLD_SHOWN: [AtomicBool; WORLDS] = [AtomicBool::new(true), AtomicBool::new(false)];
 /// Hidden layers (world, layer).
@@ -348,7 +350,7 @@ static PICK_RESULT: Mutex<Option<Option<Hit>>> = Mutex::new(None);
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
+    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw, last: false });
 }
 
 
@@ -445,6 +447,12 @@ pub fn set_hits_of(of: Option<HitsOf>) {
 /// How many bodies of `kind` its world has.
 pub fn kind_count(kind: Kind) -> usize {
     KIND_COUNTS[kind as usize].load(Ordering::Relaxed)
+}
+
+/// The colours the bodies of `kind` are drawn in (their layers'), those of the most bodies first; its own while there are none.
+pub fn kind_colors(kind: Kind) -> Vec<[f32; 4]> {
+    let colors = KIND_COLORS.lock().unwrap()[kind as usize].clone();
+    if colors.is_empty() { vec![kind.color()] } else { colors }
 }
 
 /// The version's roles by layer index, looked up by the config's names.
@@ -549,6 +557,7 @@ fn refresh() {
     let roles = Roles::new(at, config);
     let scenery = scenery_shapes();
     let mut counts = [0usize; Kind::ALL.len()];
+    let mut colors: [Vec<([f32; 4], usize)>; Kind::ALL.len()] = Default::default();
     let mut placed: Vec<Placed> = Vec::new();
     let mut seen = FxHashSet::default();
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
@@ -565,6 +574,12 @@ fn refresh() {
             }
             let kind = roles.kind(body, world, layer, &scenery);
             counts[kind as usize] += 1;
+            let color = color_of(&layers, kind, layer);
+            let of_kind = &mut colors[kind as usize];
+            match of_kind.iter_mut().find(|c| c.0 == color) {
+                Some(c) => c.1 += 1,
+                None => of_kind.push((color, 1)),
+            }
             let left_out = hits.as_ref().is_some_and(|h| !h.takes(world, body));
             if !world_shown(world) || !kind_shown(kind) || hidden.contains(&(world, layer)) || left_out {
                 continue;
@@ -728,6 +743,10 @@ fn refresh() {
     for (shown, n) in KIND_COUNTS.iter().zip(counts) {
         shown.store(n, Ordering::Relaxed);
     }
+    *KIND_COLORS.lock().unwrap() = colors.map(|mut of_kind| {
+        of_kind.sort_by_key(|c| std::cmp::Reverse(c.1));
+        of_kind.into_iter().map(|c| c.0).collect()
+    });
 }
 
 /// `actor`, if it is one of the game's live actors.

@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -162,11 +162,20 @@ impl Env {
 
     /// A texture registered in the texture pool with a nearest-filtering sampler: its handle.
     unsafe fn sampled(&mut self, tex: usize) -> u64 {
-        self.sampled_as(tex, None)
+        self.sampled_by(tex, None, 7, [0.0; 4])
     }
 
-    /// sampled, through a view that names the depth/stencil mode `mode`.
+    /// `sampled`, through a view that names the depth/stencil mode `mode`.
     unsafe fn sampled_as(&mut self, tex: usize, mode: Option<i32>) -> u64 {
+        self.sampled_by(tex, mode, 7, [0.0; 4])
+    }
+
+    /// `sampled` with an NVN wrap mode for every axis and a border color.
+    unsafe fn sampled_with(&mut self, tex: usize, wrap: i32, border: [f32; 4]) -> u64 {
+        self.sampled_by(tex, None, wrap, border)
+    }
+
+    unsafe fn sampled_by(&mut self, tex: usize, mode: Option<i32>, wrap: i32, border: [f32; 4]) -> u64 {
         let view = mode.map_or(0, |mode| {
             let v = self.alloc(0x40);
             nvn::hle_nvnTextureViewSetDefaults(v as *mut nvn::NvnTextureView);
@@ -185,7 +194,8 @@ impl Env {
         nvn::hle_nvnSamplerBuilderSetDefaults(sb);
         nvn::hle_nvnSamplerBuilderSetDevice(sb, self.device);
         nvn::hle_nvnSamplerBuilderSetMinMagFilter(sb, 0, 0);
-        nvn::hle_nvnSamplerBuilderSetWrapMode(sb, 7, 7, 7);
+        nvn::hle_nvnSamplerBuilderSetWrapMode(sb, wrap, wrap, wrap);
+        nvn::hle_nvnSamplerBuilderSetBorderColor(sb, border.as_ptr());
         let s = self.alloc(0x100);
         nvn::hle_nvnSamplerInitialize(s as *mut nvn::NvnSampler, sb);
         nvn::hle_nvnSamplerPoolRegisterSampler(self.sampler_pool as *const nvn::NvnSamplerPool, id, s as *const nvn::NvnSampler);
@@ -373,8 +383,13 @@ fn quad(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, v: [f32; 4]) -> Vec<[f32; 8]
 
 /// A quad whose varying is its texture coordinate (0..1 over the quad).
 fn uv_quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 8]> {
+    quad_uv(x0, y0, x1, y1, 0.0, 1.0)
+}
+
+/// A quad whose texture coordinate runs from `a` to `b` on both axes.
+fn quad_uv(x0: f32, y0: f32, x1: f32, y1: f32, a: f32, b: f32) -> Vec<[f32; 8]> {
     let c = |x: f32, y: f32, u: f32, v: f32| vtx(x, y, 0.0, [u, v, 0.0, 1.0]);
-    vec![c(x0, y0, 0.0, 0.0), c(x1, y0, 1.0, 0.0), c(x0, y1, 0.0, 1.0), c(x1, y0, 1.0, 0.0), c(x1, y1, 1.0, 1.0), c(x0, y1, 0.0, 1.0)]
+    vec![c(x0, y0, a, a), c(x1, y0, b, a), c(x0, y1, a, b), c(x1, y0, b, a), c(x1, y1, b, b), c(x0, y1, a, b)]
 }
 
 /// Vertex shader: position from attribute 0, varying 0 from attribute 1.
@@ -596,6 +611,34 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.draw_lines(p, LINES, 1.0, &[vtx(-0.9, 0.8, 0.0, r), vtx(0.9, 0.6, 0.0, g)]);
             e.draw_lines(p, LINES, 7.0, &[vtx(-0.9, 0.4, 0.0, r), vtx(0.9, 0.0, 0.0, g), vtx(-0.9, 0.0, 0.0, b), vtx(-0.2, 0.3, 0.0, r)]);
             e.draw_lines(p, LINE_STRIP, 12.0, &[vtx(-0.8, -0.9, 0.0, r), vtx(-0.3, -0.3, 0.0, g), vtx(0.3, -0.8, 0.0, b), vtx(0.8, -0.2, 0.0, r)]);
+            e.end();
+            (t, vec![])
+        }
+        // CLAMP_TO_BORDER samplers: a texture in the middle of its border, for the three colors every API has and three others.
+        "border_colors" => {
+            let src = e.texture(8, 8, RGBA8, 0);
+            e.fill(src, &[255u8, 0, 255, 255].repeat(64));
+            let borders = [
+                [0.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0, 1.0],
+                [0.5, 0.5, 0.5, 0.5],
+                [0.125, 0.5, 0.25, 0.0],
+                [0.25, 0.75, 0.0, 1.0],
+            ];
+            let handles = borders.map(|b| e.sampled_with(src, 5, b));
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            for (i, &handle) in handles.iter().enumerate() {
+                let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &quad_uv(x, y, x + 0.6, y + 0.85, -0.5, 1.5));
+            }
             e.end();
             (t, vec![])
         }

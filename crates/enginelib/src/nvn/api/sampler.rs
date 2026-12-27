@@ -389,7 +389,7 @@ pub unsafe extern "C" fn hle_nvnSamplerBuilderGetCompare(
 }
 
 /// Float, int and uint variants share the 16 bytes: the integer setters store the raw words, which the matching getter
-/// returns unchanged (the executor only distinguishes Metal's three fixed border colors).
+/// returns unchanged.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerBuilderGetBorderColor(
     b: *const NvnSamplerBuilder,

@@ -92,7 +92,7 @@ pub fn set_view_as(character: Option<usize>) {
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw });
+    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw, last: false });
 }
 
 pub fn shown() -> bool {

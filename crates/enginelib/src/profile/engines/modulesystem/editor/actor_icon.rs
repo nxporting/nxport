@@ -1,6 +1,7 @@
-// The picture of an actor type: the icon the game's own UI keeps for it (UI/Tex/Icon for items, weapons and armour, the
-// picture book's for creatures, the character directory's for characters), decoded on a worker thread the first time one
-// is asked for and handed to the workspace's image store. Types the UI has no icon for have none.
+// The picture of an actor type: the one the game's own UI keeps for it (UI/Tex/LinkHouse for house pieces, UI/Tex/Icon for
+// items, weapons and armour, the picture book's for creatures, the character directory's for characters), decoded on a
+// worker thread the first time one is asked for and handed to the workspace's image store. Types the UI has no picture for
+// have none.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -51,8 +52,10 @@ fn key(actor_type: &str) -> String {
 }
 
 /// The files that may hold an actor type's icon, under the RomFS, best first.
-fn candidates(name: &str) -> [String; 4] {
+fn candidates(name: &str) -> [String; 5] {
     [
+        // Before Icon, which has pictures of some house pieces in shapes they do not have.
+        format!("UI/Tex/LinkHouse/{name}.bntx.zs"),
         format!("UI/Tex/Icon/{name}.bntx.zs"),
         format!("UI/Tex/PictureBook/{name}_Icon.bntx.zs"),
         format!("UI/Tex/CharaDirectory/{name}_Icon.bntx.zs"),

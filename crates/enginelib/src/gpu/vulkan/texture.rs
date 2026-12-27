@@ -120,6 +120,8 @@ struct ViewKey {
 pub struct Textures {
     pub images: FxHashMap<Desc, Image>,
     samplers: Vec<(SamplerDesc, vk::Sampler)>,
+    /// How many of them have a custom border color (at most Dev::custom_borders).
+    custom_borders: u32,
     pub warned: std::collections::HashSet<String>,
     /// Counts submits: textures are checked for CPU writes once per submit.
     pub serial: u64,
@@ -1784,7 +1786,12 @@ impl Textures {
             _ => vk::SamplerAddressMode::CLAMP_TO_EDGE,
         };
         let [r, g, b, a] = d.border_color;
-        let border = if a < 0.5 {
+        let fixed = matches!(d.border_color, [0.0, 0.0, 0.0, 0.0] | [0.0, 0.0, 0.0, 1.0] | [1.0, 1.0, 1.0, 1.0]);
+        let custom = !fixed && [d.wrap_s, d.wrap_t, d.wrap_r].contains(&5) && self.custom_borders < dev.custom_borders;
+        // Without a custom color, the nearest of Vulkan's own.
+        let border = if custom {
+            vk::BorderColor::FLOAT_CUSTOM_EXT
+        } else if a < 0.5 {
             vk::BorderColor::FLOAT_TRANSPARENT_BLACK
         } else if r + g + b > 1.5 {
             vk::BorderColor::FLOAT_OPAQUE_WHITE
@@ -1821,7 +1828,10 @@ impl Textures {
             .compare_enable(d.compare_mode != 0)
             .compare_op(compare(d.compare_func))
             .border_color(border);
+        let mut color = vk::SamplerCustomBorderColorCreateInfoEXT::default().custom_border_color(vk::ClearColorValue { float32: d.border_color });
+        let info = if custom { info.push_next(&mut color) } else { info };
         let s = dev.device.create_sampler(&info, None).ok()?;
+        self.custom_borders += custom as u32;
         self.samplers.push((*d, s));
         Some(s)
     }
