@@ -208,6 +208,35 @@ pub fn sleep_ns(ns: u64) {
     }
 }
 
+/// The calling thread's CPU time (nanoseconds). Windows counts it in cycles of the time-stamp counter, whose rate the first
+/// call measures (it takes 2 ms); GetThreadTimes only advances by whole 15.6 ms system ticks.
+pub fn thread_cpu_ns() -> u64 {
+    #[cfg(unix)]
+    {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+    }
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetCurrentThread() -> *mut std::ffi::c_void;
+            fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, cycles: *mut u64) -> i32;
+        }
+        static NS_PER_CYCLE: OnceLock<f64> = OnceLock::new();
+        let rate = *NS_PER_CYCLE.get_or_init(|| {
+            let read = || (now_ns(), unsafe { core::arch::x86_64::_rdtsc() });
+            let (t0, c0) = read();
+            sleep_ns(2_000_000);
+            let (t1, c1) = read();
+            (t1 - t0) as f64 / c1.saturating_sub(c0).max(1) as f64
+        });
+        let mut cycles = 0;
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+        (cycles as f64 * rate) as u64
+    }
+}
+
 pub fn now_ns() -> u64 {
     ticks_to_ns(ticks())
 }
@@ -248,6 +277,22 @@ mod tests {
         let t = ticks();
         let via_ns = (ticks_to_ns(t) as u128 * 19_200_000 / 1_000_000_000) as u64;
         assert!(to.apply(t).abs_diff(via_ns) <= 1);
+    }
+
+    #[test]
+    fn thread_cpu_time_counts_work_and_not_sleep() {
+        thread_cpu_ns();
+        let (t0, c0) = (now_ns(), thread_cpu_ns());
+        while now_ns() - t0 < 20_000_000 {
+            std::hint::spin_loop();
+        }
+        // Up to the time that passed (the rate is measured to a fraction of a percent); less if another thread had the core.
+        let (passed, worked) = (now_ns() - t0, thread_cpu_ns() - c0);
+        assert!(worked > 0 && worked <= passed + passed / 50, "{worked} of {passed} ns");
+        let c1 = thread_cpu_ns();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let slept = thread_cpu_ns() - c1;
+        assert!(slept < 25_000_000, "{slept} ns while asleep");
     }
 
     #[test]

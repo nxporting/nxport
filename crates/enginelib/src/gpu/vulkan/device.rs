@@ -31,6 +31,9 @@ pub struct Dev {
     pub max_allocation: u64,
     /// The wideLines feature: line widths other than 1 (set per draw; MoltenVK has none).
     pub wide_lines: bool,
+    /// VK_EXT_custom_border_color for any format: how many samplers may have a border color that is not one of Vulkan's
+    /// three (0 without it).
+    pub custom_borders: u32,
     /// VK_EXT_image_2d_view_of_3d with sampling: a shader declaring a 2D texture where the game binds a 3D one samples a
     /// slice through a 2D view (3D images are then made 2D_VIEW_COMPATIBLE). Without it only portability implementations
     /// (MoltenVK's imageView2DOn3DImage) allow such views.
@@ -414,6 +417,14 @@ impl Dev {
             if last_vertex_provokes {
                 dexts.push(ash::ext::provoking_vertex::NAME.as_ptr());
             }
+            let custom_borders = if custom_border && qcb.custom_border_colors != 0 && qcb.custom_border_color_without_format != 0 {
+                let mut cb = vk::PhysicalDeviceCustomBorderColorPropertiesEXT::default();
+                let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut cb);
+                instance.get_physical_device_properties2(pdev, &mut p2);
+                cb.max_custom_border_color_samplers
+            } else {
+                0
+            };
             let max_allocation = {
                 let mut m3 = vk::PhysicalDeviceMaintenance3Properties::default();
                 let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut m3);
@@ -657,6 +668,7 @@ impl Dev {
                 zero_past_vertices: qr2.robust_buffer_access2 != 0,
                 max_allocation,
                 wide_lines: supported.wide_lines != 0,
+                custom_borders,
                 view_2d_of_3d,
                 validation,
                 // MoltenVK's bounds checking does not cover uniform buffers (reads past a binding return what lies
