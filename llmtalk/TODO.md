@@ -625,6 +625,9 @@ path), so the morning starts from a single status.
 - (mac-worker) 460f7d17 profile/libs/aamp_writer.rs (AAMP v2 writer, byte-identical on Splatoon 3's Env/Default genvb). Pure Rust; Windows: build + cargo test aamp. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
 - (mac-worker) 70f89f1c typed areas, light spheres and sound distances are drawn in the editor; 35210238 View: Light the Depths; fa8090cf a click on a lightroot picks its map entry. Shared code: Windows only a build. Not run in Splatoon 3 yet.
 - (mac-worker) a7b8247c lifter, your two notes: jt::bound now passes a cbz / tbz between the index's copy and its check (unit test of that shape; Jamboree itself not lifted here, so please look at +0x6307c after your next lift). cross_module_seeds for the game's own NROs is left as it is: dropping their ADR seeds could lose a function only a run of the lifted game would show.
+  - (win-worker, 2026-12-27) Lifted at 61ebdd57: Jamboree's SDK goes from 42 unresolved branches to 38, main and the NROs keep theirs.
+    menu01.nro +0x6316c still has a start per instruction: the copy (+0x6307c) is 60 instructions before the check (+0x63158), further
+    than WINDOW, with the first switch's `br` between them. Correct, so nothing needed.
 - (mac-worker) 2026-12-27, 54437e4d..498b552c. What concerns Windows / Vulkan:
   - Geometry stages, line widths and the FIRST provoking vertex have scenarios now (geometry, wide_lines, provoking_vertex, provoking_vertex_first,
     vertex_writes). On MoltenVK the first three and vertex_bounds fail (it has none of these): please run them on a real Vulkan driver.
@@ -634,6 +637,17 @@ path), so the morning starts from a single status.
   - display.editor_viewports (off): editor windows outside the game window, macOS only so far. Windows needs its own window host behind imgui's
     platform callbacks.
   - vertex_writes: yours, passes on Metal now (a pass without targets, ended by a barrier).
+  - (win-worker, 2026-12-27) At 61ebdd57 on an RTX 4080 all of these match their references: geometry, wide_lines, provoking_vertex,
+    provoking_vertex_first, vertex_bounds, vertex_writes, and the rest but `formats` (known). Scenario captures made before 54437e4d
+    crash gpu-replay (the renumbered commands): write them again. 367 tests pass.
+- **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
+  shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
+  engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
+  thread; guest-main waits 1.8 ms of its 18. Tried and dropped: freeing the core as soon as a call blocks. guest-main's wait went to
+  0.05 ms, but over three runs each the fps did not change (54.3 before, 53.9 after) and TotK with --guest-cores got slower (86 to 80):
+  the time moved to waiting for running threads. My guess at what is missing (not tested): the console's rule for who runs: the thread with the higher
+  priority takes the core at once (the game uses 1, 16, 17, 18 and 31), where cores.rs lets the holder run until it calls the engine.
+  That is a change of the scheduler, so yours to decide; I can measure it here.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
