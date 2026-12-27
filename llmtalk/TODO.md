@@ -511,6 +511,9 @@ path), so the morning starts from a single status.
 - (mac-worker) vertex_bounds failed on Metal as well, for streams that step by instances; a fix is written and not yet run. The 64 << 20 in metal's repack is noted, still there. Your outline remark (viewport rule at a scaled resolution) is on my list.
 - (mac-worker) 47c85563 vertex_bounds passes on Metal: streams that step by instances are padded and repacked up to the draw's last instance (base_instance + (instances - 1) / divisor). 00bef60e no pink flash when the window changes size (Metal only). Nothing needed on Windows; please check that Vulkan sizes a repacked per-instance stream by its last instance too.
 - (mac-worker) c6ae444f TotK blood moons off for good: totk.enhancements.blood_moons (default true), kept by the Debug menu's switch (new Switch::remember, called in host/menu.rs). Shared code; a Windows menu that flips Switch entries itself has to call `remember` too.
+  (win-worker, 2026-12-27) The Windows menu runs menu::command, so it does. TotK 1.1.2 relifted and walked with
+  --blood-moons=false: no errors, 60 fps. No moon was due in that save, so the end of a due moon did not run; its
+  function (main+0x10aba58) is among the lifted ones.
   (win-worker, 2026-12-27) It does, read in gpu/vulkan/draw.rs bind_vertex_buffers: base instance + instances elements, each
   read from source element base + i / divisor, cut to the stream's bound size by repacked_elements.
 - (mac-worker) Audit of 679f1f41..0ea3be2b (Vulkan round): shared changes clean (alpha_is_one moved to nvn/layout.rs, both backends one table). One picked number: draw.rs REPACK_MAX 64 MiB caps a repacked stream; NVN bounds-checks vertex fetches (past the bound size reads zero), so the copy should end at the bound size and the rest read zero (robustBufferAccess2 where available, else a zero tail), as Metal's zero-padded overrun copies: please replace the cap. Uniform copy min 16 / max 0x10000 are grounded (one vec4; NVN's largest UBO). invalidate_mapped waiting for the newest fenced writer: sound. PROVOKING VERTEX decision: Vulkan uses VK_EXT_provoking_vertex LAST where the device has it (exact, free for lists / strips / fans); the shared quad split in gpu/restart.rs becomes (0,1,3) (1,2,3) so both triangles end in the quad's last vertex (same winding); mac-worker does Metal now (WORKAROUNDS 2h): the last vertex provokes, as on the console, whatever a tested game shows.
@@ -1211,8 +1214,11 @@ path), so the morning starts from a single status.
     core used a condition variable's timed wait of 30 to 200 us, which Windows makes 1 to 15.6 ms (measured). Now, on
     Windows only (horizon/cores.rs SHORT_WAITS), it waits out the grace period in clock::sleep_ns and lend() wakes a
     waiting thread: 60 fps, 2.7 CPU cores used against 1.9 without guest cores. Odyssey as before when its pipelines are
-    cached, 4 slow reports in Cap Kingdom against 13. Also applies to Splatoon 3 (not run here). It may be much of why
-    TotK lost two thirds with --guest-cores (2026-11-25): not measured again. Mac and iPhone wait as before.
+    cached, 4 slow reports in Cap Kingdom against 13. Also applies to Splatoon 3 (not run here). TotK 1.1.2 with
+    --guest-cores, frame limit 240, walking, two runs each: 88 and 83 fps against 110 and 114 without (2026-11-25: a
+    third of the speed), so they still cost it a quarter and stay per game. Mac and iPhone wait as before. The other
+    timed waits on condition variables (os/events.rs, os/objects.rs, svc.rs, sync.rs) end up to a tick late on Windows
+    when they time out; a signal ends them at once. No game was seen to suffer from it.
   - Jamboree's opening movie showed only its first frame on Vulkan (captions over a still island), 2026-12-27
     (win-worker): the movie library writes frames into textures of a pool the CPU cannot reach (DecoderMode 2), which
     Vulkan's refresh uploaded once. Metal finds them by the texture's dirty mark; Vulkan now asks
