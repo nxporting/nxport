@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) workspace images registered per Dear ImGui context (host/workspace/images.rs; the palette icons crashed ui-present): Windows: the Vulkan overlay calls the same register per context.
 - (mac-worker) ab0bb0dd NVN coverage meter: 384 hle_nvn* entries call nvn::coverage::enter() (reads x17/x30/x29 by inline asm, aarch64), make_hle_trampoline_lr adds mov x17, x30 when on: Windows: check the asm builds on the Windows host / lifted path (enter must be a no-op there if registers differ).
 - (mac-worker) collision viewer movers re-read their body transform at draw (editor/physics_draw.rs): guest-side; Windows only a build.
 - (mac-worker) 13c2a635 palette drag-drop + icons: new dep texture2ddecoder (ASTC), host/workspace/images.rs image store registered by BOTH overlays (host/overlay.rs and gpu/vulkan/overlay.rs): Windows: check the Vulkan overlay registers the icon images.
