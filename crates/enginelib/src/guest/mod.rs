@@ -133,6 +133,7 @@ pub unsafe fn call_with_f32s(addr: usize, args: &[u64], floats: &[f32]) {
 /// `call_with_f32s` on a lifted host.
 #[cfg(all(nx_runtime, not(nx_native)))]
 pub unsafe fn call_with_f32s(addr: usize, args: &[u64], floats: &[f32]) {
+    assert!(floats.len() <= 8, "guest::call_with_f32s: {} floats", floats.len());
     let cpu = crate::guest::exec::lifted::thread_cpu();
     for (v, f) in cpu.v.iter_mut().zip(floats) {
         *v = f.to_bits() as u128;
