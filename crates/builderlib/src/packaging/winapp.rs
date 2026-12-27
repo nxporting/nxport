@@ -224,39 +224,71 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(windows)]
     fn engine_executable_is_found() {
         let eng = engine();
         assert!(eng.is_ok(), "engine executable not found: {:?}", eng);
         assert!(eng.unwrap().is_file());
     }
 
-    #[test]
-    fn pack_creates_app_folder() {
-        let dump = Path::new(r"C:\Users\Greenlord\Downloads\sdfdsf");
-        if !dump.is_dir() {
-            return;
+    /// A folder of its own for one test, removed with it.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        /// With `dump/`, a dump of nothing but its program id.
+        fn with_dump(name: &str) -> Folder {
+            let dir = std::env::temp_dir().join(format!("nxport-winapp-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut npdm = vec![0u8; 0x100];
+            npdm[..4].copy_from_slice(b"META");
+            npdm[0x70..0x74].copy_from_slice(&0x80u32.to_le_bytes());
+            npdm[0x80..0x84].copy_from_slice(b"ACI0");
+            npdm[0x90..0x98].copy_from_slice(&0x0100_0000_0000_1234u64.to_le_bytes());
+            std::fs::create_dir_all(dir.join("dump/ExeFS")).unwrap();
+            std::fs::write(dir.join("dump/ExeFS/main.npdm"), npdm).unwrap();
+            Folder(dir)
         }
-        let out_dir = std::env::temp_dir().join(format!("nxport-winapp-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&out_dir);
-        let opts = Options {
-            dump,
-            mods: None,
-            app: &out_dir,
-            edits: nxport_enginelib::settings::SettingsPatch::default(),
-            bundle_game: false,
-            pipeline_list: None,
-            shader_cache: None,
-        };
-        let res = pack(&opts);
-        assert!(res.is_ok(), "pack failed: {:?}", res);
-        assert!(out_dir.join("nxport.exe").is_file(), "nxport.exe missing");
-        assert!(out_dir.join("settings.toml").is_file(), "settings.toml missing");
-        let _ = std::fs::remove_dir_all(&out_dir);
+
+        fn pack(&self, mods: Option<&Path>) -> Result<Option<PathBuf>, String> {
+            pack(&Options {
+                dump: &self.0.join("dump"),
+                mods,
+                app: &self.0.join("app"),
+                edits: nxport_enginelib::settings::SettingsPatch::default(),
+                bundle_game: false,
+                pipeline_list: None,
+                shader_cache: None,
+            })
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// One test: a process packs one app at a time (the engine's temporary copy has one name).
+    #[test]
+    fn an_app_is_laid_out_and_mods_inside_its_own_are_refused() {
+        let f = Folder::with_dump("pack");
+        assert_eq!(f.pack(None), Ok(None));
+        for name in ["nxport.exe", "SDL3.dll", "settings.toml"] {
+            assert!(f.0.join("app").join(name).is_file(), "{name} is missing");
+        }
+
+        // The Mods folder is made again from the mods given: those inside it are refused, not deleted.
+        let own = f.0.join("app/Mods/mine/romfs");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("file"), "mod").unwrap();
+        for source in ["app/Mods", "app/Mods/mine"] {
+            let refused = f.pack(Some(&f.0.join(source))).unwrap_err();
+            assert!(refused.contains("inside the app's own Mods folder"), "{refused}");
+            assert!(own.join("file").is_file(), "{source} was deleted");
+        }
     }
 }

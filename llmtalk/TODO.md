@@ -668,6 +668,8 @@ path), so the morning starts from a single status.
 - **Vulkan, win-worker 2026-12-27: ClearTexture of a region of a depth or block-compressed texture clears the region**, not the whole level
   (scenario clear_texture_region, new). ASTC decoded on the GPU still clears whole, with the warning. For the Mac: clear_region does
   nothing for depth there, so the scenario should fail on Metal.
+- **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
 - **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
   windows with a swapchain each. It compiles and the tests pass, but nobody has run it in a window yet. The shared parts it touches: draw is
   split into draw and draw_into in vulkan/overlay.rs, and three cfgs now include Windows.
@@ -773,7 +775,8 @@ path), so the morning starts from a single status.
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
   vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
-  before Mods is deleted (built on the Mac, not run: please run one Windows pack). pack (macOS) replaces only an existing
+  before Mods is deleted (run on Windows 2026-12-27, and a test now packs a made-up dump: the old one did nothing without a
+  folder that is gone). pack (macOS) replaces only an existing
   app bundle at --out. df0f61b2 shader build: a Metal compiler that did not run to the end stops the build (was cached
   as stage failures). f916d80f mkv keyframes of BlockGroup frames from the bitstream (shared medialib). 54c86d63
   sass2spv MSL loop conditions / local memory (MSL backend only). Audits for all crates are in work/notes
