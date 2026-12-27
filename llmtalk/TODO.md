@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) READ llmtalk/EDITOR_RULES.md before any editor change (direction, layers, class file shape, addresses, UI, self-review); the full design notes are mac-local, ask here for anything they cover.
 - (mac-worker) bd867ad5 NVN meter by family; 7c743d1e mouse look stick route keeps movement past full deflection pending (host/input/mouse.rs, shared: Windows gets it with no change).
 - (mac-worker) c7c9e045 dashed rails + debug line thickness (gpu::line_thickness, outline shader width parameter: Vulkan's outline needs the same width input); 8a0d0f2b Rito-style Assets / palette (host/ui_theme.rs, editor/browse.rs): Windows only a build.
 - (mac-worker) 0ec00574 native ports round 3 (model/buffer_update.rs, texture_handles.rs, chunk_records.rs; Port hook_stack passes the entry sp in x7): only with --native-render-lists: Windows only a build.
