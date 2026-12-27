@@ -211,7 +211,7 @@ unsafe fn finish(p: &mut Port, this: usize, ctx: usize, rb0: usize, vp0: usize, 
         let flag = (p.m.r8(s + 0x54) >> 1) & 1 != 0 && kind > 0x11 && (kind as u32).wrapping_sub(0x2f) > 0x29;
         let desc: [u64; 3] = [p.m.r64(s) as u64, p.m.r64(s + 8) as u64, p.m.r64(s + 0x10) as u64];
         let tail = p.m.r64(s + 0xa8) as u64;
-        p.helper("texture state registered by the call", REGISTER_STATE, &[(s + 0x58) as u64, desc.as_ptr() as u64, (s + 0x30) as u64, 0, tail, flag as u64, 0])?;
+        super::temp_target::register(p, "texture state registered by the call", s + 0x58, desc.as_ptr() as usize, s + 0x30, 0, tail, flag as u32, 0)?;
     }
     let s = p.m.r64(this + 0x118);
     let width = (p.m.r16(s + 0x30) as u32).max(1) as u16;

@@ -455,7 +455,7 @@ pub(super) unsafe fn noise_gauge(p: &mut Port, this: usize, w: usize, scale: f32
     let flag = (p.m.r8(t + 0x54) >> 1) & 1 != 0 && kind > 0x11 && (kind as u32).wrapping_sub(0x2f) > 0x29;
     let desc: [u64; 3] = [p.m.r64(t) as u64, p.m.r64(t + 8) as u64, p.m.r64(t + 0x10) as u64];
     let tail = p.m.r64(t + 0xa8) as u64;
-    p.helper("texture state registered by the call", REGISTER_STATE, &[(t + 0x58) as u64, desc.as_ptr() as u64, (t + 0x30) as u64, 0, tail, flag as u64, 0])?;
+    super::temp_target::register(p, "texture state registered by the call", t + 0x58, desc.as_ptr() as usize, t + 0x30, 0, tail, flag as u32, 0)?;
     assign(p, this + 0x30, t)?;
     p.m.fetch_or32(this + 0x114, 1);
     copy_target(p, this + 0x190, t)?;

@@ -533,7 +533,7 @@ unsafe fn luma_target(p: &mut Port, this: usize, w: usize, rec: usize, size: (f3
     let (lw, lh) = size;
     let name: [u64; 2] = [(p.base + NAME_LUMA) as u64, 0];
     let args = [pool(p) as u64, w as u64, name.as_ptr() as u64, 1, lw as u32 as u64, lh as u32 as u64, 1, 0, p.m.r8(this + 0xb78) as u64, 1, 0, 0];
-    let st = p.call_stack("fxaa luma target allocated by the call", ALLOC, &args)? as usize;
+    let st = super::temp_target::allocate(p, "fxaa luma target allocated by the call", &args)? as usize;
     let obj = rec + 0x78;
     p.helper("fxaa luma texture by the call", SSAO_ALLOC, &[obj as u64, st as u64])?;
     for o in (0x28..0x70).step_by(8) {

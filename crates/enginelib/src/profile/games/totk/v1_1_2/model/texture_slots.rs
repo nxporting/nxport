@@ -236,7 +236,7 @@ pub(super) unsafe fn alloc_target(p: &mut Port, w: usize, name: usize, format: u
     let pool = p.m.r64(p.m.r64(p.base + TARGET_POOL));
     let name: [u64; 2] = [(p.base + name) as u64, 0];
     let args = [pool as u64, w as u64, name.as_ptr() as u64, format as u64, width as u64, height as u64, 1, 0, 0, 1, 0, 0];
-    Ok(p.call_stack("temporary target allocation", ALLOC_TARGET, &args)? as usize)
+    Ok(super::temp_target::allocate(p, "temporary target allocation", &args)? as usize)
 }
 
 /// The live reference count of texture id `id`'s slot.

@@ -332,14 +332,14 @@ pub(super) unsafe fn edge_adjust(p: &mut Port, this: usize, w: usize, view: u32,
         let buf = p.m.r64(rec + 0x518);
         let (bw, bh) = record_size(p, buf);
         let name = [(p.base + EDGE_NAME) as u64];
-        let edge = p.call_stack("edge adjust buffer", ALLOCATE_TEXTURE, &[owner, w as u64, name.as_ptr() as u64, 10, bw as u64, bh as u64, 1, 0, 0, 1, 0, 0])?;
+        let edge = super::temp_target::allocate(p, "edge adjust buffer", &[owner, w as u64, name.as_ptr() as u64, 10, bw as u64, bh as u64, 1, 0, 0, 1, 0, 0])?;
         p.m.w::<u64>(rec + 0x1e68, edge);
         let buf = p.m.r64(rec + 0x518);
         let (_, bh) = record_size(p, buf);
         let name = [(p.base + BLUR_NAME) as u64];
-        let blur = p.call_stack(
+        let blur = super::temp_target::allocate(
+            p,
             "blur adjust buffer",
-            ALLOCATE_TEXTURE,
             &[owner, w as u64, name.as_ptr() as u64, 0x1d, (p.m.r16(buf + 0x30) >> 1) as u64, (bh >> 1) as u64, 1, 0, 0, 1, 0, 0],
         )?;
         p.m.w::<u64>(rec + 0x2050, blur);

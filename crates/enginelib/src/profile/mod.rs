@@ -56,7 +56,7 @@ pub struct VersionProfile {
     /// --log-nvn-coverage: the main offsets of the functions that issue NVN calls with how far the game's renderer
     /// port covers each (0 untouched, 1 port entry, 2 called by one), sorted; and whether a port is applied (a call
     /// from an untouched function is then a trap). None while the meter is off.
-    pub nvn_coverage: Option<fn() -> Option<(&'static [(u32, u8)], bool)>>,
+    pub nvn_coverage: Option<fn() -> Option<(&'static [(u32, u8)], &'static [u8], bool)>>,
 }
 
 #[derive(Copy, Clone, Debug)]
