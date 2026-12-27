@@ -1,10 +1,12 @@
 // The New actor window: every actor type of the game's actor table, searched by name, each with the game's icon for it where
-// the UI has one. Dragging one over the Game window shows where it would go (where the game's ray cast from the cursor
+// the UI has one, under collapsible headers by the game's own category of each. Dragging one over the Game window shows where it would go (where the game's ray cast from the cursor
 // through the view meets the world); letting go adds an entry of it there, in the Dynamic map file of the area, and selects
 // it. The button places it where the ray through the centre of the view meets the world.
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
+use super::actor_types::Type;
 use super::document::Document;
 use super::objects::{MapEntry, Transform, View};
 use crate::horizon::fs::mod_writer::Project;
@@ -21,6 +23,14 @@ pub struct Panel {
     message: String,
     /// The type being dragged.
     dragging: Option<String>,
+    /// The groups unfolded (all start folded).
+    open: HashSet<String>,
+}
+
+/// A line of the list: a group's header, or one of its types.
+enum Row<'a> {
+    Header(&'a str, usize, bool),
+    Type(&'a str),
 }
 
 /// The marker's colour (Blender's gizmo orange-yellow).
@@ -39,14 +49,40 @@ impl Panel {
         ui.set_next_item_width(-1.0);
         ui.input_text("##palette_filter", &mut self.filter).hint("search actor types").build();
         let needle = self.filter.to_lowercase();
-        let shown: Vec<&String> = types.iter().filter(|t| needle.is_empty() || t.to_lowercase().contains(&needle)).collect();
+        let searching = !needle.is_empty();
+        let shown: Vec<&Type> = types.iter().filter(|t| !searching || t.name.to_lowercase().contains(&needle)).collect();
+        // Groups in name order, each with its types; a search opens every group that has a match.
+        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for t in &shown {
+            groups.entry(&t.group).or_default().push(&t.name);
+        }
+        let mut rows = Vec::new();
+        for (group, names) in &groups {
+            let open = searching || self.open.contains(*group);
+            rows.push(Row::Header(group, names.len(), open));
+            if open {
+                rows.extend(names.iter().map(|n| Row::Type(n)));
+            }
+        }
         let footer = ui.frame_height_with_spacing() * 2.0;
         let mut place = None;
         let mut dropped = None;
         ui.child_window("##palette_list").size([0.0, -footer]).build(ui, || {
-            let clipper = ListClipper::new(shown.len()).items_height(ICON + ui.text_line_height_with_spacing() - ui.text_line_height()).begin(ui);
+            let clipper = ListClipper::new(rows.len()).items_height(ICON + ui.text_line_height_with_spacing() - ui.text_line_height()).begin(ui);
             for i in clipper.iter() {
-                let name = shown[i];
+                let name = match rows[i] {
+                    Row::Header(group, count, open) => {
+                        let label = format!("{} {group} ({count})##palette_group_{group}", if open { "v" } else { ">" });
+                        if ui.selectable_config(label).size([0.0, ICON]).build() && !searching {
+                            if !self.open.remove(group) {
+                                self.open.insert(group.to_string());
+                            }
+                        }
+                        continue;
+                    }
+                    Row::Type(name) => name.to_string(),
+                };
+                let name = &name;
                 let on = self.selected.as_ref() == Some(name);
                 let at = ui.cursor_screen_pos();
                 if ui.selectable_config(format!("##palette{i}")).selected(on).size([0.0, ICON]).build() {
@@ -78,7 +114,7 @@ impl Panel {
         if let Some(name) = self.dragging.clone().filter(|_| game.drag_over) {
             self.ghost(ui, game, &name);
         }
-        ui.text_disabled(format!("{} of {} types", shown.len(), types.len()));
+        ui.text_disabled(format!("{} of {} types in {} groups", shown.len(), types.len(), groups.len()));
         let busy = self.asked.is_some();
         if ui.button("Place at the centre of the view") {
             place = self.selected.clone();
