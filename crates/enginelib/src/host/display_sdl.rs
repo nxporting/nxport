@@ -11,7 +11,7 @@
 //
 // Set --headless to skip the window entirely.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use sdl3::event::{Event, WindowEvent};
@@ -38,6 +38,21 @@ pub fn headless() -> bool {
 /// The window's HWND (0 before the window is up or without one).
 pub fn hwnd() -> usize {
     HWND.load(Ordering::Acquire)
+}
+
+/// window_scale's value (as f32 bits).
+static WINDOW_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// Pixels per point of the display the game window is on (the system's scale setting for it, where a window's own size is
+/// in pixels): the window's size in points is its swapchain's in pixels divided by this.
+pub fn window_scale() -> f64 {
+    f32::from_bits(WINDOW_SCALE.load(Ordering::Relaxed)) as f64
+}
+
+fn set_window_scale(scale: f32) {
+    if scale > 0.0 {
+        WINDOW_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// Docked and handheld mode only change what the game renders: the swapchain follows the window's size, not the
@@ -108,6 +123,7 @@ pub fn run_main_thread() -> ! {
     // The menu bar came out of the client area: back to the size asked for.
     let mut window = window;
     let _ = window.set_size(w as u32, h as u32);
+    set_window_scale(window.display_scale());
     let mut pump = sdl.event_pump().unwrap_or_else(|e| fail("SDL events", &e));
     let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false };
     host.hold_mouse(input::mouse_look_on());
@@ -143,6 +159,8 @@ pub fn run_main_thread() -> ! {
             if let Ok(mode) = host.window.get_display().and_then(|d| d.get_mode()) {
                 crate::host::live::set_refresh_rate(mode.refresh_rate);
             }
+            // And its scale setting, which can also change while the window stays.
+            set_window_scale(host.window.display_scale());
         }
         // Debug: --debug-close-after=N closes the window after N seconds, as its close button does.
         if s.debug.debug_close_after.is_some_and(|secs| start.elapsed().as_secs_f64() >= secs) {

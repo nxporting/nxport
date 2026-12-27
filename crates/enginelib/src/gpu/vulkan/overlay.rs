@@ -339,10 +339,12 @@ impl Gpu {
         Ok(buffer.as_ref().unwrap().ptr)
     }
 
-    unsafe fn draw(&mut self, dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, extent: vk::Extent2D, slot: usize, draw: &DrawData) -> Result<(), String> {
+    /// Draws `draw`, laid out in points: `scale` pixels to a point.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw(&mut self, dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, extent: vk::Extent2D, scale: f32, slot: usize, draw: &DrawData) -> Result<(), String> {
         let d = &dev.device;
         let [ox, oy] = draw.display_pos();
-        let (w, h) = (extent.width as f32, extent.height as f32);
+        let (w, h) = (extent.width as f32 / scale, extent.height as f32 / scale);
         let mut vertices: Vec<Vertex> = Vec::new();
         let mut indices: Vec<u16> = Vec::new();
         for list in draw.draw_lists() {
@@ -392,7 +394,7 @@ impl Gpu {
         let info = vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&attachments);
         d.cmd_begin_rendering(cb, &info);
         d.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.pipeline);
-        d.cmd_set_viewport(cb, 0, &[vk::Viewport { x: 0.0, y: 0.0, width: w, height: h, min_depth: 0.0, max_depth: 1.0 }]);
+        d.cmd_set_viewport(cb, 0, &[vk::Viewport { x: 0.0, y: 0.0, width: extent.width as f32, height: extent.height as f32, min_depth: 0.0, max_depth: 1.0 }]);
         d.cmd_bind_vertex_buffers(cb, 0, &[data.vertices.as_ref().unwrap().buffer], &[0]);
         d.cmd_bind_index_buffer(cb, data.indices.as_ref().unwrap().buffer, 0, vk::IndexType::UINT16);
         let (mut base_vertex, mut base_index) = (0usize, 0usize);
@@ -400,12 +402,7 @@ impl Gpu {
             for cmd in list.commands() {
                 let DrawCmd::Elements { count, cmd_params: p } = cmd else { continue };
                 let Some(&set) = self.sets.get(&p.texture_id.id()) else { continue };
-                let [x0, y0, x1, y1] = p.clip_rect;
-                let (x0, y0) = ((x0 - ox).max(0.0), (y0 - oy).max(0.0));
-                let (x1, y1) = ((x1 - ox).min(w), (y1 - oy).min(h));
-                if x1 <= x0 || y1 <= y0 {
-                    continue;
-                }
+                let Some([x0, y0, x1, y1]) = pixel_clip(p.clip_rect, [ox, oy], scale, extent) else { continue };
                 d.cmd_set_scissor(cb, 0, &[vk::Rect2D {
                     offset: vk::Offset2D { x: x0 as i32, y: y0 as i32 },
                     extent: vk::Extent2D { width: (x1 - x0) as u32, height: (y1 - y0) as u32 },
@@ -488,11 +485,19 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         let o = st.as_mut().unwrap();
         o.gpu.age_staging(dev);
         let (stats, times, count) = crate::host::overlay::snapshot();
-        let (w, h) = (extent.width as f32, extent.height as f32);
+        // The workspace's canvas is the window in pixels: Dear ImGui lays out in points and draws its fonts at the display's
+        // density (host/overlay.rs). The overlays over the game's picture are drawn in pixels.
+        let scale = if workspace { crate::host::display::window_scale() as f32 } else { 1.0 };
+        let (w, h) = (extent.width as f32 / scale, extent.height as f32 / scale);
         let io = o.ctx.io_mut();
         io.set_display_size([w, h]);
-        io.set_display_framebuffer_scale([1.0, 1.0]);
-        io.set_delta_time(stats.frame_time_ms.max(1.0) / 1000.0);
+        io.set_display_framebuffer_scale([scale, scale]);
+        thread_local! {
+            static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+        }
+        let now = std::time::Instant::now();
+        let dt = LAST.with(|l| l.replace(Some(now))).map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f32());
+        io.set_delta_time(dt.max(1e-4));
         #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         if workspace {
             crate::host::workspace::ui::apply_input(o.ctx.io_mut());
@@ -514,7 +519,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
             crate::host::workspace::ui::render(frame.ui());
         }
         let pending = frame.render(&o.consumer);
-        let result = o.gpu.textures(dev, cb, pending).and_then(|rendered| o.gpu.draw(dev, cb, image, extent, slot, rendered.draw_data()));
+        let result = o.gpu.textures(dev, cb, pending).and_then(|rendered| o.gpu.draw(dev, cb, image, extent, scale, slot, rendered.draw_data()));
         if let Err(e) = result {
             eprintln!("[!] Performance overlay: {e}");
             FAILED.with(|f| f.set(true));
@@ -524,3 +529,25 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
     })
 }
 
+/// A clip rectangle of the draw data (in points, from `origin`) as pixels of an `extent` target: x0, y0, x1, y1, or None
+/// when nothing of it is inside.
+fn pixel_clip(clip: [f32; 4], origin: [f32; 2], scale: f32, extent: vk::Extent2D) -> Option<[f32; 4]> {
+    let [x0, y0, x1, y1] = clip;
+    let (x0, y0) = (((x0 - origin[0]) * scale).max(0.0), ((y0 - origin[1]) * scale).max(0.0));
+    let (x1, y1) = (((x1 - origin[0]) * scale).min(extent.width as f32), ((y1 - origin[1]) * scale).min(extent.height as f32));
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_rectangles_are_in_points_and_scissors_in_pixels() {
+        let extent = vk::Extent2D { width: 300, height: 150 };
+        assert_eq!(pixel_clip([10.0, 20.0, 50.0, 60.0], [0.0, 0.0], 1.5, extent), Some([15.0, 30.0, 75.0, 90.0]));
+        // Kept inside the target.
+        assert_eq!(pixel_clip([-5.0, -5.0, 400.0, 400.0], [0.0, 0.0], 1.5, extent), Some([0.0, 0.0, 300.0, 150.0]));
+        assert_eq!(pixel_clip([250.0, 0.0, 300.0, 10.0], [0.0, 0.0], 1.5, extent), None);
+    }
+}
