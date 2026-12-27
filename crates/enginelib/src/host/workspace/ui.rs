@@ -74,6 +74,9 @@ pub fn render(ui: &Ui) {
                     *open = !*open;
                 }
             }
+            if ui.menu_item("Style editor") {
+                STYLE_EDITOR.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+            }
             ui.separator();
             (tools.view)(ui);
         });
@@ -101,6 +104,7 @@ pub fn render(ui: &Ui) {
     let _ = ui.dockspace().flags(DockNodeFlags::PASSTHRU_CENTRAL_NODE).layout(&layout, apply).build();
     drop(clear);
     game_window(ui, st, &keys[0]);
+    style_editor(ui);
 
     let game = st.game;
     for ((w, key), open) in tools.windows.iter().zip(&keys[1..]).zip(&st.open) {
@@ -114,6 +118,35 @@ pub fn render(ui: &Ui) {
             let _ = std::fs::write(file, lines.join("\n"));
         }
         st.remembered = st.open.clone();
+    }
+}
+
+/// Whether the style editor is open (View > Style editor).
+static STYLE_EDITOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Dear ImGui's style editor over the workspace's style; Keep writes it for the next start.
+fn style_editor(ui: &Ui) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !STYLE_EDITOR.load(Relaxed) {
+        return;
+    }
+    let mut open = true;
+    ui.window("Style editor").opened(&mut open).build(|| {
+        if ui.button("Keep this style") {
+            // SAFETY: the current context's style, on its thread.
+            if let Err(e) = crate::host::ui_theme::save(unsafe { &*imgui::sys::igGetStyle() }) {
+                eprintln!("[!] Style editor: not saved: {e}");
+            }
+        }
+        ui.same_line();
+        if ui.button("Use the default at the next start") {
+            crate::host::ui_theme::forget();
+        }
+        ui.separator();
+        ui.show_default_style_editor();
+    });
+    if !open {
+        STYLE_EDITOR.store(false, Relaxed);
     }
 }
 
