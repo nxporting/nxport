@@ -534,9 +534,7 @@ impl Port {
         if self.m.predict() {
             return super::ring::predict(self.base, data, size);
         }
-        let mut out = 0usize;
-        self.call(self.base + super::ring::SITE, &[(&mut out) as *mut usize as u64, data as u64, size as u64]);
-        out
+        super::ring::allocate(self, data, size)
     }
 
     /// ring_block where only the first `known` bytes of the data are meaningful (the rest is the game's stack).

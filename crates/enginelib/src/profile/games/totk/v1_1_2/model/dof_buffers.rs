@@ -415,7 +415,7 @@ unsafe fn target_set(p: &mut Port, obj: usize, src: usize, level: u8, layer: u16
     if f != SETUP_COLOR && f != SETUP_DEPTH {
         return Err("target object setup");
     }
-    p.query(p.base + f, &[obj as u64]);
+    super::target_setup::run(p, f, obj);
     Ok(())
 }
 
