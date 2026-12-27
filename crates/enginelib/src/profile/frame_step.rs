@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// The shortest and longest frame a step accounts for: no slower than 1/240 s of game time a frame, and no more than two
 /// frames at 30 fps (a stall, a loading screen, a debugger) in one step.
-const MIN_STEP_S: f32 = 1.0 / 240.0;
-const MAX_STEP_S: f32 = 2.0 / 30.0;
+pub(crate) const MIN_STEP_S: f32 = 1.0 / 240.0;
+pub(crate) const MAX_STEP_S: f32 = 2.0 / 30.0;
 /// A second call within this time reuses the step: the frame has not ended (TotK's setter has two callers; BotW updates
 /// its clock twice a frame while paused).
 const SAME_FRAME_NS: u64 = 1_000_000;

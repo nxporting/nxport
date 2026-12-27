@@ -60,6 +60,12 @@ static CONTROLLER_STATE: [AtomicU32; 0x80] = [const { AtomicU32::new(0) }; 0x80]
 static HELD_AS: AtomicU32 = AtomicU32::new(ControlType::Orbit as u32);
 /// How fast the controller is held to move cameras (f32 bits), for versions that pass it to the camera move.
 static HELD_SPEED: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// What the controller is held at, as asked (before the frame's scaling).
+static HELD: std::sync::Mutex<(ControlType, Held)> =
+    std::sync::Mutex::new((ControlType::Orbit, Held { turn: [0.0; 2], go: [0.0; 2], rise: 0.0, away: 0.0, speed: 1.0 }));
+/// The last game frame's start, and its length in 60ths of a second (f32 bits).
+static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static FRAME_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 impl DevTools {
     // Methods.
@@ -166,8 +172,28 @@ impl DevTools {
         }
     }
 
-    /// Holds the controller as `held`. On the game's main thread.
+    /// Holds the controller as `held`. On the game's main thread. The camera control moves the camera by the sticks and
+    /// buttons once a game frame, so each frame the hold is set again scaled to that frame's length (at 60 frames a
+    /// second, as held): the camera moves at the same speed at any frame rate.
     pub fn hold(as_what: ControlType, held: Held) {
+        static EACH_FRAME: std::sync::Once = std::sync::Once::new();
+        EACH_FRAME.call_once(|| crate::profile::game_thread::each_frame(Self::hold_this_frame));
+        *HELD.lock().unwrap() = (as_what, held);
+        Self::set_held(as_what, held, f32::from_bits(FRAME_SCALE.load(Ordering::Relaxed)));
+    }
+
+    /// Each game frame: the hold for this frame's length.
+    fn hold_this_frame() {
+        let now = crate::platform::clock::now_ns();
+        let last = LAST_FRAME_NS.swap(now, Ordering::Relaxed);
+        let seconds = if last == 0 { 1.0 / 60.0 } else { (now - last) as f32 / 1e9 };
+        let scale = seconds.clamp(crate::profile::frame_step::MIN_STEP_S, crate::profile::frame_step::MAX_STEP_S) * 60.0;
+        FRAME_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+        let (as_what, held) = *HELD.lock().unwrap();
+        Self::set_held(as_what, held, scale);
+    }
+
+    fn set_held(as_what: ControlType, held: Held, scale: f32) {
         let Some(at) = CONTROLLER.get() else { return };
         let set = |o: usize, v: u32| CONTROLLER_STATE[o / 4].store(v, Ordering::Relaxed);
         let pressed = |on: bool, button| if on { button } else { 0 };
@@ -178,20 +204,22 @@ impl DevTools {
                 | pressed(held.away < 0.0, at.button_nearer)
                 | pressed(held.away > 0.0, at.button_farther),
         );
-        // The speed is the turns' too; a version without a speed moves them at 1.
-        let turn = match at.speed {
-            Some(speed) => {
-                crate::guest::memory::write_u32(in_main(speed), held.speed.to_bits());
-                held.turn.map(|t| t / held.speed)
+        // The speed is the turns' too; a version without a speed moves them at 1 (its buttons then move a fixed step a
+        // frame).
+        let speed = held.speed * scale;
+        let (turn, go) = match at.speed {
+            Some(at_speed) => {
+                crate::guest::memory::write_u32(in_main(at_speed), speed.to_bits());
+                (held.turn.map(|t| t / held.speed), held.go)
             }
-            None => held.turn,
+            None => (held.turn.map(|t| t * scale), held.go.map(|g| g * scale)),
         };
-        for (stick, [x, y]) in [(at.left_stick, turn), (at.right_stick, held.go)] {
+        for (stick, [x, y]) in [(at.left_stick, turn), (at.right_stick, go)] {
             set(stick, x.to_bits());
             set(stick + 4, y.to_bits());
         }
         HELD_AS.store(as_what as u32, Ordering::Relaxed);
-        HELD_SPEED.store(held.speed.to_bits(), Ordering::Relaxed);
+        HELD_SPEED.store(speed.to_bits(), Ordering::Relaxed);
     }
 
     /// Sets the render state lines are drawn with: sead's defaults (depth test, alpha blending), no face culling and no
