@@ -179,6 +179,41 @@ fn image_type(target: i32) -> (vk::ImageType, vk::ImageViewType) {
     }
 }
 
+/// The depth and stencil planes of texels in NVN's depth 24 (51), depth 24 / stencil 8 (53; both with the depth in the upper
+/// 24 bits) or depth 32F / stencil 8 (54: a float, then a word whose low byte is the stencil) layout, as buffer copies into
+/// an image of `host` take them, and those copies.
+fn depth_stencil_planes(format: i32, host: vk::Format, whole: &[vk::BufferImageCopy], data: &[u8]) -> (Vec<u8>, Vec<vk::BufferImageCopy>) {
+    let unorm = matches!(host, vk::Format::D24_UNORM_S8_UINT | vk::Format::X8_D24_UNORM_PACK32);
+    let texel = if format == 54 { 8 } else { 4 };
+    let (mut out, mut regions) = (Vec::new(), Vec::new());
+    for r in whole {
+        let e = r.image_extent;
+        let texels = &data[r.buffer_offset as usize..][..e.width as usize * e.height as usize * texel];
+        let mut plane = |out: &mut Vec<u8>, aspect| {
+            out.resize(out.len().next_multiple_of(4), 0);
+            let s = r.image_subresource;
+            let to = vk::ImageSubresourceLayers { aspect_mask: aspect, mip_level: s.mip_level, base_array_layer: s.base_array_layer, layer_count: 1 };
+            regions.push(vk::BufferImageCopy::default().buffer_offset(out.len() as u64).image_subresource(to).image_extent(e));
+        };
+        let word = |t: &[u8]| u32::from_le_bytes([t[0], t[1], t[2], t[3]]);
+        plane(&mut out, vk::ImageAspectFlags::DEPTH);
+        for t in texels.chunks_exact(texel) {
+            let w = word(t);
+            let depth = match (format, unorm) {
+                (54, _) => w,
+                (_, true) => w >> 8,
+                _ => ((w >> 8) as f32 / 0xff_ffff as f32).to_bits(),
+            };
+            out.extend_from_slice(&depth.to_le_bytes());
+        }
+        if format::aspects(host).contains(vk::ImageAspectFlags::STENCIL) {
+            plane(&mut out, vk::ImageAspectFlags::STENCIL);
+            out.extend(texels.chunks_exact(texel).map(|t| if texel == 8 { t[4] } else { t[0] }));
+        }
+    }
+    (out, regions)
+}
+
 /// The Vulkan format for an NVN format on this device: depth formats it lacks become the wider ones that hold them.
 pub unsafe fn device_format(dev: &Dev, fmt: i32) -> Option<vk::Format> {
     let f = format::texture(fmt)?;
@@ -491,9 +526,8 @@ impl Textures {
         // through guest memory.
         // The CPU did not write it since its contents: they can be the base.
         let rebuilt = self.rebuild_on_gpu(dev, d, false, !first && !changed);
-        // The CPU route ends in an upload, which leaves depth and multisampled images as they are: their read-backs
-        // would change nothing in them.
-        let uploads = self.images.get(d).is_some_and(|i| i.samples == vk::SampleCountFlags::TYPE_1 && !format::is_depth(i.format));
+        // Where the CPU route ends in no upload, read-backs would change nothing.
+        let uploads = self.images.get(d).is_some_and(|i| self.uploads(d, i));
         if rebuilt.is_none() && uploads {
             self.flush_overlaps(dev, d);
         }
@@ -1335,13 +1369,19 @@ impl Textures {
         }
     }
 
+    /// Whether an upload fills `img`: not multisampled images, nor compressible depth ones (what guest memory holds for
+    /// those is the GPU's own compressed form, which the CPU does not write).
+    fn uploads(&self, d: &Desc, img: &Image) -> bool {
+        img.samples == vk::SampleCountFlags::TYPE_1 && (!format::is_depth(img.format) || d.params.flags & 0x8 == 0 || self.depth_twins.contains(d))
+    }
+
     unsafe fn upload(&mut self, dev: &Dev, d: &Desc) {
         let Some(img) = self.images.get(d) else { return };
         let p = &d.params;
         crate::gpu::history::journal(|| {
             format!("upload {:x}: {}x{} fmt {} storage {:#x}", ash::vk::Handle::as_raw(img.image), p.width, p.height, p.format, d.storage)
         });
-        if d.storage <= 0x10000 || img.samples != vk::SampleCountFlags::TYPE_1 || (format::is_depth(img.format) && !self.depth_twins.contains(d)) {
+        if d.storage <= 0x10000 || !self.uploads(d, img) {
             return;
         }
         let aspect = format::aspects(img.format);
@@ -1407,7 +1447,8 @@ impl Textures {
             regions
         };
         // Only the refresh of CPU-writable memory compares them.
-        let banded = img.cpu_writable.1 && levels == 1 && layers == 1 && !is3d && !linear;
+        let planes = format::is_depth(img.format) && matches!(p.format, 51 | 53 | 54);
+        let banded = !planes && img.cpu_writable.1 && levels == 1 && layers == 1 && !is3d && !linear;
         let bands = if banded { band_hashes(d).unwrap_or_default() } else { Vec::new() };
         if let Some(img) = self.images.get_mut(d) {
             img.bands = bands;
@@ -1423,8 +1464,18 @@ impl Textures {
             return;
         }
         let image = img.image;
-        let Ok(staging) = self.staging(dev, len) else { return };
-        let regions = read(staging.ptr);
+        let (staging, regions, len) = if planes {
+            let mut data = vec![0u8; len];
+            let whole = read(data.as_mut_ptr());
+            let (bytes, regions) = depth_stencil_planes(p.format, img.format, &whole, &data);
+            let Ok(staging) = self.staging(dev, bytes.len().max(1)) else { return };
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), staging.ptr, bytes.len());
+            (staging, regions, bytes.len())
+        } else {
+            let Ok(staging) = self.staging(dev, len) else { return };
+            let regions = read(staging.ptr);
+            (staging, regions, len)
+        };
         if regions.is_empty() {
             self.recycle_staging(dev, staging);
             return;

@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -27,8 +27,11 @@ const R32F: i32 = 0x0A;
 const RG16F: i32 = 0x11;
 const RGB10A2: i32 = 0x3D;
 const R11G11B10F: i32 = 0x3F;
+const DEPTH16: i32 = 0x32;
+const DEPTH24: i32 = 0x33;
 const DEPTH32F: i32 = 0x34;
 const DEPTH24_STENCIL8: i32 = 0x35;
+const DEPTH32F_STENCIL8: i32 = 0x36;
 const TRIANGLES: i32 = 4;
 const LINES: i32 = 1;
 const LINE_STRIP: i32 = 3;
@@ -964,6 +967,82 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                         vtx(0.0, 0.9, 0.0, [0.125, 0.0, 6.0, 0.0]),
                     ],
                 );
+                e.end();
+            }
+            (first, vec![])
+        }
+        // Attribute components the vertex stage does not write read (0, 0, 0, 1): it writes varying 0's x and y only, and
+        // nothing of varying 1. Left the ones (v0.x, 1, 1, 1), right the zeros (0, v0.y, 0, 1).
+        "unwritten_attributes" => {
+            let vs = mx::vertex(&[mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 2), mx::exit()]);
+            let fs = |c: [u64; 4]| {
+                let mut code: Vec<u64> = c.iter().zip(0..).map(|(&a, r)| mx::ipa(r, a)).collect();
+                code.push(mx::exit());
+                mx::fragment(&code, &[(0, mx::IMAP_PERSPECTIVE), (1, mx::IMAP_PERSPECTIVE)], 0xF)
+            };
+            let (v0, v1) = (attr(0), attr(1));
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let present = e.program(&vs, &fs([v0, v0 + 12, v1 + 12, v0 + 12]));
+            let zeros = e.program(&vs, &fs([v0 + 8, v0 + 4, v1 + 8, v1 + 12]));
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.2, 0.2, 0.2, 0.0]);
+            e.draw(present, &quad(-0.9, -0.9, -0.1, 0.9, 0.0, [0.5, 0.25, 0.75, 0.0]));
+            e.draw(zeros, &quad(0.1, -0.9, 0.9, 0.9, 0.0, [0.5, 0.25, 0.75, 0.0]));
+            e.end();
+            (t, vec![])
+        }
+        // Depth / stencil textures the CPU filled: sampled, then tested against as the depth target. Per texel a rising
+        // depth and a checkerboard of stencil 1; the test passes where the depth is above a half and the stencil, if the
+        // format has one, is 1.
+        "depth_stencil_data" => {
+            let sample = e.program(&passthrough_vs(), &texture_fs());
+            let flat = e.program(&passthrough_vs(), &varying_fs());
+            let mut first = 0;
+            for fmt in [DEPTH24_STENCIL8, DEPTH32F_STENCIL8, DEPTH24, DEPTH32F, DEPTH16] {
+                let ds = e.texture(8, 8, fmt, 0);
+                let texels: Vec<u8> = (0..64u32)
+                    .flat_map(|i| {
+                        let stencil = (i % 8 + i / 8) % 2;
+                        let float = (i as f32 / 63.0).to_le_bytes();
+                        match fmt {
+                            DEPTH16 => ((i << 10 | i << 4 | i >> 2) as u16).to_le_bytes().to_vec(),
+                            DEPTH32F => float.to_vec(),
+                            DEPTH32F_STENCIL8 => [float, stencil.to_le_bytes()].concat(),
+                            _ => ((i << 18 | i << 12 | i << 6 | i) << 8 | stencil).to_le_bytes().to_vec(),
+                        }
+                    })
+                    .collect();
+                e.fill(ds, &texels);
+                let handle = e.sampled(ds);
+                let shown = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+                let tested = e.texture(8, 8, RGBA8, TEXTURE_COMPRESSIBLE);
+                if first == 0 {
+                    first = shown;
+                }
+                e.begin();
+                e.targets(&[shown], 0);
+                e.viewport(0, 0, size, size);
+                e.default_state();
+                e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(sample, &uv_quad(-0.75, -0.75, 0.75, 0.75));
+                e.targets(&[tested], ds);
+                e.viewport(0, 0, 8, 8);
+                e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+                let s = e.alloc(0x40) as *mut state::DepthStencilState;
+                state::hle_nvnDepthStencilStateSetDefaults(s);
+                state::hle_nvnDepthStencilStateSetDepthTestEnable(s, 1);
+                state::hle_nvnDepthStencilStateSetDepthWriteEnable(s, 0);
+                state::hle_nvnDepthStencilStateSetDepthFunc(s, DEPTH_LESS);
+                state::hle_nvnDepthStencilStateSetStencilTestEnable(s, matches!(fmt, DEPTH24_STENCIL8 | DEPTH32F_STENCIL8) as u32);
+                state::hle_nvnDepthStencilStateSetStencilFunc(s, 3, STENCIL_EQUAL);
+                cmd::hle_nvnCommandBufferBindDepthStencilState(e.cmd, s as *const u64);
+                cmd::hle_typed_cb_SetStencilRef(e.cmd, 3, 1);
+                cmd::hle_typed_cb_SetStencilValueMask(e.cmd, 3, 0xFF);
+                e.draw(flat, &quad(-1.0, -1.0, 1.0, 1.0, 0.0, [1.0, 0.5, 0.0, 1.0]));
                 e.end();
             }
             (first, vec![])

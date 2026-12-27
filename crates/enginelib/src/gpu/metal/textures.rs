@@ -989,12 +989,12 @@ impl Gfx {
         self.upload_layers(tex, t, None);
     }
 
-    /// The guest bytes of a stencil (NVN 49), depth 24 / stencil 8 (53: depth in the upper 24 bits, unorm) or depth 32F /
-    /// stencil 8 (54: a float, then a word whose low byte is the stencil) texture, as planes blitted into the Metal texture
-    /// (Depth32Float_Stencil8 holds both as a float depth and a byte of stencil).
+    /// The guest bytes of a stencil (NVN 49), depth 24 (51), depth 24 / stencil 8 (53; both with the depth in the upper 24
+    /// bits, unorm) or depth 32F / stencil 8 (54: a float, then a word whose low byte is the stencil) texture, as planes
+    /// blitted into the Metal texture (a float depth and a byte of stencil).
     unsafe fn upload_depth_stencil(&self, tex: &Tex, t: &NvnTexture, tt: MTLTextureType, only: Option<&[(usize, usize)]>) {
         use objc2_metal::{MTLBlitCommandEncoder, MTLBlitOption, MTLCommandBuffer, MTLCommandQueue};
-        if !matches!(t.format, 49 | 53 | 54) || (t.flags & 0x50 != 0) {
+        if !matches!(t.format, 49 | 51 | 53 | 54) || (t.flags & 0x50 != 0) {
             static ONCE: std::sync::Once = std::sync::Once::new();
             ONCE.call_once(|| println!("[!] Gfx: guest data of depth / stencil textures of this kind is not uploaded (first: {}x{} fmt {} flags {:#x})", t.width, t.height, t.format, t.flags));
             return;
@@ -1024,7 +1024,7 @@ impl Gfx {
                 let mut stencil: Vec<u8> = Vec::with_capacity(lw * lh);
                 match t.format {
                     49 => stencil.extend_from_slice(&scratch),
-                    53 => {
+                    51 | 53 => {
                         for w in scratch.chunks_exact(4) {
                             let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
                             depth.extend_from_slice(&((v >> 8) as f32 / 0xff_ffff as f32).to_le_bytes());
@@ -1040,8 +1040,11 @@ impl Gfx {
                 }
                 let size = MTLSize { width: lw, height: lh, depth: 1 };
                 let origin = MTLOrigin { x: 0, y: 0, z: 0 };
+                if t.format == 51 {
+                    stencil.clear();
+                }
                 let planes: [(&[u8], usize, MTLBlitOption); 2] = [
-                    (&depth, 4, MTLBlitOption::DepthFromDepthStencil),
+                    (&depth, 4, if t.format == 51 { MTLBlitOption::None } else { MTLBlitOption::DepthFromDepthStencil }),
                     (&stencil, 1, if t.format == 49 { MTLBlitOption::None } else { MTLBlitOption::StencilFromDepthStencil }),
                 ];
                 for (bytes, texel, option) in planes {
@@ -1116,8 +1119,9 @@ impl Gfx {
             ONCE.call_once(|| println!("[!] Gfx: uploading multisample texture data is not implemented (first seen: target {})", t.target));
             return;
         }
-        // Metal allows no CPU access to combined depth / stencil formats: their planes go in by blits.
-        if matches!(tex.pixelFormat(), MTLPixelFormat::Depth32Float_Stencil8 | MTLPixelFormat::Stencil8) {
+        // Metal allows no CPU access to combined depth / stencil formats: their planes go in by blits. Depth 24 is held as a
+        // float depth.
+        if matches!(tex.pixelFormat(), MTLPixelFormat::Depth32Float_Stencil8 | MTLPixelFormat::Stencil8) || t.format == 51 {
             self.upload_depth_stencil(tex, t, tt, only);
             return;
         }
