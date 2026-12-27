@@ -1,0 +1,98 @@
+Alpha 1
+DisabledAlpha 0.6
+WindowPadding 4 4
+WindowRounding 0
+WindowBorderSize 1
+WindowMinSize 32 32
+WindowTitleAlign 0 0.5
+ChildRounding 0
+ChildBorderSize 1
+PopupRounding 0
+PopupBorderSize 1
+FramePadding 4 3
+FrameRounding 0
+FrameBorderSize 0
+ItemSpacing 6 3
+ItemInnerSpacing 4 4
+CellPadding 4 2
+IndentSpacing 21
+ScrollbarSize 14
+ScrollbarRounding 9
+GrabMinSize 12
+GrabRounding 0
+ImageBorderSize 0
+TabRounding 3
+TabBorderSize 0
+TabBarBorderSize 0
+TabBarOverlineSize 1
+TreeLinesSize 1
+TreeLinesRounding 0
+ButtonTextAlign 0.5 0.5
+SelectableTextAlign 0 0
+SeparatorTextBorderSize 3
+SeparatorTextAlign 0 0.5
+SeparatorTextPadding 20 3
+DockingSeparatorSize 2
+Color Text 1 1 1 1
+Color TextDisabled 0.58 0.58 0.58 1
+Color WindowBg 0.23529412 0.23529412 0.23529412 0.9411765
+Color ChildBg 0.3 0.3 0.3 0
+Color PopupBg 0.2 0.2 0.2 0.94
+Color Border 0 0 0 0.5
+Color BorderShadow 0 0 0 0
+Color FrameBg 0.09 0.09 0.09 0.4
+Color FrameBgHovered 0.14 0.14 0.14 0.6
+Color FrameBgActive 0.42 0.42 0.42 0.67
+Color TitleBg 0.147 0.147 0.147 1
+Color TitleBgActive 0.13 0.13 0.13 1
+Color TitleBgCollapsed 0 0 0 0.51
+Color MenuBarBg 0.17 0.17 0.17 1
+Color ScrollbarBg 0.02 0.02 0.02 0.53
+Color ScrollbarGrab 0.31 0.31 0.31 1
+Color ScrollbarGrabHovered 0.41 0.41 0.41 1
+Color ScrollbarGrabActive 0.51 0.51 0.51 1
+Color CheckMark 0.37 0.53 0.71 1
+Color CheckboxSelectedBg 0.1585 0.1975 0.2365 1
+Color SliderGrab 0.24 0.52 0.88 1
+Color SliderGrabActive 0.26 0.59 0.98 1
+Color Button 0.24 0.24 0.24 1
+Color ButtonHovered 0.33 0.33 0.33 1
+Color ButtonActive 0.53 0.54 0.54 1
+Color Header 0.37 0.37 0.37 0.31
+Color HeaderHovered 0.46 0.46 0.46 0.8
+Color HeaderActive 0.25 0.25 0.25 1
+Color Separator 0.21 0.21 0.21 1
+Color SeparatorHovered 0.82 0.82 0.82 0.78
+Color SeparatorActive 0.53 0.53 0.53 1
+Color ResizeGrip 0.26 0.59 0.98 0.2
+Color ResizeGripHovered 0.26 0.59 0.98 0.67
+Color ResizeGripActive 0.26 0.59 0.98 0.95
+Color InputTextCursor 1 1 1 1
+Color TabHovered 0.22 0.22 0.22 0.8
+Color Tab 0.16 0.16 0.16 0.86
+Color TabSelected 0.27 0.27 0.27 1
+Color TabSelectedOverline 0.26 0.59 0.98 1
+Color TabDimmed 0.12 0.12 0.12 0.98
+Color TabDimmedSelected 0.31 0.31 0.31 1
+Color TabDimmedSelectedOverline 0.5 0.5 0.5 0
+Color DockingPreview 0.34 0.34 0.34 0.7
+Color DockingEmptyBg 0.1 0.1 0.1 1
+Color PlotLines 0.61 0.61 0.61 1
+Color PlotLinesHovered 1 0.43 0.35 1
+Color PlotHistogram 0.9 0.7 0 1
+Color PlotHistogramHovered 1 0.6 0 1
+Color TableHeaderBg 0.28 0.28 0.29 1
+Color TableBorderStrong 0.4 0.4 0.45 1
+Color TableBorderLight 0.32 0.32 0.34 1
+Color TableRowBg 0 0 0 0
+Color TableRowBgAlt 1 1 1 0.06
+Color TextLink 0.26 0.59 0.98 1
+Color TextSelectedBg 0.24 0.45 0.68 0.35
+Color TreeLines 0.43 0.43 0.5 0.5
+Color DragDropTarget 1 1 0 0.9
+Color DragDropTargetBg 0 0 0 0
+Color UnsavedMarker 1 1 1 1
+Color NavCursor 0.26 0.59 0.98 1
+Color NavWindowingHighlight 1 1 1 0.7
+Color NavWindowingDimBg 0.8 0.8 0.8 0.2
+Color ModalWindowDimBg 0.8 0.8 0.8 0.35
