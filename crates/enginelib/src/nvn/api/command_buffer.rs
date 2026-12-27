@@ -156,7 +156,10 @@ impl RecordedCommandList {
                         Cmd::DrawArrays { .. }
                         | Cmd::DrawElements { .. }
                         | Cmd::DrawArraysInstanced { .. }
-                        | Cmd::DrawElementsInstanced { .. },
+                        | Cmd::DrawElementsInstanced { .. }
+                        | Cmd::DrawArraysIndirect { .. }
+                        | Cmd::DrawElementsIndirect { .. }
+                        | Cmd::MultiDrawIndirectCount(_),
                     ) => PassEvent::Draw,
                     Some(Cmd::ModelDraw(m)) => {
                         for item in &m.items {
@@ -171,7 +174,7 @@ impl RecordedCommandList {
                         continue;
                     }
                     Some(Cmd::ClearColor { .. } | Cmd::ClearDepthStencil { .. }) => PassEvent::Clear,
-                    Some(Cmd::DispatchCompute { .. }) => PassEvent::Break("compute"),
+                    Some(Cmd::DispatchCompute { .. } | Cmd::DispatchComputeIndirect { .. }) => PassEvent::Break("compute"),
                     Some(
                         Cmd::CopyBufferToTexture { .. }
                         | Cmd::CopyTextureToBuffer { .. }
@@ -543,6 +546,21 @@ pub(crate) fn kill_overlapping_lists(m: &mut CommandMemory, pool: usize, start: 
     }
 }
 
+/// nvnDeviceFinalizeCommandHandle: the handle's list is released. Work already submitted keeps the lists it walked (they
+/// are shared), so only later lookups of the handle miss; the game finalizes a handle after its queue work ended.
+pub(crate) fn finalize_command_list(handle: u64) {
+    let removed = COMMAND_LISTS.write().unwrap().remove(&handle);
+    if let Some(e) = removed {
+        COMMAND_LIST_BYTES.fetch_sub(e.3, std::sync::atomic::Ordering::Relaxed);
+        free_later(e.0);
+    }
+    if HAS_LIST_FENCES.load(std::sync::atomic::Ordering::Acquire) {
+        let mut f = LIST_FENCES.lock().unwrap();
+        f.remove(&handle);
+        HAS_LIST_FENCES.store(!f.is_empty(), std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// Handles by command memory location (pool, offset) of the command set (see EndRecording).
 pub(crate) static LOCATION_HANDLES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<(usize, i64), u64>>> =
     std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
@@ -843,6 +861,7 @@ pub(crate) unsafe fn record_generic(
     a5: u64,
 ) {
     record_hle_call(name);
+    super::unsupported::call(name, a1, a2, a3);
     crate::nvn::frame_map::note(name, cmd as usize);
     drawable_cmd_probe(name);
     if cmd.is_null() || (*cmd).ops == 0 {

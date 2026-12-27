@@ -71,6 +71,19 @@ impl std::fmt::Debug for AttribState {
     }
 }
 
+/// A multi-draw: min(the int at `count_addr`, `max`) records `stride` bytes apart at `addr`; `index`: the index type and
+/// the address of the index buffer of an indexed one.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MultiDraw {
+    pub mode: i32,
+    pub index: Option<(i32, u64)>,
+    pub addr: u64,
+    pub count_addr: u64,
+    pub max: i32,
+    pub stride: i64,
+    pub caller: u32,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     /// The object drawn from here on (the engine's own; 0: none).
@@ -316,6 +329,31 @@ pub enum Cmd {
     SetProvokingVertexLast(bool),
     /// nvnCommandBufferSetLineWidth: width in pixels of line primitives (NVN's default is 1).
     SetLineWidth(f32),
+    /// nvnCommandBufferSetAlphaRef: the reference of the colour state's alpha test.
+    SetAlphaRef(f32),
+    /// nvnCommandBufferSetSampleMask: the samples primitives may cover.
+    SetSampleMask(u32),
+    /// nvnCommandBufferDispatchComputeIndirect: the group counts are three ints at `addr` (GPU memory, read when the
+    /// dispatch runs).
+    DispatchComputeIndirect {
+        addr: u64,
+    },
+    /// nvnCommandBufferDrawArraysIndirect: {count, instances, first, base instance} at `addr`.
+    DrawArraysIndirect {
+        mode: i32,
+        addr: u64,
+        caller: u32,
+    },
+    /// nvnCommandBufferDrawElementsIndirect: {count, instances, first index, base vertex, base instance} at `addr`.
+    DrawElementsIndirect {
+        mode: i32,
+        index_type: i32,
+        index_addr: u64,
+        addr: u64,
+        caller: u32,
+    },
+    /// nvnCommandBufferMultiDraw{Arrays,Elements}IndirectCount.
+    MultiDrawIndirectCount(Box<MultiDraw>),
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
@@ -1168,6 +1206,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexStreamState(
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindBlendState(cmd: usize, s: *const u64) {
     crate::nvn::coverage::enter();
+    if !s.is_null() {
+        crate::nvn::api::note_blend_state(std::ptr::read_unaligned(s));
+    }
     rec!(
         "nvnCommandBufferBindBlendState",
         cmd,
@@ -1221,6 +1262,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindDepthStencilState(cmd: usize, s
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindMultisampleState(cmd: usize, s: *const u64) {
     crate::nvn::coverage::enter();
+    if !s.is_null() {
+        crate::nvn::api::note_multisample_state(std::ptr::read_unaligned(s));
+    }
     rec!(
         "nvnCommandBufferBindMultisampleState",
         cmd,
@@ -1446,6 +1490,14 @@ pub unsafe extern "C" fn hle_typed_cb_SetRenderEnableConditional(
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_SetPointSize(cmd: usize, size: f32) {
     rec!("nvnCommandBufferSetPointSize", cmd, Cmd::SetPointSize(size));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetSampleMask(cmd: usize, mask: u32) {
+    rec!("nvnCommandBufferSetSampleMask", cmd, Cmd::SetSampleMask(mask));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetAlphaRef(cmd: usize, reference: f32) {
+    rec!("nvnCommandBufferSetAlphaRef", cmd, Cmd::SetAlphaRef(reference));
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_SetProvokingVertexMode(cmd: usize, mode: u32) {
@@ -2038,6 +2090,47 @@ pub unsafe extern "C" fn hle_typed_cb_DrawElementsInstanced(
             instances,
             caller
         }
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DispatchComputeIndirect(cmd: usize, addr: u64) {
+    rec!("nvnCommandBufferDispatchComputeIndirect", cmd, Cmd::DispatchComputeIndirect { addr });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DrawArraysIndirect(cmd: usize, mode: c_int, addr: u64) {
+    let caller = note_draw_caller(0);
+    rec!("nvnCommandBufferDrawArraysIndirect", cmd, Cmd::DrawArraysIndirect { mode, addr, caller });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DrawElementsIndirect(cmd: usize, mode: c_int, index_type: c_int, index_addr: u64, addr: u64) {
+    let caller = note_draw_caller_at(0, index_addr);
+    rec!("nvnCommandBufferDrawElementsIndirect", cmd, Cmd::DrawElementsIndirect { mode, index_type, index_addr, addr, caller });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_MultiDrawArraysIndirectCount(cmd: usize, mode: c_int, addr: u64, count_addr: u64, max: c_int, stride: i64) {
+    let caller = note_draw_caller(0);
+    rec!(
+        "nvnCommandBufferMultiDrawArraysIndirectCount",
+        cmd,
+        Cmd::MultiDrawIndirectCount(Box::new(MultiDraw { mode, index: None, addr, count_addr, max, stride, caller }))
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_MultiDrawElementsIndirectCount(
+    cmd: usize,
+    mode: c_int,
+    index_type: c_int,
+    index_addr: u64,
+    addr: u64,
+    count_addr: u64,
+    max: c_int,
+    stride: i64,
+) {
+    let caller = note_draw_caller_at(0, index_addr);
+    rec!(
+        "nvnCommandBufferMultiDrawElementsIndirectCount",
+        cmd,
+        Cmd::MultiDrawIndirectCount(Box::new(MultiDraw { mode, index: Some((index_type, index_addr)), addr, count_addr, max, stride, caller }))
     );
 }
 #[no_mangle]

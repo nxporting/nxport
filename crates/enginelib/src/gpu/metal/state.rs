@@ -82,6 +82,10 @@ pub(crate) struct State {
     pub(crate) ts_pending: Vec<(u64, bool)>,
     /// nvnCommandBufferSetPointSize (used when the vertex shader does not write gl_PointSize).
     pub(super) point_size: f32,
+    /// nvnCommandBufferSetAlphaRef.
+    pub(super) alpha_ref: f32,
+    /// nvnCommandBufferSetSampleMask.
+    pub(crate) sample_mask: u32,
     /// nvnCommandBufferSetProvokingVertexMode: flat inputs from a primitive's last vertex (NVN's default).
     pub(super) provoking_last: bool,
     /// nvnCommandBufferSetLineWidth: width in pixels of line primitives.
@@ -615,10 +619,13 @@ impl Default for State {
             main_depth: 0,
             main_viewport: None,
             point_size: 1.0,
+            alpha_ref: 0.0,
+            sample_mask: u32::MAX,
             provoking_last: true,
             line_width: 1.0,
             blend_states: [0; 8],
-            color_state: 1,
+            // Blend off except target 0 as before; logic operation COPY, alpha test ALWAYS.
+            color_state: 1 | 3 << 8 | 8 << 13,
             channel_mask: 0xF,
             stats: Stats::default(),
             // NVNdepthStencilState / NVNpolygonState defaults: depth write on, LESS; cull none, CCW, fill.

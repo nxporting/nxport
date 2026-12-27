@@ -777,16 +777,21 @@ pub(super) struct RuntimeStage {
 /// Translates the guest stage at `data` (control section `control`; `stage_index` 1 = fragment when its header does not
 /// say) to specialized MSL.
 pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usize) -> Option<RuntimeStage> {
-    translate_for(data, control, stage_index, None)
+    translate_for(data, control, stage_index, None, false)
+}
+
+/// translate_runtime of a fragment stage with the alpha test (alpha_test.rs).
+pub(super) unsafe fn translate_alpha_tested(data: u64, control: u64) -> Option<RuntimeStage> {
+    translate_for(data, control, 1, None, true)
 }
 
 /// translate_runtime of a geometry stage for the primitives it is given.
 pub(super) unsafe fn translate_geometry(data: u64, control: u64, input: sass2spv::types::InputTopology) -> Option<RuntimeStage> {
     let state = sass2spv::accessor::GraphicsState { topology: input, ..sass2spv::accessor::GraphicsState::engine() };
-    translate_for(data, control, 2, Some(state))
+    translate_for(data, control, 2, Some(state), false)
 }
 
-unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>) -> Option<RuntimeStage> {
+unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>, alpha_tested: bool) -> Option<RuntimeStage> {
     let magic = *(data as *const u32);
     // Compute stages: TotK's carry a 0x12345679 preamble; older GLSLC output has none and is told apart by its control
     // section's workgroup size, as in the cache build.
@@ -875,7 +880,7 @@ unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Opti
 
     let entry = format!("s_{full:016x}");
     let msl_raw = msl.replace(sass2spv::MSL_ENTRY_PLACEHOLDER, &entry);
-    let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize(&msl_raw);
+    let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize_for(&msl_raw, alpha_tested);
 
     Some(RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings, geometry })
 }

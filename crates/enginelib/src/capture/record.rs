@@ -143,6 +143,19 @@ fn cmd_ranges(c: &Cmd, out: &mut Vec<(u64, u64)>) {
         Cmd::DrawElements { index_addr, count, .. } | Cmd::DrawElementsInstanced { index_addr, count, .. } => {
             add(*index_addr, *count as u64 * 4)
         }
+        Cmd::DrawArraysIndirect { addr, .. } => add(*addr, 16),
+        Cmd::DrawElementsIndirect { index_addr, addr, .. } => {
+            add(*addr, 20);
+            add(*index_addr, 4);
+        }
+        Cmd::MultiDrawIndirectCount(m) => {
+            add(m.addr, m.max.max(0) as u64 * m.stride.max(16) as u64);
+            add(m.count_addr, 4);
+            if let Some((_, a)) = m.index {
+                add(a, 4);
+            }
+        }
+        Cmd::DispatchComputeIndirect { addr } => add(*addr, 12),
         Cmd::ReportCounter { addr, .. } | Cmd::ReportValue { addr, .. } => add(*addr, 16),
         Cmd::SetRenderEnableConditional { counters, .. } => add(*counters, 24),
         Cmd::BindTexturesDeferred { handles, count, .. } => add(*handles, *count as u64 * 8),

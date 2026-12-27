@@ -143,6 +143,8 @@ fn flatten(
                                 Cmd::BindProgram { .. } => "nvnCommandBufferBindProgram",
                                 Cmd::SetRenderEnable(_) => "nvnCommandBufferSetRenderEnable",
                                 Cmd::SetPointSize(_) => "nvnCommandBufferSetPointSize",
+                                Cmd::SetAlphaRef(_) => "nvnCommandBufferSetAlphaRef",
+                                Cmd::SetSampleMask(_) => "nvnCommandBufferSetSampleMask",
                                 Cmd::SetProvokingVertexLast(_) => "nvnCommandBufferSetProvokingVertexMode",
                                 Cmd::SetLineWidth(_) => "nvnCommandBufferSetLineWidth",
                                 Cmd::UpdateUniformBuffer { .. } => "nvnCommandBufferUpdateUniformBuffer",
@@ -216,7 +218,10 @@ fn passes(ops: &[Op]) -> Vec<Pass> {
                 Cmd::DrawArrays { .. }
                 | Cmd::DrawElements { .. }
                 | Cmd::DrawArraysInstanced { .. }
-                | Cmd::DrawElementsInstanced { .. },
+                | Cmd::DrawElementsInstanced { .. }
+                | Cmd::DrawArraysIndirect { .. }
+                | Cmd::DrawElementsIndirect { .. }
+                | Cmd::MultiDrawIndirectCount(_),
             ) => cur.draws += 1,
             Some(Cmd::ClearColor { .. }) => cur.clears += 1,
             _ => {}
@@ -445,7 +450,15 @@ pub fn run(dir: &Path, opts: &Options) -> Result<Report, String> {
             for i in p.first..p.end {
                 if matches!(
                     ops[i].typed,
-                    Some(Cmd::DrawArrays { .. } | Cmd::DrawElements { .. } | Cmd::DrawArraysInstanced { .. } | Cmd::DrawElementsInstanced { .. })
+                    Some(
+                        Cmd::DrawArrays { .. }
+                        | Cmd::DrawElements { .. }
+                        | Cmd::DrawArraysInstanced { .. }
+                        | Cmd::DrawElementsInstanced { .. }
+                        | Cmd::DrawArraysIndirect { .. }
+                        | Cmd::DrawElementsIndirect { .. }
+                        | Cmd::MultiDrawIndirectCount(_)
+                    )
                 ) {
                     seen += 1;
                     if seen == k {
@@ -593,6 +606,9 @@ pub fn run(dir: &Path, opts: &Options) -> Result<Report, String> {
                 if let (true, Some(t)) = (opts.images, &img) {
                     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
                     image::write_png(&out.join(format!("pass{pi:04}_c{slot}_out.png")), t.width, t.height, &image::to_rgba8(t))?;
+                    if let Some(a) = image::alpha_rgba8(t) {
+                        image::write_png(&out.join(format!("pass{pi:04}_c{slot}_out_alpha.png")), t.width, t.height, &a)?;
+                    }
                 }
                 if let Some(w) = writer.as_mut() {
                     w.push(&img)?;
@@ -656,6 +672,13 @@ pub fn run(dir: &Path, opts: &Options) -> Result<Report, String> {
             0,
         )
     });
+    if let (true, Some(img)) = (opts.images, &present) {
+        std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        image::write_png(&out.join("present_out.png"), img.width, img.height, &image::to_rgba8(img))?;
+        if let Some(a) = image::alpha_rgba8(img) {
+            image::write_png(&out.join("present_out_alpha.png"), img.width, img.height, &a)?;
+        }
+    }
     if let Some(w) = writer {
         w.finish()?;
         format::write_bin(

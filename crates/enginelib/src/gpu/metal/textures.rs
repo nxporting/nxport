@@ -989,6 +989,84 @@ impl Gfx {
         self.upload_layers(tex, t, None);
     }
 
+    /// The guest bytes of a stencil (NVN 49), depth 24 / stencil 8 (53: depth in the upper 24 bits, unorm) or depth 32F /
+    /// stencil 8 (54: a float, then a word whose low byte is the stencil) texture, as planes blitted into the Metal texture
+    /// (Depth32Float_Stencil8 holds both as a float depth and a byte of stencil).
+    unsafe fn upload_depth_stencil(&self, tex: &Tex, t: &NvnTexture, tt: MTLTextureType, only: Option<&[(usize, usize)]>) {
+        use objc2_metal::{MTLBlitCommandEncoder, MTLBlitOption, MTLCommandBuffer, MTLCommandQueue};
+        if !matches!(t.format, 49 | 53 | 54) || (t.flags & 0x50 != 0) {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| println!("[!] Gfx: guest data of depth / stencil textures of this kind is not uploaded (first: {}x{} fmt {} flags {:#x})", t.width, t.height, t.format, t.flags));
+            return;
+        }
+        let Some(info) = crate::nvn::layout::format_info(t.format) else { return };
+        let p = texture_params(t);
+        let layout = crate::nvn::layout::compute_layout(&p);
+        let layers = layout.layers.max(1) as usize;
+        let Some(cb) = self.queue.commandBuffer() else { return };
+        let Some(blit) = cb.blitCommandEncoder() else { return };
+        let mut keep = Vec::new();
+        let mut scratch: Vec<u8> = Vec::new();
+        for layer in 0..layers {
+            let slice_off = layer * layout.layer_stride as usize;
+            let (from, to) = (t.storage + slice_off, t.storage + slice_off + layout.layer_stride as usize);
+            if only.is_some_and(|r| !r.iter().any(|&(s, e)| s <= from && to <= e)) {
+                continue;
+            }
+            let slice = if matches!(tt, MTLTextureType::Type1D | MTLTextureType::Type2D) { 0 } else { layer };
+            for level in 0..tex.mipmapLevelCount() {
+                let (lw, lh) = (((t.width as usize) >> level).max(1), ((t.height as usize) >> level).max(1));
+                scratch.resize(lw * lh * info.bytes as usize, 0);
+                if !crate::nvn::layout::read_texels_2d(t.storage as *const u8, slice_off, &p, level, 0, 0, lw as i32, lh as i32, scratch.as_mut_ptr()) {
+                    continue;
+                }
+                let mut depth: Vec<u8> = Vec::new();
+                let mut stencil: Vec<u8> = Vec::with_capacity(lw * lh);
+                match t.format {
+                    49 => stencil.extend_from_slice(&scratch),
+                    53 => {
+                        for w in scratch.chunks_exact(4) {
+                            let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+                            depth.extend_from_slice(&((v >> 8) as f32 / 0xff_ffff as f32).to_le_bytes());
+                            stencil.push(v as u8);
+                        }
+                    }
+                    _ => {
+                        for w in scratch.chunks_exact(8) {
+                            depth.extend_from_slice(&w[..4]);
+                            stencil.push(w[4]);
+                        }
+                    }
+                }
+                let size = MTLSize { width: lw, height: lh, depth: 1 };
+                let origin = MTLOrigin { x: 0, y: 0, z: 0 };
+                let planes: [(&[u8], usize, MTLBlitOption); 2] = [
+                    (&depth, 4, MTLBlitOption::DepthFromDepthStencil),
+                    (&stencil, 1, if t.format == 49 { MTLBlitOption::None } else { MTLBlitOption::StencilFromDepthStencil }),
+                ];
+                for (bytes, texel, option) in planes {
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let Some(buf) = self.device.newBufferWithBytes_length_options(
+                        std::ptr::NonNull::new(bytes.as_ptr() as *mut libc::c_void).unwrap(),
+                        bytes.len(),
+                        MTLResourceOptions::StorageModeShared,
+                    ) else {
+                        continue;
+                    };
+                    blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(
+                        &buf, 0, lw * texel, lw * lh * texel, size, tex, slice, level, origin, option,
+                    );
+                    keep.push(buf);
+                }
+            }
+        }
+        blit.endEncoding();
+        cb.commit();
+        cb.waitUntilCompleted();
+    }
+
     /// upload_texture, of only the array layers whose guest bytes lie wholly inside one of `only` (guest address ranges);
     /// all with None. (Volume textures: whole.)
     pub(super) unsafe fn upload_layers(&self, tex: &Tex, t: &NvnTexture, only: Option<&[(usize, usize)]>) {
@@ -1038,11 +1116,9 @@ impl Gfx {
             ONCE.call_once(|| println!("[!] Gfx: uploading multisample texture data is not implemented (first seen: target {})", t.target));
             return;
         }
-        // Metal allows no CPU access to combined depth / stencil formats: such textures start empty (a blit with
-        // MTLBlitOptionDepthFromDepthStencil / StencilFromDepthStencil would carry guest bytes in; not implemented).
+        // Metal allows no CPU access to combined depth / stencil formats: their planes go in by blits.
         if matches!(tex.pixelFormat(), MTLPixelFormat::Depth32Float_Stencil8 | MTLPixelFormat::Stencil8) {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| println!("[!] Gfx: guest data of depth / stencil textures is not uploaded (first: {}x{} fmt {})", t.width, t.height, t.format));
+            self.upload_depth_stencil(tex, t, tt, only);
             return;
         }
         if tt == MTLTextureType::Type3D {

@@ -342,6 +342,11 @@ fn replace_word(body: &str, pattern: &str, with: &str) -> String {
 /// The specialized MSL with the stage's (attribute locations, color output locations, varying locations). Varyings:
 /// the user(locnN) locations a vertex stage writes or a fragment stage reads.
 pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
+    specialize_for(msl, false)
+}
+
+/// specialize; with `alpha_tested`, a fragment stage tests colour 0's alpha (function constants 44 and 45: function, reference).
+pub fn specialize_for(msl: &str, alpha_tested: bool) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
     let mut msl = no_contraction(&guard_loops(msl));
     let attrs: Vec<(String, u32)> = attr_re()
         .captures_iter(&msl)
@@ -365,7 +370,7 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
         Vec::new()
     };
     if is_fragment {
-        msl = fragment_optional_inputs(&discard_depth(&msl));
+        msl = fragment_optional_inputs(&discard_depth(&msl, alpha_tested));
     }
     if is_vertex || is_fragment {
         let compute_attrs = [
@@ -415,6 +420,13 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
     }
     for (_, loc) in &colors {
         consts.extend(kind_consts("out", *loc, 32 + *loc));
+    }
+    // nvnColorStateSetAlphaTest / nvnCommandBufferSetAlphaRef: tests colour target 0's alpha (NVN's function numbers: 1 never,
+    // 2 less, 3 equal, 4 lequal, 5 greater, 6 notequal, 7 gequal).
+    let alpha_color = colors.iter().find(|(_, loc)| alpha_tested && *loc == 0).map(|(name, _)| name.clone());
+    if alpha_color.is_some() {
+        consts.push("constant uint alpha_func [[function_constant(44)]];".into());
+        consts.push("constant float alpha_ref [[function_constant(45)]];".into());
     }
 
     msl = attr_re()
@@ -476,6 +488,11 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
                 &body,
                 &format!(r"\bout\.{}\b", regex::escape(name)),
                 &format!("{name}_raw"),
+            );
+        }
+        if let Some(name) = &alpha_color {
+            epilogue = format!(
+                "    if (out0_kind_f) {{\n        float nx_alpha = as_type<float>({name}_raw.w);\n        bool nx_pass = alpha_func == 2u ? nx_alpha < alpha_ref : alpha_func == 3u ? nx_alpha == alpha_ref : alpha_func == 4u ? nx_alpha <= alpha_ref : alpha_func == 5u ? nx_alpha > alpha_ref : alpha_func == 6u ? nx_alpha != alpha_ref : alpha_func == 7u ? nx_alpha >= alpha_ref : alpha_func != 1u;\n        if (!nx_pass) discard_fragment();\n    }}\n{epilogue}"
             );
         }
         body = body.replace("return out;", &format!("{epilogue}    return out;"));
@@ -617,9 +634,10 @@ pub fn uses_cbuf_limits(msl: &str) -> bool {
 /// pre-pass and then a colour pass with depth EQUAL, which would fail at scattered pixels (dark dots in tree canopies).
 /// depth(greater) is a true promise (the value is equal) and keeps early rejection for LESS tests.
 /// Off without a depth target (constant 43). --no-discard-depth disables.
-pub fn discard_depth(msl: &str) -> String {
+/// So does a stage specialised with the alpha test (`alpha_tested`).
+pub fn discard_depth(msl: &str, alpha_tested: bool) -> String {
     if get_options().no_discard_depth
-        || !msl.contains("discard_fragment()")
+        || !(alpha_tested || msl.contains("discard_fragment()"))
         || msl.contains("[[depth(")
     {
         return msl.to_string();

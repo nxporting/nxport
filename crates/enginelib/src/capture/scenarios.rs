@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -810,6 +810,135 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             cmd::hle_typed_cb_Barrier(e.cmd, 0x1 | 0x10);
             cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
             e.draw(tex, &uv_quad(-1.0, -1.0, 1.0, 1.0));
+            e.end();
+            (t, vec![])
+        }
+        // Draws whose parameters are in memory: a DrawArraysIndirect (the red quad) and a DrawElementsIndirect with a first index
+        // and base vertex (the green quad); the other quads are decoys.
+        "indirect" => {
+            const COLORS: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
+            const RECTS: [[f32; 4]; 5] =
+                [[-0.9, -0.9, -0.1, -0.1], [0.1, -0.9, 0.9, -0.1], [-0.9, 0.1, -0.1, 0.9], [0.1, 0.1, 0.9, 0.9], [-0.1, -0.1, 0.1, 0.1]];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let verts: Vec<[f32; 8]> = (0..5).flat_map(|i| quad(RECTS[i][0], RECTS[i][1], RECTS[i][2], RECTS[i][3], 0.0, COLORS[i])).collect();
+            let words = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|w| w.to_le_bytes()).collect() };
+            let indices: Vec<u8> = [99u16, 99, 99, 0, 1, 2, 3, 4, 5].iter().flat_map(|i| i.to_le_bytes()).collect();
+            let ib = e.data(&indices, 0x100) as u64;
+            let arrays = e.data(&words(&[6, 1, 0, 0]), 0x100) as u64;
+            let elements = e.data(&words(&[6, 1, 3, 6, 0]), 0x100) as u64;
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&verts);
+            cmd::hle_typed_cb_DrawArraysIndirect(e.cmd, TRIANGLES, arrays);
+            cmd::hle_typed_cb_DrawElementsIndirect(e.cmd, TRIANGLES, 1, ib, elements);
+            e.end();
+            (t, vec![])
+        }
+        // Draws whose parameters are in memory: two quads from multi-draws: a multi-draw of arrays whose count (1 of 3) stops before its decoy, and a multi-draw
+        // of elements (count 2 of 3) with its own record stride, which draws two triangles of a quad but not its decoy.
+        "multi_draw_indirect" => {
+            const COLORS: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
+            const RECTS: [[f32; 4]; 5] =
+                [[-0.9, -0.9, -0.1, -0.1], [0.1, -0.9, 0.9, -0.1], [-0.9, 0.1, -0.1, 0.9], [0.1, 0.1, 0.9, 0.9], [-0.1, -0.1, 0.1, 0.1]];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let verts: Vec<[f32; 8]> = (0..5).flat_map(|i| quad(RECTS[i][0], RECTS[i][1], RECTS[i][2], RECTS[i][3], 0.0, COLORS[i])).collect();
+            let words = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|w| w.to_le_bytes()).collect() };
+            let indices: Vec<u8> = [99u16, 99, 99, 0, 1, 2, 3, 4, 5].iter().flat_map(|i| i.to_le_bytes()).collect();
+            let ib = e.data(&indices, 0x100) as u64;
+            let multi_arrays = e.data(&words(&[6, 1, 12, 0, 0, 0, 0, 0, 6, 1, 24, 0, 0, 0, 0, 0, 6, 1, 24, 0, 0, 0, 0, 0]), 0x100) as u64;
+            let multi_elements = e.data(&words(&[3, 1, 3, 18, 0, 0, 3, 1, 6, 18, 0, 0, 6, 1, 3, 24, 0, 0]), 0x100) as u64;
+            let count1 = e.data(&words(&[1]), 0x100) as u64;
+            let count2 = e.data(&words(&[2]), 0x100) as u64;
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&verts);
+            cmd::hle_typed_cb_MultiDrawArraysIndirectCount(e.cmd, TRIANGLES, multi_arrays, count1, 3, 32);
+            cmd::hle_typed_cb_MultiDrawElementsIndirectCount(e.cmd, TRIANGLES, 1, ib, multi_elements, count2, 3, 24);
+            e.end();
+            (t, vec![])
+        }
+        // The colour state's alpha test: four columns of alpha 0.25, 0.5, 0.75 and 1 against a reference of 0.5 in four rows:
+        // greater (the last two columns pass), less or equal (the first two), never (none), always (all).
+        "alpha_test" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_typed_cb_SetAlphaRef(e.cmd, 0.5);
+            for (row, func) in [5, 4, 1, 8].into_iter().enumerate() {
+                let s = e.alloc(0x40) as *mut state::ColorState;
+                state::hle_nvnColorStateSetDefaults(s);
+                state::hle_nvnColorStateSetAlphaTest(s, func);
+                cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
+                let y0 = -1.0 + row as f32 * 0.5;
+                let verts: Vec<[f32; 8]> = (0..4)
+                    .flat_map(|c| {
+                        let x0 = -1.0 + c as f32 * 0.5;
+                        quad(x0 + 0.05, y0 + 0.05, x0 + 0.45, y0 + 0.45, 0.0, [1.0, 0.0, 0.0, 0.25 * (c + 1) as f32])
+                    })
+                    .collect();
+                e.draw(p, &verts);
+            }
+            e.end();
+            (t, vec![])
+        }
+        // The sample mask on a single-sample target: a mask without bit 0 covers nothing, one with it draws.
+        "sample_mask" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            for (mask, rect, color) in [
+                (0u32, [-0.9, -0.5, -0.1, 0.5], [1.0, 0.0, 0.0, 1.0]),
+                (u32::MAX, [0.1, -0.5, 0.9, 0.5], [0.0, 1.0, 0.0, 1.0]),
+                (1, [-0.9, 0.6, 0.9, 0.9], [0.0, 0.0, 1.0, 1.0]),
+                (u32::MAX - 1, [-0.9, -0.9, 0.9, -0.6], [1.0, 1.0, 0.0, 1.0]),
+            ] {
+                cmd::hle_typed_cb_SetSampleMask(e.cmd, mask);
+                e.draw(p, &quad(rect[0], rect[1], rect[2], rect[3], 0.0, color));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Alpha to coverage on a 4-sample target resolved to one sample: a quad of alpha 0.5 covers half the samples, so the
+        // resolved pixels are about (128, 0, 0, 191) inside it against the cleared black; the quad beside it, without, is (255, 0, 0, 128).
+        "alpha_to_coverage" => {
+            let ms = e.texture_ms(size, size, RGBA8, TEXTURE_COMPRESSIBLE, 4);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[ms], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            let m = e.alloc(0x40) as *mut state::MultisampleState;
+            state::hle_nvnMultisampleStateSetDefaults(m);
+            state::hle_nvnMultisampleStateSetSamples(m, 4);
+            state::hle_nvnMultisampleStateSetAlphaToCoverageEnable(m, 1);
+            cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, m as *const u64);
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            e.draw(p, &quad(-0.9, -0.5, -0.1, 0.5, 0.0, [1.0, 0.0, 0.0, 0.5]));
+            let off = e.alloc(0x40) as *mut state::MultisampleState;
+            state::hle_nvnMultisampleStateSetDefaults(off);
+            state::hle_nvnMultisampleStateSetSamples(off, 4);
+            cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, off as *const u64);
+            e.draw(p, &quad(0.1, -0.5, 0.9, 0.5, 0.0, [1.0, 0.0, 0.0, 0.5]));
+            cmd::hle_typed_cb_Downsample(e.cmd, ms, t);
             e.end();
             (t, vec![])
         }

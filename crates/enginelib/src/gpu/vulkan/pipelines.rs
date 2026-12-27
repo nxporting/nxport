@@ -39,6 +39,12 @@ pub struct Desc {
     pub gl_depth: bool,
     /// No fragments: only the vertex stage runs.
     pub rasterizer_discard: bool,
+    /// nvnCommandBufferSetSampleMask.
+    pub sample_mask: u32,
+    /// The colour state's logic operation (NVNlogicOp; 3 is COPY, none), where the device has logic operations.
+    pub logic_op: u32,
+    /// nvnCommandBufferSetDepthBounds enabled, where the device has the test (the bounds are dynamic).
+    pub depth_bounds: bool,
 }
 
 /// The parts of the blend state, blend enables, channel mask and depth-stencil state a pipeline for these targets
@@ -250,11 +256,16 @@ pub unsafe fn create(
         rs = rs.push_next(&mut last);
     }
     let samples = vk::SampleCountFlags::from_raw(d.samples);
-    let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples).alpha_to_coverage_enable(d.multisample >> 1 & 1 != 0);
+    let sample_mask = [d.sample_mask];
+    let ms = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(samples)
+        .alpha_to_coverage_enable(d.multisample >> 1 & 1 != 0)
+        .sample_mask(&sample_mask);
     let depth_fmt = vk::Format::from_raw(d.depth);
     let has_depth = depth_fmt != vk::Format::UNDEFINED && format::aspects(depth_fmt).contains(vk::ImageAspectFlags::DEPTH);
     let has_stencil = depth_fmt != vk::Format::UNDEFINED && format::aspects(depth_fmt).contains(vk::ImageAspectFlags::STENCIL);
-    let ds = state::depth_stencil(d.depth_stencil.unwrap_or_else(state::default_depth_stencil), has_depth, has_stencil);
+    let ds = state::depth_stencil(d.depth_stencil.unwrap_or_else(state::default_depth_stencil), has_depth, has_stencil)
+        .depth_bounds_test_enable(d.depth_bounds && has_depth);
     let mask = d.channel_mask.unwrap_or(u32::MAX);
     let color_fmts: Vec<vk::Format> = d.colors.iter().map(|&f| vk::Format::from_raw(f)).collect();
     // Targets the fragment stage does not write keep their contents (Apple GPUs store zeros there: write mask 0).
@@ -271,7 +282,11 @@ pub unsafe fn create(
             if blends { a } else { a.blend_enable(false) }
         })
         .collect();
-    let cbs = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
+    // A logic operation other than COPY replaces blending (NVN: arithmetic blending has no effect then).
+    let cbs = vk::PipelineColorBlendStateCreateInfo::default()
+        .attachments(&att)
+        .logic_op_enable(d.logic_op != 3)
+        .logic_op(vk::LogicOp::from_raw(d.logic_op as i32));
     let mut dyns = vec![
         vk::DynamicState::VIEWPORT,
         vk::DynamicState::SCISSOR,
@@ -283,6 +298,9 @@ pub unsafe fn create(
     ];
     if dev.wide_lines {
         dyns.push(vk::DynamicState::LINE_WIDTH);
+    }
+    if d.depth_bounds {
+        dyns.push(vk::DynamicState::DEPTH_BOUNDS);
     }
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyns);
     let mut ri = vk::PipelineRenderingCreateInfo::default()

@@ -332,13 +332,31 @@ impl Ctx {
         // unbound slot is reused for one with a float target there.
         let rendered: smallvec::SmallVec<[(usize, i32); 8]> =
             self.pass.iter().flat_map(|p| p.colors.iter().enumerate().take(8).filter_map(|(i, c)| c.map(|c| (i, c.2)))).collect();
-        let s = fragment_graphics_state(rendered.iter().copied());
+        let mut s = fragment_graphics_state(rendered.iter().copied());
+        // The colour state's alpha test (1 never .. 8 always; a state made without SetDefaults holds 0: no test) is part
+        // of the translation, as the reference is.
+        let func = (self.st.color_state >> 13) & 0xF;
+        let alpha = match func {
+            1 => Some(sass2spv::types::AlphaTestOp::Never),
+            2 => Some(sass2spv::types::AlphaTestOp::Less),
+            3 => Some(sass2spv::types::AlphaTestOp::Equal),
+            4 => Some(sass2spv::types::AlphaTestOp::LessOrEqual),
+            5 => Some(sass2spv::types::AlphaTestOp::Greater),
+            6 => Some(sass2spv::types::AlphaTestOp::NotEqual),
+            7 => Some(sass2spv::types::AlphaTestOp::GreaterOrEqual),
+            _ => None,
+        };
+        let alpha_key = alpha.map(|op| {
+            s.alpha_test_compare = op;
+            s.alpha_test_reference = self.st.alpha_ref;
+            (func, self.st.alpha_ref.to_bits())
+        });
         let mut codes = [0xFFu8; 8];
         for &(i, _) in &rendered {
             codes[i] = attr_type_code(s.fragment_output_types[i]);
         }
         let depth = self.discard_depth();
-        (s, hash(&(codes, depth)))
+        (s, hash(&(codes, depth, alpha_key)))
     }
 
     /// Whether this pass's discarding fragment stages write their depth (Dev::discard_writes_depth, with a depth target).
@@ -502,6 +520,7 @@ impl Ctx {
             let h = hash(&(
                 (st.stage_programs, st.attribs, &st.streams, st.blend),
                 (st.color_state, st.channel_mask, st.depth_stencil, st.polygon, st.multisample, st.depth_clamp, st.prim_restart, st.first_provokes),
+                (st.sample_mask, st.depth_bounds.is_some()),
             ));
             self.memo_hashes.0 = self.pipe_gen;
             self.memo_hashes.1 = h;
@@ -658,6 +677,10 @@ impl Ctx {
         // The stages, the target size and how many storage buffers it binds (writes there are the usual cause of a lost device).
         let extent = self.pass.as_ref().map_or(0, |p| (p.extent.0 as u64) << 32 | p.extent.1 as u64);
         self.checkpoint_each("draw (vertex, fragment, target WxH, storage buffers)", [vd, fs.map_or(0, |f| f.0), extent, storage]);
+        if let Draw::Indirect { index, args, count, max, stride } = call {
+            self.draw_indirect(mode, index, args, count, max, stride);
+            return;
+        }
         if let Some(op) = self.draw_command(mode, call, base_instance, instances) {
             self.draw_op(op);
         }
@@ -669,6 +692,7 @@ impl Ctx {
         // 32-bit indices, the vertex numbers (base vertex included) in them.
         if matches!(mode, 2 | 7 | 8) {
             let mut v = match call {
+                Draw::Indirect { .. } => unreachable!("indirect draws are recorded above"),
                 Draw::Arrays { first, count } => {
                     crate::gpu::restart::emulated_indices(mode, first.max(0) as u32..(first.max(0) + count.max(0)) as u32, None)
                 }
@@ -689,6 +713,7 @@ impl Ctx {
             return Some(record::Op::DrawIndexed(v.len() as u32, instances as u32, 0, 0, base_instance.max(0) as u32));
         }
         match call {
+            Draw::Indirect { .. } => unreachable!("indirect draws are recorded above"),
             Draw::Arrays { first, count } => {
                 Some(record::Op::Draw(count.max(0) as u32, instances as u32, first.max(0) as u32, base_instance.max(0) as u32))
             }
@@ -726,6 +751,10 @@ impl Ctx {
     /// in a rendering scope of its own without targets: its writes are ordered against what reads them by the barriers
     /// around it, which a pass cannot hold.
     unsafe fn vertex_only_draw(&mut self, mode: i32, call: Draw, base_instance: i32, instances: i32) {
+        if matches!(call, Draw::Indirect { .. }) {
+            self.warn("indirect draw with rasterizer discard: skipped");
+            return;
+        }
         let Some(topology) = state::topology(mode) else { return };
         let Some(((vd, vc, vh), gs, _)) = self.graphics_stages() else { return };
         if gs.is_some() {
@@ -770,6 +799,9 @@ impl Ctx {
             upper_left: crate::nvn::api::window_origin_mode() == 1,
             gl_depth: crate::nvn::api::depth_mode() == 0,
             rasterizer_discard: true,
+            sample_mask: u32::MAX,
+            logic_op: 3,
+            depth_bounds: false,
         };
         let key = hash(&desc);
         let pipe = match self.pipelines.get(&key) {
@@ -793,6 +825,7 @@ impl Ctx {
         if crate::gpu::history::journal_on() {
             let count = match call {
                 Draw::Arrays { count, .. } | Draw::Elements { count, .. } => count,
+                Draw::Indirect { .. } => 0,
             };
             crate::gpu::history::journal_fmt(format_args!("vertex-only draw s_{:016x} {count} x{instances}", vstage.known.full));
         }
@@ -818,8 +851,84 @@ impl Ctx {
         self.barrier();
     }
 
-    pub(super) unsafe fn dispatch(&mut self, x: i32, y: i32, z: i32) {
-        if x <= 0 || y <= 0 || z <= 0 {
+    /// An indirect draw or multi-draw, after its state is bound (draw).
+    unsafe fn draw_indirect(&mut self, mode: i32, index: Option<(i32, u64)>, args: u64, count: u64, max: i32, stride: i64) {
+        let words = if index.is_some() { 5u64 } else { 4 };
+        let multi = count != 0;
+        if multi && max <= 0 {
+            return;
+        }
+        let stride = if multi { stride.max(0) as u64 } else { words * 4 };
+        if stride % 4 != 0 || stride < words * 4 && max > 1 {
+            self.warn(format!("indirect draw: record stride {stride} is not a multiple of 4 holding a record: skipped"));
+            return;
+        }
+        if multi && !self.dev.draw_indirect_count {
+            self.warn("multi-draw with a count in GPU memory needs drawIndirectCount, which this device lacks: skipped");
+            return;
+        }
+        // Lists made from the vertices or indices are generated on the CPU: their indices are not known here.
+        let restart = self.st.prim_restart;
+        let native_restart = match (index, restart) {
+            (_, None) | (None, _) => true,
+            (Some((1, _)), Some(r)) => r == 0xFFFF && (!self.dev.metal_restart || matches!(mode, 3 | 5)),
+            (Some(_), Some(r)) => r == u32::MAX && (!self.dev.metal_restart || matches!(mode, 3 | 5)),
+        };
+        if matches!(mode, 2 | 7 | 8) || !native_restart {
+            self.warn(format!("indirect draw of primitive mode {mode} (restart {restart:?}) needs its indices generated on the CPU: skipped"));
+            return;
+        }
+        let ib = match index {
+            None => None,
+            Some((0, _)) => {
+                self.warn("indirect draw: 8-bit indices cannot be widened without their count: skipped");
+                return;
+            }
+            Some((ty, addr)) => {
+                let a = crate::nvn::api::translate_virtual(addr as usize);
+                let len = crate::nvn::api::find_memory_pool(a).map_or(0, |(base, size)| base + size - a);
+                let it = if ty == 1 { vk::IndexType::UINT16 } else { vk::IndexType::UINT32 };
+                let found = self.shadow(a, len, false).filter(|(_, o)| o % 4 == 0).or_else(|| self.imports.find(&self.dev, a, len).filter(|(_, o)| o % 4 == 0));
+                let Some((b, o)) = found else {
+                    self.warn(format!("indirect draw: the index buffer {addr:#x} is not in memory the GPU reads in place: skipped"));
+                    return;
+                };
+                Some((b, o, it))
+            }
+        };
+        let draws = if multi { max as u64 } else { 1 };
+        let span = ((draws - 1) * stride + words * 4) as usize;
+        let Some(a) = self.storage_buffer(args as usize, span, false) else {
+            self.warn(format!("indirect draw: {args:#x} is not in memory the GPU reads: skipped"));
+            return;
+        };
+        let c = if multi {
+            let Some(c) = self.storage_buffer(count as usize, 4, false) else {
+                self.warn(format!("multi-draw: the count at {count:#x} is not in memory the GPU reads: skipped"));
+                return;
+            };
+            Some(c)
+        } else {
+            None
+        };
+        if let Some((b, o, it)) = ib {
+            self.index_buffer_bind(b, o, it);
+        }
+        let indexed = ib.is_some();
+        self.rec.cmd(move |d, cb| {
+            let d = &d.device;
+            crate::gpu::vulkan::count_for_overlay(&crate::gpu::vulkan::OVERLAY_DRAWS);
+            match (indexed, c) {
+                (false, None) => d.cmd_draw_indirect(cb, a.buffer, a.offset, 1, 0),
+                (true, None) => d.cmd_draw_indexed_indirect(cb, a.buffer, a.offset, 1, 0),
+                (false, Some(c)) => d.cmd_draw_indirect_count(cb, a.buffer, a.offset, c.buffer, c.offset, draws as u32, stride as u32),
+                (true, Some(c)) => d.cmd_draw_indexed_indirect_count(cb, a.buffer, a.offset, c.buffer, c.offset, draws as u32, stride as u32),
+            }
+        });
+    }
+
+    pub(super) unsafe fn dispatch(&mut self, x: i32, y: i32, z: i32, indirect: Option<u64>) {
+        if indirect.is_none() && (x <= 0 || y <= 0 || z <= 0) {
             return;
         }
         self.end_pass();
@@ -876,8 +985,17 @@ impl Ctx {
                 (pipe, layout)
             }
         };
+        let mut counts = None;
+        if let Some(addr) = indirect {
+            let Some(i) = self.storage_buffer(addr as usize, 12, false) else {
+                self.warn(format!("indirect dispatch: {addr:#x} is not in memory the GPU reads: skipped"));
+                return;
+            };
+            counts = Some(i);
+        }
         let mut j = self.rec.job();
         self.dispatch_size = [x, y, z];
+        self.dispatch_counts = counts.map(|i| (i.buffer, i.offset));
         self.stage_writes((data, content), data, control, 5, &Draw::Arrays { first: 0, count: 0 }, 0, &mut j.w);
         let s = &self.stages[&(data, content)];
         let (set_layout, full) = (s.set_layout, s.known.full);
@@ -886,7 +1004,11 @@ impl Ctx {
         // Always marked, not only with --gpu-checkpoints-each: dispatches run between passes, where the coarse checkpoints
         // (pass begin and end) cannot tell a compute shader that never finishes from idle.
         self.checkpoint("dispatch (X, Y, Z, shader)", [x as u64, y as u64, z as u64, full]);
-        self.rec.cmd(move |d, cb| d.device.cmd_dispatch(cb, x as u32, y as u32, z as u32));
+        match counts {
+            Some(i) => self.rec.cmd(move |d, cb| d.device.cmd_dispatch_indirect(cb, i.buffer, i.offset)),
+            None => self.rec.cmd(move |d, cb| d.device.cmd_dispatch(cb, x as u32, y as u32, z as u32)),
+        }
+        self.dispatch_counts = None;
         self.barrier();
         self.profile_mark(|| format!("dispatch {x}x{y}x{z} s_{full:016x}"));
     }
@@ -948,6 +1070,7 @@ impl Ctx {
             (color_state, channel_mask, depth_stencil, self.st.polygon, self.st.multisample),
             (color_fmts.iter().map(|f| f.as_raw()).collect::<smallvec::SmallVec<[i32; 8]>>(), depth_fmt.as_raw(), pass.samples.as_raw()),
             (topology.as_raw(), restart, self.st.depth_clamp, self.st.first_provokes, upper_left, gl_depth),
+            (self.st.sample_mask, (self.st.color_state >> 8) & 0x1F, self.st.depth_bounds.is_some()),
         ));
         if let Some(&p) = self.pipelines.get(&key) {
             return Some(p);
@@ -976,6 +1099,9 @@ impl Ctx {
             upper_left,
             gl_depth,
             rasterizer_discard: false,
+            sample_mask: self.st.sample_mask,
+            logic_op: if self.dev.logic_op { (self.st.color_state >> 8) & 0x1F } else { 3 },
+            depth_bounds: self.dev.depth_bounds && self.st.depth_bounds.is_some(),
         };
         let made = pipelines::take(hash(&desc)).filter(|&(_, l)| l == layout);
         let pipe = match made {
@@ -1049,6 +1175,7 @@ impl Ctx {
         let base_vertex = match call {
             Draw::Arrays { first, .. } => *first,
             Draw::Elements { base_vertex, .. } => *base_vertex,
+            Draw::Indirect { .. } => 0,
         };
         c[0x640..0x644].copy_from_slice(&base_vertex.to_le_bytes());
         c[0x644..0x648].copy_from_slice(&base_instance.to_le_bytes());
@@ -1122,6 +1249,7 @@ impl Ctx {
             let base_vertex = match call {
                 Draw::Arrays { first, .. } => *first,
                 Draw::Elements { base_vertex, .. } => *base_vertex,
+                Draw::Indirect { .. } => 0,
             };
             let k = (
                 stage,
@@ -1302,6 +1430,19 @@ impl Ctx {
                             };
                             self.driver_hash = Some((n, h));
                             let key = (h, n);
+                            // An indirect dispatch's group counts are copied in from GPU memory when it runs: its own copy.
+                            if let (Some((src, src_off)), true) = (self.dispatch_counts, n >= 0x20c) {
+                                let c = self.arena.copy(&self.dev, &v[..n]);
+                                if let Some((dst, dst_off)) = c {
+                                    self.rec.op(record::Op::Barrier);
+                                    self.rec.cmd(move |d, cb| {
+                                        let r = vk::BufferCopy { src_offset: src_off, dst_offset: dst_off + 0x200, size: 12 };
+                                        d.device.cmd_copy_buffer(cb, src, dst, &[r]);
+                                    });
+                                    self.rec.op(record::Op::Barrier);
+                                }
+                                c.map(|(b, o)| (b, o, n as u64, v.len()))
+                            } else {
                             match self.driver_copies.get(&key) {
                                 Some(&(b, o)) => Some((b, o, n as u64, v.len())),
                                 None => {
@@ -1311,6 +1452,7 @@ impl Ctx {
                                     }
                                     c.map(|(b, o)| (b, o, n as u64, v.len()))
                                 }
+                            }
                             }
                         }
                         None => zero.map(|(b, o)| (b, o, 256, 256)),
@@ -1951,6 +2093,14 @@ impl Ctx {
     /// have NVN's default provoking vertex: pipelines with the other are made when drawn.
     unsafe fn record_pipeline(&self, mode: i32, vstage: &Stage, _gstage: Option<&Stage>, fstage: Option<&Stage>, desc: &pipelines::Desc) {
         let Some(pass) = self.pass.as_ref().filter(|_| !desc.first_provokes) else { return };
+        // Entries carry the alpha test function but not its reference: a stage translated with one is not listed.
+        if (1..=7).contains(&((self.st.color_state >> 13) & 0xF)) {
+            return;
+        }
+        // Nor are the sample mask and depth bounds.
+        if self.st.sample_mask != u32::MAX || (self.dev.depth_bounds && self.st.depth_bounds.is_some()) {
+            return;
+        }
         let attribs = self.st.attribs.as_slice();
         let e = nxport_pipelines::Entry {
             vs: crate::gpu::vulkan::listed::name(vstage.known.full),
@@ -2052,7 +2202,9 @@ impl Ctx {
                 b.map(|(b, o)| (b, o, size))
             } else {
                 // Elements to write: every vertex the draw can fetch, or every instance it draws.
-                let n = if v.per_instance {
+                let n = if v.per_instance && matches!(call, Draw::Indirect { .. }) {
+                    size / (v.src_stride as usize).max(1) * (v.divisor as usize).max(1)
+                } else if v.per_instance {
                     base_instance.max(0) as usize + instances.max(0) as usize
                 } else {
                     match *call {
@@ -2060,6 +2212,8 @@ impl Ctx {
                         Draw::Elements { index_type, count, addr, base_vertex } => {
                             (self.max_index(index_type, count, addr) as i64 + base_vertex as i64 + 1).max(0) as usize
                         }
+                        // Not known without reading GPU memory: every element the bound stream holds.
+                        Draw::Indirect { .. } => size / (v.src_stride as usize).max(1),
                     }
                 };
                 let max = usize::try_from(self.dev.max_allocation).unwrap_or(usize::MAX);
@@ -2320,6 +2474,10 @@ impl Ctx {
                 hs.write_u32(f.to_bits());
             }
             hs.write_u32(self.st.line_width.to_bits());
+            if let Some((lo, hi)) = self.st.depth_bounds {
+                hs.write_u32(lo.to_bits());
+                hs.write_u32(hi.to_bits());
+            }
             hs.finish()
         };
         if self.dynamic_memo == Some(key) {
@@ -2334,6 +2492,7 @@ impl Ctx {
             let [lo, hi] = self.dev.limits.line_width_range;
             self.st.line_width.clamp(lo, hi.max(lo))
         });
+        let bounds = self.st.depth_bounds.filter(|_| self.dev.depth_bounds);
         self.rec.cmd(move |d, cb| {
             let d = &d.device;
             d.cmd_set_viewport(cb, 0, &[vp]);
@@ -2347,6 +2506,9 @@ impl Ctx {
             d.cmd_set_depth_bias(cb, units, clamp, factor);
             if let Some(w) = line_width {
                 d.cmd_set_line_width(cb, w);
+            }
+            if let Some((lo, hi)) = bounds {
+                d.cmd_set_depth_bounds(cb, lo.clamp(0.0, 1.0), hi.clamp(0.0, 1.0));
             }
         });
     }

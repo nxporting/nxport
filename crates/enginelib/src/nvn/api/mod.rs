@@ -20,6 +20,8 @@ mod queue;
 mod program;
 mod pools;
 mod sync;
+mod misc;
+mod unsupported;
 pub(crate) use device::*;
 pub(crate) use memory_pool::*;
 pub(crate) use command_buffer::*;
@@ -31,6 +33,8 @@ pub(crate) use queue::*;
 pub(crate) use program::*;
 pub(crate) use pools::*;
 pub(crate) use sync::*;
+pub(crate) use misc::*;
+pub(crate) use unsupported::{blend as note_blend_state, multisample as note_multisample_state};
 
 macro_rules! nvn_command_recorders {
     ($($fn_name:ident => $nvn_name:literal),+ $(,)?) => {
@@ -72,12 +76,9 @@ nvn_command_recorders! {
     hle_nvnCommandBufferDiscardColor => "nvnCommandBufferDiscardColor",
     hle_nvnCommandBufferDiscardDepthStencil => "nvnCommandBufferDiscardDepthStencil",
     hle_nvnCommandBufferDispatchCompute => "nvnCommandBufferDispatchCompute",
-    hle_nvnCommandBufferDispatchComputeIndirect => "nvnCommandBufferDispatchComputeIndirect",
     hle_nvnCommandBufferDownsample => "nvnCommandBufferDownsample",
     hle_nvnCommandBufferDownsampleTextureView => "nvnCommandBufferDownsampleTextureView",
-    hle_nvnCommandBufferDrawArraysIndirect => "nvnCommandBufferDrawArraysIndirect",
     hle_nvnCommandBufferDrawArraysInstanced => "nvnCommandBufferDrawArraysInstanced",
-    hle_nvnCommandBufferDrawElementsIndirect => "nvnCommandBufferDrawElementsIndirect",
     hle_nvnCommandBufferDrawElementsInstanced => "nvnCommandBufferDrawElementsInstanced",
     hle_nvnCommandBufferDrawTransformFeedback => "nvnCommandBufferDrawTransformFeedback",
     hle_nvnCommandBufferEndTransformFeedback => "nvnCommandBufferEndTransformFeedback",
@@ -87,8 +88,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferInsertDebugMarker => "nvnCommandBufferInsertDebugMarker",
     hle_nvnCommandBufferInsertDebugMarkerDynamic => "nvnCommandBufferInsertDebugMarkerDynamic",
     hle_nvnCommandBufferInsertDebugMarkerStatic => "nvnCommandBufferInsertDebugMarkerStatic",
-    hle_nvnCommandBufferMultiDrawArraysIndirectCount => "nvnCommandBufferMultiDrawArraysIndirectCount",
-    hle_nvnCommandBufferMultiDrawElementsIndirectCount => "nvnCommandBufferMultiDrawElementsIndirectCount",
     hle_nvnCommandBufferOverrideSubtileSize => "nvnCommandBufferOverrideSubtileSize",
     hle_nvnCommandBufferPauseTransformFeedback => "nvnCommandBufferPauseTransformFeedback",
     hle_nvnCommandBufferPopDebugGroup => "nvnCommandBufferPopDebugGroup",
@@ -122,7 +121,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferSetProgramSubroutines => "nvnCommandBufferSetProgramSubroutines",
     hle_nvnCommandBufferSetRenderEnable => "nvnCommandBufferSetRenderEnable",
     hle_nvnCommandBufferSetRenderEnableConditional => "nvnCommandBufferSetRenderEnableConditional",
-    hle_nvnCommandBufferSetSampleMask => "nvnCommandBufferSetSampleMask",
     hle_nvnCommandBufferSetShaderScratchMemory => "nvnCommandBufferSetShaderScratchMemory",
     hle_nvnCommandBufferSetStencilCullCriteria => "nvnCommandBufferSetStencilCullCriteria",
     hle_nvnCommandBufferSetStencilMask => "nvnCommandBufferSetStencilMask",

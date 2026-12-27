@@ -31,6 +31,10 @@ pub struct NvnTextureBuilder {
     /// SetDefaults ran: an all-ZERO swizzle then is the game's (constant zero); a builder never given defaults holds
     /// undefined state in NVN, and its zeros are read as the identity swizzle.
     pub defaulted: u8,
+    /// nvnTextureBuilderSetGLTextureName.
+    pub gl_name: u32,
+    /// nvnTextureBuilderSetPackagedTextureData.
+    pub packaged_data: usize,
 }
 
 #[repr(C)]
@@ -900,10 +904,10 @@ pub unsafe extern "C" fn hle_nvnTextureGetDepthStencilMode(_tex: *const NvnTextu
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnTextureGetRawStorageClass(_tex: *const NvnTexture) -> i32 {
+pub unsafe extern "C" fn hle_nvnTextureGetRawStorageClass(tex: *const NvnTexture) -> i32 {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetRawStorageClass");
-    0
+    if tex.is_null() { 0 } else { raw_storage_class((*tex).target, (*tex).format, (*tex).flags) }
 }
 
 #[no_mangle]
@@ -1856,10 +1860,13 @@ pub unsafe extern "C" fn hle_nvnTextureFlushTexels(
 /// Packaged texture data is already in the console's layout: nothing to convert.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureData(
-    _builder: *mut u8,
-    _data: *const u8,
+    builder: *mut NvnTextureBuilder,
+    data: *const u8,
 ) {
     crate::nvn::coverage::enter();
+    if !builder.is_null() {
+        (*builder).packaged_data = data as usize;
+    }
 }
 
 #[no_mangle]

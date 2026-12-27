@@ -118,6 +118,7 @@ impl Gfx {
             DrawKind::Elements {
                 count, instances, ..
             } => (count, instances, true),
+            DrawKind::Indirect { .. } => decline!("indirect draw"),
         };
         if instances != 1 || !(3..=6).contains(&count) {
             decline!("{} vertices x {} instances", count, instances);
@@ -535,6 +536,7 @@ impl Gfx {
                     index_addr,
                 )
             }
+            DrawKind::Indirect { .. } => unreachable!("indirect draws are not drawn as tiny kernels"),
         };
         vparams[2] = index_type;
         for (loc, fmt, buf, off, _) in attr_descs {

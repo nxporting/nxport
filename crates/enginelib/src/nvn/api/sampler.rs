@@ -44,6 +44,7 @@ pub struct NvnSampler {
 pub unsafe extern "C" fn hle_nvnSamplerBuilderSetDefaults(b: *mut NvnSamplerBuilder) {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerBuilderSetDefaults");
+    lod_snap_reset(b as usize);
     // NVN's defaults: LINEAR filters, REPEAT wraps, LOD clamp 0..1000, bias 0, compare mode NONE with func LESS, border
     // 0, anisotropy 1, AVERAGE reduction. The device stays as SetDevice set it.
     if !b.is_null() {
@@ -171,6 +172,7 @@ pub unsafe extern "C" fn hle_nvnSamplerInitialize(
     if s.is_null() || builder.is_null() {
         return 0;
     }
+    lod_snap_note(builder as usize);
     let b = &*builder;
     std::ptr::write(
         s,
