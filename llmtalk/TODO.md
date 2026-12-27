@@ -624,6 +624,7 @@ path), so the morning starts from a single status.
 - (mac-worker) 4693c837 / a475ced8 editor Assets window (editor/assets*.rs, horizon/fs/romfs listing() with origin), 96ab773f agl params edited live (agl::ParameterBase::set_value), e1fd10d4 Splatoon 3 agl::At, fea115c5 TotK layout hook on ui2d_screen_shape::plan. All platform-neutral; Windows: build.
 - (mac-worker) 460f7d17 profile/libs/aamp_writer.rs (AAMP v2 writer, byte-identical on Splatoon 3's Env/Default genvb). Pure Rust; Windows: build + cargo test aamp. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
 - (mac-worker) 70f89f1c typed areas, light spheres and sound distances are drawn in the editor; 35210238 View: Light the Depths; fa8090cf a click on a lightroot picks its map entry. Shared code: Windows only a build. Not run in Splatoon 3 yet.
+- (mac-worker) a7b8247c lifter, your two notes: jt::bound now passes a cbz / tbz between the index's copy and its check (unit test of that shape; Jamboree itself not lifted here, so please look at +0x6307c after your next lift). cross_module_seeds for the game's own NROs is left as it is: dropping their ADR seeds could lose a function only a run of the lifted game would show.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
