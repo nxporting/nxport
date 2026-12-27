@@ -66,6 +66,8 @@ static HELD: std::sync::Mutex<(ControlType, Held)> =
 /// The last game frame's start, and its length in 60ths of a second (f32 bits).
 static LAST_FRAME_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static FRAME_SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// The time between the last two game frames (f32 bits, seconds).
+static MEASURED_S: AtomicU32 = AtomicU32::new(0x3c88_8889);
 
 impl DevTools {
     // Methods.
@@ -94,6 +96,8 @@ impl DevTools {
     /// controlCamera: moves a live camera as the controller is held, for a frame. On the game's main thread.
     pub fn control_camera(camera: u64, as_what: ControlType) {
         let Some(c) = CONTROLLER.get() else { return };
+        // Again right before the move, with the latest step.
+        Self::hold_for_frame();
         let Some(f) = c.control.map(|f| in_main(f) as usize) else {
             if let Some(core) = c.move_camera {
                 Self::control_with_move(c, in_main(core) as usize, camera, as_what);
@@ -187,6 +191,15 @@ impl DevTools {
         let now = crate::platform::clock::now_ns();
         let last = LAST_FRAME_NS.swap(now, Ordering::Relaxed);
         let seconds = if last == 0 { 1.0 / 60.0 } else { (now - last) as f32 / 1e9 };
+        MEASURED_S.store(seconds.to_bits(), Ordering::Relaxed);
+        Self::hold_for_frame();
+    }
+
+    /// The hold scaled to this frame's step: the game's own (profile/frame_step.rs, rounded to the refreshes frames are
+    /// shown at, so the camera moves as evenly as the world on screen), else the time since the previous game frame.
+    fn hold_for_frame() {
+        let step = crate::profile::frame_step::last_step_seconds();
+        let seconds = if step > 0.0 { step } else { f32::from_bits(MEASURED_S.load(Ordering::Relaxed)) };
         let scale = seconds.clamp(crate::profile::frame_step::MIN_STEP_S, crate::profile::frame_step::MAX_STEP_S) * 60.0;
         FRAME_SCALE.store(scale.to_bits(), Ordering::Relaxed);
         let (as_what, held) = *HELD.lock().unwrap();
