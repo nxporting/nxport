@@ -67,7 +67,7 @@ unsafe fn sub(parent: *mut c_void, text: &str, fill: impl FnOnce(*mut c_void)) {
     AppendMenuW(parent, MF_POPUP, m as usize, wide(text).as_ptr());
 }
 
-/// The menus of menu::bar as Win32 popups; what is Windows' own: the shortcuts shown beside items (F11, F9, Alt+F4),
+/// The menus of menu::bar as Win32 popups; what is Windows' own: the shortcuts shown beside items (F11, F10, F9, Alt+F4),
 /// the first menu as File with Exit, and the bindings listed in the menu (there is no Controls window).
 unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
     for e in entries {
@@ -76,6 +76,7 @@ unsafe fn fill(menu_handle: *mut c_void, entries: &[menu::Entry]) {
                 let text = match *id {
                     id::FULL_SCREEN => format!("{label}\tF11"),
                     id::CAPTURE => format!("{label}\tF9"),
+                    id::PERF_OVERLAY => format!("{label}\tF10"),
                     id::QUIT => "Exit\tAlt+F4".to_string(),
                     _ => label.clone(),
                 };
