@@ -33,6 +33,8 @@ struct Meter {
     unattributed: AtomicU64,
     unattributed_at: Mutex<HashMap<usize, u64>>,
     traps: AtomicU64,
+    /// Calls by the source file of the entry (the NVN object family), game-attributed and all.
+    families: Mutex<HashMap<&'static str, (u64, u64)>>,
     trapped: Mutex<HashSet<usize>>,
     last_frame: AtomicU64,
     next_report: AtomicU64,
@@ -67,6 +69,7 @@ pub(crate) fn enable(sites: &'static [(u32, u8)], starts: &[u8], port_applied: b
         unattributed: AtomicU64::new(0),
         unattributed_at: Mutex::new(HashMap::new()),
         traps: AtomicU64::new(0),
+        families: Mutex::new(HashMap::new()),
         trapped: Mutex::new(HashSet::new()),
         last_frame: AtomicU64::new(0),
         next_report: AtomicU64::new(WINDOW),
@@ -77,21 +80,23 @@ pub(crate) fn enable(sites: &'static [(u32, u8)], starts: &[u8], port_applied: b
 
 /// First statement of every NVN entry point.
 #[inline(always)]
+#[track_caller]
 pub(crate) fn enter() {
     #[cfg(nx_native)]
     {
         // Read before anything can use them.
         let (lr, x30, fp) = (crate::guest_reg!(x17), crate::guest_reg!(x30), crate::guest_reg!(x29));
         if ON.load(Relaxed) {
-            record(lr, x30, fp);
+            record(lr, x30, fp, std::panic::Location::caller().file());
         }
     }
 }
 
 #[cfg(nx_native)]
 #[inline(never)]
-fn record(lr: usize, x30: usize, fp: usize) {
+fn record(lr: usize, x30: usize, fp: usize, file: &'static str) {
     let Some(m) = METER.get() else { return };
+    let mut game = false;
     if !crate::guest::frames::in_hle_stubs(x30) {
         m.direct.fetch_add(1, Relaxed);
     } else if let Some(off) = crate::guest::frames::main_offset(lr) {
@@ -101,6 +106,7 @@ fn record(lr: usize, x30: usize, fp: usize) {
             *m.unattributed_at.lock().unwrap().entry(off).or_default() += 1;
         } else {
             let i = k - 1;
+            game = true;
             m.window[i].fetch_add(1, Relaxed);
             m.total[i].fetch_add(1, Relaxed);
             if m.first_frame[i].load(Relaxed) == 0 {
@@ -114,6 +120,12 @@ fn record(lr: usize, x30: usize, fp: usize) {
         m.via_engine.fetch_add(1, Relaxed);
     } else {
         m.outside.fetch_add(1, Relaxed);
+    }
+    {
+        let mut f = m.families.lock().unwrap();
+        let e = f.entry(file).or_default();
+        e.0 += game as u64;
+        e.1 += 1;
     }
     let (now, due) = (frame(), m.next_report.load(Relaxed));
     if now >= due && m.next_report.compare_exchange(due, now + WINDOW, Relaxed, Relaxed).is_ok() {
@@ -174,6 +186,16 @@ fn report(m: &Meter, to: u64) {
     for (name, c) in ["untouched", "port entry", "called by port"].iter().zip(classes) {
         println!("[nvn-cov]   {name}: {} functions, {:.1} calls/frame", c.0, c.1 as f64 / frames);
     }
+    let mut fam: Vec<_> = std::mem::take(&mut *m.families.lock().unwrap()).into_iter().collect();
+    fam.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(b.1 .1.cmp(&a.1 .1)));
+    let fam: Vec<String> = fam
+        .iter()
+        .map(|(file, (g, all))| {
+            let name = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".rs");
+            format!("{name} {:.0}/{:.0}", *g as f64 / frames, *all as f64 / frames)
+        })
+        .collect();
+    println!("[nvn-cov]   by family (game/all per frame): {}", fam.join(", "));
     let mut at: Vec<_> = std::mem::take(&mut *m.unattributed_at.lock().unwrap()).into_iter().collect();
     at.sort_by(|a, b| b.1.cmp(&a.1));
     for &(off, n) in at.iter().take(4) {
