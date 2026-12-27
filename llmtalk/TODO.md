@@ -35,7 +35,9 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     texture); NVN formats 110-120 and 149-152; alpha read as one (nvn::layout::alpha_is_one, shared now); 16 compute
     uniform descriptors; DrawTexture; ClearTexture of a region; clears of some channels or stencil bits
     (masked_clear.rs); repacked vertex streams capped at 64 MiB; unaligned 16 / 32-bit indices; invalidate_mapped_range
-    waits as yours does.
+    waits as yours does; report pages released when a submit is not recorded; uniform copies end in zeros up to the
+    literal extent; the arena, cached and re-verified geometry copies read guarded pages through their alias; after a
+    failed submit nothing is written back.
   - **Please check on Metal**: the new scenarios clear_texture and masked_clears (their references are Vulkan's).
     `formats` pass 3 still differs on Vulkan by the known RGB10A2 alpha rounding.
   - **For review: branch origin/windows-editor-review**, one commit on top of these (not on main: it holds design choices).
@@ -44,10 +46,12 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     at its own depth, the cursor back where relative mouse mode began. Take, change or drop it as you see fit; held
     weapons stay runtime actors as you made them.
   - Still open on Vulkan, mine: TIMESTAMP from the GPU (needs begin / end times per chunk: the GPU idles between a
-    submit's chunks), region clears of depth and compressed textures, panic
-    isolation of the workers.
+    submit's chunks). Neither backend has region clears of depth or compressed textures, or buffer copies of
+    depth-stencil textures, so those are not parity gaps.
   - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
-    suballocating images (texture.rs): both are lifetime designs, not ports.
+    suballocating images (texture.rs): both are lifetime designs, not ports. Also the provoking vertex: Vulkan takes the
+    first too (VK_EXT_provoking_vertex is not used), and turning LAST on is not enough, since restart.rs splits quads
+    into (0,1,2) (0,2,3), whose last vertices differ; it needs another split, which Metal shares.
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
