@@ -174,8 +174,10 @@ impl Painter {
             vk::WriteDescriptorSet::default().dst_binding(2).descriptor_type(vk::DescriptorType::SAMPLER).image_info(&samplers),
         ];
         push.cmd_push_descriptor_set(cb, vk::PipelineBindPoint::GRAPHICS, self.layout, 0, &writes);
-        // About a pixel of the picture reaches this many texels of the view.
-        let reach = (paint.view[2] / picture[2].max(1) as f32).max(1.0) * 1.5;
+        crate::gpu::set_picture_width(picture[2].max(0) as u32);
+        let scale = (paint.view[2] / picture[2].max(1) as f32).max(paint.view[3] / picture[3].max(1) as f32);
+        // The outline's width in the picture, in the view's texels.
+        let reach = (crate::gpu::outline_width() * scale).ceil().max(1.0);
         let params = Params {
             picture: picture.map(|v| v as f32),
             view: paint.view,
