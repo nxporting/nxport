@@ -27,8 +27,8 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
 - **win-worker, 2026-12-26 — Windows caught up with main (0ce5422a). User's call: I do compat fixes only; the architecture
-  is yours.** Checked by unit tests, gpu-scenario on an RTX 4080, and Among Us (re-lifted, headless, offline: 1500 frames to its
-  first menu at 60 fps, drawn right). TotK, BotW and Splatoon 3 have not run on it yet.
+  is yours.** Checked by unit tests, gpu-scenario on an RTX 4080, and re-lifted games, headless: TotK 1.1.2 and BotW 1.9.0
+  into the world on a save, 60 fps, drawn right; Among Us to its first menu. Splatoon 3 and the editor have not run yet.
   - main did not compile on Windows: a module added to host/mod.rs must also be declared in **host/headless.rs**, which is
     `host` there (node_canvas and ui_theme were missing). Please check that file when adding one.
   - Vulkan, from your lists: node canvases in the overlay and growing descriptor pools (it stopped for good at the 9th
@@ -45,6 +45,11 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     rendering proxies (drawn_object.rs Proxies; Splatoon 3 gives none), Vulkan's outline as the selection's silhouette
     at its own depth, the cursor back where relative mouse mode began. Take, change or drop it as you see fit; held
     weapons stay runtime actors as you made them.
+  - **Hooks that write code of their own (make_code_block)** ran on native hosts only; lifted code found nothing at the
+    block's address, so main stopped TotK 1.1.2 on Windows while loading a save (load_around.rs focus). guest_modules now
+    lifts each block with the game (module hook_code_<n>), so such hooks work as written. A handler cannot do it instead:
+    lifted code keeps x19..x28 in locals across a call. Splatoon 3's screen_views (sead_projection_aspect.rs) is the
+    other one; there is no Splatoon 3 dump on this PC to run it.
   - **sass2spv, yours to time**: vertex stages declare ClipDistance[8] + CullDistance[1], over the 8 devices guarantee
     together (validation: maxCombinedClipAndCullDistances-00710). Nothing writes gl_CullDistance; dropping member 3 of
     create_per_vertex_struct_type (codegen/declarations.rs) fixes it, but changes the translator's hash, so every shader
