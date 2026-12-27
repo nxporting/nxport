@@ -431,6 +431,30 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         static_compound: 0xa8,
         own_bodies: Some((0x9c, 1)),
     });
+    crate::profile::engines::modulesystem::engine::module::module_system::MODULES_AT.give(
+        crate::profile::engines::modulesystem::engine::module::module_system::ModulesAt {
+            instance: 0x4723920,
+            count: 0x1f8,
+            modules: 0x200,
+            name: 0xc8,
+            shown_name: 0xd0,
+            meta: 0xd8,
+            color: 0xf8,
+        },
+    );
+    crate::profile::engines::modulesystem::editor::systems::ENGLISH.give(&[
+        (0x42e00b8, "Chemistry"),
+        (0x42e2910, "Combining"),
+        (0x42e3538, "Culling"),
+        (0x42e47f0, "Game effects"),
+        (0x4347180, "Game physics"),
+        (0x434b208, "Special powers"),
+        (0x436b250, "Game graphics"),
+        (0x436b958, "Game graphics rendering"),
+        (0x4373cf8, "Grass"),
+        (0x4387120, "Game reactions"),
+        (0x43ed718, "World manager"),
+    ]);
     #[cfg(nx_runtime)]
     crate::profile::libs::hknp_compound_shape::AT.give(crate::profile::libs::hknp_compound_shape::At {
         update_instances: 0x100a520,

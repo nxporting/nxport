@@ -10,6 +10,10 @@ use super::byml::Byml;
 /// The field of a map entry that holds its links.
 pub const FIELD: &str = "Links";
 
+/// The field of a map file that holds its logic groups: each a logic graph (Logic, or Meta for the AI of a group of
+/// enemies) and the entries it works on (References: an entry's hash, and what the graph calls it).
+pub const GROUPS: &str = "AiGroups";
+
 /// What a link is: its record's class (Gyaml) and its name (Name), either of which a record may leave out.
 pub type Kind = (Option<String>, Option<String>);
 
@@ -30,6 +34,7 @@ pub struct Entry {
 pub struct Area {
     pub entries: BTreeMap<u64, Entry>,
     pub rails: Vec<Byml>,
+    pub groups: Vec<Byml>,
 }
 
 impl Area {
@@ -49,7 +54,8 @@ impl Area {
             })
             .collect();
         let rails = doc.get(super::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec();
-        Area { entries, rails }
+        let groups = doc.get(GROUPS).and_then(Byml::as_array).unwrap_or_default().to_vec();
+        Area { entries, rails, groups }
     }
 
     /// The kinds of link its entries have.
@@ -61,6 +67,18 @@ impl Area {
     pub fn rail_kinds(&self) -> BTreeSet<Kind> {
         self.entries.values().flat_map(|e| e.rails.iter().map(kind)).collect()
     }
+}
+
+/// The graphs a logic group runs.
+pub fn group_graphs(group: &Byml) -> Vec<&str> {
+    ["Logic", "Meta"].into_iter().filter_map(|k| group.get(k).and_then(Byml::as_str)).collect()
+}
+
+/// The entries a logic group works on, each with what its graph calls it.
+pub fn group_members(group: &Byml) -> Vec<(u64, &str)> {
+    let references = group.get("References").and_then(Byml::as_array).unwrap_or_default();
+    let member = |r: &'_ Byml| r.get("Reference").and_then(super::ui::byml_u64);
+    references.iter().filter_map(|r| Some((member(r)?, r.get("Id").and_then(Byml::as_str).unwrap_or_default()))).collect()
 }
 
 /// The entry a link names.
@@ -129,6 +147,22 @@ mod tests {
             d.insert(FIELD.to_string(), Byml::Array(links));
         }
         Byml::Dict(d)
+    }
+
+    #[test]
+    fn a_logic_group_names_its_graph_and_members() {
+        let text = |t: &str| Byml::String(t.to_string());
+        let member = |h: u64, id: &str| Byml::Dict(BTreeMap::from([("Reference".to_string(), Byml::U64(h)), ("Id".to_string(), text(id))]));
+        // A reference to another graph names no entry.
+        let graph = Byml::Dict(BTreeMap::from([("Id".to_string(), text("Sub")), ("Logic".to_string(), text("b.ain"))]));
+        let group = Byml::Dict(BTreeMap::from([
+            ("Logic".to_string(), text("Logic/a.ain")),
+            ("References".to_string(), Byml::Array(vec![member(7, "Door"), graph, member(8, "")])),
+        ]));
+        assert_eq!(group_graphs(&group), ["Logic/a.ain"]);
+        assert_eq!(group_members(&group), [(7, "Door"), (8, "")]);
+        let area = Area::of(&Byml::Dict(BTreeMap::from([(GROUPS.to_string(), Byml::Array(vec![group]))])));
+        assert_eq!(area.groups.len(), 1);
     }
 
     #[test]

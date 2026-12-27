@@ -192,6 +192,28 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
             }
         }
     }
+    let groups = doc.logic_groups(hash);
+    if !groups.is_empty() {
+        ui.text_disabled(format!("Map logic ({})", groups.len()));
+        for (i, group) in groups.into_iter().enumerate() {
+            let graphs = links::group_graphs(group);
+            let file_name = |g: &str| g.rsplit('/').next().unwrap_or(g).split('.').next().unwrap_or(g).to_string();
+            let title = graphs.iter().map(|g| file_name(g)).collect::<Vec<_>>().join(", ");
+            let open = ui.tree_node(format!("{title}###group{i}"));
+            if ui.is_item_hovered() {
+                ui.tooltip_text(graphs.join("\n"));
+            }
+            if let Some(_open) = open {
+                for (j, (member, called)) in links::group_members(group).into_iter().enumerate() {
+                    let what = doc.entry_label(member).unwrap_or_else(|| "in a map file not read".to_string());
+                    let called = if called.is_empty() { String::new() } else { format!("{called}: ") };
+                    if ui.selectable_config(format!("{called}{what}###member{j}")).selected(member == hash).build() {
+                        go = Some(member);
+                    }
+                }
+            }
+        }
+    }
     go.and_then(|h| doc.select_entry(h, project))
 }
 

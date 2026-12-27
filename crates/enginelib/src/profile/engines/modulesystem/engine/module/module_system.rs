@@ -1,10 +1,15 @@
 // engine::module::ModuleSystem: its per-frame module calc ("ModuleSystem::moduleCalc_", a job on the game's threads),
-// which runs the frame's steps and ends with the last.
+// which runs the frame's steps and ends with the last; and its modules, the game's systems, each of which names itself
+// for the developers' tools through methods retail games still have.
 
 // Hooks: moduleCalc_'s last step (a tail call) now goes through last_step, which runs it and then the work queued for
 // the game's threads (game_thread), as a module's update at the end of the frame's calc.
 
+use std::ffi::{c_char, CStr};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+use crate::guest::memory::{read_u32, read_u64, readable_exec};
+use crate::profile::given::{in_main, Given};
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
 
@@ -25,6 +30,86 @@ unsafe extern "C" fn last_step(system: u64, last: u64) -> u64 {
     crate::profile::game_thread::run_pending_and_between();
     r
 }
+
+/// The game's ModuleSystem.
+#[derive(Clone, Copy)]
+pub struct ModuleSystem(u64);
+
+/// One of its modules.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Module(pub u64);
+
+impl ModuleSystem {
+    /// The game's, from the static it keeps it in.
+    pub fn instance() -> Option<Self> {
+        read_u64(in_main(MODULES_AT.get()?.instance)).filter(|&m| m != 0).map(Self)
+    }
+
+    /// Its modules, in the order it runs them.
+    pub fn modules(&self) -> Vec<Module> {
+        let Some(at) = MODULES_AT.get() else { return Vec::new() };
+        let (Some(count), Some(first)) = (read_u32(self.0 + at.count), read_u64(self.0 + at.modules)) else { return Vec::new() };
+        (0..count as u64).map_while(|i| read_u64(first + 8 * i)).filter(|&m| m != 0).map(Module).collect()
+    }
+}
+
+impl Module {
+    /// Its class, as the place of the class's method table in main.
+    pub fn class(&self) -> Option<usize> {
+        Some(read_u64(self.0)?.checked_sub(in_main(0))? as usize)
+    }
+
+    fn method(&self, offset: u64) -> Option<usize> {
+        read_u64(read_u64(self.0)? + offset).map(|f| f as usize).filter(|&f| readable_exec(f))
+    }
+
+    /// # Safety
+    /// A live module, on one of the game's threads.
+    unsafe fn text(&self, method: u64) -> String {
+        let text = self.method(method).map_or(0, |f| crate::guest::call(f, &[self.0]));
+        if text == 0 {
+            return String::new();
+        }
+        // The method returns a string of the game's own (UTF-8).
+        CStr::from_ptr(text as *const c_char).to_string_lossy().into_owned()
+    }
+
+    /// Its name.
+    /// # Safety
+    /// A live module, on one of the game's threads (as the others here).
+    pub unsafe fn name(&self) -> String {
+        MODULES_AT.get().map_or(String::new(), |at| self.text(at.name))
+    }
+
+    /// The name the tools show it by.
+    pub unsafe fn shown_name(&self) -> String {
+        MODULES_AT.get().map_or(String::new(), |at| self.text(at.shown_name))
+    }
+
+    /// What the tools are told of it: "Icon=...,Order=880", or an icon alone.
+    pub unsafe fn meta(&self) -> String {
+        MODULES_AT.get().map_or(String::new(), |at| self.text(at.meta))
+    }
+
+    /// Its colour in the tools (red, green, blue, alpha from the highest byte).
+    pub unsafe fn color(&self) -> Option<u32> {
+        self.method(MODULES_AT.get()?.color).map(|f| crate::guest::call(f, &[self.0]) as u32)
+    }
+}
+
+/// Where a version keeps the ModuleSystem's modules: the static it is in (main + offset), its count and array of them;
+/// and the methods of a module's class (byte offsets in its method table).
+pub struct ModulesAt {
+    pub instance: usize,
+    pub count: u64,
+    pub modules: u64,
+    pub name: u64,
+    pub shown_name: u64,
+    pub meta: u64,
+    pub color: u64,
+}
+
+pub static MODULES_AT: Given<ModulesAt> = Given::new();
 
 /// Where a version keeps it (main + offset).
 pub struct At {

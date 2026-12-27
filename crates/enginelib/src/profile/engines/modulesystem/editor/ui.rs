@@ -82,6 +82,7 @@ struct State {
     palette: super::palette::Panel,
     /// The Actor parameters window.
     params: super::actor_params::Panel,
+    systems: super::systems::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -125,6 +126,7 @@ impl Default for State {
             assets: Default::default(),
             palette: Default::default(),
             params: Default::default(),
+            systems: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -151,6 +153,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
         Window { id: "ed_terrain", title: "Terrain", side: Side::Left, open: false, draw: |ui, _| with(|st| terrain(ui, st)) },
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
+        Window { id: "ed_systems", title: "Systems", side: Side::Left, open: false, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
@@ -855,7 +858,7 @@ fn kind_label(kind: super::physics_draw::Kind) -> (&'static str, &'static str) {
 }
 
 /// A square of a colour at the start of a line.
-fn swatch(ui: &Ui, color: [f32; 4]) {
+pub(super) fn swatch(ui: &Ui, color: [f32; 4]) {
     swatches(ui, &[color]);
 }
 
