@@ -1206,7 +1206,8 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
         return;
     }
-    ui.input_text("Find##insp", &mut st.insp_filter).hint("name…").build();
+    ui.set_next_item_width(-1.0);
+    ui.input_text("##insp_find", &mut st.insp_filter).hint("Search").build();
     let needle = st.insp_filter.to_lowercase();
     let named = |o: &&objects::EditorObject| {
         needle.is_empty()
@@ -1226,7 +1227,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         children.entry(o.under.unwrap_or_default()).or_default().push(o);
     }
     let top: Vec<&objects::EditorObject> = shown.iter().copied().filter(|o| !o.under.is_some_and(|u| listed.contains(&u))).collect();
-    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || object_tree(ui, &top, &children, 0, !needle.is_empty(), &mut st.insp_sel));
+    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || {
+        // Rows packed close, as in a scene tree.
+        let _tight = ui.push_style_var(dear_imgui_rs::StyleVar::ItemSpacing([6.0, 1.0]));
+        object_tree(ui, &top, &children, 0, !needle.is_empty(), &mut st.insp_sel)
+    });
     let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());

@@ -45,6 +45,7 @@ pub mod ui;
 mod actor_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod assets_panel;
+mod browse;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod event_flow;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
