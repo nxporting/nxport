@@ -559,12 +559,17 @@ impl Gfx {
             // fetch other meshes' data. Such streams get a copy padded with zeros up to the highest vertex the draw fetches.
             let bits = p.vertex_streams.get(s).copied().unwrap_or(0);
             let (stride, divisor) = ((bits & 0xFFFF_FFFF) as u64, bits >> 32);
+            // A stream that steps by instances: the element of the draw's last one.
+            let last_instance = (divisor > 0).then(|| {
+                let (DrawKind::Arrays { base_instance, instances, .. } | DrawKind::Elements { base_instance, instances, .. }) = call;
+                base_instance.max(0) as u64 + (instances.max(1) as u64 - 1) / divisor
+            });
             if let Some((_, new_stride, copies)) = repack.iter().find(|r| r.0 == s) {
-                let last = exact_cache
-                    .get_or_insert_with(|| {
-                        cached_max_vertex(&mut env.cx.max_index_memo, &call, p.prim_restart)
-                    })
-                    .unwrap_or(0);
+                let last = last_instance.unwrap_or_else(|| {
+                    exact_cache
+                        .get_or_insert_with(|| cached_max_vertex(&mut env.cx.max_index_memo, &call, p.prim_restart))
+                        .unwrap_or(0)
+                });
                 let ns = *new_stride as usize;
                 let n = (last as usize).saturating_add(1);
                 if n.checked_mul(ns).is_some_and(|b| b <= (64 << 20)) {
@@ -693,10 +698,12 @@ impl Gfx {
                     }
                 }
             }
-            if stride > 0 && divisor == 0 {
-                let mv = max_fetched_vertex(&call, stride, size as u64, || {
-                    *exact_cache.get_or_insert_with(|| {
-                        cached_max_vertex(&mut env.cx.max_index_memo, &call, p.prim_restart)
+            if stride > 0 {
+                let mv = last_instance.or_else(|| {
+                    max_fetched_vertex(&call, stride, size as u64, || {
+                        *exact_cache.get_or_insert_with(|| {
+                            cached_max_vertex(&mut env.cx.max_index_memo, &call, p.prim_restart)
+                        })
                     })
                 });
                 if let Some(mv) = mv {
