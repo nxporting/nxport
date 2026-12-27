@@ -58,7 +58,7 @@ pub fn stand_in(name: &str) -> Option<Primitive> {
     let Some(row) = get(name) else {
         // A type the actor table says has no model, and no locator row: no shape (drawn as its axes).
         use crate::profile::engines::modulesystem::engine::rsdb::actor_table;
-        return (actor_table::has_model(name) == Some(false)).then(|| Primitive { model: String::new(), shapes: Vec::new(), sized: None });
+        return (actor_table::has_model(name) == Some(false)).then(|| Primitive { model: String::new(), shapes: Vec::new(), sized: None, typed: None, fixed: Vec::new() });
     };
     let shape: fn(Vec3, f32) -> Vec<Shape> = match row.shape.as_str() {
         "Cube" => |s, k| vec![Shape::Box { min: s.map(|v| -k * v / 2.0), max: s.map(|v| k * v / 2.0) }],
@@ -69,5 +69,5 @@ pub fn stand_in(name: &str) -> Option<Primitive> {
         "ConeShift" => |s, k| vec![Shape::Cone { base: [0.0, -2.0 * k * s[1], 0.0], apex: [0.0; 3], radius: k * s[0] }],
         _ => |_, _| Vec::new(),
     };
-    Some(Primitive { model: row.shape.clone(), shapes: Vec::new(), sized: Some((shape, row.scale)) })
+    Some(Primitive { model: row.shape.clone(), shapes: Vec::new(), sized: Some((shape, row.scale)), typed: None, fixed: Vec::new() })
 }

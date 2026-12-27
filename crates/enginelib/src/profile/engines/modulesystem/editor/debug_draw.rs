@@ -215,7 +215,7 @@ fn start_refresh() {
 /// The box around the lines drawn for `pre_actor`'s shape (min, max), where it has one drawn.
 pub fn shape_bounds(pre_actor: u64) -> Option<([f32; 3], [f32; 3])> {
     let (p, h, primitive) = ONE.lock().unwrap().clone().filter(|e| e.0 == pre_actor)?;
-    let (lines, _) = shape_geometry(&primitive, PreActor(p).placement(h)?);
+    let (lines, _) = shape_geometry(&primitive, PreActor(p).placement(h)?, shape_type(&primitive, p));
     let points = lines.iter().flatten();
     let min = points.clone().fold([f32::MAX; 3], |a, p| [0, 1, 2].map(|k| a[k].min(p[k])));
     let max = points.fold([f32::MIN; 3], |a, p| [0, 1, 2].map(|k| a[k].max(p[k])));
@@ -245,10 +245,8 @@ pub fn origins() -> std::sync::MutexGuard<'static, Vec<Shown>> {
 
 /// The lines drawn for a primitive (as draw_shape draws them) and its boxes' faces, in the world, placed at (position,
 /// rotation by rows, scale) as drawn.
-fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9], [f32; 3])) -> (Vec<[Vec3; 2]>, Vec<[Vec3; 4]>) {
-    let sized = primitive.sized.map(|(f, k)| f(scale, k));
-    let shapes = sized.as_deref().unwrap_or(&primitive.shapes);
-    let s = if primitive.sized.is_some() { [1.0; 3] } else { scale };
+fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9], [f32; 3]), shape_type: Option<i32>) -> (Vec<[Vec3; 2]>, Vec<[Vec3; 4]>) {
+    let (shapes, s) = primitive.placed(scale, shape_type);
     let world = |p: Vec3| -> Vec3 { std::array::from_fn(|r| (0..3).map(|c| rot[r * 3 + c] * p[c] * s[c]).sum::<f32>() + pos[r]) };
     let (mut lines, mut faces) = (Vec::new(), Vec::new());
     let arc = |lines: &mut Vec<[Vec3; 2]>, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32| {
@@ -259,7 +257,7 @@ fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9],
         }
     };
     let tau = std::f32::consts::TAU;
-    for shape in shapes {
+    for shape in &shapes {
         match *shape {
             Shape::Box { min, max } => {
                 let c = |i: usize| world([if i & 1 != 0 { max[0] } else { min[0] }, if i & 2 != 0 { max[1] } else { min[1] }, if i & 4 != 0 { max[2] } else { min[2] }]);
@@ -307,6 +305,14 @@ fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9],
     (lines, faces)
 }
 
+/// The shape type the blackboard of the actor `pre_actor` stands for gives, where its type's shape is picked by it.
+fn shape_type(primitive: &Primitive, pre_actor: u64) -> Option<i32> {
+    use crate::profile::engines::modulesystem::engine::component::blackboard::Blackboard;
+    primitive.typed?;
+    // SAFETY: a live actor's; the shapes are made on the game's thread.
+    unsafe { Blackboard::of(PreActor(pre_actor).actor()?)?.s32(banc_primitive::SHAPE_TYPE_KEY) }
+}
+
 fn scale_v(a: Vec3, s: f32) -> Vec3 {
     scale(a, s)
 }
@@ -330,7 +336,7 @@ fn refresh() {
             .iter()
             .filter_map(|(p, h, primitive)| {
                 let placed = PreActor(*p).placement(*h)?;
-                let (edges, faces) = shape_geometry(primitive, placed);
+                let (edges, faces) = shape_geometry(primitive, placed, shape_type(primitive, *p));
                 Some(Shown { pre_actor: *p, origin: placed.0, edges, faces })
             })
             .collect();
@@ -514,10 +520,11 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         }
         // The actor's local space seen from the camera: view * (translate * rotate * scale), or without the scale where
         // the shapes are sized from it.
+        let (shapes, applied) = primitive.placed(scale, shape_type(primitive, *pre_actor));
         let mut world = [0.0f32; 12];
         for r in 0..3 {
             for c in 0..3 {
-                world[r * 4 + c] = rot[r * 3 + c] * if primitive.sized.is_some() { 1.0 } else { scale[c] };
+                world[r * 4 + c] = rot[r * 3 + c] * applied[c];
             }
             world[r * 4 + 3] = pos[r];
         }
@@ -525,15 +532,13 @@ unsafe fn draw_primitives(ctx: u64, camera: u64, projection: u64, list: &[(u64, 
         if !DevTools::begin_draw_imm(ctx, &model_view, proj) {
             return;
         }
-        let sized = primitive.sized.map(|(f, k)| f(scale, k));
-        let shapes = sized.as_deref().unwrap_or(&primitive.shapes);
         // No shape known (a type without a model and without a stand-in shape): its axes, as the selected one's.
         if shapes.is_empty() {
             const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
             DevTools::draw_axis_imm(ctx, &IDENTITY, AXIS_LENGTH, width(), 1.0);
         }
         let pen = (if selected == Some(*pre_actor) { SELECTED_COLOR } else { COLOR }, width());
-        for shape in shapes {
+        for shape in &shapes {
             draw_shape(ctx, shape, pen);
         }
     }

@@ -999,6 +999,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             unlock_write: 0x2b15c90,
         });
     }
+    // Blackboard: the first component of [actor+0x228], its table at +0x10 (as the area renderer main+0x1581730 reads it).
+    crate::profile::engines::modulesystem::engine::component::blackboard::AT.give(
+        crate::profile::engines::modulesystem::engine::component::blackboard::At {
+            components: 0x228,
+            table: 0x10,
+            hash: 0x688b3c,
+            find_s32: 0x10308c4,
+        },
+    );
     // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
     // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40; bound-to link +0x70
     // (its handle id +0x80), bone name +0x88, BindType +0x1a0, flags +0x1a4. Not bound by the editor: equipment binds again

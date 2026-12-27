@@ -33,6 +33,47 @@ pub struct Primitive {
     /// Where the shapes are given in the actor's own space before its placement scale: none. Where a version sizes them
     /// from the placement scale itself: (the placement scale and this factor -> the shapes in the unscaled space, factor).
     pub sized: Option<(fn(Vec3, f32) -> Vec<Shape>, f32)>,
+    /// Where the placement picks the shape (the blackboard's RigidBodyShapeType, the actor's own value or this default
+    /// the type declares) and sizes it by its scale: an area whose shape param is the unit box and nothing more.
+    pub typed: Option<i32>,
+    /// Shapes in metres whatever the placement's scale: what the type's light or sound parameters describe (a point
+    /// light's source, a sound's distances). Drawn instead of `shapes`, from the actor's own origin.
+    pub fixed: Vec<Shape>,
+}
+
+/// The blackboard parameter that picks an area's shape.
+pub const SHAPE_TYPE_KEY: &std::ffi::CStr = c"RigidBodyShapeType";
+
+impl Primitive {
+    /// The shapes to draw for a placement of scale `scale` whose blackboard says `shape_type`, in the space of its
+    /// rotation and position, and the scale that space is drawn with (the placement's, unless the shapes are sized by it).
+    pub fn placed(&self, scale: Vec3, shape_type: Option<i32>) -> (Vec<Shape>, Vec3) {
+        if !self.fixed.is_empty() {
+            return (self.fixed.clone(), [1.0; 3]);
+        }
+        if let Some(default) = self.typed {
+            return (typed_shapes(shape_type.unwrap_or(default), scale), [1.0; 3]);
+        }
+        match self.sized {
+            Some((f, k)) => (f(scale, k), [1.0; 3]),
+            None => (self.shapes.clone(), scale),
+        }
+    }
+}
+
+/// The volume of an area of RigidBodyShapeType `shape_type` (the area renderer's table, main+0x3814a5c in TotK 1.1.2, sorts
+/// the values 0 and 4 as spheres, 1 a box, 3 a cylinder, 5 a capsule; 2 has a kind of its own, not drawn) at scale `s`, as
+/// the game's sensor body has it: the shape stands on the actor's origin, the scale's x and z are half widths (a sphere's,
+/// cylinder's and capsule's radius is x) and the height is twice the scale's y.
+fn typed_shapes(shape_type: i32, s: Vec3) -> Vec<Shape> {
+    let (r, h) = (s[0], 2.0 * s[1]);
+    match shape_type {
+        0 | 4 => vec![Shape::Sphere { center: [0.0, s[1], 0.0], radius: r }],
+        1 => vec![Shape::Box { min: [-s[0], 0.0, -s[2]], max: [s[0], h, s[2]] }],
+        3 => vec![Shape::Cylinder { a: [0.0; 3], b: [0.0, h, 0.0], radius: r }],
+        5 => vec![Shape::Capsule { a: [0.0, r.min(s[1]), 0.0], b: [0.0, (h - r).max(s[1]), 0.0], radius: r }],
+        _ => Vec::new(),
+    }
 }
 
 /// A version's own stand-in shapes for actor types (in place of the primitive models named in actor parameters): the
@@ -75,11 +116,16 @@ fn read(name: &str) -> Option<Primitive> {
     };
     // An actor with no model at all (its ModelInfo is None) stands for its physics shape, as an area does.
     let modelless = matches!(pack.inherited(&pack.actor(), &component("ModelInfoRef")), Some(Byml::String(m)) if m.rsplit('/').next().is_some_and(|n| n.starts_with("None.")));
-    if named.is_none() && !modelless {
+    let fixed = light_shapes(&pack).or_else(|| spot_bgm_shapes(&pack)).unwrap_or_default();
+    let typed = shape_type_default(&pack);
+    if named.is_none() && !modelless && fixed.is_empty() && typed.is_none() {
         return None;
     }
+    // Only a model-less actor stands for its physics shape.
+    let stands_for_physics = named.is_some() || modelless;
     let model = named.clone().unwrap_or_default();
     let shapes = (|| {
+        stands_for_physics.then_some(())?;
         let Byml::String(physics) = pack.inherited(&pack.actor(), &component("PhysicsRef"))? else { return None };
         let Byml::String(set) = pack.inherited(&physics, &|d| d.get("ControllerSetPath").cloned())? else { return None };
         let Byml::Array(paths) = pack.inherited(&set, &|d| d.get("ShapeNamePathAry").cloned())? else { return None };
@@ -98,10 +144,64 @@ fn read(name: &str) -> Option<Primitive> {
     })()
     .unwrap_or_default();
     // A model-less actor is shown only where its shape is known.
-    if named.is_none() && shapes.is_empty() {
+    if named.is_none() && shapes.is_empty() && typed.is_none() && fixed.is_empty() {
         return None;
     }
-    Some(Primitive { model, shapes, sized: None })
+    Some(Primitive { model, shapes, sized: None, typed, fixed })
+}
+
+/// A parameter file's value of `key` along its $parent chain.
+fn value_of(pack: &ActorPack, reference: &str, key: &str) -> Option<Byml> {
+    pack.inherited(reference, &|d| d.get(key).cloned())
+}
+
+/// The light a type's PointLightParam describes, as shapes at the actor's origin plus the light's own offset: a point
+/// light's source sphere (LightSourceRadius).
+fn light_shapes(pack: &ActorPack) -> Option<Vec<Shape>> {
+    let Byml::String(light) = pack.inherited(&pack.actor(), &|d| d.get("Components").and_then(|c| c.get("PointLightRef")).cloned())? else { return None };
+    let Byml::Array(objects) = value_of(pack, &light, "Object")? else { return None };
+    let Some(Byml::String(object)) = objects.first() else { return None };
+    let num = |k: &str| f32_of(value_of(pack, object, k).as_ref());
+    let offset = vec3(value_of(pack, object, "PosOffset").as_ref()).unwrap_or([0.0; 3]);
+    let kind = match value_of(pack, object, "LightType") {
+        Some(Byml::String(k)) => k,
+        _ => String::new(),
+    };
+    match kind.as_str() {
+        // The dark-reveal volumes are sized by the placement; a spot light's cone is not drawn (how the game turns
+        // SpotLightAngle into the cone is not read).
+        "SpotLight" | "DarkRevealBox" | "DarkRevealSphere" => None,
+        _ => num("LightSourceRadius").map(|radius| vec![Shape::Sphere { center: offset, radius }]),
+    }
+}
+
+/// A spot BGM's distances (SpotBgmAttenuation: where it is at full volume, where it starts fading out, where it ends) as
+/// spheres around the actor, through its GameParameterTable's SpotBgmParam and the curve that names.
+fn spot_bgm_shapes(pack: &ActorPack) -> Option<Vec<Shape>> {
+    let Byml::String(table) = pack.inherited(&pack.actor(), &|d| d.get("Components").and_then(|c| c.get("GameParameterTableRef")).cloned())? else { return None };
+    let Byml::String(param) = pack.inherited(&table, &|d| d.get("Components").and_then(|c| c.get("SpotBgmParam")).cloned())? else { return None };
+    let Byml::String(curve) = value_of(pack, &param, "CurveName")? else { return None };
+    let spheres: Vec<Shape> = ["StartDistance", "ExtinctionStartDistance", "MaxDistance"]
+        .iter()
+        .filter_map(|k| f32_of(value_of(pack, &curve, k).as_ref()))
+        .filter(|&r| r > 0.0)
+        .map(|radius| Shape::Sphere { center: [0.0; 3], radius })
+        .collect();
+    (!spheres.is_empty()).then_some(spheres)
+}
+
+/// The default of the type's RigidBodyShapeType parameter, where its blackboard declares one.
+fn shape_type_default(pack: &ActorPack) -> Option<i32> {
+    let Byml::String(info) = pack.inherited(&pack.actor(), &|d| d.get("Components").and_then(|c| c.get("BlackboardRef")).cloned())? else { return None };
+    let Byml::Array(tables) = pack.inherited(&info, &|d| d.get("BlackboardParamTables").cloned())? else { return None };
+    tables.iter().find_map(|t| {
+        let Byml::String(t) = t else { return None };
+        let Byml::Array(params) = pack.inherited(t, &|d| d.get("BlackboardParamS32Array").cloned())? else { return None };
+        params.iter().find_map(|p| match (p.get("BBKey")?, p.get("InitVal")?) {
+            (Byml::String(k), Byml::I32(v)) if k.as_bytes() == SHAPE_TYPE_KEY.to_bytes() => Some(*v),
+            _ => None,
+        })
+    })
 }
 
 fn vec3(v: Option<&Byml>) -> Option<Vec3> {
