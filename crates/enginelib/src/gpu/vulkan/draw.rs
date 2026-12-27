@@ -58,6 +58,14 @@ fn support_template() -> &'static [u8; SUPPORT_SIZE] {
 
 /// Largest vertex stream kept repacked across submits.
 const REPACK_CACHE_MAX: usize = 8 << 20;
+/// Largest repacked vertex stream: an index may name any vertex up to 2^32, far past the bound buffer.
+const REPACK_MAX: usize = 64 << 20;
+
+/// `n` elements of guest memory at `a`, which need not be aligned for them.
+unsafe fn guest_values<T: Copy>(a: usize, n: usize) -> impl Iterator<Item = T> {
+    let p = a as *const T;
+    (0..n).map(move |i| unsafe { std::ptr::read_unaligned(p.add(i)) })
+}
 
 /// A vertex stream repacked for all its elements, with the hash of its guest bytes then and the last frame a draw
 /// used it.
@@ -1850,15 +1858,16 @@ impl Ctx {
             } else {
                 // Elements to write: every vertex the draw can fetch, or every instance it draws.
                 let n = if v.per_instance {
-                    (base_instance.max(0) + instances.max(0)) as usize
+                    base_instance.max(0) as usize + instances.max(0) as usize
                 } else {
                     match *call {
-                        Draw::Arrays { first, count } => (first.max(0) + count.max(0)) as usize,
+                        Draw::Arrays { first, count } => first.max(0) as usize + count.max(0) as usize,
                         Draw::Elements { index_type, count, addr, base_vertex } => {
                             (self.max_index(index_type, count, addr) as i64 + base_vertex as i64 + 1).max(0) as usize
                         }
                     }
                 };
+                let n = n.min(REPACK_MAX / v.stride.max(1) as usize);
                 // Per-vertex streams: repacked once for all their elements and kept across submits while the write
                 // tracking shows their guest bytes unchanged (most are static meshes).
                 if !v.per_instance && size <= REPACK_CACHE_MAX {
@@ -1939,8 +1948,8 @@ impl Ctx {
             }
         }
         self.note_cpu_read_of_gpu_write("vertex repack", a, size);
-        let elems = n.max(size.div_ceil(v.src_stride.max(1) as usize));
         let stride = v.stride as usize;
+        let elems = n.max(size.div_ceil(v.src_stride.max(1) as usize)).min(REPACK_MAX / stride.max(1));
         let buf = self.dev.host_buffer((elems * stride).max(16) as u64, vk::BufferUsageFlags::VERTEX_BUFFER).ok()?;
         let dst = std::slice::from_raw_parts_mut(buf.ptr, elems * stride);
         dst.fill(0);
@@ -1983,8 +1992,8 @@ impl Ctx {
         let keep = |i: u32| r != Some(i);
         let m = match index_type {
             0 => std::slice::from_raw_parts(a as *const u8, n).iter().map(|&i| i as u32).filter(|&i| keep(i)).max().unwrap_or(0),
-            1 => std::slice::from_raw_parts(a as *const u16, n).iter().map(|&i| i as u32).filter(|&i| keep(i)).max().unwrap_or(0),
-            _ => std::slice::from_raw_parts(a as *const u32, n).iter().copied().filter(|&i| keep(i)).max().unwrap_or(0),
+            1 => guest_values::<u16>(a, n).map(|i| i as u32).filter(|&i| keep(i)).max().unwrap_or(0),
+            _ => guest_values::<u32>(a, n).filter(|&i| keep(i)).max().unwrap_or(0),
         };
         self.max_indices.insert(key, m);
         m
@@ -2019,8 +2028,7 @@ impl Ctx {
             1 if restart.is_some_and(|r| r != 0xFFFF) => {
                 let r = restart.unwrap();
                 self.note_cpu_read_of_gpu_write("16-bit restart rewrite", a, n * 2);
-                let src = std::slice::from_raw_parts(a as *const u16, n);
-                let v: Vec<u8> = src.iter().flat_map(|&i| if i as u32 == r { 0xFFFF } else { i }.to_le_bytes()).collect();
+                let v: Vec<u8> = guest_values::<u16>(a, n).flat_map(|i| if i as u32 == r { 0xFFFF } else { i }.to_le_bytes()).collect();
                 self.arena.copy(&self.dev, &v).map(|(b, o)| (b, o, vk::IndexType::UINT16))
             }
             1 => {
@@ -2042,8 +2050,7 @@ impl Ctx {
             _ if restart.is_some_and(|r| r != u32::MAX) => {
                 let r = restart.unwrap();
                 self.note_cpu_read_of_gpu_write("32-bit restart rewrite", a, n * 4);
-                let src = std::slice::from_raw_parts(a as *const u32, n);
-                let v: Vec<u8> = src.iter().flat_map(|&i| if i == r { u32::MAX } else { i }.to_le_bytes()).collect();
+                let v: Vec<u8> = guest_values::<u32>(a, n).flat_map(|i| if i == r { u32::MAX } else { i }.to_le_bytes()).collect();
                 self.arena.copy(&self.dev, &v).map(|(b, o)| (b, o, vk::IndexType::UINT32))
             }
             _ => {

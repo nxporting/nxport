@@ -359,8 +359,14 @@ impl Ctx {
                 let Some(g) = geometry(&t, img, at, &p.dst, &p.region, 0, 0) else { return };
                 let level_extent = ((extent.width >> g.level).max(1), (extent.height >> g.level).max(1));
                 let whole = g.offset.x == 0 && g.offset.y == 0 && (g.extent.width, g.extent.height) == level_extent;
-                if !whole || p.mask & 0xF != 0xF {
-                    self.warn("partial texture clears are cleared whole");
+                if p.mask & 0xF != 0xF {
+                    self.warn("texture clears of some channels clear them all");
+                }
+                // A region goes through a view: a pass clears its render area alone.
+                let blocks = crate::nvn::layout::format_info(t.format).is_some_and(|i| i.block_w > 1);
+                let region = !whole && !blocks && !format::is_depth(fmt);
+                if !whole && !region {
+                    self.warn("depth and compressed texture clears of a region clear the whole level");
                 }
                 let range = vk::ImageSubresourceRange::default()
                     .aspect_mask(format::aspects(fmt))
@@ -371,14 +377,27 @@ impl Ctx {
                 if format::is_depth(fmt) {
                     let v = vk::ClearDepthStencilValue { depth: f32::from_bits(p.color[0]), stencil: p.color[1] };
                     self.rec.cmd(move |d, cb| d.device.cmd_clear_depth_stencil_image(cb, image, vk::ImageLayout::GENERAL, &v, &[range]));
-                } else if let Some(view_fmt) = texture::device_format(&self.dev, t.format).filter(|v| *v != fmt) {
+                } else if let Some(view_fmt) = texture::device_format(&self.dev, t.format).filter(|v| *v != fmt || region) {
                     // An image shared with another format (format::alias_compatible): the value is in the texture's format,
                     // so the clear goes through a view in it.
                     let v = vk::ClearValue { color: vk::ClearColorValue { uint32: p.color } };
                     let img = self.tex.images.get_mut(&d).unwrap();
-                    for layer in range.base_array_layer..range.base_array_layer + range.layer_count {
+                    // A 3D image's depth slices are its views' layers.
+                    let (first, count) = if extent.depth > 1 {
+                        let depth = (extent.depth >> g.level).max(1);
+                        let first = (g.offset.z as u32).min(depth - 1);
+                        (first, g.extent.depth.min(depth - first))
+                    } else {
+                        (range.base_array_layer, range.layer_count)
+                    };
+                    let (x, y) = ((g.offset.x as u32).min(level_extent.0), (g.offset.y as u32).min(level_extent.1));
+                    let (w, h) = (g.extent.width.min(level_extent.0 - x), g.extent.height.min(level_extent.1 - y));
+                    if w == 0 || h == 0 {
+                        return;
+                    }
+                    for layer in first..first + count {
                         let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, view_fmt, g.level, 1, layer, 1, [2, 3, 4, 5], false) else { continue };
-                        let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: level_extent.0, height: level_extent.1 } };
+                        let area = vk::Rect2D { offset: vk::Offset2D { x: x as i32, y: y as i32 }, extent: vk::Extent2D { width: w, height: h } };
                         self.rec.cmd(move |d, cb| {
                             let a = [vk::RenderingAttachmentInfo::default()
                                 .image_view(view)

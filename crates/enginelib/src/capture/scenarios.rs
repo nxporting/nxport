@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -352,6 +352,18 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.clear(0, [2.0, -1.0, 0.5, 0.25]);
             e.end();
             (a, vec![])
+        }
+        // ClearTexture: a whole texture, then regions of it, one up to its corner.
+        "clear_texture" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            let clear = |region: [i32; 6], rgba: [f32; 4]| cmd::hle_typed_cb_ClearTexture(e.cmd, t, std::ptr::null(), region.as_ptr(), rgba.as_ptr(), 0xF);
+            clear([0, 0, 0, size, size, 1], [0.0, 0.0, 0.5, 1.0]);
+            clear([8, 4, 0, 24, 12, 1], [1.0, 0.0, 0.0, 1.0]);
+            clear([20, 10, 0, 8, 40, 1], [0.0, 1.0, 0.0, 0.5]);
+            clear([48, 56, 0, 16, 8, 1], [1.0, 1.0, 0.0, 1.0]);
+            e.end();
+            (t, vec![])
         }
         // One triangle with a color per vertex: rasterization and interpolation.
         "triangle" => {
