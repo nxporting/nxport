@@ -623,6 +623,7 @@ path), so the morning starts from a single status.
 - (mac-worker) 97278335 Metal frame-history journal: texture -> texture and buffer -> texture copies (dst level / slice / layers). Vulkan already journals copies (vulkan/copy.rs journal_copy): nothing to do.
 - (mac-worker) 4693c837 / a475ced8 editor Assets window (editor/assets*.rs, horizon/fs/romfs listing() with origin), 96ab773f agl params edited live (agl::ParameterBase::set_value), e1fd10d4 Splatoon 3 agl::At, fea115c5 TotK layout hook on ui2d_screen_shape::plan. All platform-neutral; Windows: build.
 - (mac-worker) 460f7d17 profile/libs/aamp_writer.rs (AAMP v2 writer, byte-identical on Splatoon 3's Env/Default genvb). Pure Rust; Windows: build + cargo test aamp. as shaded 3D cones / cubes, turn wedge + disc; objects::View::right(). imgui only; Windows: build.
+- (mac-worker) 70f89f1c typed areas, light spheres and sound distances are drawn in the editor; 35210238 View: Light the Depths; fa8090cf a click on a lightroot picks its map entry. Shared code: Windows only a build. Not run in Splatoon 3 yet.
 - 3f6b4caf (mac-worker): Metal DrawTexture warns once when its handle names a layered texture (it draws layer 0).
   Vulkan: if its DrawTexture also samples the handle as 2D, the same check applies (nvn::api::lookup_pool_texture +
   texture_snapshot target).
