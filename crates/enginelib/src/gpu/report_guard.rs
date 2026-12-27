@@ -84,6 +84,11 @@ pub(crate) fn set_hle_stub_range(start: usize, end: usize) {
     }
 }
 
+/// Whether `a` lies in the engine binary's code.
+pub(crate) fn in_engine_text(a: usize) -> bool {
+    within(&ENGINE_TEXT, a)
+}
+
 fn within(r: &[AtomicUsize; 2], a: usize) -> bool {
     a >= r[0].load(Ordering::Acquire) && a < r[1].load(Ordering::Acquire)
 }

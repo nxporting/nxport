@@ -22,6 +22,7 @@ pub struct NvnProgram {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnProgramInitialize(p: *mut NvnProgram, device: usize) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramInitialize");
     if p.is_null() {
         return 0;
@@ -34,6 +35,7 @@ pub unsafe extern "C" fn hle_nvnProgramInitialize(p: *mut NvnProgram, device: us
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnProgramFinalize(p: *mut NvnProgram) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramFinalize");
     if !p.is_null() {
         PROGRAM_STAGES.lock().unwrap().remove(&(p as usize));
@@ -43,6 +45,7 @@ pub unsafe extern "C" fn hle_nvnProgramFinalize(p: *mut NvnProgram) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnProgramSetDebugLabel(_p: *mut NvnProgram, _label: *const c_char) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramSetDebugLabel");
 }
 
@@ -129,6 +132,7 @@ pub unsafe extern "C" fn hle_nvnProgramSetShaders(
     count: i32,
     stages: *const u64,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramSetShaders");
     program_set_shaders(p, count, stages, 2)
 }
@@ -139,6 +143,7 @@ pub unsafe extern "C" fn hle_nvnProgramSetShadersExt(
     count: i32,
     stages: *const u64,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramSetShadersExt");
     program_set_shaders(p, count, stages, 3)
 }
@@ -149,6 +154,7 @@ pub unsafe extern "C" fn hle_nvnProgramSetSubroutineLinkage(
     _count: i32,
     _maps: *const (),
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnProgramSetSubroutineLinkage");
     if p.is_null() || (*p).initialized == 0 {
         0
@@ -159,6 +165,7 @@ pub unsafe extern "C" fn hle_nvnProgramSetSubroutineLinkage(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnProgramSetSampleShading(p: *mut NvnProgram, enable_raw: u32) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let enable = enable_raw as u8;
     record_hle_call("hle_nvnProgramSetSampleShading");

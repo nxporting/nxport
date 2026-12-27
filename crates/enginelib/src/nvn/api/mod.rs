@@ -140,7 +140,8 @@ nvn_command_recorders! {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvn_noop_setter(_obj: usize, _a: usize, _b: usize) {}
+pub unsafe extern "C" fn hle_nvn_noop_setter(_obj: usize, _a: usize, _b: usize) {
+    crate::nvn::coverage::enter();}
 
 // Every HLE struct is written over a guest-allocated NVN object; it must fit inside the real object (NVN object sizes),
 // or writing it would overwrite whatever the game placed next to it.

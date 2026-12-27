@@ -86,6 +86,7 @@ unsafe fn available_wait(sync: *mut NvnSync, timeout_ns: u64) -> Option<i32> {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSyncInitialize(sync: *mut NvnSync, device: usize) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSyncInitialize");
     if sync.is_null() {
         return 0;
@@ -97,6 +98,7 @@ pub unsafe extern "C" fn hle_nvnSyncInitialize(sync: *mut NvnSync, device: usize
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSyncFinalize(sync: *mut NvnSync) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSyncFinalize");
     if !sync.is_null() {
         std::ptr::write_bytes(sync, 0, 1);
@@ -105,11 +107,13 @@ pub unsafe extern "C" fn hle_nvnSyncFinalize(sync: *mut NvnSync) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSyncSetDebugLabel(_sync: *mut NvnSync, _label: *const c_char) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSyncSetDebugLabel");
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSyncWait(sync: *const NvnSync, timeout_ns: u64) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSyncWait");
     crate::gpu::frame_breakdown::sample_main_cpu();
     let pacing = !sync.is_null() && std::ptr::read_unaligned(available_at(sync as *mut NvnSync)) != 0;
@@ -181,6 +185,7 @@ pub struct NvnEvent {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventBuilderSetDefaults(b: *mut NvnEventBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventBuilderSetDefaults");
     if !b.is_null() {
         std::ptr::write_bytes(b, 0, 1);
@@ -189,6 +194,7 @@ pub unsafe extern "C" fn hle_nvnEventBuilderSetDefaults(b: *mut NvnEventBuilder)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventBuilderSetStorage(b: *mut NvnEventBuilder, pool: usize, offset: i64) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventBuilderSetStorage");
     if !b.is_null() {
         (*b).pool = pool;
@@ -198,6 +204,7 @@ pub unsafe extern "C" fn hle_nvnEventBuilderSetStorage(b: *mut NvnEventBuilder, 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventBuilderGetStorage(b: *const NvnEventBuilder, offset: *mut i64) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventBuilderGetStorage");
     if b.is_null() {
         return 0;
@@ -210,16 +217,19 @@ pub unsafe extern "C" fn hle_nvnEventBuilderGetStorage(b: *const NvnEventBuilder
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventBuilderGetMemoryPool(b: *const NvnEventBuilder) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() { 0 } else { (*b).pool }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventBuilderGetMemoryOffset(b: *const NvnEventBuilder) -> i64 {
+    crate::nvn::coverage::enter();
     if b.is_null() { 0 } else { (*b).offset }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventInitialize(event: *mut NvnEvent, builder: *const NvnEventBuilder) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventInitialize");
     if event.is_null() || builder.is_null() {
         return 0;
@@ -235,6 +245,7 @@ pub unsafe extern "C" fn hle_nvnEventInitialize(event: *mut NvnEvent, builder: *
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventFinalize(event: *mut NvnEvent) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventFinalize");
     if !event.is_null() {
         std::ptr::write_bytes(event, 0, 1);
@@ -243,6 +254,7 @@ pub unsafe extern "C" fn hle_nvnEventFinalize(event: *mut NvnEvent) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventGetValue(event: *const NvnEvent) -> u32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventGetValue");
     if event.is_null() || (*event).addr == 0 {
         return 0;
@@ -252,6 +264,7 @@ pub unsafe extern "C" fn hle_nvnEventGetValue(event: *const NvnEvent) -> u32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventSignal(event: *mut NvnEvent, mode: i32, value: u32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnEventSignal");
     if !event.is_null() && (*event).addr != 0 {
         event_signal((*event).addr as u64, mode, value);
@@ -260,11 +273,13 @@ pub unsafe extern "C" fn hle_nvnEventSignal(event: *mut NvnEvent, mode: i32, val
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventGetMemoryPool(event: *const NvnEvent) -> usize {
+    crate::nvn::coverage::enter();
     if event.is_null() { 0 } else { (*event).pool }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnEventGetMemoryOffset(event: *const NvnEvent) -> i64 {
+    crate::nvn::coverage::enter();
     if event.is_null() { 0 } else { (*event).offset }
 }
 

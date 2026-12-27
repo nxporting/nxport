@@ -26,6 +26,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolInitialize(
     offset: usize,
     num_descriptors: i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolInitialize");
     if pool.is_null() {
         return 0;
@@ -44,11 +45,13 @@ pub unsafe extern "C" fn hle_nvnTexturePoolSetDebugLabel(
     _pool: *mut NvnTexturePool,
     _label: *const c_char,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolSetDebugLabel");
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTexturePoolFinalize(pool: *mut NvnTexturePool) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolFinalize");
     if !pool.is_null() {
         std::ptr::write_bytes(pool, 0, 1);
@@ -57,6 +60,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolFinalize(pool: *mut NvnTexturePool) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTexturePoolGetMemoryPool(pool: *const NvnTexturePool) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolGetMemoryPool");
     if pool.is_null() {
         0
@@ -67,6 +71,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolGetMemoryPool(pool: *const NvnTexture
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTexturePoolGetMemoryOffset(pool: *const NvnTexturePool) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolGetMemoryOffset");
     if pool.is_null() {
         0
@@ -77,6 +82,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolGetMemoryOffset(pool: *const NvnTextu
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTexturePoolGetSize(pool: *const NvnTexturePool) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolGetSize");
     if pool.is_null() {
         0
@@ -278,6 +284,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolRegisterTexture(
     texture: *const NvnTexture,
     view: *const (),
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolRegisterTexture");
     let view = (!view.is_null()).then(|| *(view as *const NvnTextureView));
     register_pool_slot(pool_slot_key(texture_pool_number(pool), id), texture, view);
@@ -290,6 +297,7 @@ pub unsafe extern "C" fn hle_nvnTexturePoolRegisterImage(
     texture: *const NvnTexture,
     view: *const (),
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTexturePoolRegisterImage");
     let view = (!view.is_null()).then(|| *(view as *const NvnTextureView));
     register_pool_slot(pool_slot_key(texture_pool_number(pool), id), texture, view);
@@ -310,6 +318,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolInitialize(
     offset: usize,
     num_descriptors: i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolInitialize");
     if pool.is_null() {
         return 0;
@@ -328,11 +337,13 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolSetDebugLabel(
     _pool: *mut NvnSamplerPool,
     _label: *const c_char,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolSetDebugLabel");
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerPoolFinalize(pool: *mut NvnSamplerPool) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolFinalize");
     if !pool.is_null() {
         std::ptr::write_bytes(pool, 0, 1);
@@ -341,6 +352,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolFinalize(pool: *mut NvnSamplerPool) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerPoolGetMemoryPool(pool: *const NvnSamplerPool) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolGetMemoryPool");
     if pool.is_null() {
         0
@@ -351,6 +363,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolGetMemoryPool(pool: *const NvnSampler
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerPoolGetMemoryOffset(pool: *const NvnSamplerPool) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolGetMemoryOffset");
     if pool.is_null() {
         0
@@ -361,6 +374,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolGetMemoryOffset(pool: *const NvnSampl
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnSamplerPoolGetSize(pool: *const NvnSamplerPool) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolGetSize");
     if pool.is_null() {
         0
@@ -431,6 +445,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolRegisterSampler(
     id: i32,
     sampler: *const NvnSampler,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolRegisterSampler");
     if sampler.is_null() {
         return;
@@ -461,6 +476,7 @@ pub unsafe extern "C" fn hle_nvnSamplerPoolRegisterSamplerBuilder(
     id: i32,
     builder: *const NvnSamplerBuilder,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnSamplerPoolRegisterSamplerBuilder");
     if builder.is_null() {
         return;

@@ -95,6 +95,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureLayout(
     b: *mut NvnTextureBuilder,
     layout: *const [u8; 8],
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetPackagedTextureLayout");
     if b.is_null() {
         return;
@@ -109,6 +110,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureLayout(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetDefaults(b: *mut NvnTextureBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetDefaults");
     if !b.is_null() {
         // SetDefaults keeps the device SetDevice set.
@@ -125,6 +127,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetDefaults(b: *mut NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetDevice(b: *mut NvnTextureBuilder, device: usize) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetDevice");
     if !b.is_null() {
         (*b).device = device;
@@ -133,6 +136,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetDevice(b: *mut NvnTextureBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetTarget(b: *mut NvnTextureBuilder, target: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetTarget");
     if !b.is_null() {
         (*b).target = target;
@@ -141,6 +145,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetTarget(b: *mut NvnTextureBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetWidth(b: *mut NvnTextureBuilder, width: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetWidth");
     if !b.is_null() {
         (*b).width = width;
@@ -149,6 +154,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetWidth(b: *mut NvnTextureBuilder
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetHeight(b: *mut NvnTextureBuilder, height: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetHeight");
     if !b.is_null() {
         (*b).height = height;
@@ -157,6 +163,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetHeight(b: *mut NvnTextureBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetDepth(b: *mut NvnTextureBuilder, depth: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetDepth");
     if !b.is_null() {
         (*b).depth = depth;
@@ -165,6 +172,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetDepth(b: *mut NvnTextureBuilder
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetLevels(b: *mut NvnTextureBuilder, levels: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetLevels");
     if !b.is_null() {
         (*b).levels = levels;
@@ -173,6 +181,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetLevels(b: *mut NvnTextureBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetFormat(b: *mut NvnTextureBuilder, format: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetFormat");
     if !b.is_null() {
         (*b).format = format;
@@ -181,6 +190,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetFormat(b: *mut NvnTextureBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetFlags(b: *mut NvnTextureBuilder, flags: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetFlags");
     if !b.is_null() {
         (*b).flags = flags;
@@ -189,6 +199,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetFlags(b: *mut NvnTextureBuilder
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetSamples(b: *mut NvnTextureBuilder, samples: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetSamples");
     if !b.is_null() {
         (*b).samples = samples;
@@ -198,6 +209,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSamples(b: *mut NvnTextureBuild
 /// Which aspect (depth or stencil) a combined depth / stencil texture samples as: shader reads, not storage.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetDepthStencilMode(b: *mut NvnTextureBuilder, mode: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetDepthStencilMode");
     if !b.is_null() {
         (*b).depth_stencil_mode = mode;
@@ -212,6 +224,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSwizzle(
     bl: i32,
     a: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetSwizzle");
     if !b.is_null() {
         (*b).swizzle = [r as u8, g as u8, bl as u8, a as u8];
@@ -230,6 +243,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSwizzle(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetStride(b: *mut NvnTextureBuilder, stride: i64) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetStride");
     if !b.is_null() {
         (*b).stride = stride;
@@ -242,6 +256,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetStorage(
     pool: usize,
     offset: i64,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetStorage");
     if !b.is_null() {
         (*b).pool = pool;
@@ -253,11 +268,13 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetStorage(
 /// coarse depth-culling cache) has no Metal counterpart and those commands are not executed, so nothing is needed.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnZCullStorageSize(_obj: *const u8) -> usize {
+    crate::nvn::coverage::enter();
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetStorageSize(b: *const NvnTextureBuilder) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetStorageSize");
     texture_builder_storage_size(b)
 }
@@ -266,12 +283,14 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetStorageSize(b: *const NvnTextur
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetStorageAlignment(
     b: *const NvnTextureBuilder,
 ) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetStorageAlignment");
     crate::nvn::layout::storage_alignment(if b.is_null() { 0 } else { (*b).flags })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetStorageClass() -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetStorageClass");
     0 // NVN_STORAGE_CLASS_POOL -- backed by an explicit memory pool, not device-internal storage
 }
@@ -281,6 +300,7 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
     tex: *mut NvnTexture,
     builder: *const NvnTextureBuilder,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     // The caller, read before any call replaces the link register.
     let lr = crate::guest_reg!(x30);
     // --log-tex-init: every texture initialization (with size and storage); off by default (TotK re-initializes
@@ -647,6 +667,7 @@ pub fn texture_snapshot(addr: usize) -> Option<(u64, NvnTexture)> {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureFinalize(tex: *mut NvnTexture) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureFinalize");
     // The snapshot stays (recorded commands may still name this object), but it no longer anchors aliases. It gets a
     // new generation: the game may free the object while pool slots registered from it stay in use (NVN copied the
@@ -674,6 +695,7 @@ pub unsafe extern "C" fn hle_nvnTextureFinalize(tex: *mut NvnTexture) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetWidth(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetWidth");
     if tex.is_null() {
         0
@@ -684,6 +706,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetWidth(tex: *const NvnTexture) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetHeight(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetHeight");
     if tex.is_null() {
         0
@@ -694,6 +717,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetHeight(tex: *const NvnTexture) -> i32 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetTextureAddress(tex: *const NvnTexture) -> u64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetTextureAddress");
     if tex.is_null() {
         0
@@ -704,6 +728,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetTextureAddress(tex: *const NvnTexture)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetDepth(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetDepth");
     if tex.is_null() {
         0
@@ -714,6 +739,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetDepth(tex: *const NvnTexture) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetLevels(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetLevels");
     if tex.is_null() {
         0
@@ -724,6 +750,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetLevels(tex: *const NvnTexture) -> i32 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetFormat(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetFormat");
     if tex.is_null() {
         0
@@ -734,6 +761,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetFormat(tex: *const NvnTexture) -> i32 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetFlags(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetFlags");
     if tex.is_null() {
         0
@@ -744,6 +772,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetFlags(tex: *const NvnTexture) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetSamples(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetSamples");
     if tex.is_null() {
         0
@@ -754,6 +783,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetSamples(tex: *const NvnTexture) -> i32
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetTarget(tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetTarget");
     if tex.is_null() {
         0
@@ -764,6 +794,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetTarget(tex: *const NvnTexture) -> i32 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetStride(tex: *const NvnTexture) -> i64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetStride");
     if tex.is_null() {
         0
@@ -774,6 +805,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetStride(tex: *const NvnTexture) -> i64 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetStorageSize(tex: *const NvnTexture) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetStorageSize");
     if tex.is_null() {
         0
@@ -784,12 +816,14 @@ pub unsafe extern "C" fn hle_nvnTextureGetStorageSize(tex: *const NvnTexture) ->
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetStorageClass(_tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetStorageClass");
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetMemoryPool(tex: *const NvnTexture) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetMemoryPool");
     if tex.is_null() {
         0
@@ -800,6 +834,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetMemoryPool(tex: *const NvnTexture) -> 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetMemoryOffset(tex: *const NvnTexture) -> i64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetMemoryOffset");
     if tex.is_null() {
         0
@@ -813,6 +848,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetViewOffset(
     tex: *const NvnTexture,
     view: *const NvnTextureView,
 ) -> isize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetViewOffset");
     if tex.is_null() {
         return 0;
@@ -828,6 +864,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetViewOffset(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetDebugID(_tex: *const NvnTexture) -> u32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetDebugID");
     0
 }
@@ -840,6 +877,7 @@ pub unsafe extern "C" fn hle_nvnTextureGetSwizzle(
     b: *mut i32,
     a: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetSwizzle");
     // Four separate outputs, not an array through `r`: TotK copies a texture's swizzle into a new texture this way.
     let sw = if tex.is_null() {
@@ -856,12 +894,14 @@ pub unsafe extern "C" fn hle_nvnTextureGetSwizzle(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetDepthStencilMode(_tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetDepthStencilMode");
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureGetRawStorageClass(_tex: *const NvnTexture) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetRawStorageClass");
     0
 }
@@ -871,17 +911,20 @@ pub unsafe extern "C" fn hle_nvnTextureGetSparseTileLayout(
     _tex: *const NvnTexture,
     _layout: *mut (),
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetSparseTileLayout");
     0
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureSetDebugLabel(_tex: *mut NvnTexture, _label: *const c_char) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureSetDebugLabel");
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureCompare(a: *const NvnTexture, b: *const NvnTexture) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureCompare");
     // NVN compares what the two objects describe, not where they are: BotW rebuilds a texture into a new object and keeps
     // its texture pool slot only when the two compare equal (compared by address, the slot would be freed each time).
@@ -909,6 +952,7 @@ pub unsafe extern "C" fn hle_nvnTextureCompare(a: *const NvnTexture, b: *const N
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderSetSize1D(b: *mut NvnTextureBuilder, width: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetSize1D");
     if !b.is_null() {
         (*b).width = width;
@@ -923,6 +967,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSize2D(
     width: i32,
     height: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetSize2D");
     if !b.is_null() {
         (*b).width = width;
@@ -938,6 +983,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSize3D(
     height: i32,
     depth: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderSetSize3D");
     if !b.is_null() {
         (*b).width = width;
@@ -948,6 +994,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetSize3D(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetDevice(b: *const NvnTextureBuilder) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetDevice");
     if b.is_null() {
         0
@@ -958,6 +1005,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetDevice(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetTarget(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetTarget");
     if b.is_null() {
         0
@@ -968,6 +1016,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetTarget(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetWidth(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetWidth");
     if b.is_null() {
         0
@@ -978,6 +1027,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetWidth(b: *const NvnTextureBuild
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetHeight(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetHeight");
     if b.is_null() {
         0
@@ -988,6 +1038,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetHeight(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetDepth(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetDepth");
     if b.is_null() {
         0
@@ -998,6 +1049,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetDepth(b: *const NvnTextureBuild
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetLevels(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetLevels");
     if b.is_null() {
         0
@@ -1008,6 +1060,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetLevels(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetFormat(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetFormat");
     if b.is_null() {
         0
@@ -1018,6 +1071,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetFormat(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetFlags(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetFlags");
     if b.is_null() {
         0
@@ -1028,6 +1082,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetFlags(b: *const NvnTextureBuild
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetSamples(b: *const NvnTextureBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetSamples");
     if b.is_null() {
         0
@@ -1038,6 +1093,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetSamples(b: *const NvnTextureBui
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetStride(b: *const NvnTextureBuilder) -> i64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetStride");
     if b.is_null() {
         0
@@ -1048,6 +1104,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetStride(b: *const NvnTextureBuil
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetMemoryPool(b: *const NvnTextureBuilder) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetMemoryPool");
     if b.is_null() {
         0
@@ -1058,6 +1115,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetMemoryPool(b: *const NvnTexture
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetMemoryOffset(b: *const NvnTextureBuilder) -> i64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetMemoryOffset");
     if b.is_null() {
         0
@@ -1071,6 +1129,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetViewOffset(
     b: *const NvnTextureBuilder,
     view: *const NvnTextureView,
 ) -> isize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureBuilderGetViewOffset");
     if b.is_null() {
         return 0;
@@ -1103,6 +1162,7 @@ pub struct NvnTextureView {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewSetDefaults(view: *mut NvnTextureView) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetDefaults");
     if !view.is_null() {
         std::ptr::write_bytes(view, 0, 1);
@@ -1116,6 +1176,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetLevels(
     min_level: i32,
     num_levels: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetLevels");
     if !view.is_null() {
         (*view).min_level = min_level as u16;
@@ -1129,6 +1190,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetLayers(
     min_layer: i32,
     num_layers: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetLayers");
     if !view.is_null() {
         (*view).min_layer = min_layer as u16;
@@ -1138,6 +1200,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetLayers(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewSetFormat(view: *mut NvnTextureView, format: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetFormat");
     if !view.is_null() {
         (*view).format = format as u16;
@@ -1152,6 +1215,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetSwizzle(
     b: i32,
     a: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetSwizzle");
     if !view.is_null() {
         (*view).swizzle = [r as u8, g as u8, b as u8, a as u8];
@@ -1163,6 +1227,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetDepthStencilMode(
     view: *mut NvnTextureView,
     mode: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetDepthStencilMode");
     if !view.is_null() {
         (*view).depth_stencil_mode = mode as u8;
@@ -1171,6 +1236,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetDepthStencilMode(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewSetTarget(view: *mut NvnTextureView, target: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetTarget");
     if !view.is_null() {
         (*view).target = target as u8;
@@ -1186,6 +1252,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetLevels(
     min_level: *mut i32,
     num_levels: *mut i32,
 ) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetLevels");
     let (min, num) = view.as_ref().map_or((0, 0), |v| (v.min_level as i32, v.num_levels as i32));
     if !min_level.is_null() {
@@ -1203,6 +1270,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetLayers(
     min_layer: *mut i32,
     num_layers: *mut i32,
 ) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetLayers");
     let (min, num) = view.as_ref().map_or((0, 0), |v| (v.min_layer as i32, v.num_layers as i32));
     if !min_layer.is_null() {
@@ -1216,6 +1284,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetLayers(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewGetFormat(view: *const NvnTextureView, format: *mut i32) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetFormat");
     let f = view.as_ref().map_or(0, |v| v.format as i32); // 0: NVN_FORMAT_NONE
     if !format.is_null() {
@@ -1232,6 +1301,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetSwizzle(
     b: *mut i32,
     a: *mut i32,
 ) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetSwizzle");
     // SetDefaults stores the identity swizzle (R, G, B, A); a view never given defaults holds ZERO.
     const IDENTITY: [u8; 4] = [2, 3, 4, 5];
@@ -1246,6 +1316,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetSwizzle(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewGetDepthStencilMode(view: *const NvnTextureView, mode: *mut i32) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetDepthStencilMode");
     let m = view.as_ref().map_or(0, |v| v.depth_stencil_mode as i32); // 0: DEPTH
     if !mode.is_null() {
@@ -1256,6 +1327,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetDepthStencilMode(view: *const NvnT
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewGetTarget(view: *const NvnTextureView, target: *mut i32) -> bool {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetTarget");
     let t = view.as_ref().map_or(0, |v| v.target as i32); // 0: TARGET_1D
     if !target.is_null() {
@@ -1269,6 +1341,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewCompare(
     a: *const NvnTextureView,
     b: *const NvnTextureView,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewCompare");
     if a.is_null() || b.is_null() {
         return (a == b) as u8;
@@ -1609,6 +1682,7 @@ pub unsafe extern "C" fn hle_nvnTextureReadTexels(
     region: *const NvnCopyRegion,
     data: *mut u8,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureReadTexels");
     watch_texels("ReadTexels", tex, view);
     texture_read_texels(tex, view, region, data);
@@ -1623,6 +1697,7 @@ pub unsafe extern "C" fn hle_nvnTextureReadTexelsStrided(
     row_stride: isize,
     image_stride: isize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureReadTexelsStrided");
     watch_texels("ReadTexelsStrided", tex, view);
     if tex.is_null() || region.is_null() || data.is_null() {
@@ -1673,6 +1748,7 @@ pub unsafe extern "C" fn hle_nvnTextureWriteTexels(
     region: *const NvnCopyRegion,
     data: *const u8,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureWriteTexels");
     watch_texels("WriteTexels", tex, view);
     if !tex.is_null() && !region.is_null() && !data.is_null() && watch_size_matches(&*tex) {
@@ -1699,6 +1775,7 @@ pub unsafe extern "C" fn hle_nvnTextureWriteTexelsStrided(
     row_stride: isize,
     image_stride: isize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureWriteTexelsStrided");
     watch_texels("WriteTexelsStrided", tex, view);
     if tex.is_null() || region.is_null() || data.is_null() {
@@ -1745,6 +1822,7 @@ pub unsafe extern "C" fn hle_nvnTextureFlushTexels(
     _view: *const NvnTextureView,
     _region: *const NvnCopyRegion,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureFlushTexels"); // unified memory: nothing to flush, but the game may have written storage directly
     if !tex.is_null() {
         mark_texture_dirty(tex as usize);
@@ -1757,6 +1835,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetPackagedTextureData(
     _builder: *mut u8,
     _data: *const u8,
 ) {
+    crate::nvn::coverage::enter();
 }
 
 #[no_mangle]
@@ -1765,6 +1844,7 @@ pub unsafe extern "C" fn hle_nvnTextureInvalidateTexels(
     _view: *const NvnTextureView,
     _region: *const NvnCopyRegion,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureInvalidateTexels");
 }
 
@@ -1776,6 +1856,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetSwizzle(
     bl: *mut i32,
     a: *mut i32,
 ) {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         return;
     }
@@ -1793,6 +1874,7 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderGetSwizzle(
 pub unsafe extern "C" fn hle_nvnTextureBuilderGetDepthStencilMode(
     b: *const NvnTextureBuilder,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {

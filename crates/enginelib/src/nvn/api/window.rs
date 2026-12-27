@@ -38,6 +38,7 @@ pub static FRAME_TARGET_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowSetPresentInterval(_window: usize, interval: i32) {
+    crate::nvn::coverage::enter();
     #[cfg(all(nx_runtime, windows))]
     crate::guest::exec::live_patch::present_interval_set(interval);
     // --log-pacing: the game's own frame-pacing inputs, where its profile knows them.
@@ -59,6 +60,7 @@ pub unsafe extern "C" fn hle_nvnWindowSetPresentInterval(_window: usize, interva
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowGetPresentInterval(_window: usize) -> i32 {
+    crate::nvn::coverage::enter();
     present_interval()
 }
 
@@ -68,6 +70,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetNumActiveTextures(
     b: *mut NvnWindowBuilder,
     n: i32,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).num_active = n;
     }
@@ -75,6 +78,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetNumActiveTextures(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderGetDevice(b: *const NvnWindowBuilder) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -84,6 +88,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderGetDevice(b: *const NvnWindowBuilde
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderGetNumTextures(b: *const NvnWindowBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -96,6 +101,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderGetTexture(
     b: *const NvnWindowBuilder,
     id: i32,
 ) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() || id < 0 || id >= (*b).texture_count.min(4) {
         0
     } else {
@@ -107,6 +113,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderGetTexture(
 pub unsafe extern "C" fn hle_nvnWindowBuilderGetNumActiveTextures(
     b: *const NvnWindowBuilder,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else if (*b).num_active > 0 {
@@ -118,6 +125,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderGetNumActiveTextures(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowGetNumTextures(w: *const NvnWindow) -> i32 {
+    crate::nvn::coverage::enter();
     if w.is_null() {
         0
     } else {
@@ -127,6 +135,7 @@ pub unsafe extern "C" fn hle_nvnWindowGetNumTextures(w: *const NvnWindow) -> i32
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowGetNumActiveTextures(w: *const NvnWindow) -> i32 {
+    crate::nvn::coverage::enter();
     if w.is_null() {
         0
     } else {
@@ -136,6 +145,7 @@ pub unsafe extern "C" fn hle_nvnWindowGetNumActiveTextures(w: *const NvnWindow) 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowGetCrop(w: *const NvnWindow, crop: *mut [i32; 4]) {
+    crate::nvn::coverage::enter();
     if !w.is_null() && !crop.is_null() {
         *crop = (*w).crop;
     }
@@ -166,6 +176,7 @@ pub(crate) struct NvnWindow {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderSetDefaults(b: *mut NvnWindowBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowBuilderSetDefaults");
     if !b.is_null() {
         // SetDefaults keeps the device SetDevice set.
@@ -179,6 +190,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetDefaults(b: *mut NvnWindowBuilde
 /// nvnWindowBuilderSetPresentInterval / GetPresentInterval: the interval the window starts with.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderSetPresentInterval(b: *mut NvnWindowBuilder, interval: i32) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).present_interval = interval;
     }
@@ -186,11 +198,13 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetPresentInterval(b: *mut NvnWindo
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderGetPresentInterval(b: *const NvnWindowBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() { 0 } else { (*b).present_interval }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowBuilderSetDevice(b: *mut NvnWindowBuilder, device: usize) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowBuilderSetDevice");
     if !b.is_null() {
         (*b).device = device;
@@ -203,6 +217,7 @@ pub unsafe extern "C" fn hle_nvnWindowBuilderSetTextures(
     count: i32,
     textures: *const usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowBuilderSetTextures");
     if b.is_null() || textures.is_null() {
         return;
@@ -219,6 +234,7 @@ pub unsafe extern "C" fn hle_nvnWindowInitialize(
     w: *mut NvnWindow,
     builder: *const NvnWindowBuilder,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowInitialize");
     if w.is_null() || builder.is_null() {
         return 0;
@@ -260,6 +276,7 @@ pub unsafe extern "C" fn hle_nvnWindowInitialize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowFinalize(w: *mut NvnWindow) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowFinalize");
     if !w.is_null() {
         std::ptr::write_bytes(w, 0, 1);
@@ -280,6 +297,7 @@ pub unsafe extern "C" fn hle_nvnWindowAcquireTexture(
     _fence: usize,
     out_index: *mut i32,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowAcquireTexture");
     if w.is_null() || (*w).texture_count == 0 {
         return 1; // NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_NATIVE_ERROR
@@ -435,6 +453,7 @@ pub unsafe extern "C" fn hle_nvnWindowSetCrop(
     _w2: i32,
     _h: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowSetCrop");
     if !_w.is_null() {
         if _w2 <= 0 || _h <= 0 {
@@ -461,6 +480,7 @@ pub unsafe extern "C" fn hle_nvnWindowSetCrop(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnWindowSetNumActiveTextures(w: *mut NvnWindow, count: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnWindowSetNumActiveTextures");
     if !w.is_null() {
         (*w).texture_count = count.max(1).min((*w).num_textures.max(1));

@@ -16,6 +16,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetQueueMemory(
     memory: usize,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).memory = memory;
         (*b).memory_size = size;
@@ -27,6 +28,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetCommandFlushThreshold(
     b: *mut NvnQueueBuilder,
     threshold: i32,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).flush_threshold = threshold;
     }
@@ -37,6 +39,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetQueuePriority(
     b: *mut NvnQueueBuilder,
     priority: i32,
 ) {
+    crate::nvn::coverage::enter();
     if !b.is_null() {
         (*b).priority = priority;
     }
@@ -44,6 +47,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetQueuePriority(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetDevice(b: *const NvnQueueBuilder) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -53,6 +57,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetDevice(b: *const NvnQueueBuilder)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetFlags(b: *const NvnQueueBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -65,6 +70,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetCommandMemorySize(
     b: *const NvnQueueBuilder,
     out: *mut i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -77,6 +83,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetComputeMemorySize(
     b: *const NvnQueueBuilder,
     out: *mut i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -89,6 +96,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetControlMemorySize(
     b: *const NvnQueueBuilder,
     out: *mut i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -101,6 +109,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetCommandFlushThreshold(
     b: *const NvnQueueBuilder,
     out: *mut i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -110,6 +119,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetCommandFlushThreshold(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetQueuePriority(b: *const NvnQueueBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         100
     } else {
@@ -119,6 +129,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetQueuePriority(b: *const NvnQueueB
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetMemory(b: *const NvnQueueBuilder) -> usize {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -128,6 +139,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderGetMemory(b: *const NvnQueueBuilder)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetMemorySize(b: *const NvnQueueBuilder) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -143,6 +155,7 @@ pub unsafe extern "C" fn hle_nvnQueueAcquireTexture(
     w: *mut NvnWindow,
     out_index: *mut i32,
 ) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueAcquireTexture");
     hle_nvnWindowAcquireTexture(w, 0, out_index)
 }
@@ -174,6 +187,7 @@ pub(crate) struct NvnQueue {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderSetDevice(b: *mut NvnQueueBuilder, device: usize) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetDevice");
     if !b.is_null() {
         (*b).device = device;
@@ -182,6 +196,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetDevice(b: *mut NvnQueueBuilder, d
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderSetDefaults(b: *mut NvnQueueBuilder) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetDefaults");
     if !b.is_null() {
         // SetDefaults keeps the device SetDevice set.
@@ -199,6 +214,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetDefaults(b: *mut NvnQueueBuilder)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderSetFlags(b: *mut NvnQueueBuilder, flags: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetFlags");
     if !b.is_null() {
         (*b).flags = flags;
@@ -210,6 +226,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetCommandMemorySize(
     b: *mut NvnQueueBuilder,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetCommandMemorySize");
     if !b.is_null() {
         (*b).command_mem_size = size;
@@ -221,6 +238,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetComputeMemorySize(
     b: *mut NvnQueueBuilder,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetComputeMemorySize");
     if !b.is_null() {
         (*b).compute_mem_size = size;
@@ -232,6 +250,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetControlMemorySize(
     b: *mut NvnQueueBuilder,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderSetControlMemorySize");
     if !b.is_null() {
         (*b).control_mem_size = size;
@@ -240,6 +259,7 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetControlMemorySize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueBuilderGetQueueMemorySize(b: *const NvnQueueBuilder) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueBuilderGetQueueMemorySize");
     if b.is_null() {
         0
@@ -253,6 +273,7 @@ pub unsafe extern "C" fn hle_nvnQueueInitialize(
     q: *mut NvnQueue,
     builder: *const NvnQueueBuilder,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueInitialize");
     if q.is_null() || builder.is_null() {
         return 0;
@@ -277,6 +298,7 @@ pub unsafe extern "C" fn hle_nvnQueueInitialize(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueFinalize(q: *mut NvnQueue) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueFinalize");
     if !q.is_null() {
         std::ptr::write_bytes(q, 0, 1);
@@ -285,6 +307,7 @@ pub unsafe extern "C" fn hle_nvnQueueFinalize(q: *mut NvnQueue) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueFlush(_q: *mut NvnQueue) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueFlush");
     // Real NVN kicks the GPU to start on submitted command buffers. Submits are encoded and committed during
     // nvnQueueSubmitCommands, so there is nothing left to flush.
@@ -292,6 +315,7 @@ pub unsafe extern "C" fn hle_nvnQueueFlush(_q: *mut NvnQueue) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueFinish(_q: *mut NvnQueue) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueFinish");
     // Blocks until everything submitted so far has completed on the GPU.
     crate::gpu::backend().wait_serial(crate::gpu::backend().submitted_serial(), u64::MAX);
@@ -299,6 +323,7 @@ pub unsafe extern "C" fn hle_nvnQueueFinish(_q: *mut NvnQueue) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueGetError(q: *mut NvnQueue, _error_info: *mut ()) -> i32 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueGetError");
     let _ = q;
     0 // NVN_QUEUE_GET_ERROR_RESULT_NONE
@@ -306,6 +331,7 @@ pub unsafe extern "C" fn hle_nvnQueueGetError(q: *mut NvnQueue, _error_info: *mu
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueGetTotalCommandMemoryUsed(q: *mut NvnQueue) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueGetTotalCommandMemoryUsed");
     if q.is_null() {
         0
@@ -316,6 +342,7 @@ pub unsafe extern "C" fn hle_nvnQueueGetTotalCommandMemoryUsed(q: *mut NvnQueue)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueGetTotalControlMemoryUsed(q: *mut NvnQueue) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueGetTotalControlMemoryUsed");
     if q.is_null() {
         0
@@ -326,6 +353,7 @@ pub unsafe extern "C" fn hle_nvnQueueGetTotalControlMemoryUsed(q: *mut NvnQueue)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueGetTotalComputeMemoryUsed(q: *mut NvnQueue) -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueGetTotalComputeMemoryUsed");
     if q.is_null() {
         0
@@ -336,6 +364,7 @@ pub unsafe extern "C" fn hle_nvnQueueGetTotalComputeMemoryUsed(q: *mut NvnQueue)
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueResetMemoryUsageCounts(q: *mut NvnQueue) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueResetMemoryUsageCounts");
     if !q.is_null() {
         (*q).command_mem_used = 0;
@@ -350,6 +379,7 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
     _window: *mut NvnWindow,
     index: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueuePresentTexture");
     crate::horizon::vi::frame_queued();
     crate::horizon::call_log::note_present();
@@ -397,6 +427,7 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, _sync: usize) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueWaitSync");
     1 // a GPU-side wait: the backend runs submitted command buffers in order on one queue
 }
@@ -408,6 +439,7 @@ pub unsafe extern "C" fn hle_nvnQueueFenceSync(
     _condition: i32,
     _flags: i32,
 ) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueFenceSync");
     // Signaled once all work submitted so far (submits execute during nvnQueueSubmitCommands) has completed.
     if !sync.is_null() {
@@ -417,6 +449,7 @@ pub unsafe extern "C" fn hle_nvnQueueFenceSync(
 }
 
 pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(_queue: *mut (), num: i32, handles: *const u64) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueSubmitCommands");
     struct Encode(u64);
     impl Drop for Encode {

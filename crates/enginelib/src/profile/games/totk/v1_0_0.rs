@@ -20,6 +20,7 @@ pub static PROFILE: VersionProfile = VersionProfile {
     allocator_pool_offset: None,
     draw_item: None,
     pacing_log: None,
+    nvn_coverage: None,
 };
 
 /// The hair and cloth clock (frame_time::cloth): {seconds, ratio} from the clock words instead of factor / 30 and factor.

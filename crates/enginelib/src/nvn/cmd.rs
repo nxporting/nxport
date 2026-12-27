@@ -676,6 +676,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetRenderTargets(
     depth: usize,
     depth_view: *const u8,
 ) {
+    crate::nvn::coverage::enter();
     let lr = crate::guest_reg!(x30);
     // --log-rt-callers: each distinct (caller, target count, which targets are null, depth null) once, with the
     // caller as a main-module offset (UltraCam diagnosis: it replaces the game's render targets).
@@ -800,6 +801,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferClearColor(
     color: *const f32,
     mask: c_int,
 ) {
+    crate::nvn::coverage::enter();
     let rgba = if color.is_null() {
         [0.0; 4]
     } else {
@@ -819,10 +821,12 @@ unsafe fn clear_color_words(name: &'static str, cmd: usize, index: c_int, color:
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferClearColori(cmd: usize, index: c_int, color: *const i32, mask: c_int) {
+    crate::nvn::coverage::enter();
     clear_color_words("nvnCommandBufferClearColori", cmd, index, color as *const u32, mask);
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferClearColorui(cmd: usize, index: c_int, color: *const u32, mask: c_int) {
+    crate::nvn::coverage::enter();
     clear_color_words("nvnCommandBufferClearColorui", cmd, index, color, mask);
 }
 #[no_mangle]
@@ -833,6 +837,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferClearDepthStencil(
     stencil: c_int,
     stencil_mask: c_int,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let depth_mask = depth_mask_raw as u8;
     rec!(
@@ -866,6 +871,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewport(
     w: c_int,
     h: c_int,
 ) {
+    crate::nvn::coverage::enter();
     LAST_VIEWPORT.with(|l| l.set((cmd, [x, y, w, h])));
     rec!(
         "nvnCommandBufferSetViewport",
@@ -880,6 +886,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewports(
     count: c_int,
     ranges: *const f32,
 ) {
+    crate::nvn::coverage::enter();
     if first == 0 && count >= 1 && !ranges.is_null() {
         let x = (*ranges).round() as i32;
         let y = (*ranges.add(1)).round() as i32;
@@ -901,6 +908,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetScissor(
     w: c_int,
     h: c_int,
 ) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferSetScissor",
         cmd,
@@ -914,6 +922,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetScissors(
     count: c_int,
     rects: *const c_int,
 ) {
+    crate::nvn::coverage::enter();
     if first == 0 && count >= 1 && !rects.is_null() {
         let x = *rects;
         let y = *rects.add(1);
@@ -978,6 +987,7 @@ pub unsafe extern "C" fn hle_typed_cb_SetStencilMask(cmd: usize, faces: i32, val
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthRange(cmd: usize, near: f32, far: f32) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferSetDepthRange",
         cmd,
@@ -991,6 +1001,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthRanges(
     count: c_int,
     ranges: *const f32,
 ) {
+    crate::nvn::coverage::enter();
     if first == 0 && count >= 1 && !ranges.is_null() {
         let near = *ranges;
         let far = *ranges.add(1);
@@ -1007,6 +1018,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetPrimitiveRestart(
     enable_raw: u32,
     index: c_int,
 ) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let enable = enable_raw as u8;
     rec!(
@@ -1020,6 +1032,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetPrimitiveRestart(
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetRasterizerDiscard(cmd: usize, discard_raw: u32) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let discard = discard_raw as u8;
     rec!(
@@ -1030,6 +1043,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetRasterizerDiscard(cmd: usize, di
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthClamp(cmd: usize, enable_raw: u32) {
+    crate::nvn::coverage::enter();
     // Narrow arguments: only their low bits are defined (AAPCS64 callers do not extend them).
     let enable = enable_raw as u8;
     rec!(
@@ -1057,6 +1071,7 @@ pub unsafe extern "C" fn hle_typed_cb_SetPolygonOffsetClamp(
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetBlendColor(cmd: usize, color: *const f32) {
+    crate::nvn::coverage::enter();
     let c = if color.is_null() {
         [0.0; 4]
     } else {
@@ -1070,6 +1085,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindProgram(
     program: usize,
     stages: c_int,
 ) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindProgram",
         cmd,
@@ -1083,6 +1099,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexBuffer(
     addr: u64,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindVertexBuffer",
         cmd,
@@ -1105,6 +1122,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexAttribState(
     n: c_int,
     attribs: *const u32,
 ) {
+    crate::nvn::coverage::enter();
     // NVNvertexAttribState is 4 bytes; NVN has 16 vertex attributes (NVN_DEVICE_INFO_VERTEX_ATTRIBUTES).
     if n > AttribState::MAX as c_int {
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1129,6 +1147,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexStreamState(
     n: c_int,
     streams: *const u64,
 ) {
+    crate::nvn::coverage::enter();
     // NVNvertexStreamState is 8 bytes.
     let v = (0..n.max(0) as usize)
         .map(|i| std::ptr::read_unaligned(streams.add(i)))
@@ -1141,6 +1160,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexStreamState(
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindBlendState(cmd: usize, s: *const u64) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindBlendState",
         cmd,
@@ -1153,6 +1173,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindBlendState(cmd: usize, s: *cons
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindColorState(cmd: usize, s: *const u32) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindColorState",
         cmd,
@@ -1166,6 +1187,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindColorState(cmd: usize, s: *cons
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindChannelMaskState(cmd: usize, s: *const u32) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindChannelMaskState",
         cmd,
@@ -1178,6 +1200,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindChannelMaskState(cmd: usize, s:
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindDepthStencilState(cmd: usize, s: *const u64) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindDepthStencilState",
         cmd,
@@ -1190,6 +1213,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindDepthStencilState(cmd: usize, s
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindMultisampleState(cmd: usize, s: *const u64) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindMultisampleState",
         cmd,
@@ -1206,6 +1230,7 @@ pub unsafe extern "C" fn hle_typed_cb_Barrier(cmd: usize, bits: c_int) {
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindPolygonState(cmd: usize, s: *const u32) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindPolygonState",
         cmd,
@@ -1219,10 +1244,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindPolygonState(cmd: usize, s: *co
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetTexturePool(cmd: usize, pool: *const crate::nvn::api::NvnTexturePool) {
+    crate::nvn::coverage::enter();
     rec!("nvnCommandBufferSetTexturePool", cmd, Cmd::SetTexturePool(crate::nvn::api::texture_pool_number(pool)));
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetSamplerPool(cmd: usize, pool: *const crate::nvn::api::NvnSamplerPool) {
+    crate::nvn::coverage::enter();
     rec!("nvnCommandBufferSetSamplerPool", cmd, Cmd::SetSamplerPool(crate::nvn::api::sampler_pool_number(pool)));
 }
 #[no_mangle]
@@ -1232,6 +1259,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindTexture(
     index: c_int,
     handle: u64,
 ) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindTexture",
         cmd,
@@ -1428,6 +1456,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindUniformBuffer(
     addr: u64,
     size: usize,
 ) {
+    crate::nvn::coverage::enter();
     rec!(
         "nvnCommandBufferBindUniformBuffer",
         cmd,
@@ -1525,6 +1554,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferUpdateUniformBuffer(
     size: usize,
     data: *const u8,
 ) {
+    crate::nvn::coverage::enter();
     let d = if data.is_null() || size == 0 || size > 0x10000 {
         Vec::new()
     } else {
@@ -1840,6 +1870,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferDrawArrays(
     first: c_int,
     count: c_int,
 ) {
+    crate::nvn::coverage::enter();
     let caller = note_draw_caller(count);
     rec!(
         "nvnCommandBufferDrawArrays",
@@ -1860,6 +1891,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferDrawElements(
     count: c_int,
     index_addr: u64,
 ) {
+    crate::nvn::coverage::enter();
     let caller = note_draw_caller_at(count, index_addr);
     rec!(
         "nvnCommandBufferDrawElements",
@@ -1883,6 +1915,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferDrawElementsBaseVertex(
     index_addr: u64,
     base_vertex: c_int,
 ) {
+    crate::nvn::coverage::enter();
     let caller = note_draw_caller_at(count, index_addr);
     rec!(
         "nvnCommandBufferDrawElementsBaseVertex",
@@ -1903,6 +1936,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferCallCommands(
     n: c_int,
     handles: *const u64,
 ) {
+    crate::nvn::coverage::enter();
     let v: smallvec::SmallVec<[u64; 2]> = (0..n.max(0) as usize)
         .map(|i| std::ptr::read_unaligned(handles.add(i)))
         .collect();
@@ -1913,6 +1947,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferCallCommands(
 /// later reuse of their memory does not change the copy), each counted against this command buffer's memory.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferCopyCommands(cmd: usize, n: c_int, handles: *const u64) {
+    crate::nvn::coverage::enter();
     crate::horizon::call_log::record_hle_call("nvnCommandBufferCopyCommands");
     for i in 0..n.max(0) as usize {
         let h = std::ptr::read_unaligned(handles.add(i));

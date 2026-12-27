@@ -672,6 +672,15 @@ impl GuestMemorySpace {
     ///   ldr  x16, <rust_fn>
     ///   b    <entry stub>             ; write_hle_entry_stub
     pub fn make_hle_trampoline(&mut self, rust_fn: *const ()) -> *const () {
+        self.make_trampoline(rust_fn, false)
+    }
+
+    /// As `make_hle_trampoline`, with the guest's return address also left in x17 (nvn::coverage; not part of AOT images).
+    pub fn make_hle_trampoline_lr(&mut self, rust_fn: *const ()) -> *const () {
+        self.make_trampoline(rust_fn, true)
+    }
+
+    fn make_trampoline(&mut self, rust_fn: *const (), keep_lr: bool) -> *const () {
         // A runtime without arm64 trampolines calls the function through its adapter (hle_abi): every function bound
         // here needs one.
         if crate::guest::exec::hle_abi::adapter(rust_fn).is_none() {
@@ -692,9 +701,15 @@ impl GuestMemorySpace {
             ptr::write(lit as *mut usize, rust_fn as usize);
             ptr::write(base.add(0), 0xA9BF7BFDu32); // stp x29, x30, [sp, #-16]!
             ptr::write(base.add(1), crate::guest::exec::aot::ldr_literal(base.add(1) as usize, lit, 16));
-            let back = (self.trampoline_pool as isize - base.add(2) as isize) / 4;
-            ptr::write(base.add(2), 0x1400_0000 | (back as u32 & 0x03FF_FFFF)); // b <entry stub>
-            for w in 3..TRAMPOLINE_WORDS {
+            let at = if keep_lr {
+                ptr::write(base.add(2), 0xAA1E_03F1u32); // mov x17, x30
+                3
+            } else {
+                2
+            };
+            let back = (self.trampoline_pool as isize - base.add(at) as isize) / 4;
+            ptr::write(base.add(at), 0x1400_0000 | (back as u32 & 0x03FF_FFFF)); // b <entry stub>
+            for w in at + 1..TRAMPOLINE_WORDS {
                 ptr::write(base.add(w), 0xD420_0000u32); // brk #0
             }
         }

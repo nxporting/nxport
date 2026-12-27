@@ -8,6 +8,7 @@ use super::*;
 // one genuinely can't say which NVN function it's standing in for.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvn_generic_stub() -> usize {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvn_generic_stub");
     0
 }
@@ -151,6 +152,7 @@ pub(crate) fn known_device_info(pname: i32) -> Option<i32> {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetInteger(_device: *const (), pname: i32, v: *mut i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceGetInteger");
     if !v.is_null() {
         *v = device_info(pname);
@@ -249,6 +251,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetProcAddress(
     _device: *mut (),
     name: *const c_char,
 ) -> *const () {
+    crate::nvn::coverage::enter();
     if name.is_null() {
         return guest_entry(crate::hle!(hle_nvn_generic_stub()), "(null name)");
     }
@@ -270,6 +273,7 @@ pub fn resolve_proc(func_name: &str) -> *const () {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceBuilderSetDefaults(b: *mut [u8; 0x40]) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceBuilderSetDefaults");
     if !b.is_null() {
         std::ptr::write_bytes(b, 0, 1);
@@ -278,6 +282,7 @@ pub unsafe extern "C" fn hle_nvnDeviceBuilderSetDefaults(b: *mut [u8; 0x40]) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceBuilderSetFlags(_b: *mut [u8; 0x40], _flags: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceBuilderSetFlags");
     if !_b.is_null() {
         std::ptr::write_unaligned(_b as *mut i32, _flags);
@@ -291,6 +296,7 @@ pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColor(
     _color: *const f32,
     _format: i32,
 ) -> u8 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceRegisterFastClearColor");
     fast_clear_format(_format)
 }
@@ -298,6 +304,7 @@ pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColor(
 /// nvnDeviceRegisterFastClearColori / Colorui: as RegisterFastClearColor, for integer clear values.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColorInt(_device: usize, _color: *const i32, format: i32) -> u8 {
+    crate::nvn::coverage::enter();
     fast_clear_format(format)
 }
 
@@ -305,6 +312,7 @@ pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearColorInt(_device: usize, 
 /// value is accepted (NVN_TRUE, as the driver answers for a value it registered).
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearDepth(_device: usize, _depth: f32) -> u8 {
+    crate::nvn::coverage::enter();
     1
 }
 
@@ -316,6 +324,7 @@ fn fast_clear_format(format: i32) -> u8 {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceSetWindowOriginMode(_device: usize, mode: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceSetWindowOriginMode");
     println!(
         "[+] NVN: window origin mode = {} ({})",
@@ -331,6 +340,7 @@ pub unsafe extern "C" fn hle_nvnDeviceSetWindowOriginMode(_device: usize, mode: 
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceSetDepthMode(_device: usize, mode: i32) {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceSetDepthMode");
     println!(
         "[+] NVN: depth mode = {} ({})",
@@ -346,22 +356,26 @@ pub unsafe extern "C" fn hle_nvnDeviceSetDepthMode(_device: usize, mode: i32) {
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetDepthMode(_device: usize) -> i32 {
+    crate::nvn::coverage::enter();
     depth_mode()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetWindowOriginMode(_device: usize) -> i32 {
+    crate::nvn::coverage::enter();
     window_origin_mode()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGetCurrentTimestampInNanoseconds(_device: usize) -> u64 {
+    crate::nvn::coverage::enter();
     // Same clock the executor writes into timestamp counters (metal::write_counter).
     crate::platform::clock::now_ns()
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceBuilderGetFlags(b: *const [u8; 0x40]) -> i32 {
+    crate::nvn::coverage::enter();
     if b.is_null() {
         0
     } else {
@@ -374,6 +388,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetTimestampInNanoseconds(
     _device: usize,
     counter: *const u8,
 ) -> u64 {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnDeviceGetTimestampInNanoseconds");
     // Converts the timestamp *in the given NVNcounterData* {u64 counter, u64 timestamp}; the executor
     // (metal::write_counter) already writes nanoseconds there.
@@ -385,6 +400,7 @@ pub unsafe extern "C" fn hle_nvnDeviceGetTimestampInNanoseconds(
 
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnBootstrapLoader(name: *const c_char) -> *const () {
+    crate::nvn::coverage::enter();
     record_hle_call("hle_nvnBootstrapLoader");
     if name.is_null() {
         return std::ptr::null();
@@ -463,6 +479,7 @@ pub(crate) fn guest_entry(f: *const (), name: &str) -> *const () {
 }
 
 pub(crate) unsafe extern "C" fn hle_nvnDeviceInitialize(_device: *mut (), _params: *const ()) -> bool {
+    crate::nvn::coverage::enter();
     println!("[+] NVN: Initialized virtual Tegra X1 device on Apple Silicon Metal");
     true
 }
