@@ -208,6 +208,7 @@ fn with(f: impl FnOnce(&mut State)) {
 /// Each frame, before the windows: the document, the journal, the selection, the keyboard's shortcuts, edit mode, the
 /// free camera, and the handles and clicks in the game's picture.
 fn frame(ui: &Ui, st: &mut State, game: &Game) {
+    super::model_view::ui_frame();
     // Where the picture is drawn in the Game window (inside the bars of a game that keeps its own shape).
     (st.game, st.game_hovered) = (crate::host::workspace::picture_rect(game.area), game.hovered);
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.

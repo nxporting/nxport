@@ -13,12 +13,21 @@ pub struct Model {
     pub units: Vec<Unit>,
 }
 
-/// The actors asked for since the last refresh (the selected one and the gear it wears).
+/// The actors asked for (the selected one and the gear it wears): in the UI frame being built, and in the last one
+/// finished. The UI and the game run at their own rates: each game frame reads what the last finished UI frame asked
+/// for, so a game frame between two UI frames reads the same models.
 static WANTED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+static ASKED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static MODELS: Mutex<Vec<Model>> = Mutex::new(Vec::new());
 static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Asks for the model of `actor` to be read at the next frame; asked again each frame it is wanted.
+/// A UI frame begins (each frame the workspace is drawn): the one before it has asked for all it shows.
+pub fn ui_frame() {
+    let asked = std::mem::take(&mut *WANTED.lock().unwrap());
+    *ASKED.lock().unwrap() = asked;
+}
+
+/// Asks for the model of `actor` to be read each game frame; asked again each UI frame it is wanted. On the UI thread.
 pub fn want(actor: u64) {
     {
         let mut wanted = WANTED.lock().unwrap();
@@ -42,7 +51,8 @@ pub fn drawing() -> bool {
 }
 
 fn refresh() {
-    let actors = std::mem::take(&mut *WANTED.lock().unwrap());
+    // Not while the workspace is closed: nothing shows them then.
+    let actors = if crate::host::workspace::is_active() { ASKED.lock().unwrap().clone() } else { Vec::new() };
     let mut models = Vec::new();
     for actor in actors {
         let units = super::drawn_object::actor_units(actor).into_iter().filter_map(unit::read_unit).collect::<Vec<_>>();
