@@ -210,6 +210,10 @@ pub struct Flight {
     pub go: [f32; 2],
     /// Moves it up, or down.
     pub rise: f32,
+    /// Farther from what it looks at, or nearer; the farther, the faster the game moves it.
+    pub away: f32,
+    /// It turns about what it looks at, not where it is.
+    pub orbit: bool,
     /// How many times as fast it goes.
     pub speed: f32,
     /// Several times as fast meanwhile.
