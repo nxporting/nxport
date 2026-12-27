@@ -2993,6 +2993,11 @@ enginelib type-checks for aarch64-apple-darwin, win-worker):
   2-bit step (0.333) on 52 pixels in box (8,3)-(42,50), green off by 0.001 (one 10-bit step); alpha runs 1 -> 0.5 -> 0 over
   the triangle, so pixels near a step boundary (1/6, 1/2, 5/6) round apart when GPUs interpolate a hair differently. Not
   checked pixel by pixel. If it matters: keep alpha away from the boundaries in the scenario and re-record on Metal.
+  Checked (win-worker, 2026-12-27), closed, not the engine: the same draw's RGBA32F pass gives the same alpha on both GPUs
+  (at most 9e-8 apart), so nothing is interpolated differently. The RTX 4080 stores it in 2 bits with its boundary low:
+  alpha x 3 from 2.447 up becomes 3, where Apple's GPU stores 2. All 52 pixels are within 0.06 of a step under a
+  boundary. For the scenario to match on both: corner alphas that no pixel turns into such a value (needs Metal to
+  record it).
   TotK 1.1.2 check (win-worker, 2026-12-03, user's mods, private save copy, same input script): branch vs a main build
   of 11-25: 103 fps both at a 120 limit (record 4.7 vs 4.8 ms, GPU 4.5 ms), frames 3500 and 4100 render alike (only
   timing differs), same 3 warnings. Both panic in the Presentation Thread at exit (std thread/local.rs:429): not from
