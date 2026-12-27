@@ -612,7 +612,7 @@ path), so the morning starts from a single status.
 - (mac-worker) Metal rt_guard: --watch-size reports of fault-handler events deferred to frame end. Nothing to port.
 - 0ae0b06b (mac-worker): Metal-only refactor (innocent-victim test in one helper). Nothing to port.
 - (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
-  guard (vulkan/guard.rs): same check if it has a capacity limit.
+  guard (vulkan/guard.rs): same check if it has a capacity limit. (win-worker, 2026-12-27) Added.
 - (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
   fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - (mac-worker) 05811ebd / 1ba78eff editor: ActorModel is now a struct (model component method + Units list walk), Actor::{name, position, map_entry}; runtime actors pick as Picked::Runtime, outlined blue: outline_objects takes a colour (Vulkan outline.rs / outline_paint.rs changed, check it builds and draws blue); workspace::set_picture_fit is set from vulkan/window.rs off macOS (letterboxed picture: verify clicks land on the object on Windows).
