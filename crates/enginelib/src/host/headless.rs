@@ -113,6 +113,14 @@ pub mod ui_sdl;
 #[path = "ui_font.rs"]
 pub mod ui_font;
 
+#[cfg(windows)]
+#[path = "ui_theme.rs"]
+pub mod ui_theme;
+
+#[cfg(windows)]
+#[path = "node_canvas.rs"]
+pub mod node_canvas;
+
 /// SDL3.dll carried in the program, for the builder (a single file; re-exported as crate::sdl_library).
 #[cfg(windows)]
 #[path = "sdl_library.rs"]

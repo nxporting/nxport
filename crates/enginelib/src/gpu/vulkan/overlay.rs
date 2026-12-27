@@ -35,11 +35,17 @@ struct SlotData {
     view: vk::ImageView,
 }
 
+/// Descriptor sets (one a texture) in each pool.
+const POOL_SETS: u32 = 64;
+
 struct Gpu {
     pipeline: vk::Pipeline,
     layout: vk::PipelineLayout,
     set_layout: vk::DescriptorSetLayout,
-    pool: vk::DescriptorPool,
+    /// Pools of POOL_SETS sets each: another is made when a texture finds the last one used up.
+    pools: Vec<vk::DescriptorPool>,
+    /// Sets taken from the last pool.
+    pool_used: u32,
     sampler: vk::Sampler,
     /// Dear ImGui's textures by its snapshot id, with the id draw commands name them by.
     textures: HashMap<SnapshotTextureId, (TextureId, vk::Image)>,
@@ -65,6 +71,8 @@ thread_local! {
 /// process::exit on the present thread, whose teardown would otherwise drop it after a thread-local its drop reaches
 /// ("cannot access a Thread Local Storage value during or after destruction"; Metal's is host::overlay).
 pub(super) fn drop_thread_state() {
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+    crate::host::node_canvas::release();
     let _ = STATE.try_with(|st| st.borrow_mut().take());
 }
 
@@ -94,13 +102,6 @@ impl Gpu {
         let set_layouts = [set_layout];
         let layout = d
             .create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts), None)
-            .map_err(err)?;
-        let sizes = [
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 8 },
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: 8 },
-        ];
-        let pool = d
-            .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(8).pool_sizes(&sizes), None)
             .map_err(err)?;
         let sampler = d
             .create_sampler(
@@ -170,7 +171,8 @@ impl Gpu {
             pipeline,
             layout,
             set_layout,
-            pool,
+            pools: Vec::new(),
+            pool_used: 0,
             sampler,
             textures: HashMap::new(),
             sets: HashMap::new(),
@@ -230,6 +232,23 @@ impl Gpu {
         Ok(())
     }
 
+    /// A descriptor set for one more texture.
+    unsafe fn new_set(&mut self, d: &ash::Device) -> Result<vk::DescriptorSet, vk::Result> {
+        if self.pools.is_empty() || self.pool_used == POOL_SETS {
+            let sizes = [
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: POOL_SETS },
+                vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLER, descriptor_count: POOL_SETS },
+            ];
+            self.pools.push(d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(POOL_SETS).pool_sizes(&sizes), None)?);
+            self.pool_used = 0;
+        }
+        let layouts = [self.set_layout];
+        let pool = self.pools[self.pools.len() - 1];
+        let set = d.allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(pool).set_layouts(&layouts))?[0];
+        self.pool_used += 1;
+        Ok(set)
+    }
+
     unsafe fn create_texture(&mut self, dev: &Dev, width: u32, height: u32) -> Result<(TextureId, vk::Image), String> {
         let d = &dev.device;
         let err = |e: vk::Result| e.to_string();
@@ -259,10 +278,7 @@ impl Gpu {
                 None,
             )
             .map_err(err)?;
-        let layouts = [self.set_layout];
-        let set = d
-            .allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.pool).set_layouts(&layouts))
-            .map_err(err)?[0];
+        let set = self.new_set(d).map_err(err)?;
         let image_info = [vk::DescriptorImageInfo::default().image_view(view).image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
         let sampler_info = [vk::DescriptorImageInfo::default().sampler(self.sampler)];
         let writes = [
@@ -438,7 +454,10 @@ unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
     flags.insert(BackendFlags::RENDERER_HAS_VTX_OFFSET);
     ctx.io_mut().set_backend_flags(flags);
     let consumer = ctx.create_synchronous_renderer_consumer().map_err(|e| e.to_string())?;
-    Ok(Overlay { ctx, consumer, gpu: Gpu::new(dev, slots)? })
+    let gpu = Gpu::new(dev, slots)?;
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+    crate::host::node_canvas::register(&ctx);
+    Ok(Overlay { ctx, consumer, gpu })
 }
 
 /// Draws the overlays over `image`, a swapchain image in TRANSFER_DST_OPTIMAL with its frame's picture: the performance
