@@ -22,6 +22,8 @@ pub struct LoadedModule {
     /// The text segment (guest addresses).
     pub text: std::ops::Range<usize>,
     pub init: Option<usize>,
+    /// DT_FINI, which unloading the module calls: it runs the module's static destructors and DT_FINI_ARRAY itself.
+    pub fini: Option<usize>,
     /// DT_INIT_ARRAY's constructors (relocated), which rtld runs after DT_INIT.
     pub init_array: Vec<usize>,
     /// Defined dynamic symbols (name -> address).
@@ -249,6 +251,7 @@ pub unsafe fn load_segments(
     let mod0 = r_u32(&segs[0].1, 4) as usize;
     let rd = |a: usize| ptr::read((base + a) as *const u64);
     let mut init = None;
+    let mut fini = None;
     let mut init_array = Vec::new();
     let mut exports = std::collections::HashMap::new();
     if mod0 + 8 <= image_size
@@ -268,6 +271,7 @@ pub unsafe fn load_segments(
         let symtab = tags.get(&6).copied().unwrap_or(0);
         let strtab = tags.get(&5).copied().unwrap_or(0);
         init = tags.get(&12).map(|&v| base + v);
+        fini = tags.get(&13).map(|&v| base + v);
         let sym_name = |idx: usize| -> (String, u16, usize) {
             let s = base + symtab + idx * 24;
             let st_name = ptr::read(s as *const u32) as usize;
@@ -432,6 +436,7 @@ pub unsafe fn load_segments(
         image_size,
         text: base + text_mo..base + text_mo + text_len,
         init,
+        fini,
         init_array,
         exports,
     })
@@ -452,7 +457,7 @@ pub fn set_symbols(map: std::collections::HashMap<String, usize>) {
 /// reports. Within 1 MiB, or none.
 pub fn nearest_symbol(addr: usize) -> Option<(String, usize)> {
     let modules = RO_MODULES.lock().ok()?;
-    let all = SYMBOLS.get().into_iter().flatten().chain(modules.iter().flat_map(|(_, _, e)| e.iter()));
+    let all = SYMBOLS.get().into_iter().flatten().chain(modules.iter().flat_map(|m| m.exports.iter()));
     all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
 }
 
@@ -478,7 +483,7 @@ pub fn nearest_symbol_now(addr: usize) -> Option<(String, usize)> {
         return funcs.iter().find(|(_, a, s)| (*a..a + s).contains(&addr)).map(|(n, a, _)| (n.clone(), addr - a));
     }
     let modules = RO_MODULES.try_lock().ok()?;
-    let all = SYMBOLS.get().into_iter().flatten().chain(modules.iter().flat_map(|(_, _, e)| e.iter()));
+    let all = SYMBOLS.get().into_iter().flatten().chain(modules.iter().flat_map(|m| m.exports.iter()));
     all.filter(|(_, &a)| a <= addr && addr - a < 0x10_0000).min_by_key(|(_, &a)| addr - a).map(|(n, &a)| (n.clone(), addr - a))
 }
 
@@ -514,7 +519,7 @@ pub unsafe extern "C" fn ro_lookup_module_symbol(
     if !module.is_null() && !name.is_null() {
         let image = (*module).image as usize;
         let n = std::ffi::CStr::from_ptr(name).to_string_lossy();
-        if let Some(a) = RO_MODULES.lock().unwrap().iter().find(|(i, _, _)| *i == image).and_then(|(_, _, e)| e.get(n.as_ref()).copied()) {
+        if let Some(a) = RO_MODULES.lock().unwrap().iter().find(|m| m.image == image).and_then(|m| m.exports.get(n.as_ref()).copied()) {
             if !out.is_null() {
                 *out = a;
             }
@@ -558,9 +563,15 @@ pub struct RoLoader {
 static RO_LOADER: std::sync::OnceLock<RoLoader> = std::sync::OnceLock::new();
 /// Where the next run-time module is mapped (after main's module gap, or near it).
 static RO_NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Modules loaded at run time: (image the game passed, base, exports), newest last.
-static RO_MODULES: std::sync::Mutex<Vec<(usize, usize, std::collections::HashMap<String, usize>)>> =
-    std::sync::Mutex::new(Vec::new());
+/// A module loaded at run time.
+struct RoLoaded {
+    /// The image the game passed.
+    image: usize,
+    fini: Option<usize>,
+    exports: std::collections::HashMap<String, usize>,
+}
+/// Modules loaded at run time, newest last.
+static RO_MODULES: std::sync::Mutex<Vec<RoLoaded>> = std::sync::Mutex::new(Vec::new());
 
 /// Every module's image range (main, the SDK, modules loaded beside them): what GetExceptionInfo searches.
 static MODULE_RANGES: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
@@ -715,7 +726,7 @@ pub unsafe fn ro_map(image: *const u8) -> Result<(String, LoadedModule), String>
     let name = slot.map_or_else(|| format!("nro{index}"), |s| s.name.clone());
     // rtld's global scope: main's definitions and imports, the SDK's, what horizon::sdk binds, then earlier modules.
     let resolve = |n: &str| -> Option<usize> {
-        lookup(n).or_else(|| RO_MODULES.lock().unwrap().iter().rev().find_map(|(_, _, e)| e.get(n).copied()))
+        lookup(n).or_else(|| RO_MODULES.lock().unwrap().iter().rev().find_map(|m| m.exports.get(n).copied()))
     };
     let hint = slot.map_or_else(|| RO_NEXT.load(std::sync::atomic::Ordering::Relaxed), |s| s.hint);
     let m = load_segments(&name, segs, bss, hint, &resolve, l.svc_entry, l.unresolved, true)?;
@@ -726,7 +737,7 @@ pub unsafe fn ro_map(image: *const u8) -> Result<(String, LoadedModule), String>
         }
     }
     println!("[+] nn::ro::LoadModule: {name} at {:#x} ({} exports)", m.base, m.exports.len());
-    RO_MODULES.lock().unwrap().push((image as usize, m.base, m.exports.clone()));
+    RO_MODULES.lock().unwrap().push(RoLoaded { image: image as usize, fini: m.fini, exports: m.exports.clone() });
     Ok((name, m))
 }
 
@@ -785,13 +796,20 @@ pub unsafe extern "C" fn ro_load_module_sdk19(
     ro_load_module(rm, image, buf, size, flag)
 }
 
-/// nn::ro::UnloadModule: the module's exports stop resolving (lookups and later modules' imports). Its memory stays
-/// mapped: code it handed out (callbacks, vtables) may still be reached.
+/// nn::ro::UnloadModule: the module's finaliser runs (its static destructors take what they registered back out of the
+/// game's own lists: the next load of the module puts the same objects at the same addresses), then its exports stop
+/// resolving (lookups and later modules' imports). Its memory stays mapped: code it handed out (callbacks, vtables) may
+/// still be reached.
 pub unsafe extern "C" fn ro_unload_module(rm: *mut RoModule) {
     if !rm.is_null() {
         let image = (*rm).module as usize;
         if image != 0 {
-            RO_MODULES.lock().unwrap().retain(|(i, _, _)| *i != image);
+            // Not under the lock: destructors may look symbols up.
+            let fini = RO_MODULES.lock().unwrap().iter().find(|m| m.image == image).and_then(|m| m.fini);
+            if let Some(fini) = fini {
+                crate::guest::call(fini, &[]);
+            }
+            RO_MODULES.lock().unwrap().retain(|m| m.image != image);
         }
         (*rm).state = 0;
         (*rm).module = std::ptr::null_mut();

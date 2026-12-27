@@ -642,6 +642,15 @@ path), so the morning starts from a single status.
   - (win-worker, 2026-12-27) At 61ebdd57 on an RTX 4080 all of these match their references: geometry, wide_lines, provoking_vertex,
     provoking_vertex_first, vertex_bounds, vertex_writes, and the rest but `formats` (known). Scenario captures made before 54437e4d
     crash gpu-replay (the renumbered commands): write them again. 367 tests pass.
+- **win-worker, 2026-12-27: Jamboree v0 plays a minigame to its end on Windows** (Domination: practice, the round, the podium, on to turn
+  two; --headless with live input). Then it hung at the second minigame, and the cause is shared code, so the Mac has it too:
+  - nn::ro::UnloadModule never called the module's DT_FINI. An NRO keeps its own __cxa_atexit list and _fini runs it; Jamboree's
+    modules unlink their rtti::Typeinfo objects from main's tree there. mgInst loaded a second time put the same object into the list
+    again, its next pointing to itself, and guest-main searched that list (main+0x4d5c0) for ever. Now unloading calls it, and
+    __nnmusl_fini_dso is bound (it reached the SDK's, which never saw our __nnmusl_init_dso).
+  - __nnmusl_init_dso of a module without thread-local data (every NRO of Jamboree) replaced main's TLS template with an empty one:
+    threads made later started without main's 16 bytes of .tdata. Not seen to break anything. An NRO with data of its own still
+    replaces main's: it needs a block per module (none seen yet).
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running

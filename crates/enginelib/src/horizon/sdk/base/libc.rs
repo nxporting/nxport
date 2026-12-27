@@ -23,6 +23,7 @@ pub(super) static TABLE: &[Entry] = &[
     Entry("rmdir", func!(crate::horizon::fs::posix::rmdir(_))),
     Entry("unlink", func!(crate::horizon::fs::posix::unlink(_))),
     Entry("__nnmusl_init_dso", func!(crate::horizon::cxx::hle_nnmusl_init_dso(_, _, _, _, _, _, _, _))),
+    Entry("__nnmusl_fini_dso", func!(crate::horizon::cxx::hle_nnmusl_fini_dso())),
     Entry("__syscall_cond_broadcast", func!(crate::guest::newlib::sys_cond_broadcast(_))),
     Entry("__syscall_cond_signal", func!(crate::guest::newlib::sys_cond_signal(_))),
     Entry("__syscall_cond_wait", func!(crate::guest::newlib::sys_cond_wait(_, _, _))),
