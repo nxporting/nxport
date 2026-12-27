@@ -72,6 +72,18 @@ impl Occlusion {
         self.buf.clone()
     }
 
+    /// The next slot of the ring, reading 0: Metal leaves a slot no fragment was counted in as it was, with the count of its
+    /// last use.
+    pub(super) fn take_slot(&mut self) -> usize {
+        let s = self.next;
+        self.next = (s + 1) % Self::SLOTS;
+        if let Some(buf) = &self.buf {
+            // SAFETY: s < SLOTS, the buffer's length; the GPU is done with the slot's last use, a whole ring ago.
+            unsafe { (buf.contents().as_ptr() as *mut u64).add(s).write(0) };
+        }
+        s
+    }
+
     pub(super) fn resolve(&self, reports: Vec<(Vec<usize>, u64)>) {
         if let Some(buf) = &self.buf {
             resolve_occlusion(buf, &reports);
@@ -212,8 +224,7 @@ impl Gfx {
             return;
         }
         let Some(enc) = st.enc.clone() else { return };
-        let s = st.occl.next;
-        st.occl.next = (s + 1) % Occlusion::SLOTS;
+        let s = st.occl.take_slot();
         enc.push(issuer::Op::Visibility(
             objc2_metal::MTLVisibilityResultMode::Counting,
             s * 8,

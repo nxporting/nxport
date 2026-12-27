@@ -52,6 +52,17 @@ impl Actor {
         }
     }
 
+    /// Whether it is an actor: the game's registry of actors also holds its systems' own processes (chemistry, physics),
+    /// which have none of an actor's members. Asked of the object itself, by the class check its method table begins with.
+    /// # Safety
+    /// A live object of the registry, on one of the game's threads.
+    pub unsafe fn is_actor(&self) -> bool {
+        let Some(class) = AT.get().and_then(|a| a.class) else { return true };
+        let info = crate::guest::memory::load::<u64>(crate::guest::loader::main_base() as u64 + class);
+        let is_derived_from = crate::guest::memory::load::<u64>(crate::guest::memory::load(self.0));
+        crate::guest::call(is_derived_from as usize, &[self.0, info]) != 0
+    }
+
     /// Its type name (the actor's own, e.g. "NpcIdolNewsA").
     pub fn name(&self) -> Option<String> {
         let p = read_u64(self.0 + IDENTITY_AT.get()?.name).filter(|&p| p != 0)?;
@@ -115,6 +126,8 @@ pub struct At {
     pub pause_groups: [u64; 2],
     /// requestDelete(reason) (main + offset).
     pub request_delete: usize,
+    /// Main's pointer to the class identity of an actor, which its class check is asked with; None where it is not known.
+    pub class: Option<u64>,
 }
 
 pub static AT: Given<At> = Given::new();

@@ -1,14 +1,15 @@
 // What is drawn at a place of the game's picture (the editor's click), found as agl's own picking finds it: agl's
 // screen_pick program draws each pickable object writing its id, under the depth test and its alpha test, and the id
 // left at the place is the object picked. Here the pickable objects are the draws the game names an object for
-// (Cmd::Object) into the world's view: the depth texture, made over the memory the game's view record names, that the
-// world was drawn into by the time the game's pass reading it begins (Cmd::MainViewDepth). For one frame each named draw
-// into that memory is made once more, the same draw with its own stages, into a pick pass of one pixel at the place:
-// colour images of its own, and a depth image per texture drawn into over that memory, cleared to the far value before
-// its first draw, so the depth test runs among that view's draws only. Each repeat is counted by an occlusion query: a
-// draw whose fragment passed would have left its id there, so the last of the world's that passed is the object picked.
-// The game's fragment stages run, so what they discard is not picked. The world's depth at the place is read at the end
-// of that frame (the editor makes the place clicked of it).
+// (Cmd::Object), and those it names none for that write depth (the ground: what it covers is not seen), into the
+// world's view: the depth texture, made over the memory the game's view record names, that the world was drawn into by
+// the time the game's pass reading it begins (Cmd::MainViewDepth). For one frame each such draw into that memory is
+// made once more, the same draw with its own stages, into a pick pass of one pixel at the place: colour images of its
+// own, and a depth image per texture drawn into over that memory, cleared to the far value before its first draw, so
+// the depth test runs among that view's draws only. Each repeat is counted by an occlusion query: a draw whose fragment
+// passed would have left its id there, so the last of the world's that passed is the object picked. The game's fragment
+// stages run, so what they discard is not picked. The world's depth at the place is read at the end of that frame (the
+// editor makes the place clicked of it).
 
 use super::*;
 
@@ -182,7 +183,8 @@ impl Ctx {
             }
             return;
         }
-        if self.st.object == 0 || p.probes.len() as u32 >= PROBES {
+        let bits = self.st.depth_stencil.unwrap_or_else(state::default_depth_stencil);
+        if (self.st.object == 0 && bits & 3 != 3) || p.probes.len() as u32 >= PROBES {
             return;
         }
         let Some(main_storage) = *MAIN.lock().unwrap() else { return };
@@ -235,7 +237,6 @@ impl Ctx {
         if pick_colors.iter().any(|c| matches!(c, Some(None))) {
             return;
         }
-        let bits = self.st.depth_stencil.unwrap_or_else(state::default_depth_stencil);
         // The far value of the draw's depth test: what passes every first fragment.
         let far = if matches!(state::compare((bits >> 2) & 0xf), vk::CompareOp::GREATER | vk::CompareOp::GREATER_OR_EQUAL) { 0.0 } else { 1.0 };
         let mut blocks: Vec<u64> = self.st.uniforms.fixed.iter().flatten().flatten().map(|&(at, _)| at).collect();
@@ -342,16 +343,16 @@ impl Ctx {
         // They are of one view, at one rectangle; draws at more than one are of more than one view, whose pixels at the
         // place are not the same place, and nothing is picked from that frame.
         let world: Vec<usize> = (0..count).filter(|&i| Some(p.probes[i].size) == p.world_size).collect();
-        let mut rects: Vec<(i32, i32, i32, i32)> = world.iter().map(|&i| p.probes[i].viewport).collect();
+        let mut rects: Vec<(i32, i32, i32, i32)> = world.iter().filter(|&&i| p.probes[i].object != 0).map(|&i| p.probes[i].viewport).collect();
         rects.sort_unstable();
         rects.dedup();
-        let seen = world.iter().rev().copied().find(|&i| passed[i] > 0).filter(|_| rects.len() == 1);
+        let seen = world.iter().rev().copied().find(|&i| passed[i] > 0).filter(|_| rects.len() == 1).filter(|&i| p.probes[i].object != 0);
         let depth = world.first().and_then(|&i| self.depth_texel(p.probes[i].depth_at)).unwrap_or(1.0);
         let mut others: Vec<(i32, i32)> = p.probes.iter().map(|q| q.size).filter(|&s| Some(s) != p.world_size).collect();
         others.sort_unstable();
         others.dedup();
         println!(
-            "[vulkan] pick at ({:.3}, {:.3}): world depth {:?}, {} of its named draws repeated at {:?}, {} passed, seen {:#x}, depth {depth:.6}; other textures over its memory {:?}{}",
+            "[vulkan] pick at ({:.3}, {:.3}): world depth {:?}, {} of its draws repeated at {:?}, {} passed, seen {:#x}, depth {depth:.6}; other textures over its memory {:?}{}",
             p.at[0],
             p.at[1],
             p.world_size,

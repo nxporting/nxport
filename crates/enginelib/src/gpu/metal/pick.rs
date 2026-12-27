@@ -1,10 +1,11 @@
 // What is drawn at a place of the game's picture (the editor's click), found as agl's own picking finds it (its
 // screen_pick program draws each pickable object writing its id under the depth test and its alpha test; the id left at
-// the place is the object picked). For one frame each draw the game names an object for (Cmd::Object) is made once more
-// right before it, of that one pixel, with its own stages and the depth and stencil tests it is drawn with, writing no
-// depth or stencil, counted into a visibility slot of its own: it passes where its fragment would be left there at that
-// point of the frame. Of the draws into the world's depth target, the last that passed is the object seen. The world's
-// depth at the place is read at the end of the frame (the editor makes the place clicked of it).
+// the place is the object picked). For one frame each draw the game names an object for (Cmd::Object), and each it names
+// none for that writes depth (the ground: what it covers is not seen), is made once more right before it, of that one
+// pixel, with its own stages and the depth and stencil tests it is drawn with, writing no depth or stencil, counted into
+// a visibility slot of its own: it passes where its fragment would be left there at that point of the frame. Of the draws
+// into the world's depth target, the last that passed is the one seen. The world's depth at the place is read at the end
+// of the frame (the editor makes the place clicked of it).
 
 use objc2_metal::{MTLBlitCommandEncoder, MTLBlitOption, MTLCommandEncoder, MTLOrigin, MTLSize};
 
@@ -22,6 +23,11 @@ const STENCIL_OPS: [u32; 6] = [7 + 4, 7 + 8, 7 + 12, 23 + 4, 23 + 8, 23 + 12];
 /// NVN depth-stencil bits `bits` with their tests kept and nothing written (no depth write, every stencil op KEEP).
 fn testing_only(bits: u64) -> u64 {
     STENCIL_OPS.iter().fold(bits & !(1 << 1), |b, &at| b & !(0xf << at) | STENCIL_KEEP << at)
+}
+
+/// Whether NVN depth-stencil bits `bits` leave a drawn fragment's depth (the test on, and the write).
+fn writes_depth(bits: u64) -> bool {
+    bits & 3 == 3
 }
 
 pub(super) struct Pick {
@@ -67,7 +73,8 @@ impl Gfx {
         }
         let Some(p) = st.pick.as_ref().filter(|p| p.frame == presented_frames()) else { return };
         // The views of the world have colours and depth; its shadows no colours.
-        if st.object == 0 || st.colors.is_empty() || st.depth.is_none() || p.probes.len() >= PROBES {
+        let covers = st.object != 0 || writes_depth(st.depth_stencil);
+        if !covers || st.colors.is_empty() || st.depth.is_none() || p.probes.len() >= PROBES {
             return;
         }
         let pixel = (x + (p.at[0] * w as f32) as i32, y + (p.at[1] * h as f32) as i32, 1, 1);
@@ -99,8 +106,7 @@ impl Gfx {
         let object = st.object;
         let storage = depth_storage(st);
         let blocks: Vec<u64> = st.uniform_buffers.iter().map(|(_, &(at, _))| at).collect();
-        let slot = st.occl.next;
-        st.occl.next = (slot + 1) % occlusion::Occlusion::SLOTS;
+        let slot = st.occl.take_slot();
         let Some(p) = st.pick.as_mut() else { return };
         let key = translated::root_id(&target);
         if !p.targets.iter().any(|t| t.0 == key) {

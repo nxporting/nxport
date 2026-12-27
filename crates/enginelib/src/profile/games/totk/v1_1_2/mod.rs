@@ -311,6 +311,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         pre_actor: 0x370,
         pause_groups: [0x3f4, 0x3f8],
         request_delete: 0x8126f0,
+        // What the class check of a map object's actor (main+0x245381c) compares with.
+        class: Some(0x462ac70),
     });
     // The logic graph an actor runs: from the actor through three objects to the instance, which points back; the driver's
     // contexts, nodes and node table (TotK 1.1.2, main+0x746370 and main+0x7e659c read them).

@@ -28,7 +28,7 @@ impl ActorMgr {
         read_u32(self.0 + AT.get()?.registry_count)
     }
 
-    /// Every actor its registry holds, under the registry's lock, as the game's own code takes it.
+    /// Every actor its registry holds (not the systems' processes in it), under the registry's lock, as the game's own code takes it.
     /// # Safety
     /// On one of the game's threads.
     pub unsafe fn each(&self, mut f: impl FnMut(Actor)) {
@@ -46,7 +46,10 @@ impl ActorMgr {
             nodes.extend([load::<u64>(node + at.node_left), load::<u64>(node + at.node_right)]);
             let mut chain = node - at.actor_type_node + at.actor_chain;
             while chain != 0 && seen < count {
-                f(Actor(chain - at.actor_chain));
+                let actor = Actor(chain - at.actor_chain);
+                if actor.is_actor() {
+                    f(actor);
+                }
                 seen += 1;
                 chain = load::<u64>(chain + at.chain_next);
             }
