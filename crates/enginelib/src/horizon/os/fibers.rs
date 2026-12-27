@@ -22,6 +22,33 @@ extern "system" {
     fn DeleteFiber(fiber: *mut c_void);
 }
 
+/// nn::os::FiberType, the same in SDK 0.12.14 to 18.3.1. Games read its state in place (inlined checks for a finished
+/// fiber), so it is kept as the SDK's functions keep it.
+#[repr(C)]
+struct FiberType {
+    _reserved: [u8; 0x20],
+    state: u8,
+    /// Its stack is mapped a second time; `stack` is then that mapping.
+    alias_stack: bool,
+    function: u64,
+    argument: u64,
+    original_stack: u64,
+    stack: u64,
+    stack_size: u64,
+}
+
+const _: () = {
+    assert!(std::mem::offset_of!(FiberType, state) == 0x20);
+    assert!(std::mem::offset_of!(FiberType, function) == 0x28);
+    assert!(std::mem::offset_of!(FiberType, stack_size) == 0x48);
+};
+
+/// FiberType's states. Only a ready one can be switched to: a finished one has to be initialized again.
+const NOT_INITIALIZED: u8 = 0;
+const READY: u8 = 1;
+const RUNNING: u8 = 2;
+const FINISHED: u8 = 4;
+
 /// Host stack reserved for each fiber: lifted code nests as deeply as the guest's (a guest thread gets 256 MiB).
 const HOST_STACK: usize = 64 << 20;
 
@@ -79,6 +106,14 @@ pub(crate) unsafe extern "C" fn initialize_fiber(fiber: *mut u8, function: u64, 
     if fiber.is_null() {
         return;
     }
+    let record = fiber as *mut FiberType;
+    (*record).state = READY;
+    (*record).alias_stack = false;
+    (*record).function = function;
+    (*record).argument = argument;
+    (*record).original_stack = stack;
+    (*record).stack = stack;
+    (*record).stack_size = stack_size;
     let stack_top = (stack + stack_size) & !15;
     let old = with_fibers(|m| m.insert(fiber as usize, Fiber { function, argument, stack_top, host: 0, saved: None }));
     // Made again after it finished: its host fiber is parked where it ended (fiber_main), not running.
@@ -88,6 +123,10 @@ pub(crate) unsafe extern "C" fn initialize_fiber(fiber: *mut u8, function: u64, 
 }
 
 pub(crate) unsafe extern "C" fn finalize_fiber(fiber: *mut u8) {
+    if fiber.is_null() {
+        return;
+    }
+    (*(fiber as *mut FiberType)).state = NOT_INITIALIZED;
     let gone = with_fibers(|m| m.remove(&(fiber as usize)));
     if let Some(f) = gone.filter(|f| f.host != 0) {
         DeleteFiber(f.host as *mut c_void);
@@ -99,6 +138,15 @@ pub(crate) unsafe extern "C" fn switch_to_fiber(to: *mut u8) {
     let to = to as usize;
     if to == from {
         return;
+    }
+    if to != 0 {
+        let state = (*(to as *const FiberType)).state;
+        assert!(state == READY, "SwitchToFiber: fiber {to:#x} is not ready to run (state {state})");
+        (*(to as *mut FiberType)).state = RUNNING;
+    }
+    // One whose function returned stays finished.
+    if from != 0 && (*(from as *const FiberType)).state == RUNNING {
+        (*(from as *mut FiberType)).state = READY;
     }
     if THREAD_HOST.with(Cell::get) == 0 {
         THREAD_HOST.with(|h| h.set(ConvertThreadToFiber(std::ptr::null_mut()) as usize));
@@ -141,19 +189,18 @@ unsafe fn resume(me: usize) {
     }
 }
 
-/// A fiber's host entry: its function on its guest stack, then the fiber that returns (a fiber never ends).
+/// A fiber's host entry: its function on its guest stack, then the fiber that returns. The finished fiber's host fiber
+/// stays parked in that switch until InitializeFiber or FinalizeFiber deletes it.
 unsafe extern "system" fn fiber_main(param: *mut c_void) {
     let me = param as usize;
-    // A fiber whose function returned runs it again from the start when next switched to: Jamboree's job fibers return
-    // to the thread after each job and are switched to again without InitializeFiber.
-    loop {
-        let (function, argument, stack_top) = with_fibers(|m| m.get(&me).map(|f| (f.function, f.argument, f.stack_top))).expect("fiber");
-        let cpu = crate::guest::exec::lifted::thread_cpu();
-        // The thread's registers (TLS pointers, FP control) with a fresh stack and no frame.
-        cpu.sp = stack_top;
-        cpu.x[29] = 0;
-        // The fiber to go on with; none: the thread's own context (where GetCurrentFiber is null).
-        let next = crate::guest::exec::lifted::library().call(cpu, function, &[argument]);
-        switch_to_fiber(next as *mut u8);
-    }
+    let (function, argument, stack_top) = with_fibers(|m| m.get(&me).map(|f| (f.function, f.argument, f.stack_top))).expect("fiber");
+    let cpu = crate::guest::exec::lifted::thread_cpu();
+    // The thread's registers (TLS pointers, FP control) with a fresh stack and no frame.
+    cpu.sp = stack_top;
+    cpu.x[29] = 0;
+    // The fiber to go on with; none: the thread's own context (where GetCurrentFiber is null).
+    let next = crate::guest::exec::lifted::library().call(cpu, function, &[argument]);
+    (*(me as *mut FiberType)).state = FINISHED;
+    switch_to_fiber(next as *mut u8);
+    unreachable!("a finished fiber was switched to");
 }

@@ -1224,9 +1224,23 @@ path), so the morning starts from a single status.
     Vulkan's refresh uploaded once. Metal finds them by the texture's dirty mark; Vulkan now asks
     nvn::api::no_access_write_order (texture_write_texels records it after the texels are in place). Plays right. It
     runs at 57 fps on average, 53 in its first minute: an upload is about 10 ms every other frame, and the software
-    decoder takes 27 to 31 ms a frame on the game's thread. **Open:** a GPU conversion for these uploads.
+    decoder takes 27 to 31 ms a frame on the game's thread. With block-linear copies done GOB by GOB and uploads read
+    straight into staging memory (same day) it holds 59.9 fps, recording about 5.1 ms a frame (8.0 to 8.6 before), so a
+    GPU conversion is not needed for it. The 3D scene before the title still runs at 40 fps here.
     mac-worker, to consider: mark_dirty runs before the texels are written, so an executor lookup in between takes the
     mark and uploads the old picture (read in the code, not seen).
+  - Jamboree stayed on a white screen after L+R at the title on Windows, 2026-12-27 (win-worker; fixed): the front
+    menu waits for a bex fiber to be completed, which the game reads from nn::os::FiberType's own state byte (+0x20).
+    horizon/os/fibers.rs kept its fibers in a table of its own and never wrote the record. It now keeps the record as
+    the SDK does (same layout in the SDKs of BotW, SMO, Kirby FL, TotK, Jamboree and Among Us); switching to a fiber
+    that is not ready stops with a message, as the SDK aborts. A finished fiber no longer starts over: the game had only
+    switched to it again because it did not look finished. v0 now goes through the player count, the character
+    select and into the plaza tutorial at 60 fps, 31000 frames. Windows only; Apple runs the SDK's own fibers.
+  - **Open** (win-worker, on it): from the character select on, very large brown and dark red polygons cover the picture
+    wherever Mario is shown (Jamboree v0, Vulkan). The rest of the plaza draws right.
+  - Seen in the same runs: `--capture-frame` hangs Jamboree at the captured frame on Vulkan (not looked into;
+    `--history-dump-at` works), and nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M calls, log
+    noise only: handles are reused by address).
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the
