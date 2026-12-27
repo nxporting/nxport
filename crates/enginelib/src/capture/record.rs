@@ -247,11 +247,20 @@ pub(crate) fn write_capture(
     let mut unreadable = 0u64;
     for &(s, e) in &ranges {
         mw.begin_range(s, e - s)?;
+        // Readable up to here: asked once for a whole run of pages, as each answer costs time by the run's length.
+        #[cfg(not(nx_native))]
+        let mut readable_to = s as usize;
         for p in (s..e).step_by(PAGE) {
             #[cfg(nx_native)]
             let ok = unsafe { crate::guest::exec::crash_handler::readable_len(p as usize, PAGE) } == PAGE;
             #[cfg(not(nx_native))]
-            let ok = crate::platform::os::readable_len(p as usize, PAGE) == PAGE;
+            let ok = {
+                let page_end = p as usize + PAGE;
+                if page_end > readable_to {
+                    readable_to = p as usize + crate::platform::os::readable_len(p as usize, (e - p) as usize);
+                }
+                page_end <= readable_to
+            };
             if ok {
                 unsafe { crate::platform::os::ensure_committed(p as usize, PAGE) }; // it may be written to a file as it is
                 mw.page(Some(unsafe { std::slice::from_raw_parts(p as *const u8, PAGE) }))?;
