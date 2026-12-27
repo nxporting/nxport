@@ -880,7 +880,7 @@ pub(super) fn frustum(view: &[f32; 12], projection: &[f32; 16]) -> ([[f32; 4]; 5
     let row = |r: usize| -> [f32; 4] { std::array::from_fn(|c| projection[r * 4 + c]) };
     let (x, y, w) = (row(0), row(1), row(3));
     let add = |a: [f32; 4], b: [f32; 4], s: f32| -> [f32; 4] { std::array::from_fn(|c| a[c] * s + b[c]) };
-    ([add(x, w, 1.0), add(x, w, -1.0).map(|v| -v), add(y, w, 1.0), add(y, w, -1.0).map(|v| -v), w], *view)
+    ([add(x, w, 1.0), add(x, w, -1.0), add(y, w, 1.0), add(y, w, -1.0), w], *view)
 }
 
 /// Whether a sphere (world center and radius) is not wholly outside the view volume.
@@ -964,4 +964,21 @@ pub struct At {
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    #[test]
+    fn view_volume_holds_what_is_ahead() {
+        // A camera at the origin looking down -z, 90 degrees wide and high.
+        let view = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let projection = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -0.2, 0.0, 0.0, -1.0, 0.0];
+        let planes = frustum(&view, &projection);
+        for center in [[0.0, 0.0, -10.0], [9.0, 0.0, -10.0], [-9.0, 0.0, -10.0], [0.0, 9.0, -10.0], [0.0, -9.0, -10.0], [10.5, 0.0, -10.0]] {
+            assert!(in_view(&planes, center, 1.0), "{center:?}");
+        }
+        for center in [[0.0, 0.0, 10.0], [15.0, 0.0, -10.0], [-15.0, 0.0, -10.0], [0.0, 15.0, -10.0], [0.0, -15.0, -10.0]] {
+            assert!(!in_view(&planes, center, 1.0), "{center:?}");
+        }
+    }
+}
