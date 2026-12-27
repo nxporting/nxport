@@ -1348,51 +1348,24 @@ impl Textures {
         let Some(info) = layout::format_info(p.format) else { return };
         let lay = layout::compute_layout(p);
         let linear = p.flags & 0x10 != 0 || p.flags & 0x40 != 0;
-        let mut data: Vec<u8> = Vec::new();
-        let mut regions = Vec::new();
+        // Every level and layer: where it lies in the staging memory, and its copy into the image.
+        let mut len = 0usize;
+        let mut parts = Vec::new();
         let is3d = p.target == layout::NVN_TARGET_3D;
         let levels = if linear { 1 } else { img.levels };
         let layers = if is3d { 1 } else { img.layers };
         for layer in 0..layers {
-            let slice = layer as usize * lay.layer_stride as usize;
             for level in 0..levels {
                 let lw = (img.extent.width >> level).max(1) as usize;
                 let lh = (img.extent.height >> level).max(1) as usize;
                 let ld = if is3d { (img.extent.depth >> level).max(1) as usize } else { 1 };
                 let (wb, hb) = (lw.div_ceil(info.block_w as usize), lh.div_ceil(info.block_h as usize));
                 let bpr = wb * info.bytes as usize;
-                let off = data.len();
-                data.resize(off + bpr * hb * ld, 0);
-                let ok = if is3d {
-                    layout::read_texels_3d(d.storage as *const u8, p, level as usize, data[off..].as_mut_ptr())
-                } else if linear {
-                    let pitch = if p.stride > 0 { p.stride as usize } else { bpr };
-                    for r in 0..hb {
-                        std::ptr::copy_nonoverlapping(
-                            (d.storage + slice + r * pitch) as *const u8,
-                            data[off + r * bpr..].as_mut_ptr(),
-                            bpr,
-                        );
-                    }
-                    true
-                } else {
-                    layout::read_texels_2d(
-                        d.storage as *const u8,
-                        slice,
-                        p,
-                        level as usize,
-                        0,
-                        0,
-                        lw as i32,
-                        lh as i32,
-                        data[off..].as_mut_ptr(),
-                    )
-                };
-                if !ok {
-                    data.truncate(off);
-                    continue;
-                }
-                regions.push(
+                let off = len;
+                // Copies must start on a texel block boundary.
+                len = (off + bpr * hb * ld).next_multiple_of(16);
+                parts.push((
+                    (bpr, hb),
                     vk::BufferImageCopy::default()
                         .buffer_offset(off as u64)
                         .image_subresource(
@@ -1403,14 +1376,36 @@ impl Textures {
                                 .layer_count(1),
                         )
                         .image_extent(vk::Extent3D { width: lw as u32, height: lh as u32, depth: ld as u32 }),
-                );
-                // Copies must start on a texel block boundary.
-                data.resize(data.len().next_multiple_of(16), 0);
+                ));
             }
         }
-        if regions.is_empty() {
+        if parts.is_empty() {
             return;
         }
+        // Reads each into `out` (`len` bytes); what it returns are the copies of those the layout has.
+        let read = |out: *mut u8| -> Vec<vk::BufferImageCopy> {
+            let mut regions = Vec::with_capacity(parts.len());
+            for &((bpr, hb), region) in &parts {
+                let (level, e) = (region.image_subresource.mip_level as usize, region.image_extent);
+                let slice = region.image_subresource.base_array_layer as usize * lay.layer_stride as usize;
+                let out = out.add(region.buffer_offset as usize);
+                let ok = if is3d {
+                    layout::read_texels_3d(d.storage as *const u8, p, level, out)
+                } else if linear {
+                    let pitch = if p.stride > 0 { p.stride as usize } else { bpr };
+                    for r in 0..hb {
+                        std::ptr::copy_nonoverlapping((d.storage + slice + r * pitch) as *const u8, out.add(r * bpr), bpr);
+                    }
+                    true
+                } else {
+                    layout::read_texels_2d(d.storage as *const u8, slice, p, level, 0, 0, e.width as i32, e.height as i32, out)
+                };
+                if ok {
+                    regions.push(region);
+                }
+            }
+            regions
+        };
         // Only the refresh of CPU-writable memory compares them.
         let banded = img.cpu_writable.1 && levels == 1 && layers == 1 && !is3d && !linear;
         let bands = if banded { band_hashes(d).unwrap_or_default() } else { Vec::new() };
@@ -1420,14 +1415,22 @@ impl Textures {
         let Some(img) = self.images.get(d) else { return };
         if super::astc::is_astc(p.format) && img.format == vk::Format::R8G8B8A8_UNORM {
             let (bw, bh) = (info.block_w as u32, info.block_h as u32);
-            self.upload_astc(dev, d, &data, &regions, bw, bh);
+            let mut data = vec![0u8; len];
+            let regions = read(data.as_mut_ptr());
+            if !regions.is_empty() {
+                self.upload_astc(dev, d, &data, &regions, bw, bh);
+            }
             return;
         }
         let image = img.image;
-        let Ok(staging) = self.staging(dev, data.len()) else { return };
+        let Ok(staging) = self.staging(dev, len) else { return };
+        let regions = read(staging.ptr);
+        if regions.is_empty() {
+            self.recycle_staging(dev, staging);
+            return;
+        }
         super::hitch_add(super::HITCH_UPLOADS, 1);
-        super::hitch_add(super::HITCH_UPLOAD_BYTES, data.len() as u64);
-        std::ptr::copy_nonoverlapping(data.as_ptr(), staging.ptr, data.len());
+        super::hitch_add(super::HITCH_UPLOAD_BYTES, len as u64);
         let batched = self.batch.is_some();
         self.record(dev, |cb| {
             // Submits still in flight may read the old contents.
