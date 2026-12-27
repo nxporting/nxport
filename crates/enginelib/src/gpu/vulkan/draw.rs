@@ -872,7 +872,8 @@ impl Ctx {
             for (k, n) in self.dispatch_size.iter().enumerate() {
                 c[0x200 + 4 * k..0x204 + 4 * k].copy_from_slice(&n.to_le_bytes());
             }
-            for i in 0..14 {
+            // 16 uniform descriptors (0x210..0x310), then the storage ones.
+            for i in 0..16 {
                 if let Some((addr, size)) = self.st.uniforms.get(5, i) {
                     let o = 0x210 + 0x10 * i as usize;
                     c[o..o + 8].copy_from_slice(&addr.to_le_bytes());
