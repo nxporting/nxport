@@ -83,7 +83,11 @@ fn update() {
     super::live_edits::track_runtime(runtime);
     if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
-        *PICKED.lock().unwrap() = Some(of_drawn(drawn, &blocks));
+        let picked = of_drawn(drawn, &blocks);
+        if crate::settings::get().log.log_picks {
+            log_pick(drawn, _depth, &blocks, picked);
+        }
+        *PICKED.lock().unwrap() = Some(picked);
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());
     let now = selected.and_then(|(id, hash)| {
@@ -133,11 +137,39 @@ pub fn picked() -> Option<Option<super::objects::Picked>> {
 
 /// Picks what is at a place of the picture (x right, y up, from -1 to 1). On the game's thread.
 pub fn pick(at: [f32; 2]) {
+    *PICK_AT.lock().unwrap() = at;
     let Some(backend) = crate::gpu::try_backend() else { return };
     set_named(true);
     if backend.pick_object([(at[0] + 1.0) / 2.0, (1.0 - at[1]) / 2.0], NAMED_AT.load(Ordering::Relaxed)) {
         PICKING.store(true, Ordering::Relaxed);
     }
+}
+
+/// Where the last pick was asked (for --log-picks).
+static PICK_AT: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
+
+/// --log-picks: one line per answered pick.
+fn log_pick(drawn: u64, depth: f32, blocks: &[u64], picked: Option<super::objects::Picked>) {
+    use super::objects::Picked;
+    let at = *PICK_AT.lock().unwrap();
+    let what = match picked {
+        Some(Picked::Entry(p)) => {
+            let p = PreActor(p);
+            format!("entry {} (PreActor {:#x}, hash {:#x})", p.type_name().unwrap_or_default(), p.0, p.read().map_or(0, |r| r.hash))
+        }
+        Some(Picked::Runtime(a)) => {
+            let name = crate::profile::engines::modulesystem::engine::actor::actor::Actor(a).name().unwrap_or_default();
+            format!("runtime actor {name} ({a:#x})")
+        }
+        None => "nothing".to_string(),
+    };
+    let kind = if drawn <= drawn_object::GROUND { " (ground or unnamed)" } else if drawn_object::copied(drawn) { " (drawn for many)" } else { "" };
+    println!(
+        "[pick] at ({:.3}, {:.3}): drawn {drawn:#x}{kind}, depth {depth:.5}, {} uniform blocks -> {what}",
+        at[0],
+        at[1],
+        blocks.len()
+    );
 }
 
 fn set_named(on: bool) {

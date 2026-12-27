@@ -569,6 +569,8 @@ group! {
         log_pacing: bool = false,
         /// Per frame: start, present and on-screen times, and whether display pacing was on
         log_frame_pacing: bool = false,
+        /// Editor clicks: the place, what the picture's pick returned (drawn object, depth) and what it resolved to
+        log_picks: bool = false,
         /// Time per section of encoding a draw (textures, raster state, vertex buffers, resources, pipeline)
         log_phases: bool = false,
         /// Texture pool registrations (slot, object, generation, size, format, storage)
