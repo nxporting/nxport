@@ -1340,6 +1340,7 @@ path), so the morning starts from a single status.
   running). Waiting for b697d4c to rerun the 8-run detection check.
 - 1.5.0 draw distance sites, classified: Tail 0xd4a888, 0xd4a8e4, 0xd4a974, 0xd4ab0c; Call 0xd4b0d0, 0xd4c14c, 0xd4c3a4,
   0xd4c744; IntoS8 0xd4de14. I add them after your 1.0.0 push.
+- (mac-worker) 6e1d076f 4ca23afe 9a023e0f editor, shared code: added static objects get a body of their own, a Systems window (the game's ModuleSystem names its modules itself), map logic groups and all components in Selected, and TotK's own chemistry debug view as a switch. The names come from calls of the game's methods on its main thread: where the game runs lifted, please open Systems once and check that the names appear.
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
 
