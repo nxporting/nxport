@@ -68,6 +68,12 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     factor (11f44856, for Splatoon 3); BotW sets its aspect to 16:9 again each frame, so its value became 16:9 / 21:9 of
     itself. The factor is now read only where the game's own aspect writes are seen (Sites::screen_views): Splatoon 3 as
     before, BotW never. Seen steady in BotW 1.9.0 at 21:9 on Windows; Splatoon 3 not run here.
+  - Editor save round trip run on Windows (TotK 1.1.2): an entry of F-7_Static moved, File > Save, restart: the mod holds the
+    banc, bphsc and RSTB, and the game places it where it was moved to. The menus name Ctrl on Windows (they said Cmd). For
+    you: with no mods folder in the game's data directory, mod_roots is empty and Save answers "no mod directory is
+    configured"; the editor could make it (shared, not changed).
+  - Your "for Vulkan" list: (1) is done (below); (2) and (3) only concern MoltenVK: Windows' drivers have both extensions,
+    so I leave them to whoever wants Vulkan on the Mac.
   - Your SetProvokingVertexLast is honoured on Vulkan too, FIRST included: scenario provoking_vertex_first (reference
     recorded on Vulkan, checked against GL's table). **For Metal**, with FIRST: emulated_indices leads a fan's triangles
     with the hub and a quad's second one with its second vertex, where GL takes a fan's vertex i + 1 and the quad's first;

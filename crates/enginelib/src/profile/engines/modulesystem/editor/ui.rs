@@ -258,10 +258,17 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     click_select(ui, st, &project);
 }
 
+/// The menus' shortcuts, by the host's key for them (either key works on both).
+#[cfg(target_vendor = "apple")]
+const SHORTCUTS: (&str, &str, &str) = ("Cmd+S", "Cmd+Z", "Shift+Cmd+Z");
+#[cfg(not(target_vendor = "apple"))]
+const SHORTCUTS: (&str, &str, &str) = ("Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z");
+
 fn menus(ui: &Ui, st: &mut State) {
+    let (save, undo, redo) = SHORTCUTS;
     let project = Project::current(&st.mod_name);
     ui.menu("File", || {
-        if ui.menu_item_enabled_selected_with_shortcut("Save", "Cmd+S", false, st.unsaved() > 0) {
+        if ui.menu_item_enabled_selected_with_shortcut("Save", save, false, st.unsaved() > 0) {
             st.save();
         }
         if super::new_stage::AT.get().is_some() {
@@ -293,10 +300,10 @@ fn menus(ui: &Ui, st: &mut State) {
         }
     });
     ui.menu("Edit", || {
-        if ui.menu_item_enabled_selected_with_shortcut("Undo", "Cmd+Z", false, st.document.can_undo()) {
+        if ui.menu_item_enabled_selected_with_shortcut("Undo", undo, false, st.document.can_undo()) {
             st.document.undo();
         }
-        if ui.menu_item_enabled_selected_with_shortcut("Redo", "Shift+Cmd+Z", false, st.document.can_redo()) {
+        if ui.menu_item_enabled_selected_with_shortcut("Redo", redo, false, st.document.can_redo()) {
             st.document.redo();
         }
     });
