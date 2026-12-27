@@ -29,43 +29,46 @@ fn drawn(pre_actor: u64) -> Option<(u64, Vec<u64>)> {
     Some((model, instances))
 }
 
-/// The PreActors a model drawn many times at once is drawn for: its instances' own.
-pub fn copies_of(model: u64) -> Vec<u64> {
-    let Some(block) = read_u64(model + l().model_instanced).filter(|&b| b != 0) else { return Vec::new() };
-    let (Some(list), Some(count)) = (read_u64(block + l().instanced_list), read_u32(block + l().instanced_count).map(|v| v as u16 as u64)) else {
-        return Vec::new();
-    };
-    (0..count)
-        .filter_map(|k| read_u64(list + k * 8))
-        .filter_map(|instance| read_u64(instance + l().instance_pre_actor).filter(|&p| p != 0))
-        .collect()
-}
-
 /// Where the uniform blocks a PreActor's own instances are drawn with lie, in every buffer: a model drawn many times at
 /// once binds each instance's own before drawing it (main+0x887400), so its draws of this PreActor are those that bind one.
 pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
     let Some((_, instances)) = drawn(pre_actor) else { return Vec::new() };
-    let mut out = Vec::new();
-    for instance in instances {
-        let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0) else { continue };
-        let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { continue };
-        // SAFETY: a live uniform block's own method.
-        let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
-        let (Some(memory), Some(size), Some(slots), Some(buffers)) = (
-            read_u64(block + l().block_memory),
-            read_u32(block + l().block_slot_size),
-            read_u32(block + l().block_slots).map(|v| v as u16 as u64),
-            read_u32(block + l().block_buffers).map(|v| v as u8),
-        ) else {
-            continue;
-        };
-        let (Some(slot), Some(row)) = (read_u32(instance + l().instance_slot).map(|v| v as u8 as u64), read_u32(instance + l().instance_row).map(|v| v as u16 as u64)) else { continue };
-        let stride = (size as u64).div_ceil(align) * align;
-        let index = (slot & 3) + (slot >> 2 & 3) * row;
-        let last = ((buffers & 0xf) as u64).saturating_sub(1).max((buffers >> 4) as u64);
-        out.extend((0..=last).map(|buffer| memory + stride * (index + slots * buffer)));
-    }
-    out
+    instances.into_iter().flat_map(instance_blocks).collect()
+}
+
+/// The PreActor an instance was placed for, if any.
+pub fn pre_actor_of(instance: u64) -> Option<u64> {
+    read_u64(instance + l().instance_pre_actor).filter(|&p| p != 0)
+}
+
+/// Where one instance's own uniform block lies, in every buffer.
+pub fn instance_blocks(instance: u64) -> Vec<u64> {
+    let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0) else { return Vec::new() };
+    let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { return Vec::new() };
+    // SAFETY: a live uniform block's own method.
+    let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
+    let (Some(memory), Some(size), Some(slots), Some(buffers)) = (
+        read_u64(block + l().block_memory),
+        read_u32(block + l().block_slot_size),
+        read_u32(block + l().block_slots).map(|v| v as u16 as u64),
+        read_u32(block + l().block_buffers).map(|v| v as u8),
+    ) else {
+        return Vec::new();
+    };
+    let (Some(slot), Some(row)) = (read_u32(instance + l().instance_slot).map(|v| v as u8 as u64), read_u32(instance + l().instance_row).map(|v| v as u16 as u64)) else { return Vec::new() };
+    let stride = (size as u64).div_ceil(align) * align;
+    let index = (slot & 3) + (slot >> 2 & 3) * row;
+    let last = ((buffers & 0xf) as u64).saturating_sub(1).max((buffers >> 4) as u64);
+    (0..=last).map(|buffer| memory + stride * (index + slots * buffer)).collect()
+}
+
+/// The instances of a model drawn many times at once.
+pub fn instances_of(model: u64) -> Vec<u64> {
+    let Some(block) = read_u64(model + l().model_instanced).filter(|&b| b != 0) else { return Vec::new() };
+    let (Some(list), Some(count)) = (read_u64(block + l().instanced_list), read_u32(block + l().instanced_count).map(|v| v as u16 as u64)) else {
+        return Vec::new();
+    };
+    (0..count).filter_map(|k| read_u64(list + k * 8).filter(|&i| i != 0)).collect()
 }
 
 /// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
@@ -113,9 +116,19 @@ pub fn place(pre_actor: u64) {
     if AT.get().is_none() || read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
         return;
     }
-    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read()) else { return };
+    let Some(p) = crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read() else { return };
     let (r, [x, y, z]) = (rotation_matrix(p.transform.rotation), p.transform.position);
     let matrix = [r[0], r[1], r[2], x, r[3], r[4], r[5], y, r[6], r[7], r[8], z];
+    // The models the scene draws it with when it is a landmark: placed as the game places a model of its own.
+    for model in crate::profile::engines::modulesystem::editor::drawn_object::proxy_models(pre_actor) {
+        let method = read_u64(model).and_then(|v| read_u64(v + l().model_method_place));
+        if let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) {
+            let scale = p.transform.scale;
+            // SAFETY: a live model's own method, between two frames.
+            unsafe { crate::guest::call(method as usize, &[model, matrix.as_ptr() as u64, scale.as_ptr() as u64]) };
+        }
+    }
+    let Some((model, instances)) = drawn(pre_actor) else { return };
     let Some(instanced) = read_u64(model + l().model_instanced) else { return };
     for instance in instances {
         // SAFETY: a live instance, checked to be this PreActor's, and its model's own method, between two frames.

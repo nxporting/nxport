@@ -61,6 +61,8 @@ struct Host {
     text: sdl3::keyboard::TextInputUtil,
     /// While the workspace steers its view with a mouse drag (the mouse hidden, relative movement).
     steering: bool,
+    /// Where the cursor was in the window when relative movement began (mouse look or steering): put back when it ends.
+    cursor_before: Option<(f32, f32)>,
 }
 
 /// Create the window and run SDL's event loop. Must be called on the process main thread.
@@ -109,7 +111,7 @@ pub fn run_main_thread() -> ! {
     let mut window = window;
     let _ = window.set_size(w as u32, h as u32);
     let mut pump = sdl.event_pump().unwrap_or_else(|e| fail("SDL events", &e));
-    let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false };
+    let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false, cursor_before: None };
     host.hold_mouse(input::mouse_look_on());
     // Mouse look can be switched in the menu: the window takes or gives back the mouse when it is.
     let mut mouse_look = input::mouse_look_on();
@@ -345,8 +347,29 @@ impl Host {
 
     /// Mouse look: hold the mouse in the window (hidden, relative movement) or free it.
     fn hold_mouse(&mut self, hold: bool) {
-        self.mouse.set_relative_mouse_mode(&self.window, hold);
         self.mouse_held = hold;
+        self.relative_mouse();
+    }
+
+    /// Relative movement while mouse look holds the mouse or the workspace steers; the cursor ends where it began.
+    fn relative_mouse(&mut self) {
+        let on = self.mouse_held || self.steering;
+        if on == self.cursor_before.is_some() {
+            self.mouse.set_relative_mouse_mode(&self.window, on);
+            return;
+        }
+        if on {
+            let (mut x, mut y) = (0.0f32, 0.0f32);
+            // SAFETY: two plain out-parameters.
+            unsafe { sdl3_sys::mouse::SDL_GetMouseState(&mut x, &mut y) };
+            self.cursor_before = Some((x, y));
+            self.mouse.set_relative_mouse_mode(&self.window, true);
+        } else {
+            self.mouse.set_relative_mouse_mode(&self.window, false);
+            if let Some((x, y)) = self.cursor_before.take() {
+                self.mouse.warp_mouse_in_window(&self.window, x, y);
+            }
+        }
     }
 
     /// Gives the workspace focus or takes it back (F7). With focus the mouse is free and typed text goes to it; held game
@@ -368,8 +391,8 @@ impl Host {
     #[cfg(windows)]
     fn steer(&mut self, on: bool) {
         if on != self.steering {
-            self.mouse.set_relative_mouse_mode(&self.window, on);
             self.steering = on;
+            self.relative_mouse();
         }
     }
 

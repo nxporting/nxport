@@ -204,9 +204,31 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             method: 0xe8,
             units: crate::profile::engines::modulesystem::editor::drawn_object::Units { count: 0x10, cap: 0x248, list: 0x18, stride: 0x38 },
         },
+        proxies: Some(crate::profile::engines::modulesystem::editor::drawn_object::Proxies {
+            instance: 0x46bcfb0,
+            pools: 0x2a0,
+            records: 0x30,
+            record_pre_actor: 0x38,
+            record_model: 0x40,
+            model_class: 0x45bcdf0,
+        }),
         model: (0x45bdf40, 0x688c68),
         copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
+    });
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::editor::forest::AT.give(crate::profile::engines::modulesystem::editor::forest::At {
+        forest: 0x4697448,
+        managers: 0xe8,
+        cells: 0x60,
+        sections: 0x90,
+        record_size: 0x38,
+        record_model: 0x2a,
+        record_copy: 0x2e,
+        cell_level: 0x8,
+        cell_models: 0x70,
+        model_entry_size: 0x30,
+        entry_copies: 0x8,
     });
     // EventMgr (TotK 1.1.2): the static main+0x47223e8; a request as the sequence node SeqOneShotRequestEvent
     // (main+0x19bafe0) builds it: 0x1b20 bytes, constructor main+0x1047430, its name at +0x1a90 (set by the string copy main+0xb2f164, as the node does), handed to

@@ -190,6 +190,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             method: 0xc8,
             units: crate::profile::engines::modulesystem::editor::drawn_object::Units { count: 0x28, cap: 0x288, list: 0x30, stride: 0x40 },
         },
+        proxies: None,
         model: (0x5727f68, 0x36bf13c),
         copies: None,
         model_class: 0x5727180,

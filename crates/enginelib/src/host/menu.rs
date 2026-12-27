@@ -172,7 +172,7 @@ pub fn bar() -> Vec<Entry> {
                         .collect(),
                 ),
                 Separator,
-                item("Mouse Look (F8 releases the mouse)", id::MOUSE_LOOK),
+                item("Mouse Look (F8 to capture or free the mouse)", id::MOUSE_LOOK),
                 item("Use Mouse as Touch Screen", id::TOUCH),
                 item("Right Stick Tilts the Controller", id::STICK_TILT),
             ],

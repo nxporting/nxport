@@ -18,6 +18,7 @@ pub mod camera;
 pub mod component_view;
 pub mod debug_draw;
 pub mod drawn_object;
+pub mod forest;
 pub mod freeze;
 pub mod height_edit;
 pub mod height_save;
@@ -517,7 +518,7 @@ fn pre_actor_fields(p: Snapshot) -> Vec<Field> {
     let field = |name: &str, value| Field { name: name.to_string(), hash: None, label: None, range: None, value };
     vec![
         field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
-        field("Position", p.position.map_or(FieldValue::Text("not spawned".into()), FieldValue::Vec3)),
+        field("Position", p.position.map_or(FieldValue::Text("—".into()), FieldValue::Vec3)),
         field("Placed position", FieldValue::Vec3(p.transform.position)),
         field("Scale", FieldValue::Vec3(p.transform.scale)),
     ]

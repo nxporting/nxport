@@ -95,14 +95,22 @@ fn update() {
         })))
     });
     // Only while that PreActor is still the one selected: the game reuses a PreActor for another object once its own is unloaded.
-    let units: Vec<u64> = selected.filter(|_| now.is_some()).map(|(id, _)| drawn_object::units(id).collect()).unwrap_or_default();
+    let mut units: Vec<u64> = selected.filter(|_| now.is_some()).map(|(id, _)| drawn_object::units(id).collect()).unwrap_or_default();
     // The draws of a model drawn many times at once are every copy's: of those, the selected one's bind its own uniform
     // blocks. None found: no outline rather than every copy's.
     let copied = units.iter().any(|&u| drawn_object::copied(u));
-    let blocks = match (copied, selected) {
+    let mut blocks = match (copied, selected) {
         (true, Some((id, _))) => crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(id),
         _ => Vec::new(),
     };
+    // One the Forest places is drawn as its copies.
+    if let Some((_, hash)) = selected.filter(|_| now.is_some()) {
+        for (unit, instance) in forest_drawn(hash) {
+            units.push(unit);
+            blocks.extend(crate::profile::engines::modulesystem::pre_actor_renderer::instance_blocks(instance));
+        }
+    }
+    let copied = copied || units.iter().any(|&u| drawn_object::copied(u));
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
     // An actor spawned at run time, when that is what is selected: its own model, in the other colour.
     let runtime = runtime.filter(|_| crate::host::workspace::is_active());
@@ -120,6 +128,31 @@ fn update() {
     // While the editor has focus what is drawn stays named, so a click is answered by the next frame.
     let named = crate::host::workspace::is_active() || PICKING.load(Ordering::Relaxed) || OUTLINED.load(Ordering::Relaxed);
     set_named(named);
+}
+
+/// The copies the Forest draws one placed entry as, each with its model: found again once the selection changes, a model
+/// is first seen drawn many times, or one of them is no longer among its model's copies (the records are many).
+fn forest_drawn(hash: u64) -> Vec<(u64, u64)> {
+    use crate::profile::engines::modulesystem::pre_actor_renderer::instances_of;
+    struct Known {
+        hash: u64,
+        models: usize,
+        drawn: Vec<(u64, u64)>,
+    }
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap();
+    let units = drawn_object::copied_units();
+    if let Some(k) = known.as_ref() {
+        if k.hash == hash && k.models == units.len() && k.drawn.iter().all(|&(unit, instance)| instances_of(unit).contains(&instance)) {
+            return k.drawn.clone();
+        }
+    }
+    let drawn: Vec<(u64, u64)> = super::forest::copies(hash)
+        .into_iter()
+        .filter_map(|instance| units.iter().find(|&&u| instances_of(u).contains(&instance)).map(|&u| (u, instance)))
+        .collect();
+    *known = Some(Known { hash, models: units.len(), drawn: drawn.clone() });
+    drawn
 }
 
 /// What an object without a body or a model is marked by.
@@ -159,18 +192,24 @@ fn of_drawn(unit: u64, blocks: &[u64]) -> Option<super::objects::Picked> {
 }
 
 fn of_entry(unit: u64, blocks: &[u64]) -> Option<u64> {
-    use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, drawn_for, uniform_blocks};
+    use crate::profile::engines::modulesystem::pre_actor_renderer::{drawn_for, instance_blocks, instances_of, pre_actor_of};
     if unit <= drawn_object::GROUND {
         return None;
     }
     if drawn_object::copied(unit) {
-        let own: Vec<u64> = copies_of(unit).into_iter().filter(|&p| uniform_blocks(p).iter().any(|b| blocks.contains(b))).collect();
-        return match own[..] {
-            [one] => Some(one),
-            _ => None,
-        };
+        let own: Vec<u64> = instances_of(unit).into_iter().filter(|&i| instance_blocks(i).iter().any(|b| blocks.contains(b))).collect();
+        // A copy placed for a PreActor names it; one the Forest placed is named by its record.
+        let [instance] = own[..] else { return None };
+        return pre_actor_of(instance).or_else(|| {
+            use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
+            PlacementMgr::instance()?.find(super::forest::owner(instance)?).map(|p| p.0)
+        });
     }
     if let Some(p) = drawn_for(unit) {
+        return Some(p);
+    }
+    // Drawn by a landmark's proxy: its record names the PreActor.
+    if let Some(p) = drawn_object::proxy_owner(unit) {
         return Some(p);
     }
     let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
@@ -178,7 +217,7 @@ fn of_entry(unit: u64, blocks: &[u64]) -> Option<u64> {
     let owners: Vec<u64> = unsafe { mgr.placed() }
         .into_iter()
         .map(|s| s.pre_actor)
-        .filter(|&p| drawn_object::units(p).any(|u| u == unit))
+        .filter(|&p| drawn_object::own_units(p).any(|u| u == unit))
         .collect();
     match owners[..] {
         [one] => Some(one),

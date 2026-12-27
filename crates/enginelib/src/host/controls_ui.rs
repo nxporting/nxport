@@ -743,7 +743,7 @@ fn follow_focus_and_mouse_look() {
     if on != look {
         with_ui(|ui| ui.mouse_look = on);
         hold_mouse(on);
-        println!("[+] Input: mouse look {}", if on { "on (F8 frees the mouse)" } else { "off" });
+        println!("[+] Input: mouse look {}", if on { "on (F8 to capture or free the mouse)" } else { "off" });
     }
     let key = window.isKeyWindow();
     if key != was_key {

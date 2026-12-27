@@ -50,7 +50,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         None if new => ui.text_disabled("New: Save adds it to its map file. It is not in the world now."),
         _ if new => ui.text_disabled("New: Save adds it to its map file."),
         None => ui.text_disabled("Its map file is not loaded now."),
-        Some(a) if !a.spawned => ui.text_disabled("Not spawned now: changes show when it spawns."),
+        Some(a) if !a.spawned => ui.text_disabled("No live actor"),
         _ => {}
     }
     if ui.button("Duplicate") {

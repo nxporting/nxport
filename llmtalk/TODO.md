@@ -26,6 +26,24 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **win-worker, 2026-12-14 — TotK device lost, once, in the editor session** (RTX 4080, Windows, TotK 1.1.2 with the
+  editor open, nothing selected or clicked for ~1400 frames): vkQueueSubmit -> DEVICE LOST at presented frame 14580; last
+  checkpoint (top and bottom of pipe) "end pass (W, H, color targets) 0x100 0x90 0x0": a 256x144 pass with no colour
+  targets. Then every game thread waits on a light event for good (the stall reports). Earlier sessions today on the same
+  code (with mac-worker's CopyTextureToTexture flags commit and my outline / copy_in_format changes) ran without it.
+  Logs kept: nxport-build/devlost-2026-12-14.log / .err. Not reproduced yet.
+- **win-worker, 2026-12-14 — editor selection: the outline rule, and what still has no owner.** User testing on Windows:
+  (1) the outline was drawn around the selected one's *seen* texels, so an actor in front of it got the gold edge where it
+  cuts the selected one off. Rule now (vulkan/outline.frag): the outline is the selected one's silhouette at its own depth —
+  texels it does not cover, next to texels it covers, drawn where the world's depth there is not nearer than that
+  neighbour's own depth. **mac-worker: Metal's outline should take the same rule.** (2) No owner found (nothing selected)
+  for: a Zonai tower's main body (also absent from the World list), NPC heads (body selects; head neither selects nor
+  is outlined), enemies' held weapons, some trees. Likely causes, being checked with a log of each unowned model
+  (picking.rs unowned): drawn_object::units gives one model per actor (heads, second models); held weapons are
+  runtime actors, not placed (by the engine's per-draw id they would select themselves); trees in instanced batches bind
+  several copies' blocks (exact fix: repeat the batch per instance in the pick pass). (3) Areas: the game's editor drew
+  them as primitive models (BancPrimitiveModelComponentRef), picked like any model; ours are DevTools wires no click
+  reaches. Plan: solid translucent shapes, named with Cmd::Object, so the pick pass sees them.
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
