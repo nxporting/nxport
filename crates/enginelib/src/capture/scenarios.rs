@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -40,6 +40,7 @@ const BLEND_SRC_ALPHA: i32 = 5;
 const BLEND_ONE_MINUS_SRC_ALPHA: i32 = 6;
 const BLEND_ADD: i32 = 1;
 const DEPTH_LESS: i32 = 2;
+const STENCIL_EQUAL: i32 = 3;
 
 struct Env {
     next: usize,
@@ -362,6 +363,38 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             clear([8, 4, 0, 24, 12, 1], [1.0, 0.0, 0.0, 1.0]);
             clear([20, 10, 0, 8, 40, 1], [0.0, 1.0, 0.0, 0.5]);
             clear([48, 56, 0, 16, 8, 1], [1.0, 1.0, 0.0, 1.0]);
+            e.end();
+            (t, vec![])
+        }
+        // Clears of some channels: of a target, whole and in a scissor, and of a texture's region; of some stencil bits.
+        "masked_clears" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let ds = e.texture(size, size, DEPTH24_STENCIL8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], ds);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferClearDepthStencil(e.cmd, 0.25, 1, 0xFF, 0xFF);
+            cmd::hle_nvnCommandBufferClearColor(e.cmd, 0, [1.0f32, 1.0, 1.0, 0.25].as_ptr(), 0x8);
+            cmd::hle_nvnCommandBufferSetScissor(e.cmd, 8, 4, 24, 12);
+            cmd::hle_nvnCommandBufferClearColor(e.cmd, 0, [1.0f32, 1.0, 1.0, 1.0].as_ptr(), 0x1);
+            cmd::hle_nvnCommandBufferClearDepthStencil(e.cmd, 0.75, 1, 0, 0x0F);
+            // Drawn only where the stencil kept its high bits and lost its low ones, and the depth is the second clear's.
+            cmd::hle_nvnCommandBufferSetScissor(e.cmd, 0, 0, size, size);
+            let s = e.alloc(0x40) as *mut state::DepthStencilState;
+            state::hle_nvnDepthStencilStateSetDefaults(s);
+            state::hle_nvnDepthStencilStateSetDepthTestEnable(s, 1);
+            state::hle_nvnDepthStencilStateSetDepthFunc(s, DEPTH_LESS);
+            state::hle_nvnDepthStencilStateSetStencilTestEnable(s, 1);
+            state::hle_nvnDepthStencilStateSetStencilFunc(s, 3, STENCIL_EQUAL);
+            cmd::hle_nvnCommandBufferBindDepthStencilState(e.cmd, s as *const u64);
+            cmd::hle_typed_cb_SetStencilRef(e.cmd, 3, 0xF0);
+            cmd::hle_typed_cb_SetStencilValueMask(e.cmd, 3, 0xFF);
+            e.draw(p, &quad(-1.0, -1.0, -0.375, 1.0, 0.0, [1.0, 0.5, 0.0, 1.0]));
+            let region = [20i32, 10, 0, 8, 40, 1];
+            cmd::hle_typed_cb_ClearTexture(e.cmd, t, std::ptr::null(), region.as_ptr(), [1.0f32, 1.0, 1.0, 1.0].as_ptr(), 0x2);
             e.end();
             (t, vec![])
         }

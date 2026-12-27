@@ -355,16 +355,15 @@ impl Ctx {
                 let Some((t, d, image, at)) = self.tex_ref(&p.dst) else { return };
                 let img = self.tex.images.get_mut(&d).unwrap();
                 img.mark_gpu_write();
-                let (fmt, levels, layers, extent) = (img.format, img.levels, img.layers, img.extent);
+                let (fmt, levels, layers, extent, samples) = (img.format, img.levels, img.layers, img.extent, img.samples);
                 let Some(g) = geometry(&t, img, at, &p.dst, &p.region, 0, 0) else { return };
                 let level_extent = ((extent.width >> g.level).max(1), (extent.height >> g.level).max(1));
                 let whole = g.offset.x == 0 && g.offset.y == 0 && (g.extent.width, g.extent.height) == level_extent;
-                if p.mask & 0xF != 0xF {
-                    self.warn("texture clears of some channels clear them all");
-                }
-                // A region goes through a view: a pass clears its render area alone.
+                // No channel named: all of them, as on Metal.
+                let channels = if p.mask & 0xF == 0 { 0xF } else { p.mask as u32 & 0xF };
+                // A region, or some channels, go through a view: a pass clears its render area alone.
                 let blocks = crate::nvn::layout::format_info(t.format).is_some_and(|i| i.block_w > 1);
-                let region = !whole && !blocks && !format::is_depth(fmt);
+                let region = (!whole || channels != 0xF) && !blocks && !format::is_depth(fmt);
                 if !whole && !region {
                     self.warn("depth and compressed texture clears of a region clear the whole level");
                 }
@@ -381,7 +380,6 @@ impl Ctx {
                     // An image shared with another format (format::alias_compatible): the value is in the texture's format,
                     // so the clear goes through a view in it.
                     let v = vk::ClearValue { color: vk::ClearColorValue { uint32: p.color } };
-                    let img = self.tex.images.get_mut(&d).unwrap();
                     // A 3D image's depth slices are its views' layers.
                     let (first, count) = if extent.depth > 1 {
                         let depth = (extent.depth >> g.level).max(1);
@@ -396,18 +394,25 @@ impl Ctx {
                         return;
                     }
                     for layer in first..first + count {
+                        let img = self.tex.images.get_mut(&d).unwrap();
                         let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, view_fmt, g.level, 1, layer, 1, [2, 3, 4, 5], false) else { continue };
                         let area = vk::Rect2D { offset: vk::Offset2D { x: x as i32, y: y as i32 }, extent: vk::Extent2D { width: w, height: h } };
+                        let load = if channels == 0xF { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD };
                         self.rec.cmd(move |d, cb| {
                             let a = [vk::RenderingAttachmentInfo::default()
                                 .image_view(view)
                                 .image_layout(vk::ImageLayout::GENERAL)
-                                .load_op(vk::AttachmentLoadOp::CLEAR)
+                                .load_op(load)
                                 .store_op(vk::AttachmentStoreOp::STORE)
                                 .clear_value(v)];
                             d.device.cmd_begin_rendering(cb, &vk::RenderingInfo::default().render_area(area).layer_count(1).color_attachments(&a));
-                            d.device.cmd_end_rendering(cb);
                         });
+                        if channels != 0xF {
+                            let into = masked_clear::Into { colors: vec![view_fmt], depth: vk::Format::UNDEFINED, samples };
+                            let part = masked_clear::Part::Color { target: 0, channels, kind: format::kind(t.format) };
+                            self.masked_clear(&into, part, masked_clear::Value::Color(p.color), area);
+                        }
+                        self.rec.cmd(move |d, cb| d.device.cmd_end_rendering(cb));
                     }
                 } else {
                     // The raw words of the float / int / uint value.

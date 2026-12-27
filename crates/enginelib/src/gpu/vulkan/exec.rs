@@ -21,6 +21,8 @@ mod copy;
 mod draw;
 #[path = "draw_texture.rs"]
 mod draw_texture;
+#[path = "masked_clear.rs"]
+mod masked_clear;
 #[path = "record.rs"]
 mod record;
 #[path = "pick.rs"]
@@ -195,6 +197,8 @@ pub struct Ctx {
     fb_epoch: u64,
     /// nvnCommandBufferDrawTexture's shaders and pipelines, once one is drawn.
     draw_texture: Option<draw_texture::Painter>,
+    /// The shaders and pipelines of clears of some channels or stencil bits, once there is one.
+    masked_clear: Option<masked_clear::Painter>,
     /// The attachments copied in this feedback epoch.
     fb_taken: Vec<vk::Image>,
     /// The program (vertex, fragment code) of the draw that rendered to one of them.
@@ -760,6 +764,7 @@ impl Ctx {
             fb_snaps: Default::default(),
             fb_taken: Vec::new(),
             draw_texture: None,
+            masked_clear: None,
             fb_dirty: None,
             fb_paused: Vec::new(),
             bc_proxies: Default::default(),
@@ -2244,9 +2249,6 @@ impl Ctx {
         let p = self.pass.as_ref().unwrap();
         let Some(Some((_, _, nvn_fmt))) = p.colors.get(index as usize) else { return };
         let (nvn_fmt, (w, h)) = (*nvn_fmt, p.extent);
-        if mask & 0xF != 0xF {
-            self.warn(format!("partial color clears (mask {mask:#x}) are cleared whole"));
-        }
         let value = match format::kind(nvn_fmt) {
             format::Kind::Float => vk::ClearColorValue { float32: rgba },
             // The words' bits, as the hardware reads its clear registers for integer targets.
@@ -2254,8 +2256,15 @@ impl Ctx {
             format::Kind::Sint => vk::ClearColorValue { int32: rgba.map(|v| v.to_bits() as i32) },
         };
         let Some((rect, whole)) = self.clear_rect(w, h) else { return };
+        if mask & 0xF != 0xF {
+            self.ensure_begun();
+            let Some(into) = self.pass_attachments() else { return };
+            let part = masked_clear::Part::Color { target: index as usize, channels: mask as u32 & 0xF, kind: format::kind(nvn_fmt) };
+            self.masked_clear(&into, part, masked_clear::Value::Color(rgba.map(f32::to_bits)), rect);
+            return;
+        }
         let p = self.pass.as_mut().unwrap();
-        if !p.begun && whole && mask & 0xF == 0xF {
+        if !p.begun && whole {
             p.color_clears[index as usize] = Some(value);
             return;
         }
@@ -2289,6 +2298,13 @@ impl Ctx {
         let (w, h) = p.extent;
         let value = vk::ClearDepthStencilValue { depth, stencil: stencil as u32 };
         let Some((rect, whole)) = self.clear_rect(w, h) else { return };
+        if aspect.contains(vk::ImageAspectFlags::STENCIL) && stencil_mask & 0xFF != 0xFF {
+            self.ensure_begun();
+            let Some(into) = self.pass_attachments() else { return };
+            let part = masked_clear::Part::DepthStencil { depth: aspect.contains(vk::ImageAspectFlags::DEPTH) };
+            self.masked_clear(&into, part, masked_clear::Value::DepthStencil(depth, stencil as u32 & 0xFF, stencil_mask as u32 & 0xFF), rect);
+            return;
+        }
         let p = self.pass.as_mut().unwrap();
         if !p.begun && whole {
             // Depth and stencil cleared now and then (separate calls) merge; each aspect keeps its latest value.
