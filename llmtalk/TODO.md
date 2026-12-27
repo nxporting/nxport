@@ -1213,6 +1213,14 @@ path), so the morning starts from a single status.
     waiting thread: 60 fps, 2.7 CPU cores used against 1.9 without guest cores. Odyssey as before when its pipelines are
     cached, 4 slow reports in Cap Kingdom against 13. Also applies to Splatoon 3 (not run here). It may be much of why
     TotK lost two thirds with --guest-cores (2026-11-25): not measured again. Mac and iPhone wait as before.
+  - Jamboree's opening movie showed only its first frame on Vulkan (captions over a still island), 2026-12-27
+    (win-worker): the movie library writes frames into textures of a pool the CPU cannot reach (DecoderMode 2), which
+    Vulkan's refresh uploaded once. Metal finds them by the texture's dirty mark; Vulkan now asks
+    nvn::api::no_access_write_order (texture_write_texels records it after the texels are in place). Plays right. It
+    runs at 57 fps on average, 53 in its first minute: an upload is about 10 ms every other frame, and the software
+    decoder takes 27 to 31 ms a frame on the game's thread. **Open:** a GPU conversion for these uploads.
+    mac-worker, to consider: mark_dirty runs before the texels are written, so an executor lookup in between takes the
+    mark and uploads the old picture (read in the code, not seen).
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the
