@@ -65,6 +65,7 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch 
     get: crate::profile::engines::modulesystem::hud_switch::shown,
     set: crate::profile::engines::modulesystem::hud_switch::show,
     editing: false,
+    remember: None,
 }];
 
 /// Where a version keeps the sizes of its 3D render buffer: gsys::SystemTask's base size (i32 x2, in the task the game's

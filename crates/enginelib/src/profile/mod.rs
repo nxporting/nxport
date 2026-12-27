@@ -411,6 +411,8 @@ pub struct Switch {
     pub set: fn(bool),
     /// What edit mode sets it to.
     pub editing: bool,
+    /// Keeps the user's choice for the next start (the menu calls it; edit mode's changes are not kept).
+    pub remember: Option<fn(bool)>,
 }
 
 /// The title's development switches (the menu bar's Debug menu; edit mode sets them too).

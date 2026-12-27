@@ -772,7 +772,11 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if switch_of(c).is_some() => {
             let s = switch_of(c).unwrap();
-            (s.set)(!(s.get)());
+            let on = !(s.get)();
+            (s.set)(on);
+            if let Some(remember) = s.remember {
+                remember(on);
+            }
         }
         id::SAVE_FOLDER => open(crate::settings::get().files.save_dir.clone().or_else(|| crate::profile::data_subdir("save"))),
         id::CAPTURE if crate::settings::get().dump.captures => {

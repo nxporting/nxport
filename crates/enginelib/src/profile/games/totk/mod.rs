@@ -41,9 +41,9 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
 /// The development switches: the HUD, the weather and blood moons as the game's own would have them.
 #[cfg(nx_runtime)]
 pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
-    crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::hud_switch::shown, set: crate::profile::engines::modulesystem::hud_switch::show, editing: false },
-    crate::profile::Switch { label: "Weather", get: weather::own, set: weather::set_own, editing: false },
-    crate::profile::Switch { label: "Blood moons", get: blood_moon::allowed, set: blood_moon::allow, editing: false },
+    crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::hud_switch::shown, set: crate::profile::engines::modulesystem::hud_switch::show, editing: false, remember: None },
+    crate::profile::Switch { label: "Weather", get: weather::own, set: weather::set_own, editing: false, remember: None },
+    crate::profile::Switch { label: "Blood moons", get: blood_moon::allowed, set: blood_moon::allow, editing: false, remember: Some(blood_moon::remember) },
 ];
 
 use crate::profile::{GameKind, GameProfile, TOTK_TITLE_ID};

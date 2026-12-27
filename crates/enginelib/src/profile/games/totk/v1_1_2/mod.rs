@@ -872,7 +872,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         record_link: 0xb8,
     });
     #[cfg(nx_runtime)]
-    super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624);
+    super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624, 0x10aba58);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {
         owner: 0x462b058,
