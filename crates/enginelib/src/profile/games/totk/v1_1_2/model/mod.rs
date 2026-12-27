@@ -4,6 +4,9 @@
 
 mod binds;
 mod buffer_passes;
+mod buffer_update;
+mod chunk_records;
+mod texture_handles;
 mod callees_misc;
 mod cave;
 mod cubemap;
@@ -719,6 +722,39 @@ pub unsafe extern "C" fn on_end_depth_buffer_end() -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn on_slots_deferred(w: usize, handles: usize, index: i32, slots: u32) -> u32 {
     primitive(|p| Ok(vfx::bind_slots_deferred(p, w, handles, index, slots) as u32))
+}
+
+/// main+0x76924(element, frame, matrix, index): an element's CPU parameter update (buffer_update.rs); applying only.
+#[no_mangle]
+pub unsafe extern "C" fn on_buffer_update(element: usize, frame: i32, matrix: usize, index: i32) -> u32 {
+    if crate::nvn::api::capturing_to_compare() {
+        return 0;
+    }
+    let p = draw::Port::new(mem::Mem::applying(), crate::guest::loader::main_base(), true);
+    buffer_update::update(&p, element, frame, matrix, index) as u32
+}
+
+/// main+0xa3c2e8(scene, index): the scene's texture handle table refresh (texture_handles.rs); applying only.
+#[no_mangle]
+pub unsafe extern "C" fn on_texture_handles(scene: usize, index: u32) -> u32 {
+    if crate::nvn::api::capturing_to_compare() {
+        return 0;
+    }
+    let p = draw::Port::new(mem::Mem::applying(), crate::guest::loader::main_base(), true);
+    texture_handles::refresh(&p, scene, index) as u32
+}
+
+/// main+0x8e33c0(info, _, a, _, b, _, c, stack): the chunk records of a draw batch (chunk_records.rs; hook_stack: x7 is
+/// the caller's stack pointer); applying only.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn on_chunk_records(info: usize, _a1: usize, a: usize, _a3: usize, b: usize, _a5: usize, c: usize, stack: usize) -> u32 {
+    if crate::nvn::api::capturing_to_compare() {
+        return 0;
+    }
+    let p = draw::Port::new(mem::Mem::applying(), crate::guest::loader::main_base(), true);
+    chunk_records::fill(&p, info, a, b, c, stack);
+    1
 }
 
 static TEXTURE_QUADS: Checked = Checked::new("texture quads");
@@ -2963,6 +2999,12 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
                 hook(base, mem_space, $site, first, pre, post, $what);
             }};
         }
+        let pre = mem_space.make_hle_trampoline(crate::hle!(on_buffer_update(_, _, _, _))) as usize;
+        hook(base, mem_space, buffer_update::SITE, buffer_update::SITE_INSTRUCTION, pre, post, "Buffer parameter updates");
+        let pre = mem_space.make_hle_trampoline(crate::hle!(on_texture_handles(_, _))) as usize;
+        hook(base, mem_space, texture_handles::SITE, texture_handles::SITE_INSTRUCTION, pre, post, "Texture handle tables");
+        let pre = mem_space.make_hle_trampoline(crate::hle!(on_chunk_records(_, _, _, _, _, _, _, _))) as usize;
+        hook_stack(base, mem_space, chunk_records::SITE, chunk_records::SITE_INSTRUCTION, pre, post, "Chunk records");
         gfx!(0x30274, crate::hle!(on_gfx_constant_buffer(_, _, _, _, _)), "nn::gfx SetConstantBuffer");
         gfx!(0x302e0, crate::hle!(on_gfx_storage_buffer(_, _, _, _, _)), "nn::gfx SetUnorderedAccessBuffer");
         gfx!(0x7650a4, crate::hle!(on_gfx_vertex_buffer(_, _, _, _, _)), "nn::gfx SetVertexBuffer");
@@ -3395,6 +3437,84 @@ pub(crate) unsafe fn hook(
         0xd65f03c0,  // 19: ret
         displaced,   // 20: the displaced instruction
         back,        // 21: b site+4
+    ];
+    let w = wrap as *mut u32;
+    for (k, c) in code.iter().enumerate() {
+        std::ptr::write(w.add(k), *c);
+    }
+    sys_icache_invalidate(w as *mut libc::c_void, code.len() * 4);
+    std::ptr::write(site, to_wrap);
+    sys_icache_invalidate(site as *mut libc::c_void, 4);
+    println!("[+] {what} hook installed at main+{site_off:#x}");
+}
+
+/// hook() for functions with stack arguments: x7 is replaced by the stack pointer the function was entered with (its own
+/// x7 argument is lost). The function itself must not run through it (its stack arguments are not where it expects them):
+/// the handler always handles the call.
+unsafe fn hook_stack(
+    base: usize,
+    mem_space: &mut crate::guest::loader::GuestMemorySpace,
+    site_off: usize,
+    instruction: u32,
+    pre: usize,
+    post: usize,
+    what: &str,
+) {
+    if crate::settings::get().totk.diagnostics.no_port_hook.iter().any(|h| h.trim_start_matches("0x") == format!("{site_off:x}")) {
+        println!("[+] {what} hook left out at main+{site_off:#x}");
+        return;
+    }
+    let site = (base + site_off) as *mut u32;
+    let actual = std::ptr::read(site);
+    if actual != instruction {
+        println!("[!] {what} hook not installed: main+{site_off:#x} = {actual:#010x}");
+        return;
+    }
+    let wrap = mem_space.make_code_block(23) as usize;
+    let b = |from: usize, to: usize, link: bool| -> Option<u32> {
+        let d = to as i64 - from as i64;
+        (d.abs() < 1 << 27).then(|| (if link { 0x9400_0000 } else { 0x1400_0000 }) | ((d >> 2) as u32 & 0x03ff_ffff))
+    };
+    let at = |k: usize| wrap + k * 4;
+    let (Some(to_wrap), Some(call_pre), Some(call_body), Some(call_post), Some(back)) = (
+        b(site as usize, wrap, false),
+        b(at(7), pre, true),
+        b(at(13), at(21), true),
+        b(at(15), post, true),
+        b(at(22), site as usize + 4, false),
+    ) else {
+        println!("[!] {what} hook not installed: wrapper out of branch range");
+        return;
+    };
+    // The displaced instruction runs at at(21).
+    let Some(displaced) = relocate(instruction, site as usize, at(21)) else {
+        println!("[!] {what} hook not installed: adrp out of range");
+        return;
+    };
+    let code: [u32; 23] = [
+        0xa9ba7bfd,  // 0: stp x29, x30, [sp, #-0x60]!
+        0x910003fd,  // 1: mov x29, sp
+        0xa90107e0,  // 2: stp x0, x1, [sp, #0x10]
+        0xa9020fe2,  // 3: stp x2, x3, [sp, #0x20]
+        0xa90317e4,  // 4: stp x4, x5, [sp, #0x30]
+        0xa9041fe6,  // 5: stp x6, x7, [sp, #0x40]
+        0x910183e7,  // 6: add x7, sp, #0x60 (the entry stack pointer)
+        call_pre,    // 7: bl pre
+        0x35000160,  // 8: cbnz w0, 19 (handled)
+        0xa9441fe6,  // 9: ldp x6, x7, [sp, #0x40]
+        0xa94317e4,  // 10: ldp x4, x5, [sp, #0x30]
+        0xa9420fe2,  // 11: ldp x2, x3, [sp, #0x20]
+        0xa94107e0,  // 12: ldp x0, x1, [sp, #0x10]
+        call_body,   // 13: bl 21 (the function)
+        0xf9000be0,  // 14: str x0, [sp, #0x10] (its result, kept across post)
+        call_post,   // 15: bl post
+        0xf9400be0,  // 16: ldr x0, [sp, #0x10]
+        0xa8c67bfd,  // 17: ldp x29, x30, [sp], #0x60
+        0xd65f03c0,  // 18: ret
+        0xa8c67bfd,  // 19: ldp x29, x30, [sp], #0x60
+        0xd65f03c0,  // 20: ret
+        displaced,   // 21: the displaced instruction
+        back,        // 22: b site+4
     ];
     let w = wrap as *mut u32;
     for (k, c) in code.iter().enumerate() {
