@@ -1226,7 +1226,7 @@ path), so the morning starts from a single status.
     runs at 57 fps on average, 53 in its first minute: an upload is about 10 ms every other frame, and the software
     decoder takes 27 to 31 ms a frame on the game's thread. With block-linear copies done GOB by GOB and uploads read
     straight into staging memory (same day) it holds 59.9 fps, recording about 5.1 ms a frame (8.0 to 8.6 before), so a
-    GPU conversion is not needed for it. The 3D scene before the title still runs at 40 fps here.
+    GPU conversion is not needed for it. The 3D scene before the title ran at 40 fps, now 60 (see the island views below).
     mac-worker, to consider: mark_dirty runs before the texels are written, so an executor lookup in between takes the
     mark and uploads the old picture (read in the code, not seen).
   - Jamboree stayed on a white screen after L+R at the title on Windows, 2026-12-27 (win-worker; fixed): the front
@@ -1245,7 +1245,16 @@ path), so the morning starts from a single status.
     **For Metal:** it skips them too (gpu/metal/commands.rs, rasterizer_discard), so faces there draw from unwritten
     memory. The new scenario vertex_writes shows it: its green square is missing where they are skipped, so it will
     fail on Metal until they run. A geometry stage's draw with discard on is still not run on Vulkan (it warns).
-  - The same scenario found a stage Vulkan refused ("binding 17 is not in the manifest"): one that takes nothing from
+  - Jamboree's island views ran at 44 fps on Windows (2026-12-27, win-worker; fixed, 60): about 80 MB of textures were
+    hashed every frame to notice CPU writes, a third of the main thread. The game reserves 2 GB and then 56 GB of address
+    space; the region arena was 16 GB, so the second was mapped outside it, where memory has no write tracking
+    (dirty_track::register_domain is only called for the arena). The arena is 128 GB on Windows now (a reservation, 40 MB
+    of commit for the tracking's arrays): recording 11.2 -> 4.2 ms a frame. Also, Vulkan imported a whole pool for a
+    storage buffer or copy source it then read from a copy, and textures in imported memory lose their tracking too; it
+    no longer does. TotK, walking with the limiter at 240, three runs each: 93 to 94 fps before, 97 to 102 after.
+    **For the Mac:** REGION_ARENA_SIZES is as it was there, so Jamboree's textures are likely hashed every frame on Metal
+    as well: look for "address region arena exhausted" in its log. Left to you, as regions are committed up front there.
+  - The scenario vertex_writes also found a stage Vulkan refused ("binding 17 is not in the manifest"): one that takes nothing from
     constant buffer 0 but a storage buffer's address, with the offsets known. The buffer is declared and never read;
     such declarations now need no descriptor.
   - Known limit, not changed: vertices written through several storage bindings and read as one vertex buffer in the

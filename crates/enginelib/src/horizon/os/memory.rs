@@ -57,7 +57,13 @@ pub(crate) fn address_regions() -> &'static StdMutex<rustc_hash::FxHashMap<usize
 
 /// Region arena sizes, largest tried first; smaller ones after it (iOS apps without the extended-virtual-addressing entitlement get
 /// far less address space than macOS processes).
-#[cfg(not(target_os = "ios"))]
+/// Windows: the largest regions games reserve fit (Jamboree: 56 GB beside 2 GB; Fortnite: 62 GB), as a region mapped
+/// outside the arena has no write tracking. A reservation takes no memory there; the tracking's arrays take 5 bytes per
+/// 16 KiB page, 40 MB of commit for 128 GB.
+#[cfg(windows)]
+pub(crate) const REGION_ARENA_SIZES: &[usize] = &[128 << 30, 16 << 30, 8 << 30, 4 << 30, 2 << 30];
+
+#[cfg(not(any(target_os = "ios", windows)))]
 pub(crate) const REGION_ARENA_SIZES: &[usize] = &[16 << 30, 8 << 30, 4 << 30, 2 << 30];
 
 /// iOS without the extended-address-space entitlement: 4 GB largest reservation, ~7 GB in total; the game heap
