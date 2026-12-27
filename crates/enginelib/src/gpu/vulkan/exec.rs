@@ -19,6 +19,8 @@ use crate::nvn::cmd::{AttribState, Cmd, RtRef};
 mod copy;
 #[path = "draw.rs"]
 mod draw;
+#[path = "draw_texture.rs"]
+mod draw_texture;
 #[path = "record.rs"]
 mod record;
 #[path = "pick.rs"]
@@ -191,6 +193,8 @@ pub struct Ctx {
     pub(super) twin_buf: Option<super::device::HostBuffer>,
     fb_snaps: rustc_hash::FxHashMap<texture::Desc, (u64, texture::Image)>,
     fb_epoch: u64,
+    /// nvnCommandBufferDrawTexture's shaders and pipelines, once one is drawn.
+    draw_texture: Option<draw_texture::Painter>,
     /// The attachments copied in this feedback epoch.
     fb_taken: Vec<vk::Image>,
     /// The program (vertex, fragment code) of the draw that rendered to one of them.
@@ -755,6 +759,7 @@ impl Ctx {
             twin_buf: None,
             fb_snaps: Default::default(),
             fb_taken: Vec::new(),
+            draw_texture: None,
             fb_dirty: None,
             fb_paused: Vec::new(),
             bc_proxies: Default::default(),
@@ -1456,6 +1461,7 @@ impl Ctx {
                 }
             }
             Cmd::DispatchCompute { x, y, z } => self.dispatch(*x, *y, *z),
+            Cmd::DrawTexture { handle, dst, src } => self.draw_texture(*handle, *dst, *src),
             Cmd::CopyBufferToBuffer { .. }
             | Cmd::ClearBuffer { .. }
             | Cmd::CopyBufferToTexture { .. }

@@ -1332,7 +1332,7 @@ impl Ctx {
     /// `at`: the bound texture slot (stage, index) it was read from, whose last resolution (Ctx::tex_memo) is tried first.
     /// `shadow`: the shader samples it with depth comparison, which only depth formats allow (the console compares a
     /// colour texture's red channel): a colour texture then binds nothing, as on Metal (gpu/metal).
-    unsafe fn texture_binding(&mut self, handle: Option<u64>, declared: vk::ImageViewType, shadow: bool, blended: bool, at: Option<(i32, i32)>) -> (vk::ImageView, vk::Sampler) {
+    pub(super) unsafe fn texture_binding(&mut self, handle: Option<u64>, declared: vk::ImageViewType, shadow: bool, blended: bool, at: Option<(i32, i32)>) -> (vk::ImageView, vk::Sampler) {
         let Some(h) = handle else { return (vk::ImageView::null(), self.default_sampler) };
         // The handle with the pools it resolves in: the same handle in another pool is another texture.
         let hq = h | crate::nvn::api::active_pools_bits();
