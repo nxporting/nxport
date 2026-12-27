@@ -284,9 +284,9 @@ impl ModuleSystemEditor {
     pub fn fly_camera(&self, flight: Option<Flight>) {
         use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Held};
         crate::profile::game_thread::post_between_frames(move || match flight {
-            Some(Flight { turn, go, rise, speed, fast }) => {
+            Some(Flight { turn, go, rise, away, orbit, speed, fast }) => {
                 let speed = if fast { speed * FAST } else { speed };
-                DevTools::hold(ControlType::Fly, Held { turn, go, rise, away: 0.0, speed })
+                DevTools::hold(if orbit { ControlType::Orbit } else { ControlType::Fly }, Held { turn, go, rise, away, speed })
             }
             None => DevTools::hold(ControlType::Orbit, Held::default()),
         });
