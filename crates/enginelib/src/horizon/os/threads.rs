@@ -583,6 +583,9 @@ pub(crate) unsafe extern "C" fn destroy_thread(thread: *mut NnThreadType) {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(std::collections::HashMap::new)
             .remove(&(thread as usize));
+        // The next thread made in this object has the default core until it is given one.
+        thread_cores().lock().unwrap().remove(&(thread as usize));
+        CORES_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         (*thread).state = THREAD_STATE_NOT_INITIALIZED;
     }
 }
