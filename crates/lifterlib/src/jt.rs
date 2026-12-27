@@ -238,6 +238,10 @@ fn bound(mem: &dyn Memory, to: BranchesTo, entry: u64, load_pc: u64, mut idx: u3
             }
             continue;
         }
+        // cbz / cbnz / tbz / tbnz not taken: it writes neither the flags nor a register.
+        if bits(w, 25, 6) & 0b111110 == 0b011010 {
+            continue;
+        }
         if is_branch(w) && !(is_call(w) && call_preserves(mem, a, idx)) {
             return None;
         }
@@ -595,16 +599,21 @@ mod tests {
             0x2a0203e8, 0x91000800, 0x2a0203e2, 0x7101011f, 0x54000188, 0x7100211f, 0x54000168, 0x90000008,
             0x91040108, 0x10000089, 0x3862690a, 0x8b0a0929, 0xd61f0120,
         ];
-        let mut data = vec![0u8; 0x200];
-        for (i, w) in code.iter().enumerate() {
-            data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+        // The same with cbz w3, .. ; nop between the copy and the check.
+        let mut cbz = code;
+        cbz[3..5].copy_from_slice(&[0x34000183, 0xd503201f]);
+        for code in [code, cbz] {
+            let mut data = vec![0u8; 0x200];
+            for (i, w) in code.iter().enumerate() {
+                data[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            for k in 0..9u8 {
+                data[0x100 + k as usize] = k;
+            }
+            let img = Img { base: 0x5000, data };
+            let targets: Vec<u64> = (0..9).map(|k| 0x5034 + 4 * k).collect();
+            assert_eq!(resolve(&img, &|_, _| None, 0x5000, 0x5030, 9), Some(targets));
         }
-        for k in 0..9u8 {
-            data[0x100 + k as usize] = k;
-        }
-        let img = Img { base: 0x5000, data };
-        let targets: Vec<u64> = (0..9).map(|k| 0x5034 + 4 * k).collect();
-        assert_eq!(resolve(&img, &|_, _| None, 0x5000, 0x5030, 9), Some(targets));
     }
 
     #[test]
