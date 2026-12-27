@@ -366,12 +366,11 @@ impl Backend for Vulkan {
         if !guard::enabled() || !on_guest_main() {
             return inflight::wait(serial, timeout_ns);
         }
-        static PREV: AtomicU64 = AtomicU64::new(0);
-        let prev = PREV.load(Ordering::Acquire);
+        let prev = guard::FENCED.load(Ordering::Acquire);
         if prev < serial && !inflight::wait(prev, timeout_ns) {
             return false;
         }
-        PREV.fetch_max(serial, Ordering::AcqRel);
+        guard::FENCED.fetch_max(serial, Ordering::AcqRel);
         // --early-fence-strict: results the game may read are still being written: wait for them.
         if guard::strict() && guard::GUEST_WRITE_SERIAL.load(Ordering::Acquire) > inflight::completed() {
             if !inflight::wait(serial, timeout_ns) {
@@ -384,6 +383,10 @@ impl Backend for Vulkan {
         }
         guard::protect(serial);
         true
+    }
+
+    fn invalidate_mapped_range(&self, addr: usize, len: usize) {
+        guard::invalidate_mapped(addr, len);
     }
 
     fn early_fence_holds(&self, page: usize) -> bool {

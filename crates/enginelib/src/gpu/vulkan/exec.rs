@@ -455,6 +455,10 @@ impl Ranges {
         self.0.insert(lo, hi);
     }
 
+    fn list(&self) -> Vec<(usize, usize)> {
+        self.0.iter().map(|(&a, &b)| (a, b)).collect()
+    }
+
     pub(super) fn covers(&self, a: usize, b: usize) -> bool {
         self.0.range(..=a).next_back().is_some_and(|(_, &e)| e >= b)
     }
@@ -1031,6 +1035,12 @@ impl Ctx {
         let occl_pool = std::mem::replace(&mut self.occl.pool, vk::QueryPool::null());
         let timestamps = std::mem::replace(&mut self.timestamps, vk::QueryPool::null());
         let reports = std::mem::take(&mut self.occl.reports);
+        let mut writes = self.gpu_dirty.list();
+        for (t, ..) in &self.rt_reads {
+            let len = crate::nvn::layout::compute_layout(&super::texture::Desc::of(t).params).total as usize;
+            writes.push((t.storage, t.storage + len));
+        }
+        super::guard::submit_writes(serial, writes);
         super::inflight::watch(super::inflight::Done {
             serial,
             fence: if self.lost { vk::Fence::null() } else { fence },
