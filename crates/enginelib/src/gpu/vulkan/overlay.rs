@@ -35,6 +35,20 @@ struct SlotData {
     view: vk::ImageView,
 }
 
+impl SlotData {
+    /// Frees what the slot holds: its frame must be done.
+    #[cfg(windows)]
+    unsafe fn free(&mut self, dev: &Dev) {
+        if self.view != vk::ImageView::null() {
+            dev.device.destroy_image_view(self.view, None);
+            self.view = vk::ImageView::null();
+        }
+        for b in [self.vertices.take(), self.indices.take()].into_iter().flatten() {
+            dev.free_host_buffer(&b);
+        }
+    }
+}
+
 /// Descriptor sets (one a texture) in each pool.
 const POOL_SETS: u32 = 64;
 
@@ -59,7 +73,19 @@ struct Overlay {
     ctx: imgui::Context,
     consumer: SynchronousRendererConsumer,
     gpu: Gpu,
+    /// The workspace's windows may leave the game window (host/workspace/viewports.rs, host/viewports_sdl.rs).
+    #[cfg(windows)]
+    viewports: bool,
+    /// The windows outside the game window that have a swapchain, by viewport id.
+    #[cfg(windows)]
+    extras: HashMap<u32, extra::Extra>,
+    /// The last frame's draw data of those windows is current (set by `record`, taken by `present_extras`).
+    #[cfg(windows)]
+    extras_ready: bool,
 }
+
+#[cfg(windows)]
+mod extra;
 
 thread_local! {
     static STATE: RefCell<Option<Overlay>> = const { RefCell::new(None) };
@@ -73,7 +99,17 @@ thread_local! {
 pub(super) fn drop_thread_state() {
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     crate::host::node_canvas::release();
-    let _ = STATE.try_with(|st| st.borrow_mut().take());
+    let _ = STATE.try_with(|st| {
+        let mut st = st.borrow_mut();
+        // The windows outside the game window close with the context; their swapchains go with the process (the device is
+        // not at hand here).
+        #[cfg(windows)]
+        if let Some(o) = st.as_mut().filter(|o| o.viewports) {
+            crate::host::workspace::viewports::shutdown(&mut o.ctx);
+            o.extras.keys().for_each(|&id| crate::host::viewports_sdl::set_gpu(id, false));
+        }
+        st.take()
+    });
 }
 
 fn words(spirv: &[u8]) -> Vec<u32> {
@@ -339,9 +375,18 @@ impl Gpu {
         Ok(buffer.as_ref().unwrap().ptr)
     }
 
-    /// Draws `draw`, laid out in points: `scale` pixels to a point.
+    /// Draws `draw`, laid out in points: `scale` pixels to a point, with the buffers of window slot `slot`.
     #[allow(clippy::too_many_arguments)]
     unsafe fn draw(&mut self, dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, extent: vk::Extent2D, scale: f32, slot: usize, draw: &DrawData) -> Result<(), String> {
+        let mut data = std::mem::take(&mut self.slots[slot]);
+        let drawn = self.draw_into(dev, cb, image, extent, scale, &mut data, draw);
+        self.slots[slot] = data;
+        drawn
+    }
+
+    /// `draw` with a slot's buffers given: the image must be in TRANSFER_DST_OPTIMAL, and is in COLOR_ATTACHMENT_OPTIMAL after.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_into(&mut self, dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, extent: vk::Extent2D, scale: f32, data: &mut SlotData, draw: &DrawData) -> Result<(), String> {
         let d = &dev.device;
         let [ox, oy] = draw.display_pos();
         let (w, h) = (extent.width as f32 / scale, extent.height as f32 / scale);
@@ -355,7 +400,6 @@ impl Gpu {
             }));
             indices.extend_from_slice(list.idx_buffer());
         }
-        let data = &mut self.slots[slot];
         if data.view != vk::ImageView::null() {
             d.destroy_image_view(data.view, None);
         }
@@ -428,15 +472,33 @@ impl Gpu {
     }
 }
 
-unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
+/// Whether a context made now runs with viewports: the setting (which put the host up) and the workspace open, the overlay's
+/// canvas then being the game window in points.
+#[cfg(windows)]
+fn wants_viewports(workspace: bool) -> bool {
+    workspace && crate::settings::get().display.editor_viewports && crate::host::workspace::viewports::main_surface().is_some()
+}
+
+unsafe fn make(dev: &Dev, slots: usize, workspace: bool) -> Result<Overlay, String> {
     let mut ctx = imgui::Context::create();
-    // Where the workspace's windows are: read and kept up by Dear ImGui (as host/overlay.rs on Metal).
-    let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
-    let _ = ctx.set_ini_filename(layout);
     // The workspace docks its windows (host/workspace/ui.rs): enabled before the first frame and kept for the context's
     // lifetime; inert for the other overlays.
     let flags = ctx.io().config_flags() | imgui::ConfigFlags::DOCKING_ENABLE;
     ctx.io_mut().set_config_flags(flags);
+    #[cfg(windows)]
+    let viewports = wants_viewports(workspace);
+    // Before the layout file is read: positions in it are screen positions with viewports.
+    #[cfg(windows)]
+    if viewports {
+        crate::host::workspace::viewports::enable(&mut ctx);
+    }
+    #[cfg(not(windows))]
+    let _ = workspace;
+    // Where the workspace's windows are: read and kept up by Dear ImGui (as host/overlay.rs on Metal).
+    let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
+    #[cfg(windows)]
+    let layout = if viewports { layout.map(|f| crate::host::workspace::viewports::layout_file(&f)) } else { layout };
+    let _ = ctx.set_ini_filename(layout);
     // The system's UI font where there is one (else ImGui's own).
     #[cfg(windows)]
     let fonts = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"];
@@ -454,7 +516,17 @@ unsafe fn make(dev: &Dev, slots: usize) -> Result<Overlay, String> {
     let gpu = Gpu::new(dev, slots)?;
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     crate::host::node_canvas::register(&ctx);
-    Ok(Overlay { ctx, consumer, gpu })
+    Ok(Overlay {
+        ctx,
+        consumer,
+        gpu,
+        #[cfg(windows)]
+        viewports,
+        #[cfg(windows)]
+        extras: HashMap::new(),
+        #[cfg(windows)]
+        extras_ready: false,
+    })
 }
 
 /// Draws the overlays over `image`, a swapchain image in TRANSFER_DST_OPTIMAL with its frame's picture: the performance
@@ -473,7 +545,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
     STATE.with(|st| {
         let mut st = st.borrow_mut();
         if st.is_none() {
-            match make(dev, slots) {
+            match make(dev, slots, workspace) {
                 Ok(o) => *st = Some(o),
                 Err(e) => {
                     eprintln!("[!] Performance overlay: {e}");
@@ -506,6 +578,10 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         if workspace {
             crate::host::workspace::images::register(&mut o.ctx);
         }
+        #[cfg(windows)]
+        if o.viewports {
+            crate::host::workspace::viewports::begin_frame(&mut o.ctx);
+        }
         let frame = o.ctx.begin_frame();
         if perf {
             crate::host::overlay::draw_window(frame.ui(), w, &stats, &times[..count], progress == Some(None));
@@ -520,6 +596,13 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         }
         let pending = frame.render(&o.consumer);
         let result = o.gpu.textures(dev, cb, pending).and_then(|rendered| o.gpu.draw(dev, cb, image, extent, scale, slot, rendered.draw_data()));
+        // The windows outside the game window follow the frame: made, moved and closed as Dear ImGui decided, their draw data
+        // drawn by `present_extras` once this frame's commands are submitted.
+        #[cfg(windows)]
+        if o.viewports {
+            crate::host::workspace::viewports::end_frame(&mut o.ctx);
+            o.extras_ready = result.is_ok();
+        }
         if let Err(e) = result {
             eprintln!("[!] Performance overlay: {e}");
             FAILED.with(|f| f.set(true));
@@ -527,6 +610,57 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         }
         true
     })
+}
+
+/// Shows the windows outside the game window: each is drawn from the draw data of the frame `record` just made and presented
+/// to its own swapchain, after that frame's commands are submitted (the textures it uploaded are then ready). A window that
+/// is minimized or covered, or whose last frames still wait, is left for the next frame: the game's present never waits for one.
+#[cfg(windows)]
+pub(super) unsafe fn present_extras(dev: &Dev) {
+    use crate::host::workspace::viewports as shared;
+    let _ = STATE.try_with(|st| {
+        let mut st = st.borrow_mut();
+        let Some(o) = st.as_mut().filter(|o| o.viewports) else { return };
+        if !std::mem::take(&mut o.extras_ready) {
+            return;
+        }
+        let live: Vec<_> = shared::secondary(&o.ctx).map(|(vp, s)| (s, vp.draw_data())).collect();
+        // Windows that are gone, or made anew since: their swapchains are let go of first, the windows closing after.
+        let gone: Vec<u32> =
+            o.extras.iter().filter(|(id, e)| !live.iter().any(|(s, _)| s.id == **id && e.is_for(s))).map(|(id, _)| *id).collect();
+        if !gone.is_empty() {
+            let _ = dev.device.device_wait_idle();
+            for id in gone {
+                if let Some(mut e) = o.extras.remove(&id) {
+                    e.destroy(dev);
+                }
+                crate::host::viewports_sdl::set_gpu(id, false);
+            }
+        }
+        for (surface, raw) in live {
+            let state = surface.get();
+            if !state.created || raw.is_null() {
+                continue;
+            }
+            if !o.extras.contains_key(&surface.id) {
+                let hwnd = crate::host::viewports_sdl::hwnd_of(&surface);
+                if hwnd == 0 {
+                    continue;
+                }
+                let Some(e) = extra::Extra::new(dev, surface.clone(), hwnd) else { continue };
+                crate::host::viewports_sdl::set_gpu(surface.id, true);
+                o.extras.insert(surface.id, e);
+            }
+            if state.minimized || state.hidden {
+                continue;
+            }
+            // SAFETY: DrawData is a transparent wrapper of the pointer's type, valid until the next frame.
+            let data = &*(raw as *const DrawData);
+            if let Some(e) = o.extras.get_mut(&surface.id) {
+                e.draw(dev, &mut o.gpu, data, state.scale);
+            }
+        }
+    });
 }
 
 /// A clip rectangle of the draw data (in points, from `origin`) as pixels of an `extent` target: x0, y0, x1, y1, or None

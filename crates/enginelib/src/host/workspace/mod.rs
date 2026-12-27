@@ -7,7 +7,7 @@
 pub mod ui;
 
 pub mod images;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod viewports;
 
 use std::sync::atomic::{AtomicBool, Ordering};

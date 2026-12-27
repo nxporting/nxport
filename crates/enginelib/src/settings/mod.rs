@@ -186,7 +186,7 @@ group! {
         launch_aspect: Option<Aspect> = None,
         /// Fill the window edge to edge
         stretch: bool = false,
-        /// The editor's windows can be dragged out of the game window and become windows of their own (macOS; the
+        /// The editor's windows can be dragged out of the game window and become windows of their own (macOS and Windows; the
         /// game's picture stays in the game window). Experimental
         editor_viewports: bool = false,
     }
