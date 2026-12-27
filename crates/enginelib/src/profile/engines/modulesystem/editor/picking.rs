@@ -197,6 +197,12 @@ fn of_drawn_by(unit: u64, blocks: &[u64]) -> Option<(super::objects::Picked, &'s
     if let Some(found) = of_entry(unit, blocks) {
         return Some((Picked::Entry(found.0), found.1));
     }
+    // A model the rendering proxy draws a placed actor with is that actor's.
+    if let Some(proxy) = crate::profile::engines::modulesystem::actor_rendering_proxy::ActorRenderingProxy::instance() {
+        if let Some((pre_actor, _)) = proxy.drawn().into_iter().find(|&(_, model)| drawn_object::model_units(model).contains(&unit)) {
+            return Some((Picked::Entry(pre_actor), "the rendering proxy's record"));
+        }
+    }
     // A model the map's PreActors are drawn with is theirs, even when the draw does not say whose: no actor's.
     if drawn_object::copied(unit) || !crate::profile::engines::modulesystem::pre_actor_renderer::drawn_with(unit).is_empty() {
         return None;

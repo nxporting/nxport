@@ -979,6 +979,19 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
     }
+    // Actor rendering proxy manager: static main+0x46bcfb0; groups (one per actor name) at +0x2a8, their count s32 at +0x2a0;
+    // a group's records at +0x38 (pointers), their count s32 at +0x30; a record's PreActor at +0x38 and model at +0x40. The
+    // game walks them so in the AI nodes of main+0x157e68c (found by PreActor = actor+0x370).
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::actor_rendering_proxy::AT.give(crate::profile::engines::modulesystem::actor_rendering_proxy::At {
+        instance: 0x46bcfb0,
+        group_count: 0x2a0,
+        groups: 0x2a8,
+        group_records_count: 0x30,
+        group_records: 0x38,
+        record_pre_actor: 0x38,
+        record_model: 0x40,
+    });
     // Rail manager: static main+0x47239d8; slot count +0x8, slots +0x10 (0x60 each: rail capacity +0x0, rails +0x8,
     // reader / writer lock +0x30); a rail (0x48) has its point count at +0x10 and its points at +0x18 (0x50 each:
     // Translate +0x10, Control1 +0x1c). Lookup by hash main+0xb834fc; the lock's write lock / unlock main+0x2b15c80 /

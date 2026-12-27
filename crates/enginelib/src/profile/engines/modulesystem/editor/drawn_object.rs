@@ -100,8 +100,12 @@ pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
 /// The units a live actor's own model is drawn with: its model component's model (the component's own method), and
 /// that model's units as the game walks them. On the game's thread.
 pub fn actor_units(actor: u64) -> Vec<u64> {
+    actor_model(actor).map_or_else(Vec::new, model_units)
+}
+
+/// The units a model is drawn with: its list of them.
+pub fn model_units(model: u64) -> Vec<u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
-    let Some(model) = actor_model(actor) else { return Vec::new() };
     let u = &l().actor_model.units;
     let count = crate::guest::memory::read_u32(model + u.count).unwrap_or(0);
     let cap = crate::guest::memory::read_u32(model + u.cap).map_or(0, |v| v & 0xffff);
