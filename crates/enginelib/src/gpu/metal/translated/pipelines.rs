@@ -619,6 +619,12 @@ pub(crate) fn pipeline_key(
         cm,
         depth_pf.0 as u64,
         samples as u64,
+        // The logic op, where it changes the pipeline (a shader variant, or NOOP's empty write mask).
+        match shader_logic_op(color_state, color_pfs, fs) {
+            Some(op) => op as u64,
+            None if (color_state >> 8) & 31 == LOGIC_OP_NOOP as u32 => LOGIC_OP_NOOP as u64,
+            None => LOGIC_OP_COPY as u64,
+        },
     ];
     key.extend(color_pfs.iter().map(|p| p.0 as u64));
     key.extend(bl);
@@ -654,6 +660,41 @@ fn specialised<E>(
     let f = make()?;
     MADE.lock().unwrap().insert(key, Shared(f.clone()));
     Ok(f)
+}
+
+/// NVN's COPY logic op (the default: no logic op) and NOOP.
+const LOGIC_OP_COPY: i32 = 3;
+const LOGIC_OP_NOOP: i32 = 5;
+/// The color kind a fragment function constant takes for an RGBA8 unorm target that applies a logic op in the shader.
+const KIND_LOGIC_UNORM8: i32 = 3;
+
+fn is_unorm8(pf: MTLPixelFormat) -> bool {
+    matches!(pf, MTLPixelFormat::RGBA8Unorm | MTLPixelFormat::BGRA8Unorm)
+}
+
+/// The logic op (NVN value) a draw applies in its fragment shader: set in the color state, not COPY / NOOP (NOOP writes
+/// nothing, by the write mask), and a written target that holds it (integer formats, 8-bit unorm). Float targets take no
+/// logic op; other fixed-point formats are drawn as with COPY (said once).
+fn shader_logic_op(color_state: u32, color_pfs: &[MTLPixelFormat], fs: Option<&CachedStage>) -> Option<i32> {
+    let op = ((color_state >> 8) & 31) as i32;
+    if op == LOGIC_OP_COPY || op == LOGIC_OP_NOOP {
+        return None;
+    }
+    let fs = fs?;
+    let mut applied = false;
+    for &loc in &fs.colors {
+        let pf = color_pfs.get(loc as usize).copied().unwrap_or(MTLPixelFormat::Invalid);
+        if pf == MTLPixelFormat::Invalid {
+            continue;
+        }
+        if pf_kind(pf) != 0 || is_unorm8(pf) {
+            applied = true;
+        } else if !matches!(pf, MTLPixelFormat::R16Float | MTLPixelFormat::RG16Float | MTLPixelFormat::RGBA16Float | MTLPixelFormat::R32Float | MTLPixelFormat::RG32Float | MTLPixelFormat::RGBA32Float | MTLPixelFormat::RG11B10Float | MTLPixelFormat::RGB9E5Float) {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| println!("[!] Gfx: logic op {op} on target format {} is drawn as COPY", pf.0));
+        }
+    }
+    applied.then_some(op)
 }
 
 pub(crate) fn pipeline_descriptor(
@@ -764,13 +805,19 @@ pub(crate) fn pipeline_descriptor(
     if let Some(fs) = fs {
         let fcv = MTLFunctionConstantValues::new();
         let mut fkey: Vec<(usize, u32)> = Vec::new();
+        let logic = shader_logic_op(color_state, color_pfs, Some(fs));
         for &loc in &fs.colors {
             let pf = color_pfs
                 .get(loc as usize)
                 .copied()
                 .unwrap_or(MTLPixelFormat::Invalid);
-            set_int(&fcv, 32 + loc as usize, pf_kind(pf));
-            fkey.push((32 + loc as usize, pf_kind(pf) as u32));
+            let kind = if logic.is_some() && is_unorm8(pf) { KIND_LOGIC_UNORM8 } else { pf_kind(pf) };
+            set_int(&fcv, 32 + loc as usize, kind);
+            fkey.push((32 + loc as usize, kind as u32));
+        }
+        if let Some(op) = logic {
+            set_int(&fcv, 82, op);
+            fkey.push((82, op as u32));
         }
         let set_bool = |cv: &MTLFunctionConstantValues, id: usize, v: bool| unsafe {
             cv.setConstantValue_type_atIndex(
@@ -906,7 +953,8 @@ pub(crate) fn pipeline_descriptor(
             let blend = blends[i];
             let ca = desc.colorAttachments().objectAtIndexedSubscript(i);
             ca.setPixelFormat(*pf);
-            let blending = pf_kind(*pf) == 0 && (color_state >> i) & 1 != 0;
+            let logic = shader_logic_op(color_state, color_pfs, fs).is_some();
+            let blending = pf_kind(*pf) == 0 && (color_state >> i) & 1 != 0 && !(logic && is_unorm8(*pf));
             ca.setBlendingEnabled(blending);
             // Factors and equations only where blending is on: a target without a blend state of its own carries
             // zeros, which are no NVN factor (and Metal ignores them anyway).
@@ -921,7 +969,8 @@ pub(crate) fn pipeline_descriptor(
             // Outputs the fragment shader never writes must leave the target untouched (Maxwell keeps it; Apple GPUs
             // store undefined data, in practice zeros, which wiped G-buffer targets in passes with fewer outputs).
             let written = fs.map_or(false, |f| f.colors.contains(&(i as u32)));
-            let m = if written {
+            let noop = (color_state >> 8) & 31 == LOGIC_OP_NOOP as u32 && (pf_kind(*pf) != 0 || is_unorm8(*pf));
+            let m = if written && !noop {
                 (channel_mask >> (i * 4)) & 0xF
             } else {
                 0

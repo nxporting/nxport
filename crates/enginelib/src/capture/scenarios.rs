@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "border_colors"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "border_colors", "logic_op"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -587,6 +587,27 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.draw_lines(p, LINES, 1.0, &[vtx(-0.9, 0.8, 0.0, r), vtx(0.9, 0.6, 0.0, g)]);
             e.draw_lines(p, LINES, 7.0, &[vtx(-0.9, 0.4, 0.0, r), vtx(0.9, 0.0, 0.0, g), vtx(-0.9, 0.0, 0.0, b), vtx(-0.2, 0.3, 0.0, r)]);
             e.draw_lines(p, LINE_STRIP, 12.0, &[vtx(-0.8, -0.9, 0.0, r), vtx(-0.3, -0.3, 0.0, g), vtx(0.3, -0.8, 0.0, b), vtx(0.8, -0.2, 0.0, r)]);
+            e.end();
+            (t, vec![])
+        }
+        // Colour logic ops over a (51, 153, 255) background with a (255, 0, 102) quad per op, in NVN's order: CLEAR, AND, COPY, NOOP,
+        // XOR, INVERT, COPY_INVERTED, SET.
+        "logic_op" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.2, 0.6, 1.0, 1.0]);
+            for (i, op) in [0, 1, 3, 5, 6, 10, 12, 15].into_iter().enumerate() {
+                let s = e.alloc(0x40) as *mut state::ColorState;
+                state::hle_nvnColorStateSetDefaults(s);
+                state::hle_nvnColorStateSetLogicOp(s, op);
+                cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
+                let (x, y) = (-0.95 + (i % 4) as f32 * 0.5, -0.9 + (i / 4) as f32 * 0.95);
+                e.draw(p, &quad(x, y, x + 0.4, y + 0.85, 0.0, [1.0, 0.0, 0.4, 1.0]));
+            }
             e.end();
             (t, vec![])
         }

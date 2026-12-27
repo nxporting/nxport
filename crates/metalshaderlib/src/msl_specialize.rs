@@ -111,6 +111,45 @@ fn decl(indent: &str, name: &str, loc_attr: &str, const_name: &str) -> String {
         .join("\n")
 }
 
+/// A colour logic op (function constant 82 holds NVN's operation) applied to the pixel's own value in the fragment function:
+/// the target is read as an input at the output's index (programmable blending).
+const LOGIC_OP_DECLS: &str = "constant int logic_op_fc [[function_constant(82)]];
+constant bool logic_on = is_function_constant_defined(logic_op_fc);
+constant int logic_op = logic_on ? logic_op_fc : 3;
+static uint nx_logic_word(int op, uint s, uint d)
+{
+    switch (op)
+    {
+        case 0: return 0u;
+        case 1: return s & d;
+        case 2: return s & ~d;
+        case 3: return s;
+        case 4: return ~s & d;
+        case 5: return d;
+        case 6: return s ^ d;
+        case 7: return s | d;
+        case 8: return ~(s | d);
+        case 9: return ~(s ^ d);
+        case 10: return ~d;
+        case 11: return s | ~d;
+        case 12: return ~s;
+        case 13: return ~s | d;
+        case 14: return ~(s & d);
+        default: return ~0u;
+    }
+}
+static uint4 nx_logic_bits(int op, uint4 s, uint4 d)
+{
+    return uint4(nx_logic_word(op, s.x, d.x), nx_logic_word(op, s.y, d.y), nx_logic_word(op, s.z, d.z), nx_logic_word(op, s.w, d.w));
+}
+static uint4 nx_logic_unorm8(int op, uint4 raw, float4 dst)
+{
+    uint4 s = uint4(round(saturate(as_type<float4>(raw)) * 255.0));
+    uint4 d = uint4(round(saturate(dst) * 255.0));
+    uint4 r = nx_logic_bits(op, s, d) & 255u;
+    return as_type<uint4>(float4(r) / 255.0);
+}";
+
 pub const LOOP_GUARD_LIMIT: usize = 65536;
 
 /// Caps every unbounded loop (`do {} while`, `for (;;)`, `while (true)`) at LOOP_GUARD_LIMIT iterations. A decompiler
@@ -413,8 +452,17 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
     for (_, loc) in &attrs {
         consts.extend(kind_consts("attr", *loc, *loc));
     }
+    if !colors.is_empty() {
+        consts.push(LOGIC_OP_DECLS.into());
+    }
     for (_, loc) in &colors {
-        consts.extend(kind_consts("out", *loc, 32 + *loc));
+        let mut k = kind_consts("out", *loc, 32 + *loc);
+        // Kind 3: an 8-bit unorm target that applies the logic op in the shader (a float output).
+        k[1] = format!("constant bool out{loc}_kind_f = out{loc}_kind == 0 || out{loc}_kind == 3;");
+        k.push(format!("constant bool out{loc}_dst_f = logic_on && out{loc}_kind == 3;"));
+        k.push(format!("constant bool out{loc}_dst_u = logic_on && out{loc}_kind == 1;"));
+        k.push(format!("constant bool out{loc}_dst_i = logic_on && out{loc}_kind == 2;"));
+        consts.extend(k);
     }
 
     msl = attr_re()
@@ -466,6 +514,9 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
         let mut epilogue = String::new();
         for (name, loc) in &colors {
             epilogue += &format!(
+                "    if (out{loc}_dst_f) {name}_raw = nx_logic_unorm8(logic_op, {name}_raw, nx_dst{loc}_f);\n    if (out{loc}_dst_u) {name}_raw = nx_logic_bits(logic_op, {name}_raw, nx_dst{loc}_u);\n    if (out{loc}_dst_i) {name}_raw = nx_logic_bits(logic_op, {name}_raw, as_type<uint4>(nx_dst{loc}_i));\n"
+            );
+            epilogue += &format!(
                 "    if (out{loc}_kind == 0) out.{name}_f = as_type<float4>({name}_raw);\n    else if (out{loc}_kind == 1) out.{name}_u = {name}_raw;\n    else out.{name}_i = as_type<int4>({name}_raw);\n"
             );
         }
@@ -480,6 +531,16 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
         }
         body = body.replace("return out;", &format!("{epilogue}    return out;"));
         msl = head + &raw_decl + &body;
+        // The target's own value, read from the tile for the logic op (programmable blending).
+        let entry = entry_re.find(&msl).expect("color outputs without an entry point");
+        let close = msl[..entry.end()].rfind(')').expect("entry signature");
+        let mut params = String::new();
+        for (_, loc) in &colors {
+            for (ty, k) in [("float4", "f"), ("uint4", "u"), ("int4", "i")] {
+                params += &format!(", {ty} nx_dst{loc}_{k} [[color({loc}), function_constant(out{loc}_dst_{k})]]");
+            }
+        }
+        msl.insert_str(close, &params);
     }
 
     if is_vertex {
