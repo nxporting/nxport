@@ -10,7 +10,7 @@
 // start the replay from what the frame itself produced.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::format::{self, Frame, GpuTexture, MemoryWriter, SeqWriter, PAGE};
@@ -21,8 +21,12 @@ static SUBMITS: Mutex<Vec<Vec<u64>>> = Mutex::new(Vec::new());
 static START_TEXTURES: Mutex<Option<(Vec<crate::gpu::GpuOnlyTexture>, usize)>> = Mutex::new(None);
 /// Set from the frame's first submit until its capture is written: fence waits for its work are held.
 static CAPTURING: AtomicBool = AtomicBool::new(false);
-/// Fence serials above this belong to the captured frame.
+/// Fence serials above this belong to the captured frame's last submit. Waits for its earlier submits pass: the game may
+/// need their results to make the next one (Kirby and the Forgotten Land).
 static HOLD_ABOVE: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Submits of the frame being made, and of the frame before it: which submit is a frame's last one.
+static FRAME_SUBMITS: AtomicUsize = AtomicUsize::new(0);
+static LAST_FRAME_SUBMITS: AtomicUsize = AtomicUsize::new(0);
 /// The thread that submits (and presents): never held.
 static SUBMITTER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
 
@@ -42,6 +46,7 @@ pub(crate) fn on_submit(handles: &[u64]) {
         return;
     }
     let gpu = crate::gpu::backend();
+    let nth = FRAME_SUBMITS.fetch_add(1, Ordering::AcqRel) + 1;
     if !wanted(gpu.presented_frames() + 1) {
         return;
     }
@@ -50,14 +55,17 @@ pub(crate) fn on_submit(handles: &[u64]) {
         let mut start = Vec::new();
         let skipped = gpu.gpu_only_textures(&mut |t| start.push(t));
         *START_TEXTURES.lock().unwrap() = Some((start, skipped));
-        HOLD_ABOVE.store(gpu.submitted_serial(), Ordering::Release);
+        HOLD_ABOVE.store(u64::MAX, Ordering::Release);
         *SUBMITTER.lock().unwrap() = Some(std::thread::current().id());
         CAPTURING.store(true, Ordering::Release);
+    }
+    if nth == LAST_FRAME_SUBMITS.load(Ordering::Acquire) {
+        HOLD_ABOVE.store(gpu.submitted_serial(), Ordering::Release);
     }
     s.push(handles.to_vec());
 }
 
-/// nvnSyncWait: a wait for the captured frame's work returns once the capture is written, so the game does not move on
+/// nvnSyncWait: a wait for the captured frame's last submit returns once the capture is written, so the game does not move on
 /// and change the memory being captured.
 pub(crate) fn hold(serial: u64) {
     if !CAPTURING.load(Ordering::Acquire) || serial <= HOLD_ABOVE.load(Ordering::Acquire) {
@@ -77,6 +85,7 @@ pub(crate) fn on_present(texture: usize, crop: [i32; 4]) {
         return;
     }
     let n = crate::gpu::backend().presented_frames() + 1;
+    LAST_FRAME_SUBMITS.store(FRAME_SUBMITS.swap(0, Ordering::AcqRel), Ordering::Release);
     if !wanted(n) {
         return;
     }
