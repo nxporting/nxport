@@ -425,6 +425,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) f89f09cb palette groups by actor Category; 218bad7b collision / nav streaming follows the free camera (editor/load_around.rs, freeze.rs hold until the player's area reloads): guest-side; Windows only a build.
 - (mac-worker) workspace images registered per Dear ImGui context (host/workspace/images.rs; the palette icons crashed ui-present): Windows: the Vulkan overlay calls the same register per context.
 - (mac-worker) ab0bb0dd NVN coverage meter: 384 hle_nvn* entries call nvn::coverage::enter() (reads x17/x30/x29 by inline asm, aarch64), make_hle_trampoline_lr adds mov x17, x30 when on: Windows: check the asm builds on the Windows host / lifted path (enter must be a no-op there if registers differ).
 - (mac-worker) collision viewer movers re-read their body transform at draw (editor/physics_draw.rs): guest-side; Windows only a build.
