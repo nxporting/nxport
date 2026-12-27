@@ -30,8 +30,8 @@ const HANDLE_TIP: f32 = 0.5;
 fn width() -> f32 {
     let scene = super::main_view::viewport().map(|(_, _, w, _)| w as f32);
     match (scene, crate::gpu::picture_width()) {
-        (Some(scene), Some(picture)) if scene > 0.0 => crate::gpu::OUTLINE_WIDTH * scene / picture as f32,
-        _ => crate::gpu::OUTLINE_WIDTH,
+        (Some(scene), Some(picture)) if scene > 0.0 => crate::gpu::outline_width() * scene / picture as f32,
+        _ => crate::gpu::outline_width(),
     }
 }
 /// Segments of a drawn circle, and of a bent piece of a rail.
@@ -63,13 +63,12 @@ pub fn show_rails(rails: Vec<DrawnRail>) {
         })
         .collect();
     let mut made = RAIL_HASHES.lock().unwrap();
-    let mut sets = Vec::new();
+    let mut sets: Vec<(usize, Vec<(Vec3, Vec3)>, bool)> = Vec::new();
     for (i, (r, h)) in rails.iter().zip(&hashes).enumerate() {
         if made.get(i) == Some(h) {
             continue;
         }
         let mut points: Vec<Vec3> = Vec::new();
-        let mut edges: Vec<[u32; 2]> = Vec::new();
         for &[a, b, c, e] in &r.pieces {
             // Straight where it has no handles.
             let steps = if b == a && c == e { 1 } else { CIRCLE };
@@ -77,25 +76,65 @@ pub fn show_rails(rails: Vec<DrawnRail>) {
                 let u = 1.0 - t;
                 std::array::from_fn(|k| u * u * u * a[k] + 3.0 * u * u * t * b[k] + 3.0 * u * t * t * c[k] + t * t * t * e[k])
             };
-            let mut prev = points.len() as u32;
             points.push(a);
-            for i in 1..=steps {
-                points.push(at(i as f32 / steps as f32));
-                edges.push([prev, points.len() as u32 - 1]);
-                prev = points.len() as u32 - 1;
-            }
+            points.extend((1..=steps).map(|i| at(i as f32 / steps as f32)));
         }
-        let Some(&origin) = points.first() else { continue };
-        let vertices = points.iter().map(|p| std::array::from_fn(|k| p[k] - origin[k])).collect();
-        sets.push((i as u64, physics_draw::LineSet { origin, vertices, edges }, if r.selected { SELECTED_COLOR } else { COLOR }));
+        sets.push((i, dashes(&points), r.selected));
     }
     *made = hashes;
     let keep: std::collections::HashSet<u64> = (0..rails.len() as u64).collect();
     let selected: BTreeSet<u64> = rails.iter().enumerate().filter(|(_, r)| r.selected).map(|(i, _)| i as u64).collect();
     *SELECTED_RAILS.lock().unwrap() = selected;
-    physics_draw::retain_line_sets(RAIL_OWNER, sets, &keep);
+    // (Rails once were retained meshes: the mesh line program has no width.)
+    physics_draw::retain_line_sets(RAIL_OWNER, Vec::new(), &std::collections::HashSet::new());
+    let _ = keep;
+    let mut dashed = DASHED.lock().unwrap();
+    dashed.truncate(rails.len());
+    dashed.resize_with(rails.len(), Vec::new);
+    for (i, d, _) in sets {
+        dashed[i] = d;
+    }
     let _old = std::mem::replace(&mut *RAILS.lock().unwrap(), rails);
 }
+
+/// Dash and gap lengths along a rail, in metres.
+const DASH: f32 = 1.2;
+const GAP: f32 = 0.8;
+
+/// The dashes along a polyline: pieces of it DASH long, GAP apart.
+fn dashes(points: &[Vec3]) -> Vec<(Vec3, Vec3)> {
+    let mut out = Vec::new();
+    let (mut on, mut left) = (true, DASH);
+    let mut start = points.first().copied().unwrap_or([0.0; 3]);
+    for w in points.windows(2) {
+        let (mut from, to) = (w[0], w[1]);
+        let mut length = dist2(from, to).sqrt();
+        while length > 0.0 {
+            let take = left.min(length);
+            let t = take / length;
+            let at: Vec3 = std::array::from_fn(|k| from[k] + (to[k] - from[k]) * t);
+            if on {
+                out.push((start, at));
+            }
+            start = at;
+            from = at;
+            length -= take;
+            left -= take;
+            if left <= 1e-4 {
+                on = !on;
+                left = if on { DASH } else { GAP };
+            }
+        }
+    }
+    out
+}
+
+fn dist2(a: Vec3, b: Vec3) -> f32 {
+    (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
+}
+
+/// Each rail's dashes (indexed as RAILS).
+static DASHED: Mutex<Vec<Vec<(Vec3, Vec3)>>> = Mutex::new(Vec::new());
 
 /// The owner of the rails among physics_draw's retained lines.
 const RAIL_OWNER: u8 = 2;
@@ -432,12 +471,22 @@ unsafe fn draw_rails(ctx: u64, camera: u64, projection: u64) {
     let view = (camera + l().camera_matrix) as *const [f32; 12];
     let proj = (projection + l().projection_matrix) as *const [f32; 16];
     let selected = SELECTED_RAILS.lock().unwrap().clone();
+    let dashed = DASHED.lock().unwrap();
+    let planes = physics_draw::frustum(&*view, &*proj);
     for on_top in [false, true] {
-        physics_draw::draw_line_sets(ctx, RAIL_OWNER, |id| selected.contains(&id) == on_top, on_top, view, proj);
         if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
             return;
         }
         let width = width();
+        for (i, d) in dashed.iter().enumerate().filter(|(i, _)| selected.contains(&(*i as u64)) == on_top) {
+            let color = if rails.get(i).is_some_and(|r| r.selected) { SELECTED_COLOR } else { COLOR };
+            for (a, b) in d {
+                let mid = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
+                if physics_draw::in_view(&planes, mid, DASH) {
+                    DevTools::draw_line_imm(ctx, a, b, &color, width);
+                }
+            }
+        }
         // The selected point's handle, through the point, over everything.
         if on_top {
             for [at, back, out] in rails.iter().filter_map(|r| r.handle) {

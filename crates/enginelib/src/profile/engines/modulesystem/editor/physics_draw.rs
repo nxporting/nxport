@@ -839,7 +839,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
         let lines = LINES.lock().unwrap();
         if !lines.is_empty() && DevTools::apply_line_state(d.ctx, false) && DevTools::begin_draw_imm(d.ctx, view, projection) {
             for (a, b, color) in lines.iter() {
-                DevTools::draw_line_imm(d.ctx, a, b, color, LINE_WIDTH);
+                DevTools::draw_line_imm(d.ctx, a, b, color, LINE_WIDTH * crate::gpu::line_thickness());
             }
         }
     }
@@ -876,7 +876,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
 
 /// The view volume's side planes (and the camera's front) in view space: rows of the projection that a point must be
 /// on the inner side of (clip x, y within w, w ahead).
-fn frustum(view: &[f32; 12], projection: &[f32; 16]) -> ([[f32; 4]; 5], [f32; 12]) {
+pub(super) fn frustum(view: &[f32; 12], projection: &[f32; 16]) -> ([[f32; 4]; 5], [f32; 12]) {
     let row = |r: usize| -> [f32; 4] { std::array::from_fn(|c| projection[r * 4 + c]) };
     let (x, y, w) = (row(0), row(1), row(3));
     let add = |a: [f32; 4], b: [f32; 4], s: f32| -> [f32; 4] { std::array::from_fn(|c| a[c] * s + b[c]) };
@@ -884,7 +884,7 @@ fn frustum(view: &[f32; 12], projection: &[f32; 16]) -> ([[f32; 4]; 5], [f32; 12
 }
 
 /// Whether a sphere (world center and radius) is not wholly outside the view volume.
-fn in_view(planes: &([[f32; 4]; 5], [f32; 12]), center: Vec3, radius: f32) -> bool {
+pub(super) fn in_view(planes: &([[f32; 4]; 5], [f32; 12]), center: Vec3, radius: f32) -> bool {
     let v = apply34(&planes.1, center);
     planes.0.iter().all(|p| {
         let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();

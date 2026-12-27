@@ -45,13 +45,13 @@ static bool seen(device const uint* mask, depth2d<float> depth, int2 q) {
     return abs(as_type<float>(v) - left) <= max(1e-4, 0.003 * (1.0 - left));
 }
 fragment float4 nx_outline_f(V in [[stage_in]], device const uint* mask [[buffer(0)]], constant float4& k [[buffer(1)]],
-                             constant float4& color [[buffer(2)]], depth2d<float> depth [[texture(0)]]) {
+                             constant float4& color [[buffer(2)]], constant float& width [[buffer(3)]], depth2d<float> depth [[texture(0)]]) {
     float2 scale = k.xy / k.zw;
     int2 size = int2(k.xy);
     int2 c = int2(in.at.xy * scale);
     if (c.x >= size.x || c.y >= size.y || drawn(mask, c)) discard_fragment();
-    // About gpu::OUTLINE_WIDTH (2.5) pixels of the picture, in marks.
-    int r = max(1, int(ceil(2.5 * max(scale.x, scale.y))));
+    // gpu::outline_width() pixels of the picture, in marks.
+    int r = max(1, int(ceil(width * max(scale.x, scale.y))));
     for (int y = -r; y <= r; y++) {
         for (int x = -r; x <= r; x++) {
             int2 q = c + int2(x, y);
@@ -222,6 +222,8 @@ impl Gfx {
             enc.setFragmentBuffer_offset_atIndex(Some(&marks), 0, 0);
             enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&k).cast(), 16, 1);
             enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&color).cast(), 16, 2);
+            let width = crate::gpu::outline_width();
+            enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&width).cast(), 4, 3);
             enc.setFragmentTexture_atIndex(Some(&depth), 0);
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
