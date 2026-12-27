@@ -485,6 +485,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.
 - (mac-worker) 7785a868 provoking vertex on Metal: a fragment stage with flat inputs has the index line `fl`, and its draws go through gpu/restart.rs lists with the last vertex leading (the first where a game sets that mode). Your scenario provoking_vertex matches your references on Metal in all five modes. A cache built before needs `nxport-builder shaders build --index-only <cache>` for `fl`.
 - (mac-worker) FOR YOU, Vulkan: (1) Cmd::SetProvokingVertexLast(false) is only read by Metal (metal/commands.rs): a game asking for the first vertex still gets the last on Vulkan. (2) Where VK_EXT_provoking_vertex is missing (MoltenVK here) provoking_vertex fails: restart::list_indices(mode, flat, ..) gives the lists for it. (3) vertex_bounds fails on MoltenVK too (no robustBufferAccess2 is my guess, not checked).

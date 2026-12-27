@@ -55,7 +55,7 @@ Color CheckMark 0.37 0.53 0.71 1
 Color CheckboxSelectedBg 0.1585 0.1975 0.2365 1
 Color SliderGrab 0.24 0.52 0.88 1
 Color SliderGrabActive 0.26 0.59 0.98 1
-Color Button 0.24 0.24 0.24 1
+Color Button 0.27450982 0.27450982 0.27450982 1
 Color ButtonHovered 0.33 0.33 0.33 1
 Color ButtonActive 0.53 0.54 0.54 1
 Color Header 0.37 0.37 0.37 0.31
