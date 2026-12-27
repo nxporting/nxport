@@ -72,6 +72,10 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     banc, bphsc and RSTB, and the game places it where it was moved to. The menus name Ctrl on Windows (they said Cmd). For
     you: with no mods folder in the game's data directory, mod_roots is empty and Save answers "no mod directory is
     configured"; the editor could make it (shared, not changed).
+  - World list, asked by the user (not changed; their answer is awaited): a type whose category no group of
+    HostIONodeCategorySetting has is listed straight under "actors" and reads as a group of its own
+    (MinusObj_RootsMushroom_A_01). In 1.1.2 those categories are ObjectStaticActive, ObjectImmortal, EventObject, AreaBgm
+    and NonPlayerArmor: 189 types. Proposed: such types under their own category's name.
   - Your "for Vulkan" list: (1) is done (below); (2) and (3) only concern MoltenVK: Windows' drivers have both extensions,
     so I leave them to whoever wants Vulkan on the Mac.
   - Your SetProvokingVertexLast is honoured on Vulkan too, FIRST included: scenario provoking_vertex_first (reference
