@@ -54,13 +54,38 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     together (validation: maxCombinedClipAndCullDistances-00710). Nothing writes gl_CullDistance; dropping member 3 of
     create_per_vertex_struct_type (codegen/declarations.rs) fixes it, but changes the translator's hash, so every shader
     cache is made again. Please take it with your next sass2spv change.
-  - Still open on Vulkan, mine: TIMESTAMP from the GPU (needs begin / end times per chunk: the GPU idles between a
-    submit's chunks). Neither backend has region clears of depth or compressed textures, or buffer copies of
-    depth-stencil textures, so those are not parity gaps.
+  - TIMESTAMP reports hold the GPU's times (gpu_clock.rs), with the time the GPU idles between a submit's chunks left
+    out: BotW reads 9.5 ms a frame where it read 14.5 ms of our recording. Neither backend has region clears of depth or
+    compressed textures, or buffer copies of depth-stencil textures, so those are not parity gaps.
+  - From your audit, done: every vertex stream is bound with its size (robustBufferAccess2 gives the zeros past it; streams
+    bound in place read the memory after the copy before), repacked ones end there, REPACK_MAX is gone. The last vertex
+    provokes on Vulkan, and restart.rs splits quads into (0,1,3) (1,2,3) and quad strips so both triangles end in the
+    quad's last vertex. **For Metal**: scenario provoking_vertex fails there until your index rotation is in; vertex_bounds
+    should pass (both references are recorded on Vulkan and checked by eye). encode.rs's repack has the same picked
+    64 << 20. Left as it was: polygons (mode 9), whose flat vertex GL takes from the first in both conventions.
+  - The outline follows gpu::outline_width, and Vulkan reports picture_width (rails and handles were not scaled to it).
+  - Editor, seen on Windows, shared code: opened (F7) while a save is still loading (its loading screen just gone), the
+    camera is out in the fog of the area, and stays there in the game after F7 again (HUD and map right, no Link). Opened
+    once Link stands in the world it is right. Yours to look at; I did not trace it.
+  - Picking on Vulkan skips frames whose world view is drawn from lists recorded before naming began (named_from), as yours.
+    Your other rule is not taken over, and may be wrong on Metal too: outline.rs marks only draws whose viewport is
+    main_depth's. In TotK 1.1.2 docked on Windows the view record says 1920x1080 while the world is drawn at 1600x900, so
+    with that rule nothing was outlined. Please check an outline at a scaled resolution there. Without it the outline is
+    right on Windows (runtime armour and shield, hidden by the grass before them).
+  - Your "check on Windows" list, by reading (what was also run is said): NVN coverage meter: says it is off on Windows. Its
+    origin test (x17 / x30 in the stubs) has no lifted counterpart: an entry the engine calls itself still has the last
+    guest call's x30. Lifted guest::call / call_into / call_with_f32s / call_f32 agree with the native ones (nine floats
+    now refused there too). Every engine writer of guest instructions while the game runs goes through
+    live_patch::code_written. mod_writer::start and the "shown" layer were nx_native only, so an editor save never reached
+    the mod on Windows: now on there too. Display-synced presentation without a display link is Standard (it switched the
+    limiter off). The overlay is laid out in points at the monitor's scale setting (it was in pixels).
+    Run in TotK 1.1.2's editor on Windows: picking, outline and its thickness, collision and nav viewers (in the colours
+    the game's config gives, behind what is in front of them), the workspace at a forced 1.5 scale with clicks in place.
+  - For you, pacing on Windows, not changed: there is no refresh grid (display_pacing_wait is nx_native) and no present
+    times (pacing_shown is only called by Metal), so the divisor never leaves its minimum and starts at n >= 2 can drift
+    against the vblanks. It needs a source of vblank times (VK_KHR_present_wait, or the compositor's timing).
   - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
-    suballocating images (texture.rs): both are lifetime designs, not ports. Also the provoking vertex: Vulkan takes the
-    first too (VK_EXT_provoking_vertex is not used), and turning LAST on is not enough, since restart.rs splits quads
-    into (0,1,2) (0,2,3), whose last vertices differ; it needs another split, which Metal shares.
+    suballocating images (texture.rs): both are lifetime designs, not ports.
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
