@@ -483,6 +483,69 @@ fn block_linear_in_row(x_bytes: usize, block_h_gobs: usize) -> usize {
     (x_bytes / 64) * block_h_gobs * 512 + (xx / 32) * 256 + ((xx % 32) / 16) * 32 + xx % 16
 }
 
+/// `count` rows of a block-linear surface from row `y0` on, `bytes` bytes each from byte `x0` on.
+struct Rows {
+    x0: usize,
+    y0: usize,
+    bytes: usize,
+    count: usize,
+}
+
+/// Copies `r` between the block-linear `surface` and tightly packed `rows`: into `rows` with TO_ROWS, else out of them.
+/// Within a GOB row every aligned 16-byte run is contiguous, so it copies runs. The GOBs (64 bytes x 8 rows) that lie
+/// whole in the region are copied one after the other: a row's bytes are a block apart from GOB to GOB, and going along
+/// each row would load every GOB's cache lines again for each of its rows.
+///
+/// # Safety
+/// `surface` must be valid across the rows' GOBs and `rows` for `bytes` * `count` bytes: for reads the one, for writes the
+/// other.
+unsafe fn copy_block_linear<const TO_ROWS: bool>(surface: *mut u8, rows: *mut u8, r: Rows, pitch: usize, bh: usize) {
+    #[inline(always)]
+    unsafe fn copy<const TO_ROWS: bool>(surface: *mut u8, rows: *mut u8, n: usize) {
+        if TO_ROWS {
+            std::ptr::copy_nonoverlapping(surface, rows, n);
+        } else {
+            std::ptr::copy_nonoverlapping(rows, surface, n);
+        }
+    }
+    // The bytes of a row before its first whole GOB, and where its last whole GOB ends.
+    let head = (r.x0.next_multiple_of(64) - r.x0).min(r.bytes);
+    let whole_end = head + (r.bytes - head) / 64 * 64;
+    let mut y = 0;
+    while y < r.count {
+        let gob_rows = (8 - (r.y0 + y) % 8).min(r.count - y);
+        let whole = if gob_rows == 8 { head..whole_end } else { 0..0 };
+        if !whole.is_empty() {
+            let gobs = surface.add(block_linear_row(r.y0 + y, pitch, bh));
+            for x in whole.clone().step_by(64) {
+                let gob = gobs.add(block_linear_in_row(r.x0 + x, bh));
+                for yy in 0..8 {
+                    let row = rows.add((y + yy) * r.bytes + x);
+                    for run in 0..4 {
+                        let at = block_linear_row(yy, 64, 1) + block_linear_in_row(run * 16, 1);
+                        copy::<TO_ROWS>(gob.add(at), row.add(run * 16), 16);
+                    }
+                }
+            }
+        }
+        for y in y..y + gob_rows {
+            let line = surface.add(block_linear_row(r.y0 + y, pitch, bh));
+            let mut x = 0;
+            while x < r.bytes {
+                if x == whole.start && !whole.is_empty() {
+                    x = whole.end;
+                    continue;
+                }
+                let xb = r.x0 + x;
+                let n = (16 - xb % 16).min(r.bytes - x);
+                copy::<TO_ROWS>(line.add(block_linear_in_row(xb, bh)), rows.add(y * r.bytes + x), n);
+                x += n;
+            }
+        }
+        y += gob_rows;
+    }
+}
+
 /// Linear textures (NVN_TEXTURE_FLAGS_LINEAR / LINEAR_RENDER_TARGET): one level of rows `pitch` bytes apart, the pitch
 /// compute_layout uses. None for block-linear textures.
 fn linear_pitch(p: &TextureParams, info: &FormatInfo) -> Option<usize> {
@@ -601,18 +664,7 @@ pub unsafe fn write_texels_2d(
         }
         return true;
     }
-    // Aligned 16-byte runs within a GOB row are contiguous: copy runs (see read_texels_2d).
-    for r in 0..rows {
-        let src_row = data.add(r * row_bytes);
-        let row = base.add(block_linear_row(by + r, pitch, bh));
-        let mut x = 0usize;
-        while x < row_bytes {
-            let xb = x0 + x;
-            let n = (16 - xb % 16).min(row_bytes - x);
-            std::ptr::copy_nonoverlapping(src_row.add(x), row.add(block_linear_in_row(xb, bh)), n);
-            x += n;
-        }
-    }
+    copy_block_linear::<false>(base, data as *mut u8, Rows { x0, y0: by, bytes: row_bytes, count: rows }, pitch, bh);
     true
 }
 
@@ -782,19 +834,7 @@ pub unsafe fn read_texels_2d(
         }
         return true;
     }
-    // Within a GOB row, every aligned 16-byte run is contiguous: copy runs, not bytes (one address computation per
-    // 16 bytes, without the divisions by the block height that a row's bytes share).
-    for r in 0..rows {
-        let dst_row = out_data.add(r * row_bytes);
-        let row = base.add(block_linear_row(by + r, pitch, bh));
-        let mut x = 0usize;
-        while x < row_bytes {
-            let xb = x0 + x;
-            let n = (16 - xb % 16).min(row_bytes - x);
-            std::ptr::copy_nonoverlapping(row.add(block_linear_in_row(xb, bh)), dst_row.add(x), n);
-            x += n;
-        }
-    }
+    copy_block_linear::<true>(base as *mut u8, out_data, Rows { x0, y0: by, bytes: row_bytes, count: rows }, pitch, bh);
     true
 }
 
@@ -1035,6 +1075,16 @@ mod tests {
                         level,
                         (x, y, rw, rh)
                     );
+                    // Written back where they came from, the texels change nothing; written into zeros, they read back.
+                    let (mut same, mut zeros) = (mem.clone(), vec![0u8; mem.len()]);
+                    b.fill(0);
+                    unsafe {
+                        write_texels_2d(same.as_mut_ptr(), 0, &p, level, x, y, rw, rh, a.as_ptr());
+                        write_texels_2d(zeros.as_mut_ptr(), 0, &p, level, x, y, rw, rh, a.as_ptr());
+                        read_texels_2d_reference(zeros.as_ptr(), 0, &p, level, x, y, rw, rh, b.as_mut_ptr());
+                    }
+                    assert!(same == mem, "fmt {fmt} {w}x{h} level {level} region {:?}: written elsewhere", (x, y, rw, rh));
+                    assert!(a == b, "fmt {fmt} {w}x{h} level {level} region {:?}: not all written", (x, y, rw, rh));
                 }
             }
         }
