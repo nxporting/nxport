@@ -83,9 +83,10 @@ fn update() {
     super::live_edits::track_runtime(runtime);
     if let Some((drawn, _depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
-        let picked = of_drawn(drawn, &blocks);
+        let by = of_drawn_by(drawn, &blocks);
+        let picked = by.map(|(p, _)| p);
         if crate::settings::get().log.log_picks {
-            log_pick(drawn, _depth, &blocks, picked);
+            log_pick(drawn, _depth, &blocks, picked, by.map_or("", |b| b.1));
         }
         *PICKED.lock().unwrap() = Some(picked);
     }
@@ -149,7 +150,7 @@ pub fn pick(at: [f32; 2]) {
 static PICK_AT: Mutex<[f32; 2]> = Mutex::new([0.0; 2]);
 
 /// --log-picks: one line per answered pick.
-fn log_pick(drawn: u64, depth: f32, blocks: &[u64], picked: Option<super::objects::Picked>) {
+fn log_pick(drawn: u64, depth: f32, blocks: &[u64], picked: Option<super::objects::Picked>, by: &str) {
     use super::objects::Picked;
     let at = *PICK_AT.lock().unwrap();
     let what = match picked {
@@ -165,10 +166,11 @@ fn log_pick(drawn: u64, depth: f32, blocks: &[u64], picked: Option<super::object
     };
     let kind = if drawn <= drawn_object::GROUND { " (ground or unnamed)" } else if drawn_object::copied(drawn) { " (drawn for many)" } else { "" };
     println!(
-        "[pick] at ({:.3}, {:.3}): drawn {drawn:#x}{kind}, depth {depth:.5}, {} uniform blocks -> {what}",
+        "[pick] at ({:.3}, {:.3}): drawn {drawn:#x}{kind}, depth {depth:.5}, {} uniform blocks -> {what}{}",
         at[0],
         at[1],
-        blocks.len()
+        blocks.len(),
+        if by.is_empty() { String::new() } else { format!(", by {by}") }
     );
 }
 
@@ -186,24 +188,43 @@ fn set_named(on: bool) {
 /// an actor's own model, that actor's PreActor. None for the ground, for what no PreActor draws (the player, effects), and
 /// where the draw does not say which one.
 fn of_drawn(unit: u64, blocks: &[u64]) -> Option<super::objects::Picked> {
-    use super::objects::Picked;
-    of_entry(unit, blocks).map(Picked::Entry).or_else(|| of_actor(unit))
+    of_drawn_by(unit, blocks).map(|(p, _)| p)
 }
 
-fn of_entry(unit: u64, blocks: &[u64]) -> Option<u64> {
-    use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, drawn_for, uniform_blocks};
+/// As of_drawn, with which of the game's records answered (for --log-picks).
+fn of_drawn_by(unit: u64, blocks: &[u64]) -> Option<(super::objects::Picked, &'static str)> {
+    use super::objects::Picked;
+    if let Some(found) = of_entry(unit, blocks) {
+        return Some((Picked::Entry(found.0), found.1));
+    }
+    // A model the map's PreActors are drawn with is theirs, even when the draw does not say whose: no actor's.
+    if drawn_object::copied(unit) || !crate::profile::engines::modulesystem::pre_actor_renderer::drawn_with(unit).is_empty() {
+        return None;
+    }
+    of_actor(unit).map(|p| (p, "an actor's own model"))
+}
+
+fn of_entry(unit: u64, blocks: &[u64]) -> Option<(u64, &'static str)> {
+    use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, drawn_with, uniform_blocks};
     if unit <= drawn_object::GROUND {
         return None;
     }
-    if drawn_object::copied(unit) {
-        let own: Vec<u64> = copies_of(unit).into_iter().filter(|&p| uniform_blocks(p).iter().any(|b| blocks.contains(b))).collect();
-        return match own[..] {
+    // Of a model several PreActors are drawn with, the one whose own uniform block the draw bound.
+    let own = |of: Vec<u64>| -> Option<u64> {
+        let own: Vec<u64> = of.into_iter().filter(|&p| uniform_blocks(p).iter().any(|b| blocks.contains(b))).collect();
+        match own[..] {
             [one] => Some(one),
             _ => None,
-        };
+        }
+    };
+    if drawn_object::copied(unit) {
+        return own(copies_of(unit)).map(|p| (p, "a copy's uniform block"));
     }
-    if let Some(p) = drawn_for(unit) {
-        return Some(p);
+    let with = drawn_with(unit);
+    match with[..] {
+        [one] => return Some((one, "the slot it is drawn from")),
+        [] => {}
+        _ => return own(with).map(|p| (p, "its type's slot and its own uniform block")),
     }
     let mgr = crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr::instance()?;
     // SAFETY: picking runs on the game's thread (update, each frame).
@@ -213,8 +234,9 @@ fn of_entry(unit: u64, blocks: &[u64]) -> Option<u64> {
         .filter(|&p| drawn_object::units(p).any(|u| u == unit))
         .collect();
     match owners[..] {
-        [one] => Some(one),
-        _ => None,
+        [one] => Some((one, "the one PreActor drawn with it")),
+        [] => None,
+        _ => own(owners).map(|p| (p, "the PreActor whose uniform block the draw bound")),
     }
 }
 

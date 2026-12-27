@@ -89,23 +89,20 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
     crate::profile::engines::modulesystem::editor::drawn_object::units(pre_actor).filter_map(of).collect()
 }
 
-/// Whose model a model drawn for one PreActor is: of the PreActors drawn from the slot it is drawn from, the one it is the
-/// model of. Looks through PlacementMgr's PreActors as the game reads them. On the game's thread.
-pub fn drawn_for(unit: u64) -> Option<u64> {
+/// Every PreActor drawn from `unit`'s slot with it as its model (a type's model is shared by all its PreActors).
+pub fn drawn_with(unit: u64) -> Vec<u64> {
     use crate::guest::memory::load;
-    AT.get()?;
-    let slot = read_u64(unit + l().unit_slot).filter(|&s| s != 0)?;
-    let slots = crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.slots();
+    if AT.get().is_none() {
+        return Vec::new();
+    }
+    let Some(slot) = read_u64(unit + l().unit_slot).filter(|&s| s != 0) else { return Vec::new() };
+    let Some(mgr) = crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance() else { return Vec::new() };
     // SAFETY: PlacementMgr's own arrays, read on its game thread.
-    let drawn: Vec<u64> = slots
+    mgr.slots()
         .pre_actors()
         .filter(|&p| unsafe { load::<u64>(p + l().pre_actor_slot) } == slot)
         .filter(|&p| crate::profile::engines::modulesystem::pre_actor::PreActor(p).hash().is_some() && model(p) == Some(unit))
-        .collect();
-    match drawn[..] {
-        [one] => Some(one),
-        _ => None,
-    }
+        .collect()
 }
 
 /// Draws the PreActor where it is placed now. On the game's main thread.
