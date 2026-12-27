@@ -366,6 +366,9 @@ unsafe fn build_stage(
     let mut locations: HashMap<u32, u32> = HashMap::new();
     let mut input_vars = Vec::new();
     let mut output_vars = Vec::new();
+    // Variables the code reads or writes: the pointer of OpLoad (61), OpAccessChain (65, 66), OpImageTexelPointer (60)
+    // and OpArrayLength (68), and of OpStore (62).
+    let mut used = std::collections::HashSet::new();
     let mut i = 5;
     while i < words.len() {
         let (n, op) = ((words[i] >> 16) as usize, words[i] & 0xFFFF);
@@ -374,6 +377,12 @@ unsafe fn build_stage(
         }
         if op == 71 && n >= 4 && words[i + 2] == 33 {
             declared.push((words[i + 1], words[i + 3]));
+        }
+        if matches!(op, 60 | 61 | 65 | 66 | 68) && n >= 4 {
+            used.insert(words[i + 3]);
+        }
+        if op == 62 && n >= 3 {
+            used.insert(words[i + 1]);
         }
         if bindless && op == 71 && n >= 4 && words[i + 2] == 34 && words[i + 3] == sass2spv::accessor::BINDLESS_SET as u32 {
             global_vars.insert(words[i + 1]);
@@ -433,6 +442,8 @@ unsafe fn build_stage(
                 let extent = m.cbuffers.iter().find(|c| c.binding == mb).map_or(-1, |c| c.extent);
                 out.push(Binding { binding: b, ty, count, feed, extent })
             }
+            // Declared only: constant buffer 0, when the stage takes nothing from it but a storage buffer's address.
+            None if !used.contains(&var) => {}
             None => return Err(format!("binding {b} is not in the manifest")),
         }
     }
