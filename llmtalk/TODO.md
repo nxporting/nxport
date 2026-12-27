@@ -504,6 +504,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
 - 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
 - (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.

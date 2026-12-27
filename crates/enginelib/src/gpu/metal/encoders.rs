@@ -577,7 +577,8 @@ impl Gfx {
                 h: (sy + sh).min(lh as i32) - y0,
                 d: 1,
             };
-            let dst = crate::nvn::cmd::TexRef { texture: rt.texture, gen: rt.gen, level: rt.level, layer: rt.layer };
+            // (The region's z is the layer, of an array as of a 3D texture.)
+            let dst = crate::nvn::cmd::TexRef { texture: rt.texture, gen: rt.gen, level: rt.level, layer: 0 };
             self.clear_region(st, cb, &tex, &dst, &region, &rgba.map(f32::to_bits), mask, level, (lw, lh));
             return;
         }
