@@ -256,3 +256,131 @@ pub unsafe extern "C" fn on_ring_block_end(block: usize) -> usize {
     });
     block
 }
+
+/// Pool flag query / flush and the graphics settings object (device holder at +0x814: live buffer count).
+const POOL_GET_FLAGS: usize = 0x466d738;
+const POOL_FLUSH: usize = 0x466d710;
+const SETTINGS: usize = 0x462bbf0;
+const DEVICE_HOLDER: usize = 0x462bbe8;
+const PFN_BUFFER_GET_ADDRESS: usize = 0x466d818;
+const PFN_BUFFER_FINALIZE: usize = 0x466d808;
+const PFN_BUFFER_INITIALIZE: usize = 0x466d7f8;
+const PFN_BUILDER_SET_DEVICE: usize = 0x466d7c0;
+const PFN_BUILDER_SET_DEFAULTS: usize = 0x466d7c8;
+const PFN_BUILDER_SET_STORAGE: usize = 0x466d7d0;
+
+/// main+0x96b068 (TotK 1.1.2) natively: takes `size` bytes (rounded to 0x100) of the ring's pool, copies `data` there,
+/// re-initializes the next block object over that range and returns it.
+pub(super) unsafe fn allocate(p: &mut super::draw::Port, data: usize, size: usize) -> usize {
+    use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::*};
+    let ring = p.m.r64(p.m.r64(p.base + RING_HOLDER));
+    let r32 = |a: usize| *(a as *const u32);
+    let r64 = |a: usize| *(a as *const u64) as usize;
+
+    // Space: a compare-and-swap of the ring's fill offset; past the end the run starts again at 0.
+    let fill = &*((ring + 0x6c) as *const AtomicU32);
+    let (start, end, wrap) = loop {
+        let cur = fill.load(Acquire);
+        let total = r32(ring + 0x38) as i32;
+        let (mut start, mut wrap) = (cur, 0i32);
+        let mut end = (size as u64 + 0xff + cur as u64) & !0xff;
+        if (total as i64 as u64) < end {
+            start = 0;
+            wrap = total.wrapping_sub(cur as i32);
+            end = (size as u64 + 0xff) & !0xff;
+        }
+        if fill.compare_exchange(cur, end as u32, AcqRel, Acquire).is_ok() {
+            break (start, end as u32, wrap);
+        }
+    };
+    // The next block object.
+    let next = &*((ring + 0x68) as *const AtomicU32);
+    let mut idx = loop {
+        let i = next.load(Acquire);
+        let n = r32(ring + 0x48);
+        let new = if n != 0 { (i + 1) % n } else { i + 1 };
+        if next.compare_exchange(i, new, AcqRel, Acquire).is_ok() {
+            break i;
+        }
+    };
+    if r32(ring + 0x48) <= idx {
+        idx = 0;
+    }
+    let blocks = r64(ring + 0x50);
+    let obj = blocks + idx as usize * 0x88;
+    let pool = r64(ring + 0x18);
+    let (offset, shift, mut cpu) = if pool == 0 {
+        (start, 0, 0usize)
+    } else {
+        let mut delta = 0i32;
+        if r64(pool + 0x110) != 0 {
+            delta = (r32(ring + 0x10) as i32).wrapping_sub(r32(r64(pool + 0x110) + 0x18) as i32);
+        }
+        let cpu = r64(pool + 0x100);
+        (delta.wrapping_add(start as i32) as u32, r32(pool + 0x10c), if cpu != 0 { cpu + (delta.wrapping_add(start as i32) as u32) as usize } else { 0 })
+    };
+    if data != 0 && size >> 2 > 0 && cpu != 0 {
+        std::ptr::copy_nonoverlapping(data as *const u8, cpu as *mut u8, (size >> 2) * 4);
+    }
+    let len = end.wrapping_sub(start);
+    let w32 = |a: usize, v: u32| *(a as *mut u32) = v;
+    w32(obj + 0x38, len);
+    w32(obj + 0x24, shift);
+    *((obj + 0x30) as *mut usize) = ring + 8;
+    w32(obj + 0x20, offset);
+    *((obj + 0x42) as *mut u8) = 1;
+    *((obj + 0x40) as *mut u16) = 1;
+    w32(obj + 0x3c, len);
+    *((obj + 0x28) as *mut usize) = pool;
+    if r64(obj + 0x10) != 0 {
+        let a = match p.block_alignment(obj) {
+            Ok(a) => a,
+            Err(_) => p.call(p.base + p.vfn(obj, 0x20), &[obj as u64]) as i32,
+        };
+        w32(obj + 0x3c, (r32(obj + 0x38) as i32).wrapping_add(a).wrapping_sub(1) as u32 & (a.wrapping_neg() as u32));
+    }
+    let pool = r64(obj + 0x28);
+    if pool != 0 {
+        let dev = p.m.r64(p.m.r64(p.base + SETTINGS));
+        let count = &*((dev + 0x814) as *const AtomicI32);
+        let buf = obj + 0x48;
+        if *((obj + 0x43) as *const u8) >> 2 & 1 != 0 {
+            p.query(p.pfn(PFN_BUFFER_FINALIZE), &[buf as u64]);
+            count.fetch_sub(1, AcqRel);
+        }
+        let mut builder = [0u64; 16];
+        let b = builder.as_mut_ptr() as u64;
+        let device = p.m.r64(p.m.r64(p.m.r64(p.base + DEVICE_HOLDER)) + 0x30);
+        p.query(p.pfn(PFN_BUILDER_SET_DEVICE), &[b, device as u64]);
+        p.query(p.pfn(PFN_BUILDER_SET_DEFAULTS), &[b]);
+        p.query(p.pfn(PFN_BUILDER_SET_STORAGE), &[b, pool as u64, r32(obj + 0x20) as u64, r32(obj + 0x3c) as u64]);
+        p.query(p.pfn(PFN_BUFFER_INITIALIZE), &[buf as u64, b]);
+        count.fetch_add(1, AcqRel);
+        *((obj + 0x78) as *mut u64) = p.query(p.pfn(PFN_BUFFER_GET_ADDRESS), &[buf as u64]);
+        *((obj + 0x43) as *mut u8) |= 4;
+    }
+    *((obj + 0x42) as *mut u8) &= 0xf;
+    let owner = r64(obj + 0x30);
+    cpu = 0;
+    if owner != 0 {
+        let storage = r64(owner + 0x10);
+        if storage != 0 && r64(storage + 0x100) != 0 {
+            cpu = r64(storage + 0x100) + r32(obj + 0x20) as usize;
+        }
+    }
+    *((obj + 0x18) as *mut usize) = cpu;
+    let pool = r64(obj + 0x28);
+    if pool != 0 {
+        let flags = p.query(p.pfn(POOL_GET_FLAGS), &[pool as u64]) as u32;
+        if flags >> 2 & 1 != 0 {
+            let (len, off) = (r32(obj + 0x38) as u64, r32(obj + 0x20) as u64);
+            let lo = off & 0xffff_ffc0;
+            p.query(p.pfn(POOL_FLUSH), &[pool as u64, lo, ((len + off + 0x3f) & 0x3_ffff_ffc0) - lo]);
+        }
+    }
+    w32(obj + 0x80, start);
+    w32(obj + 0x84, end);
+    (&*((ring + 0x70) as *const AtomicU32)).fetch_add(1, AcqRel);
+    (&*((ring + 0x74) as *const AtomicU32)).fetch_add((wrap as u32).wrapping_add(len), AcqRel);
+    obj
+}
