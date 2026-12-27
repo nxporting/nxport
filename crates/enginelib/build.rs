@@ -65,6 +65,10 @@ fn main() {
     compile_shader("src/gpu/vulkan/outline.frag", naga::ShaderStage::Fragment, "outline_frag.spv");
     compile_shader("src/gpu/vulkan/draw_texture.vert", naga::ShaderStage::Vertex, "draw_texture_vert.spv");
     compile_shader("src/gpu/vulkan/draw_texture.frag", naga::ShaderStage::Fragment, "draw_texture_frag.spv");
+    compile_shader("src/gpu/vulkan/masked_clear.vert", naga::ShaderStage::Vertex, "masked_clear_vert.spv");
+    for kind in ["float", "uint", "int"] {
+        compile_shader(&format!("src/gpu/vulkan/masked_clear_{kind}.frag"), naga::ShaderStage::Fragment, &format!("masked_clear_{kind}_frag.spv"));
+    }
 }
 
 /// A GLSL shader to SPIR-V in OUT_DIR (included by the Vulkan backend).

@@ -157,11 +157,7 @@ impl Ctx {
             d.cmd_push_constants(cb, layout, STAGES, 0, bytes);
             d.cmd_draw(cb, 4, 1, 0, 0);
         });
-        // The next draw binds and sets everything of its own again.
-        self.bound = Bound::default();
-        self.rec.op(record::Op::Unbound);
-        self.dynamic_memo = None;
-        self.dynamic_seen = None;
+        self.engine_drew();
         // What a later draw samples of an attachment copied in this feedback epoch is copied again.
         if !self.fb_taken.is_empty() {
             self.fb_epoch += 1;
