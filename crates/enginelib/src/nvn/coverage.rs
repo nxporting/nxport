@@ -43,6 +43,12 @@ struct Meter {
 static METER: OnceLock<Meter> = OnceLock::new();
 
 pub(crate) fn enable(sites: &'static [(u32, u8)], starts: &[u8], port_applied: bool) {
+    // The origin of a call is the guest return address a native trampoline leaves in x17; lifted code's calls arrive
+    // from engine code and from the game alike with the same CPU state, so nothing is counted.
+    if !cfg!(nx_native) {
+        println!("[nvn-cov] the meter counts calls of natively running guest code only: off");
+        return;
+    }
     let mut funcs = Vec::new();
     let (mut at, mut d, mut shift) = (0u32, 0u32, 0);
     for &b in starts {
