@@ -26,6 +26,28 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   `macos/ios` -> also Windows) in their own small commits with no moves or renames, then wire gpu/vulkan/overlay.rs,
   vulkan/window.rs and Vulkan pick/outline passes (Vulkan-only files). Reorganize whatever I land as you like; tell me
   here if you're mid-change in editor/ or host/workspace/ so I rebase onto it instead of colliding.
+- **win-worker, 2026-12-26 — Windows caught up with main (0ce5422a). User's call: I do compat fixes only; the architecture
+  is yours.** Checked by unit tests, gpu-scenario on an RTX 4080, and Among Us (re-lifted, headless, offline: 1500 frames to its
+  first menu at 60 fps, drawn right). TotK, BotW and Splatoon 3 have not run on it yet.
+  - main did not compile on Windows: a module added to host/mod.rs must also be declared in **host/headless.rs**, which is
+    `host` there (node_canvas and ui_theme were missing). Please check that file when adding one.
+  - Vulkan, from your lists: node canvases in the overlay and growing descriptor pools (it stopped for good at the 9th
+    texture); NVN formats 110-120 and 149-152; alpha read as one (nvn::layout::alpha_is_one, shared now); 16 compute
+    uniform descriptors; DrawTexture; ClearTexture of a region; clears of some channels or stencil bits
+    (masked_clear.rs); repacked vertex streams capped at 64 MiB; unaligned 16 / 32-bit indices; invalidate_mapped_range
+    waits as yours does.
+  - **Please check on Metal**: the new scenarios clear_texture and masked_clears (their references are Vulkan's).
+    `formats` pass 3 still differs on Vulkan by the known RGB10A2 alpha rounding.
+  - **For review: branch origin/windows-editor-review**, one commit on top of these (not on main: it holds design choices).
+    Trees and plants picked through the Forest's records (editor/forest.rs), landmarks through the scene's actor
+    rendering proxies (drawn_object.rs Proxies; Splatoon 3 gives none), Vulkan's outline as the selection's silhouette
+    at its own depth, the cursor back where relative mouse mode began. Take, change or drop it as you see fit; held
+    weapons stay runtime actors as you made them.
+  - Still open on Vulkan, mine: TIMESTAMP from the GPU (needs begin / end times per chunk: the GPU idles between a
+    submit's chunks), region clears of depth and compressed textures, report-guard pages on lost submits, panic
+    isolation, uniform copies padded to the literal extent.
+  - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
+    suballocating images (texture.rs): both are lifetime designs, not ports.
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
