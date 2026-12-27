@@ -187,8 +187,10 @@ impl Ctx {
                 return Some(x);
             }
         }
-        // A source only the CPU writes is copied now with the early fence (Ctx::ram_snapshot).
-        if let Some(x) = self.imports.find(&self.dev, a, len).filter(|_| write || !self.ram_snapshot(a, len)) {
+        // A source only the CPU writes is copied now with the early fence (Ctx::ram_snapshot), and not imported for it:
+        // textures in imported memory lose their write tracking.
+        let imported = if write || !self.ram_snapshot(a, len) { self.imports.find(&self.dev, a, len) } else { None };
+        if let Some(x) = imported {
             if !write {
                 crate::gpu::vulkan::guard::note_read(a, len);
             }

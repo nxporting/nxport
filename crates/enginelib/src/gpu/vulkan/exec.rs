@@ -933,6 +933,7 @@ impl Ctx {
             return false;
         };
         self.bound = Bound::default();
+        self.imports.drop_released();
         self.rec.op(record::Op::Submit);
         self.tex.begin_batch(self.pool);
         super::guard::RECORDING.store(serial, std::sync::atomic::Ordering::Relaxed);

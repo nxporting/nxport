@@ -745,8 +745,8 @@ pub(crate) struct Imports {
 }
 
 impl Imports {
-    /// The buffer holding guest address `addr` for `len` bytes and the offset of `addr` in it, if its pool is imported.
-    unsafe fn find(&mut self, dev: &device::Dev, addr: usize, len: usize) -> Option<(vk::Buffer, u64)> {
+    /// Retires imports over memory released since the last call.
+    fn drop_released(&mut self) {
         let gen = crate::nvn::api::pools_gen();
         if gen != self.gen {
             // Pools changed (registered, finalized, released): imports over memory released since must go. The others
@@ -762,6 +762,11 @@ impl Imports {
             self.failed.clear();
             self.gen = gen;
         }
+    }
+
+    /// The buffer holding guest address `addr` for `len` bytes and the offset of `addr` in it, if its pool is imported.
+    unsafe fn find(&mut self, dev: &device::Dev, addr: usize, len: usize) -> Option<(vk::Buffer, u64)> {
+        self.drop_released();
         if let Some((&s, &(size, b, _))) = self.by_start.range(..=addr).next_back() {
             if addr + len <= s + size {
                 return Some((b, (addr - s) as u64));

@@ -1493,7 +1493,9 @@ impl Ctx {
         // a copy taken now holds what a full frame wait guarantees. Memory still-running GPU work writes stays in place,
         // where queue order puts this read after those writes.
         let snapshot = !write && self.ram_snapshot(a, size);
-        if let Some((buf, off)) = self.imports.find(&self.dev, a, size).filter(|_| !snapshot) {
+        // Not imported for a copy: textures in imported memory lose their write tracking.
+        let imported = if snapshot { None } else { self.imports.find(&self.dev, a, size) };
+        if let Some((buf, off)) = imported {
             if off % align == 0 {
                 crate::gpu::history::journal_fmt(format_args!("    storage {addr:#x}+{size:#x} {rw} imported"));
                 return Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 });
