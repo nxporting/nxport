@@ -42,6 +42,16 @@ define_class!(
     unsafe impl NSObjectProtocol for AppDelegate {}
 
     impl AppDelegate {
+        /// The game window was covered or uncovered (NSWindowDidChangeOcclusionStateNotification).
+        #[unsafe(method(occlusionChanged:))]
+        fn occlusion_changed(&self, _note: &NSNotification) {
+            if let Some(w) = game_window(MainThreadMarker::from(self)) {
+                // NSWindowOcclusionStateVisible = 1 << 1.
+                let state: usize = unsafe { msg_send![&w, occlusionState] };
+                crate::gpu::metal::display_link::set_window_visible(state & 2 != 0);
+            }
+        }
+
         // Timer (twice a second): the window title (with the presented frame rate if asked for), the display's refresh
         // rate, and the layer's presentation (vsync, low latency) from the Display menu.
         #[unsafe(method(updateTitle:))]
@@ -396,6 +406,13 @@ pub fn run_main_thread() -> ! {
             userInfo: std::ptr::null::<objc2::runtime::AnyObject>(),
             repeats: true
         ];
+    }
+
+    // A covered window gets no display link callbacks: the present stops waiting for one then.
+    unsafe {
+        let center: *mut objc2::runtime::AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
+        let name = NSString::from_str("NSWindowDidChangeOcclusionStateNotification");
+        let _: () = msg_send![center, addObserver: &*delegate, selector: sel!(occlusionChanged:), name: &*name, object: &*window];
     }
 
     WINDOW_UP.store(true, Ordering::Release);

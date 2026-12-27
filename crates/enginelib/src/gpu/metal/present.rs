@@ -291,9 +291,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     };
                     let hz = crate::host::live::refresh_hz().max(60.0);
                     super::display_link::run(layer, limit as f32, hz);
-                    // No drawable in time: the frame is not shown (the layer's own nextDrawable is not allowed while a
-                    // display link is attached).
-                    let Some((d, t)) = super::display_link::next(std::time::Duration::from_millis(100)) else { break 'show };
+                    // No callback can come (window covered): the frame is not shown (the layer's own nextDrawable is not
+                    // allowed while a display link is attached).
+                    let Some((d, t)) = super::display_link::next() else { break 'show };
                     link_shown = Some(t);
                     Some(d)
                 } else {

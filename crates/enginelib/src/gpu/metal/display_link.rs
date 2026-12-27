@@ -106,6 +106,7 @@ pub(super) fn stop() {
         println!("[+] Display link: stopped");
     }
     NEXT.lock().unwrap().take();
+    NEXT_CV.notify_all();
 }
 
 /// Whether a display link is attached (or being started) now.
@@ -113,18 +114,27 @@ pub(super) fn active() -> bool {
     !LINK.load(Ordering::Acquire).is_null() || STARTING.load(Ordering::Acquire)
 }
 
-/// The next drawable the link hands out (waits for one, up to `timeout`), and the time it will be shown.
-pub(super) fn next(timeout: std::time::Duration) -> Option<(Drawable, f64)> {
+/// Whether the game window can be seen (a covered window gets no link callbacks).
+static VISIBLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The window was covered or uncovered (on the main thread).
+pub fn set_window_visible(visible: bool) {
+    VISIBLE.store(visible, Ordering::Release);
+    let _g = NEXT.lock().unwrap();
+    NEXT_CV.notify_all();
+}
+
+/// The next drawable the link hands out (waits for the link's next callback), and the time it will be shown. None while
+/// no callback can come: the link stopped or the window covered.
+pub(super) fn next() -> Option<(Drawable, f64)> {
     let mut g = NEXT.lock().unwrap();
-    let end = std::time::Instant::now() + timeout;
     while g.is_none() {
-        let now = std::time::Instant::now();
-        if now >= end {
+        if LINK.load(Ordering::Acquire).is_null() || !VISIBLE.load(Ordering::Acquire) {
             MISSED.fetch_add(1, Ordering::Relaxed);
             log_counts();
             return None;
         }
-        g = NEXT_CV.wait_timeout(g, end - now).unwrap().0;
+        g = NEXT_CV.wait(g).unwrap();
     }
     let taken = g.take().map(|(d, t)| (d.0, t));
     drop(g);
