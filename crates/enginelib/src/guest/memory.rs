@@ -29,6 +29,13 @@ pub(crate) unsafe fn load<T: Copy>(addr: u64) -> T {
     (addr as *const T).read_unaligned()
 }
 
+/// The pointer at `addr`, as `load` reads it; None if it is null.
+/// # Safety
+/// As `load`.
+pub(crate) unsafe fn load_ptr(addr: u64) -> Option<u64> {
+    Some(load::<u64>(addr)).filter(|&p| p != 0)
+}
+
 /// Whether [addr, addr+len) is mapped and writable (prot bit 1 = write).
 fn writable(addr: u64, len: u64) -> bool {
     #[cfg(nx_native)]

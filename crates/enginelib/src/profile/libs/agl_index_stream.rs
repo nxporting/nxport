@@ -64,17 +64,13 @@ impl IndexStream {
                 crate::guest::call(in_main(draw) as usize, &[p, ctx, 1]);
             },
             Draw::Elements { draw_elements, buffer_get_address, count, buffer, command_buffer } => {
-                let read = crate::guest::memory::read_u64;
-                let pfn = |o: usize| read(in_main(o)).and_then(read).map(|f| f as usize);
-                let read32 = crate::guest::memory::read_u32;
-                let (Some(draw), Some(get_address), Some(cmd), Some(n), Some(mode), Some(kind)) = (
-                    pfn(draw_elements),
-                    pfn(buffer_get_address),
-                    read(ctx + command_buffer),
-                    read32(p + count),
-                    read32(p + at.primitive),
-                    read32(p + at.format),
-                ) else {
+                use crate::guest::memory::{load, load_ptr};
+                // SAFETY: the game's globals, the context it draws with and this stream's members.
+                let (Some(draw), Some(get_address), Some(cmd), n, mode, kind) = (unsafe {
+                    let pfn = |o: usize| load_ptr(in_main(o)).and_then(|p| load_ptr(p)).map(|f| f as usize);
+                    let member = |o: u64| load::<u32>(p + o);
+                    (pfn(draw_elements), pfn(buffer_get_address), load_ptr(ctx + command_buffer), member(count), member(at.primitive), member(at.format))
+                }) else {
                     return;
                 };
                 if n == 0 {

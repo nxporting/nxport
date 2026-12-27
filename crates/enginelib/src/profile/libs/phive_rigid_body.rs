@@ -1,12 +1,12 @@
 // Phive's rigid bodies: what an hknpBody's user data points to. A body of the first world keeps its collision filter
 // info in one holder, a sensor of the second world in another.
 
-use crate::guest::memory::load;
+use crate::guest::memory::{load, read_u64};
 use crate::profile::given::Given;
 use crate::profile::libs::phive_system::WORLDS;
 
 /// The filter info's layer and, above it, sublayer, as the filters take them out (TotK 1.1.2: main+0xc18398; Splatoon 3
-/// 1.0.0: main+0x3b197ac).
+/// 1.0.0: main+0x3b19798).
 pub const LAYER_MASK: u32 = 0x3f;
 const SUB_LAYER_SHIFT: u32 = 6;
 
@@ -33,6 +33,13 @@ impl PhiveRigidBody {
         let at = AT.get()?;
         let holder: u64 = unsafe { load(self.0 + *at.filter_info_holder.get(world)?) };
         (holder != 0).then(|| unsafe { load(holder + at.filter_info + offset) })
+    }
+
+    /// The actor it says it is of, where the version's is known: to be looked up among the live ones (ActorMgr::holds)
+    /// before it is used, as a body need not be an actor's.
+    pub fn actor(&self) -> Option<u64> {
+        let (holder, actor) = AT.get()?.actor?;
+        read_u64(self.0 + holder).filter(|&h| h != 0).and_then(|h| read_u64(h + actor)).filter(|&a| a != 0)
     }
 
     /// Its collision layer (in its world's layer table).
@@ -102,6 +109,8 @@ pub struct At {
     /// The holder of the collision filter info, per world, and the info in it.
     pub filter_info_holder: [u64; WORLDS],
     pub filter_info: u64,
+    /// What it keeps its actor in, and the actor in that.
+    pub actor: Option<(u64, u64)>,
 }
 
 pub static AT: Given<At> = Given::new();

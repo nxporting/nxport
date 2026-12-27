@@ -412,30 +412,31 @@ impl DevTools {
     /// The vertex layout meshes are drawn with: draw_capsule's (a position), else dev_util's (a position and a
     /// normal, in one stream).
     pub fn mesh_vertex_layout() -> Option<MeshLayout> {
-        let read = crate::guest::memory::read_u64;
+        // SAFETY: the game's global and the shape it points to for as long as the game runs.
+        let read = |a: u64| unsafe { crate::guest::memory::load_ptr(a) };
         let m = MeshProgram::of_version()?;
         let (attribs, streams, normal) = (m.attrib_state, m.stream_state, CAPSULE.get().is_none());
         let shape = read(in_main(m.primitive_shape)).and_then(read)?;
-        let attrib = |i: u64| crate::guest::memory::read_u32(shape + attribs + 4 * i).map(crate::nvn::state::vertex_attrib_decode);
-        let (stream, format, offset) = attrib(0)?;
+        let attrib = |i: u64| crate::nvn::state::vertex_attrib_decode(unsafe { crate::guest::memory::load(shape + attribs + 4 * i) });
+        let (stream, format, offset) = attrib(0);
         let normal = match normal {
             false => None,
             true => {
-                let (s, format, offset) = attrib(1)?;
+                let (s, format, offset) = attrib(1);
                 if s != stream {
                     return None;
                 }
                 Some((format, offset))
             }
         };
-        let stride = crate::nvn::state::vertex_stream_stride(read(shape + streams + 8 * stream as u64)?);
+        let stride = crate::nvn::state::vertex_stream_stride(unsafe { crate::guest::memory::load(shape + streams + 8 * stream as u64) });
         Some(MeshLayout { stream: stream as u32, stride, position: (format, offset), normal })
     }
 
     /// Sets the mesh program up for draw_mesh, as beginDrawImm does for drawLineImm: activates it, binds the vertex
-    /// attribute and stream states its vertices are read with and lines one pixel wide (draw_capsule: the graphics
+    /// attribute and stream states its vertices are read with and the lines' width in pixels (draw_capsule: the graphics
     /// driver's width, as drawCapsule sets it; dev_util: the command buffer's, as drawLineImm sets it).
-    pub unsafe fn begin_draw_mesh(ctx: u64) -> bool {
+    pub unsafe fn begin_draw_mesh(ctx: u64, width: f32) -> bool {
         let read = |a: u64| crate::guest::memory::read_u64(a);
         let pfn = |o: usize| read(in_main(o)).and_then(read).map(|p| p as usize);
         let Some(m) = MeshProgram::of_version() else { return false };
@@ -453,10 +454,10 @@ impl DevTools {
         crate::guest::call(bind_streams, &[cmd, VERTEX_STATES, shape + m.stream_state]);
         if let Some(c) = CAPSULE.get() {
             if let Some(driver) = read(in_main(c.graphics_driver)).and_then(read) {
-                crate::guest::call_with_f32s(in_main(c.set_line_width) as usize, &[driver, ctx], &[1.0]);
+                crate::guest::call_with_f32s(in_main(c.set_line_width) as usize, &[driver, ctx], &[width]);
             }
         } else if let Some(set_line_width) = DEV_UTIL.get().and_then(|d| pfn(d.set_line_width)) {
-            crate::guest::call_with_f32s(set_line_width, &[cmd], &[1.0]);
+            crate::guest::call_with_f32s(set_line_width, &[cmd], &[width]);
         }
         true
     }
@@ -476,7 +477,8 @@ impl DevTools {
         color: &Color,
     ) -> bool {
         let Some(layout) = Self::mesh_vertex_layout() else { return false };
-        let read = |a: u64| crate::guest::memory::read_u64(a);
+        // The game's own globals and the context it draws with: read as its code reads them, for every mesh of a frame.
+        let read = |a: u64| crate::guest::memory::load_ptr(a);
         let f = |o: usize| in_main(o) as usize;
         let pfn = |o: usize| read(in_main(o)).and_then(read).map(|p| p as usize);
         let Some(m) = MeshProgram::of_version() else { return false };
@@ -509,12 +511,15 @@ impl DevTools {
 
     /// The program at byte `index` of agl's program table (a global pointer to it), if the table holds it.
     fn program(programs: usize, array: u64, count: u64, index: u64) -> Option<u64> {
-        let read = crate::guest::memory::read_u64;
-        let programs = read(in_main(programs)).and_then(read)?;
-        if crate::guest::memory::read_u32(programs + count).is_none_or(|n| u64::from(n) <= index / 8) {
-            return None;
+        use crate::guest::memory::{load, load_ptr};
+        // SAFETY: the game's global and the table it points to for as long as the game runs.
+        unsafe {
+            let programs = load_ptr(in_main(programs)).and_then(|p| load_ptr(p))?;
+            if u64::from(load::<u32>(programs + count)) <= index / 8 {
+                return None;
+            }
+            load_ptr(programs + array).and_then(|a| load_ptr(a + index))
         }
-        read(programs + array).and_then(|a| read(a + index))
     }
 }
 

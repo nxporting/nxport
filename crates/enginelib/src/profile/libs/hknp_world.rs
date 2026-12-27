@@ -24,9 +24,8 @@ pub struct RayHit {
     pub normal: [f32; 3],
     /// How far along the ray it is (0 at its start, 1 at its end).
     pub fraction: f32,
-    /// The body it is of (an id), and the shape key of what was hit in the body's shape.
+    /// The body it is of (an id).
     pub body: u32,
-    pub shape_key: u32,
 }
 
 impl HknpWorld {
@@ -117,7 +116,6 @@ impl HknpWorld {
             normal: v(at.result_normal),
             fraction: f32::from_bits(word(at.result_fraction)),
             body: word(at.result_body),
-            shape_key: word(at.result_shape_key),
         }))
     }
 }
@@ -134,6 +132,7 @@ pub enum MotionType {
 const IS_STATIC: u32 = 0x1;
 const IS_DYNAMIC: u32 = 0x2;
 const IS_KEYFRAMED: u32 = 0x4;
+const IS_ACTIVE: u32 = 0x8;
 
 // A body is read where HknpWorld::bodies found it, in the world's mapped body array.
 impl HknpBody {
@@ -159,6 +158,11 @@ impl HknpBody {
         } else {
             (flags & IS_DYNAMIC != 0).then_some(MotionType::Dynamic)
         }
+    }
+
+    /// Whether the simulation moves it now: not one that is static or at rest.
+    pub fn active(&self) -> bool {
+        AT.get().is_some_and(|at| unsafe { load::<u32>(self.0 + at.flags) } & IS_ACTIVE != 0)
     }
 
     /// Its transform: rotation (row-major 3x3) and translation.
@@ -227,5 +231,4 @@ pub struct RayAt {
     pub result_normal: u64,
     pub result_fraction: u64,
     pub result_body: u64,
-    pub result_shape_key: u64,
 }

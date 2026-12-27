@@ -34,7 +34,8 @@ impl VertexBuffer {
     pub fn nvn_buffer(&mut self) -> Option<(u64, u64)> {
         let at = AT.get()?;
         let p = self.ptr();
-        Some((p + at.nvn_buffer, crate::guest::memory::read_u32(p + at.buffer_size)? as u64))
+        // SAFETY: its own member.
+        Some((p + at.nvn_buffer, u64::from(unsafe { crate::guest::memory::load::<u32>(p + at.buffer_size) })))
     }
 }
 

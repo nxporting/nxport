@@ -331,8 +331,12 @@ pub struct Hit {
     pub body: HknpBody,
     /// The compound and instance it is, where the body is a compound of instances (static scenery).
     pub instance: Option<(HknpCompoundShape, u16)>,
-    /// The map entry that owns that instance, where it has one: its PreActor.
+    /// The map entry it is of, where it has one: its PreActor.
     pub owner: Option<u64>,
+    /// The live actor whose body it is, and that actor's type.
+    pub actor: Option<(u64, String)>,
+    /// A body that can move and is at rest.
+    pub at_rest: bool,
 }
 
 static PICKING: AtomicBool = AtomicBool::new(false);
@@ -678,16 +682,33 @@ fn refresh() {
         }
     }
     if let Some((origin, direction)) = PICK_REQUEST.lock().unwrap().take() {
-        // The world's own ray cast where it meets what the drawn triangles would (nothing hidden); else the triangles drawn.
-        let all = hidden.is_empty() && Kind::ALL.iter().all(|&k| kind_shown(k) || !world_shown(k.world()));
-        let mut hit = (if all { cast_hit(origin, direction, &layers) } else { None })
-            .unwrap_or_else(|| hit_of(&placed, origin, direction, &layers));
+        // Against what is drawn, not by the world's own ray cast: that leaves out bodies which are still there, as the one
+        // the player glides with once it is parked.
+        let sphere_of = |p: &Placed| {
+            let g = meshes.by_shape.get(&(p.shape, p.kind.style()))?.groups.first()?;
+            Some((apply34(&p.to_world, g.center), g.radius * stretch(&p.to_world)))
+        };
+        let mut hit = hit_of(&placed, &sphere_of, origin, direction, &layers);
         if let Some(h) = &mut hit {
             let filter = h.body.rigid_body();
             h.kind = filter.and_then(|r| r.layer(h.world)).map(|l| roles.kind(h.body, h.world, l, &scenery));
             if h.world == 0 {
                 let names = layer_table(config, Layers::SubEntity);
                 h.sub_layer = filter.and_then(|r| r.sub_layer(0)).and_then(|s| names.get(s as usize)).map(|l| l.name.clone());
+            }
+            h.at_rest = h.body.motion_type() == Some(MotionType::Dynamic) && !h.body.active();
+            if let Some(actor) = filter.and_then(|r| r.actor()).and_then(live_actor) {
+                h.owner = h.owner.or_else(|| actor.map_entry());
+                h.actor = Some((actor.0, actor.name().unwrap_or_default()));
+            }
+        }
+        if crate::settings::get().log.log_picks {
+            match &hit {
+                Some(h) => println!(
+                    "[pick] collision: {:?} {} / {:?} at {:.2} m, body {:#x} {:?}{}, actor {:x?}, entry {:x?}",
+                    h.kind, h.layer, h.sub_layer, h.distance, h.body.0, h.body.motion_type(), if h.at_rest { " at rest" } else { "" }, h.actor, h.owner
+                ),
+                None => println!("[pick] collision: nothing met"),
             }
         }
         *PICK_RESULT.lock().unwrap() = Some(hit);
@@ -709,35 +730,11 @@ fn refresh() {
     }
 }
 
-/// The nearest collision `direction` meets from `origin` in the shown worlds, by Havok's castRay as far as the camera sees:
-/// Some(None) for a ray that meets none; None where the world cannot cast.
-fn cast_hit(origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Option<Hit>> {
-    let length = direction.iter().map(|v| v * v).sum::<f32>().sqrt();
-    let way = direction.map(|v| v / length);
-    let (_, far) = super::camera::CAMERA.get().and_then(|c| (c.depth_range)())?;
-    let framework = PhiveSystem::instance()?.dynamics_framework()?;
-    let mut best: Option<(f32, usize, crate::profile::libs::hknp_world::RayHit)> = None;
-    for world in (0..WORLDS).filter(|&w| world_shown(w)) {
-        let hknp = framework.world(world)?.hknp_world()?;
-        if let Some(h) = hknp.cast_ray(origin, [0, 1, 2].map(|k| origin[k] + way[k] * far))? {
-            if best.map_or(true, |(f, _, _)| h.fraction < f) {
-                best = Some((h.fraction, world, h));
-            }
-        }
-    }
-    let Some((_, world, h)) = best else { return Some(None) };
-    let body = framework.world(world)?.hknp_world()?.body(h.body)?;
-    let layer = body.rigid_body().and_then(|r| r.layer(world)).and_then(|l| layers[world].get(l as usize)).map_or(String::new(), |l| l.0.name.clone());
-    // A compound's shape key has the instance's index in its high bits.
-    let instance = body.shape().and_then(|s| {
-        let compound = HknpCompoundShape::of(s)?;
-        let id = h.shape_key.checked_shr(32u32.checked_sub(s.shape_key_bits()?)?)?;
-        Some((compound, u16::try_from(id).ok()?))
-    });
-    let owner = instance.and_then(|(shape, id)| {
-        crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
-    });
-    Some(Some(Hit { point: h.point, distance: h.fraction * far, world, kind: None, layer, sub_layer: None, body, instance, owner }))
+/// `actor`, if it is one of the game's live actors.
+fn live_actor(actor: u64) -> Option<crate::profile::engines::modulesystem::engine::actor::actor::Actor> {
+    use crate::profile::engines::modulesystem::engine::actor::{actor::Actor, actor_mgr::ActorMgr};
+    // SAFETY: refresh runs on the game's thread.
+    ActorMgr::instance().filter(|m| unsafe { m.holds(actor) }).map(|_| Actor(actor))
 }
 
 /// The worlds' layer tables.
@@ -1038,10 +1035,13 @@ fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
     std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
 }
 
-/// The nearest collision triangle `direction` meets from `origin`, among what was placed.
-fn hit_of(placed: &[Placed], origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Hit> {
+/// The nearest collision triangle `direction` meets from `origin`, among what was placed (`sphere_of`: a sphere around it).
+fn hit_of(placed: &[Placed], sphere_of: &dyn Fn(&Placed) -> Option<(Vec3, f32)>, origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS]) -> Option<Hit> {
     let mut best: Option<(f32, &Placed)> = None;
     for p in placed {
+        if !sphere_of(p).is_some_and(|(center, radius)| ray_meets_sphere(origin, direction, center, radius)) {
+            continue;
+        }
         let v: Vec<Vec3> = p.surface.vertices.iter().map(|&q| apply34(&p.to_world, q)).collect();
         for &[a, b, c] in &p.surface.triangles {
             if let Some(t) = ray_triangle(origin, direction, v[a as usize], v[b as usize], v[c as usize]) {
@@ -1067,7 +1067,17 @@ fn hit_of(placed: &[Placed], origin: Vec3, direction: Vec3, layers: &[Vec<(Layer
         body: p.body,
         instance: p.instance,
         owner,
+        actor: None,
+        at_rest: false,
     })
+}
+
+/// Whether the ray (direction not necessarily unit) comes within `radius` of `center`.
+fn ray_meets_sphere(origin: Vec3, direction: Vec3, center: Vec3, radius: f32) -> bool {
+    let to: Vec3 = std::array::from_fn(|k| center[k] - origin[k]);
+    let dot = |a: Vec3, b: Vec3| (0..3).map(|k| a[k] * b[k]).sum::<f32>();
+    let along = (dot(to, direction) / dot(direction, direction)).max(0.0);
+    dist2(to, direction.map(|d| d * along)) <= radius * radius
 }
 
 /// Moller-Trumbore: where along the ray (direction not necessarily unit) it meets the triangle, either side.
@@ -1128,6 +1138,11 @@ fn dist2(a: Vec3, b: Vec3) -> f32 {
     (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
 }
 
+/// The lines' width at the thickness set.
+fn line_width() -> f32 {
+    LINE_WIDTH * crate::gpu::line_thickness()
+}
+
 /// Whether there is something to draw in the layer named `layer`: in the world's, while collision is shown.
 fn wants(layer: &str) -> bool {
     SHOW.load(Ordering::Relaxed) && debug_draw::is_world_layer(layer)
@@ -1139,7 +1154,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
         let lines = LINES.lock().unwrap();
         if !lines.is_empty() && DevTools::apply_line_state(d.ctx, false) && DevTools::begin_draw_imm(d.ctx, view, projection) {
             for (a, b, color) in lines.iter() {
-                DevTools::draw_line_imm(d.ctx, a, b, color, LINE_WIDTH * crate::gpu::line_thickness());
+                DevTools::draw_line_imm(d.ctx, a, b, color, line_width());
             }
         }
     }
@@ -1147,7 +1162,7 @@ unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
     let mut meshes = MESHES.lock().unwrap();
     let bodies = BODIES.lock().unwrap();
     let Some(meshes) = meshes.as_mut() else { return };
-    if bodies.is_empty() || !DevTools::apply_line_state(d.ctx, false) || !DevTools::begin_draw_mesh(d.ctx) {
+    if bodies.is_empty() || !DevTools::apply_line_state(d.ctx, false) || !DevTools::begin_draw_mesh(d.ctx, line_width()) {
         return;
     }
     let planes = frustum(&*view, &*projection);
@@ -1242,7 +1257,7 @@ pub unsafe fn draw_line_sets(ctx: u64, owner: u8, wanted: impl Fn(u64) -> bool, 
             visible.push((*key, affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], *origin), *color));
         }
     }
-    if visible.is_empty() || !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_mesh(ctx) {
+    if visible.is_empty() || !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_mesh(ctx, line_width()) {
         return;
     }
     for (key, matrix, color) in visible {
@@ -1283,6 +1298,15 @@ mod tests {
         for center in [[0.0, 0.0, 10.0], [15.0, 0.0, -10.0], [-15.0, 0.0, -10.0], [0.0, 15.0, -10.0], [0.0, -15.0, -10.0]] {
             assert!(!in_view(&planes, center, 1.0), "{center:?}");
         }
+    }
+
+    #[test]
+    fn rays_meet_spheres_ahead() {
+        let (o, d) = ([0.0; 3], [0.0, 0.0, -2.0]);
+        assert!(ray_meets_sphere(o, d, [0.9, 0.0, -10.0], 1.0));
+        assert!(!ray_meets_sphere(o, d, [1.1, 0.0, -10.0], 1.0));
+        assert!(!ray_meets_sphere(o, d, [0.0, 0.0, 10.0], 1.0));
+        assert!(ray_meets_sphere(o, d, [0.0, 0.0, 0.5], 1.0));
     }
 
     #[test]

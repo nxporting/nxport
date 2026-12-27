@@ -756,7 +756,13 @@ fn collision(ui: &Ui) {
         let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::pre_actor::PreActor(o).type_name());
         let kind = hit.kind.map_or(String::new(), |k| format!("{}, ", kind_label(k).0));
         let layer = hit.sub_layer.map_or(hit.layer.clone(), |s| format!("{} / {s}", hit.layer));
-        ui.text_wrapped(format!("{kind}{layer} at {:.1} m, {}", hit.distance, owner.map_or("no map entry".to_string(), |n| format!("entry {n}"))));
+        let of = match (owner, hit.actor) {
+            (Some(n), _) => format!("entry {n}"),
+            (None, Some((_, n))) => format!("{n} (made while playing)"),
+            (None, None) => "no known owner".to_string(),
+        };
+        let rest = if hit.at_rest { ", at rest" } else { "" };
+        ui.text_wrapped(format!("{kind}{layer} at {:.1} m{rest}, {of}", hit.distance));
     }
     use physics_draw::HitsOf;
     let layers = [physics_draw::layers(0), physics_draw::layers(1)];

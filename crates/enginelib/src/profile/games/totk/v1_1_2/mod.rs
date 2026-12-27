@@ -552,7 +552,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             result_normal: 0x10,
             result_fraction: 0x20,
             result_body: 0x58,
-            result_shape_key: 0x60,
         }),
     });
     // As Phive's collision filters read them: bodies main+0xc18398, sensors main+0x895990.
@@ -560,11 +559,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
         filter_info_holder: [0x140, 0x148],
         filter_info: 0x8,
+        actor: Some((0x110, 0x8)),
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
         shape_type: 0x18,
-        shape_key_bits: Some(0x1c),
         shape_functions: 0x461c4e0,
         shape_functions_size: 0x200,
         build_surface_geometry: 0x120,

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::guest::memory::{read_u64, readable_exec};
+use crate::guest::memory::{load, load_ptr, read_u64, readable_exec};
 
 /// What is drawn and is no model (the ground).
 pub const GROUND: u64 = 1;
@@ -65,12 +65,13 @@ pub fn name(on: bool) {
 }
 
 unsafe extern "C" fn draw_model(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {
-    let unit = read_u64(drawn + l().drawn_unit).unwrap_or(0);
+    let unit = load(drawn + l().drawn_unit);
     draw(unit, MODEL_DRAW.load(Ordering::Relaxed), [drawn, context, shape, flags])
 }
 
 unsafe extern "C" fn draw_copies(drawn: u64, context: u64, shape: u64, flags: u64) -> u64 {
-    let model = read_u64(drawn + l().drawn_unit).filter(|&m| read_u64(m) == Some(MODEL_CLASS.load(Ordering::Relaxed) as u64));
+    // The ground has something else there: what it points to is looked at with care.
+    let model = load_ptr(drawn + l().drawn_unit).filter(|&m| read_u64(m) == Some(MODEL_CLASS.load(Ordering::Relaxed) as u64));
     if let Some(m) = model {
         COPIED.lock().unwrap().get_or_insert_with(HashSet::new).insert(m);
     }
@@ -78,8 +79,10 @@ unsafe extern "C" fn draw_copies(drawn: u64, context: u64, shape: u64, flags: u6
 }
 
 /// The NVN command buffer a draw context records into, 0 if none.
-pub fn nvn_buffer(context: u64) -> usize {
-    read_u64(context + l().context_buffer).and_then(|w| read_u64(w + l().buffer_nvn)).unwrap_or(0) as usize
+/// # Safety
+/// `context` is a draw context the game draws with now.
+pub unsafe fn nvn_buffer(context: u64) -> usize {
+    load_ptr(context + l().context_buffer).map_or(0, |w| load::<u64>(w + l().buffer_nvn)) as usize
 }
 
 unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
