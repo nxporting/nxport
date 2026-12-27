@@ -8,11 +8,12 @@ use std::sync::Arc;
 
 use crate::nvn::api::{RecordedCommandList, RecordedNvnCommand};
 
-/// A command and the list it is in (checkpoints name it).
+/// A command, the list it is in (checkpoints name it), and the frame the submitted list it is reached from was recorded in.
 #[derive(Clone, Copy)]
 pub(super) struct Entry {
     pub(super) op: *const RecordedNvnCommand,
     pub(super) list: u64,
+    pub(super) recorded: u64,
 }
 
 type Lists = rustc_hash::FxHashMap<u64, Arc<RecordedCommandList>>;
@@ -62,6 +63,8 @@ struct Walk {
     resolve: bool,
     own: Lists,
     now: u64,
+    /// The frame the submitted list being walked was recorded in.
+    recorded: u64,
     len: usize,
     events: usize,
 }
@@ -104,10 +107,11 @@ impl Decoder {
                 resolve: false,
                 own: Lists::default(),
                 now: 0,
+                recorded: 0,
                 len: 0,
                 events: 0,
             }),
-            entries: Chunks::new(Entry { op: std::ptr::null(), list: 0 }),
+            entries: Chunks::new(Entry { op: std::ptr::null(), list: 0, recorded: 0 }),
             events: Chunks::new((0, false)),
             avail: AtomicUsize::new(0),
             events_avail: AtomicUsize::new(0),
@@ -252,6 +256,9 @@ unsafe fn walk_list(s: &Shared, w: &mut Walk, handle: u64, depth: u32) -> bool {
             None => return true,
         },
     };
+    if depth == 0 {
+        w.recorded = (*list).recorded_frame;
+    }
     for op in &(*list).ops {
         use crate::nvn::cmd::Cmd;
         match &op.typed {
@@ -274,7 +281,7 @@ unsafe fn walk_list(s: &Shared, w: &mut Walk, handle: u64, depth: u32) -> bool {
             Some(Cmd::ReportCounter { counter: 1, .. }) => counter_event(s, w, true),
             _ => {}
         }
-        if !s.entries.put(w.len, Entry { op, list: handle }) {
+        if !s.entries.put(w.len, Entry { op, list: handle, recorded: w.recorded }) {
             println!("[vulkan] a submit of more than {} commands: the rest is left out", CHUNK * CHUNKS);
             return false;
         }

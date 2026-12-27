@@ -21,17 +21,18 @@ const PROBES: u32 = 8192;
 // What the editor asks and is answered, without the context's lock (held through each submit's recording; the editor
 // asks each frame from the game's thread): the place to look at, what was seen, the world's view as the game names it
 // (its depth target's storage and its viewport), and whether a look is under way.
-static ASKED: Mutex<Option<[f32; 2]>> = Mutex::new(None);
+static ASKED: Mutex<Option<([f32; 2], u64)>> = Mutex::new(None);
 static SEEN: Mutex<Option<(u64, f32, Vec<u64>)>> = Mutex::new(None);
 static MAIN: Mutex<Option<usize>> = Mutex::new(None);
 static LOOKING: AtomicBool = AtomicBool::new(false);
 
-/// Looks at `at` (x right, y down, from 0 to 1) in a coming frame. False while another look is under way.
-pub fn pick_object(at: [f32; 2]) -> bool {
+/// Looks at `at` (x right, y down, from 0 to 1) in a coming frame drawn wholly from lists recorded after the frame
+/// `named_from` (the one naming began in). False while another look is under way.
+pub fn pick_object(at: [f32; 2], named_from: u64) -> bool {
     if LOOKING.swap(true, Ordering::AcqRel) {
         return false;
     }
-    *ASKED.lock().unwrap() = Some(at);
+    *ASKED.lock().unwrap() = Some((at, named_from));
     true
 }
 
@@ -56,6 +57,9 @@ pub(super) struct Pick {
     at: [f32; 2],
     /// The frame looked at (counted as presented_frames counts it), and whether its queries were reset.
     frame: u64,
+    named_from: u64,
+    /// Whether a view of the world was drawn from a list recorded before naming began (the next frame is looked at).
+    unnamed: bool,
     reset: bool,
     /// The draws repeated, in order: their object, the uniform buffers they bind, the size of the depth texture they drew
     /// into, their viewport, and where that texture's depth is at the place (image, format, level, layer, texel).
@@ -98,7 +102,7 @@ impl Ctx {
     pub(super) fn pick_submit_begin(&mut self) {
         let frame = Self::recording_frame();
         if self.pick.is_none() {
-            let Some(at) = ASKED.lock().unwrap().take() else { return };
+            let Some((at, named_from)) = ASKED.lock().unwrap().take() else { return };
             if self.pick_pool == vk::QueryPool::null() {
                 let info = vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::OCCLUSION).query_count(PROBES);
                 self.pick_pool = unsafe { self.dev.device.create_query_pool(&info, None) }.unwrap_or(vk::QueryPool::null());
@@ -108,7 +112,7 @@ impl Ctx {
                 LOOKING.store(false, Ordering::Release);
                 return;
             }
-            self.pick = Some(Pick { at, frame, reset: false, probes: Vec::new(), multisampled: false, last_size: None, world_size: None });
+            self.pick = Some(Pick { at, frame, named_from, unnamed: false, reset: false, probes: Vec::new(), multisampled: false, last_size: None, world_size: None });
         }
         let Some(p) = self.pick.as_mut().filter(|p| p.frame == frame && !p.reset) else { return };
         p.reset = true;
@@ -170,6 +174,14 @@ impl Ctx {
     pub(super) unsafe fn pick_probe(&mut self, op: &record::Op) {
         let frame = Self::recording_frame();
         let Some(p) = self.pick.as_ref().filter(|p| p.frame == frame && p.reset) else { return };
+        // A view of the world (colours and depth) drawn from a submitted list recorded before naming began (or in the frame it
+        // began, maybe before): the next frame is looked at instead.
+        if self.pass.as_ref().is_some_and(|pass| pass.depth.is_some() && pass.colors.iter().any(Option::is_some)) && self.st.list_recorded <= p.named_from {
+            if let Some(p) = self.pick.as_mut() {
+                p.unnamed = true;
+            }
+            return;
+        }
         if self.st.object == 0 || p.probes.len() as u32 >= PROBES {
             return;
         }
@@ -299,6 +311,12 @@ impl Ctx {
     /// At the present of frame `n`: when it is the frame looked at, what was seen there.
     pub unsafe fn pick_frame_end(&mut self, n: u64) {
         let Some(p) = self.pick.as_mut().filter(|p| p.frame == n) else { return };
+        if p.unnamed {
+            // A view of the world was drawn from a list recorded before naming began: the next frame is looked at, its
+            // queries reset in its first submit.
+            *p = Pick { at: p.at, frame: n + 1, named_from: p.named_from, unnamed: false, reset: false, probes: Vec::new(), multisampled: false, last_size: None, world_size: None };
+            return;
+        }
         if !p.reset {
             // No submit began in that frame: the next one is looked at.
             p.frame = n + 1;

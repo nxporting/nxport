@@ -106,6 +106,8 @@ struct Nvn {
     point_size: f32,
     /// The object the game draws (Cmd::Object), 0 where it names none (pick.rs).
     object: u64,
+    /// The frame the submitted list the command is reached from was recorded in (pick.rs).
+    list_recorded: u64,
 }
 
 /// The render pass being recorded.
@@ -967,6 +969,7 @@ impl Ctx {
             match &op.typed {
                 Some(c) => {
                     self.checkpoint_each(op.name, [self.op_index, e.list, 0, 0]);
+                    self.st.list_recorded = e.recorded;
                     self.exec(c)
                 }
                 None => {

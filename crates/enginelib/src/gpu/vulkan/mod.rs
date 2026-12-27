@@ -441,8 +441,8 @@ impl Backend for Vulkan {
         self.frames.load(Ordering::Acquire)
     }
 
-    fn pick_object(&self, at: [f32; 2], _named_from: u64) -> bool {
-        exec::pick_object(at)
+    fn pick_object(&self, at: [f32; 2], named_from: u64) -> bool {
+        exec::pick_object(at, named_from)
     }
 
     fn picked_object(&self) -> Option<(u64, f32, Vec<u64>)> {
