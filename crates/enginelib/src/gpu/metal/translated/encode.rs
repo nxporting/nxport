@@ -15,7 +15,7 @@ impl Gfx {
             return false;
         };
         let Some(vs) = p.vs else { return false };
-        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs);
+        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs.map(|f| f.for_tests(p.depth_stencil)));
         let vs_code = &p.vs_code;
         let fs_code = p.fs_code.as_ref();
         // Vertex layout and pipeline: a pure function of the shaders, attribute / stream state, target formats and blend

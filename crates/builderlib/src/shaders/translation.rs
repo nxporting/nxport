@@ -33,9 +33,6 @@ pub struct Translation {
     /// Discarding fragment shaders do not write their depth
     #[arg(long)]
     pub no_discard_depth: bool,
-    /// Early fragment tests where the control section asks for them
-    #[arg(long)]
-    pub early_tests: bool,
     /// No compute versions of stages for tiny passes
     #[arg(long)]
     pub no_tiny_kernels: bool,
@@ -65,7 +62,6 @@ impl Default for Translation {
             no_invariant: false,
             no_cbuf_limits: false,
             no_discard_depth: false,
-            early_tests: false,
             no_tiny_kernels: false,
             no_batch_kernels: false,
             no_arg_kernels: false,
@@ -92,7 +88,6 @@ pub fn install(t: Translation) {
         no_invariant: t.no_invariant,
         no_cbuf_limits: t.no_cbuf_limits,
         no_discard_depth: t.no_discard_depth,
-        early_tests: t.early_tests,
     });
 }
 
@@ -105,8 +100,8 @@ pub fn get() -> Translation {
 pub fn fingerprint() -> String {
     let t = get();
     format!(
-        "contract={:?} optnone={} guards={} invariant={} cbuf_limits={} discard_depth={} early_tests={} tiny={} batch={} ab={}{}",
+        "contract={:?} optnone={} guards={} invariant={} cbuf_limits={} discard_depth={} early_variants tiny={} batch={} ab={}{}",
         t.contract_fast, t.keep_optnone, t.fuse_guards, !t.no_invariant, !t.no_cbuf_limits, !t.no_discard_depth,
-        t.early_tests, !t.no_tiny_kernels, !t.no_batch_kernels, !t.no_arg_kernels, if t.spirv_cross { "" } else { " backend=msl" }
+        !t.no_tiny_kernels, !t.no_batch_kernels, !t.no_arg_kernels, if t.spirv_cross { "" } else { " backend=msl" }
     ) + if t.texture_heap { " texture_heap" } else { "" }
 }

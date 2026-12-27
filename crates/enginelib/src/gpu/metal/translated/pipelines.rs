@@ -327,6 +327,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         },
         None => None,
     };
+    let fs = fs.map(|f| f.for_tests(e.nvn.as_ref().map_or(0, |n| n.depth_stencil)));
     let (color_pfs, depth_pf) = match &e.nvn {
         Some(n) => (n.colors.map(|(t, v)| target_pf(t, v)), target_pf(n.depth.0, n.depth.1)),
         None => (e.color_pfs.map(|f| MTLPixelFormat(f as _)), MTLPixelFormat(e.depth_pf as _)),
@@ -818,6 +819,8 @@ pub(crate) fn pipeline_descriptor(
             specialised(format!("tb_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("tb_{}", fs.entry), &fcv))
         } else if args && fs.args.is_some() {
             specialised(format!("ab_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("ab_{}", fs.entry), &fcv))
+        } else if fs.tests_early {
+            specialised(format!("ft_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("ft_{}", fs.entry), &fcv))
         } else {
             specialised(fs.entry.clone(), fkey, || lib.function(&fs.entry, &fcv))
         };

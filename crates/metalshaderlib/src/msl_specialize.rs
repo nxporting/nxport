@@ -52,7 +52,6 @@ pub struct TranslationOptions {
     pub no_invariant: bool,
     pub no_cbuf_limits: bool,
     pub no_discard_depth: bool,
-    pub early_tests: bool,
 }
 
 impl Default for TranslationOptions {
@@ -64,7 +63,6 @@ impl Default for TranslationOptions {
             no_invariant: false,
             no_cbuf_limits: false,
             no_discard_depth: false,
-            early_tests: false,
         }
     }
 }
@@ -311,16 +309,24 @@ pub fn no_contraction(msl: &str) -> String {
     format!("#pragma METAL fp math_mode(relaxed)\n#pragma METAL fp contract(off)\n{msl}")
 }
 
-/// Marks the fragment entry point [[early_fragment_tests]]. Used for stages whose GLSLC control section sets the
-/// early-fragment-tests flag (+0x718 bit 0): the NVN driver then sets Maxwell's EarlyZForce. Without it Metal runs the depth test after
-/// any fragment shader that writes memory, which disables early-Z and hidden surface removal for those draws.
-pub fn early_fragment_tests(msl: &str) -> String {
-    let frag = re!(r"(?m)^fragment ");
-    if !frag.is_match(msl) || msl.contains("[[early_fragment_tests]]") || msl.contains("[[depth(") {
-        return msl.to_string();
+/// Start of the appended early-test variant.
+pub const EARLY_MARKER: &str = "\n// ---- ft: early fragment tests ----";
+
+/// `ft_<entry>`: the fragment entry point of `msl` marked [[early_fragment_tests]], for stages whose GLSLC control section
+/// asks for them (+0x718 bit 0; the console then tests depth before the shader). Metal tests late when a shader writes
+/// memory, which costs early rejection, and early anyway when it writes none: only stages that write memory get the
+/// variant. None for stages that discard or write depth.
+pub fn early_variant(msl: &str) -> Option<String> {
+    let (ret, name, params, b0, b1) = crate::tiny_kernels::entry(msl, "fragment")?;
+    let writes = params.split(',').any(|p| {
+        let p = p.trim();
+        p.starts_with("device ") || p.contains("access::write") || p.contains("access::read_write")
+    });
+    let body = &msl[b0..b1];
+    if !writes || body.contains("discard_fragment") || msl[..b0].contains("[[depth(") {
+        return None;
     }
-    frag.replacen(msl, 1, "[[early_fragment_tests]]\nfragment ")
-        .into_owned()
+    Some(format!("{EARLY_MARKER}\n[[early_fragment_tests]]\nfragment {ret} ft_{name}({params})\n{body}\n"))
 }
 
 /// Inserts `text` after the `using namespace metal;` line.
@@ -769,3 +775,16 @@ pub fn cbuf_extents(msl: &str) -> std::collections::BTreeMap<u32, usize> {
     out
 }
 
+#[cfg(test)]
+mod early_tests {
+    use super::*;
+
+    #[test]
+    fn early_variant_of_stages_that_write_memory() {
+        let stage = |params: &str, body: &str| format!("#include <metal_stdlib>\nfragment s_x_out s_x(s_x_in in [[stage_in]], {params})\n{{\n    {body}\n}}\n");
+        let v = early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "fp_s0._m0[1] = 1u;")).unwrap();
+        assert!(v.contains("[[early_fragment_tests]]\nfragment s_x_out ft_s_x(s_x_in in [[stage_in]], device _3& fp_s0 [[buffer(18)]])"));
+        assert!(early_variant(&stage("const device _3& fp_s0 [[buffer(18)]]", "return {};")).is_none());
+        assert!(early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "discard_fragment();")).is_none());
+    }
+}

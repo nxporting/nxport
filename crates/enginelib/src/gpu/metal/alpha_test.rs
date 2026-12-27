@@ -32,7 +32,8 @@ pub(super) unsafe fn variant(fs: &'static CachedStage, code: (u64, u64)) -> Opti
         super::translated::register_dynamic_library(&entry, lib);
         let mut st = fs.clone();
         st.entry = entry;
-        // The compute and argument-buffer versions belong to the original entry.
+        // The compute, argument-buffer and early-testing versions belong to the original entry.
+        st.early = None;
         st.tiny_kernel = false;
         st.tiny_clears = false;
         st.batch_cbufs = None;

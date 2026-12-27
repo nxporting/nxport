@@ -223,7 +223,7 @@ fn plan(entries: Vec<Entry>) -> (Vec<Planned>, usize) {
                 skipped += 1;
                 continue;
             }
-            Some(Some(f)) => Some(f),
+            Some(Some(f)) => Some(f.for_tests(e.nvn.as_ref().map_or(0, |n| n.depth_stencil))),
             None => None,
         };
         let color_pfs = e.color_pfs.map(|f| MTLPixelFormat(f as _));
@@ -257,6 +257,7 @@ fn plan(entries: Vec<Entry>) -> (Vec<Planned>, usize) {
                 .map(|&c| pf_kind(color_pfs.get(c as usize).copied().unwrap_or(MTLPixelFormat::Invalid)) as u64)
                 .collect();
             s.push((depth_pf != MTLPixelFormat::Invalid) as u64);
+            s.push(f.tests_early as u64);
             s.extend(f.varyings.iter().map(|v| vs.varyings.contains(v) as u64));
             s
         });

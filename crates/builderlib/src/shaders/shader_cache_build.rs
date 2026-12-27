@@ -19,7 +19,7 @@
 // The cache is derived from the game's code: keep it out of version control.
 
 use crate::extract_shaders::fnv1a64;
-use crate::msl_specialize::{early_fragment_tests, specialize, uses_cbuf_limits};
+use crate::msl_specialize::{early_variant, EARLY_MARKER, specialize, uses_cbuf_limits};
 use nxport_metalshaderlib::flat_inputs::has_flat_inputs;
 use regex::Regex;
 use sass2spv::ShaderStage;
@@ -442,7 +442,7 @@ pub fn cbuf_extents(msl: &str) -> BTreeMap<u32, usize> {
     // Only the stage's own code: the tiny-pass kernels appended after it (tiny_kernels::COMMON onwards) pass every
     // buffer whole to a copy of the body, which would read as a whole-buffer use.
     let body = &msl[m.end()..];
-    let body = [crate::tiny_kernels::MARKER, crate::batch_kernels::MARKER, crate::arg_kernels::MARKER].iter().filter_map(|m| body.find(m)).min().map_or(body, |e| &body[..e]);
+    let body = [EARLY_MARKER, crate::tiny_kernels::MARKER, crate::batch_kernels::MARKER, crate::arg_kernels::MARKER].iter().filter_map(|m| body.find(m)).min().map_or(body, |e| &body[..e]);
     for c in param.captures_iter(m.as_str()) {
         let use_re = Regex::new(&format!(r"\b{}\b", regex::escape(&c[1]))).unwrap();
         let mut top = Some(0usize);
@@ -523,11 +523,8 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         raw
     };
     let (mut text, attrs, colors, varyings) = specialize(&raw);
-    // --early-tests: honour the early-fragment-tests flag. Off by default: with it TotK's tile classification
-    // (fragment shaders marking tiles in a storage buffer) loses marks and most of the screen goes unlit.
-    if stage == ShaderStage::Fragment && crate::translation::get().early_tests && early_tests_flag(code, o.ctrl_dir.as_deref()) {
-        text = early_fragment_tests(&text); // last: earlier passes insert declarations before the entry point
-    }
+    // The early-fragment-tests variant, where the game asks for one.
+    let early = (stage == ShaderStage::Fragment && early_tests_flag(code, o.ctrl_dir.as_deref())).then(|| early_variant(&text)).flatten();
     // Compute versions of the stage for the engine's tiny-pass path: appended, the stage itself is
     // unchanged. --no-tiny-kernels: none.
     let tiny = if crate::translation::get().no_tiny_kernels {
@@ -560,6 +557,10 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
             _ => None,
         }
     };
+    // First: the other variants may be cut off the text again.
+    if let Some(k) = &early {
+        text.push_str(k);
+    }
     if let Some(k) = &tiny {
         text.push('\n');
         text.push_str(k);
@@ -609,6 +610,7 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         fl: has_flat_inputs(&text),
         th: text.contains("nx_heaps["),
         tks: tiny.as_deref().is_some_and(crate::tiny_kernels::kernels_bind_samplers),
+        et: early.is_some(),
         tk: tiny.is_some(),
         tkl: tiny.as_deref().and_then(crate::tiny_kernels::implicit_tag),
         tkc: tiny.as_deref().is_some_and(crate::tiny_kernels::applies_clears),
@@ -651,6 +653,9 @@ pub struct StageRecord {
     /// Its tiny kernels take their samplers as parameters (tiny_kernels::kernels_bind_samplers).
     #[serde(default)]
     pub tks: bool,
+    /// Has an early-fragment-tests variant ft_<entry> (msl_specialize::early_variant).
+    #[serde(default)]
+    pub et: bool,
     #[serde(default)]
     pub tk: bool,
     #[serde(default)]
@@ -836,6 +841,9 @@ fn write_index(path: &Path, records: &[&StageRecord]) -> std::io::Result<()> {
         }
         if r.fl {
             f.push_str("fl\n");
+        }
+        if r.et {
+            f.push_str("et\n");
         }
         if r.th {
             f.push_str("th\n");
