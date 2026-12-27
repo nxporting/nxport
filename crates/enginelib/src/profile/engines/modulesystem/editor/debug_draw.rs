@@ -82,19 +82,20 @@ pub fn show_rails(rails: Vec<DrawnRail>) {
         sets.push((i, dashes(&points), r.selected));
     }
     *made = hashes;
-    let keep: std::collections::HashSet<u64> = (0..rails.len() as u64).collect();
+    drop(made);
     let selected: BTreeSet<u64> = rails.iter().enumerate().filter(|(_, r)| r.selected).map(|(i, _)| i as u64).collect();
-    *SELECTED_RAILS.lock().unwrap() = selected;
     // (Rails once were retained meshes: the mesh line program has no width.)
     physics_draw::retain_line_sets(RAIL_OWNER, Vec::new(), &std::collections::HashSet::new());
-    let _ = keep;
+    // In draw_rails' order (RAILS, SELECTED_RAILS, DASHED): the game's thread draws them while the UI's sets them.
+    let mut shown = RAILS.lock().unwrap();
+    *SELECTED_RAILS.lock().unwrap() = selected;
     let mut dashed = DASHED.lock().unwrap();
     dashed.truncate(rails.len());
     dashed.resize_with(rails.len(), Vec::new);
     for (i, d, _) in sets {
         dashed[i] = d;
     }
-    let _old = std::mem::replace(&mut *RAILS.lock().unwrap(), rails);
+    let _old = std::mem::replace(&mut *shown, rails);
 }
 
 /// Dash and gap lengths along a rail, in metres.
