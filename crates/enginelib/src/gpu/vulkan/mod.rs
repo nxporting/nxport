@@ -226,24 +226,32 @@ impl Backend for Vulkan {
         }
         let mut g = self.ctx.lock().unwrap();
         let serial = self.serial.load(Ordering::Acquire) + 1;
-        match g.as_mut() {
+        let recorded = match g.as_mut() {
             Some(c) => unsafe {
                 self.take_programs(c);
                 guard::hold_hot();
-                c.submit(lists, serial, &mut submit_lists, !guard_on);
+                let recorded = c.submit(lists, serial, &mut submit_lists, !guard_on);
                 guard::release_hot();
+                recorded
             },
-            None => inflight::watch(inflight::Done {
-                serial,
-                fence: vk::Fence::null(),
-                occl_pool: vk::QueryPool::null(),
-                queries: 0,
-                occl: Vec::new(),
-                writebacks: Vec::new(),
-                timestamps: vk::QueryPool::null(),
-                pass_labels: Vec::new(),
-                rt_writebacks: Vec::new(),
-            }),
+            None => {
+                inflight::watch(inflight::Done {
+                    serial,
+                    fence: vk::Fence::null(),
+                    occl_pool: vk::QueryPool::null(),
+                    queries: 0,
+                    occl: Vec::new(),
+                    writebacks: Vec::new(),
+                    timestamps: vk::QueryPool::null(),
+                    pass_labels: Vec::new(),
+                    rt_writebacks: Vec::new(),
+                });
+                false
+            }
+        };
+        if !recorded {
+            // Its reports will never be written: the game may read their pages.
+            samples.iter().filter(|&&a| a >= 0x10000).for_each(|&a| crate::gpu::report_guard::close(a));
         }
         // Ctx::submit handed back the map it emptied.
         submit_lists.clear();

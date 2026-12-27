@@ -44,8 +44,8 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     at its own depth, the cursor back where relative mouse mode began. Take, change or drop it as you see fit; held
     weapons stay runtime actors as you made them.
   - Still open on Vulkan, mine: TIMESTAMP from the GPU (needs begin / end times per chunk: the GPU idles between a
-    submit's chunks), region clears of depth and compressed textures, report-guard pages on lost submits, panic
-    isolation, uniform copies padded to the literal extent.
+    submit's chunks), region clears of depth and compressed textures, panic
+    isolation of the workers.
   - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
     suballocating images (texture.rs): both are lifetime designs, not ports.
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on

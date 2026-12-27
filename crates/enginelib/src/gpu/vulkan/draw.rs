@@ -61,6 +61,36 @@ const REPACK_CACHE_MAX: usize = 8 << 20;
 /// Largest repacked vertex stream: an index may name any vertex up to 2^32, far past the bound buffer.
 const REPACK_MAX: usize = 64 << 20;
 
+/// A uniform buffer's copy for a stage reading its first `extent` bytes at literal offsets (negative: it indexes at run
+/// time, any of them), of which the game bound `bound`: the bytes to copy, and the copy's size. Reads past the bound
+/// size are zeros.
+fn uniform_copy(extent: i32, bound: usize) -> (usize, usize) {
+    match usize::try_from(extent) {
+        Ok(e) => {
+            let e = e.clamp(16, UNIFORM_MAX);
+            (e.min(bound), e)
+        }
+        Err(_) => (bound, bound),
+    }
+}
+
+/// The largest uniform buffer NVN binds.
+const UNIFORM_MAX: usize = 0x10000;
+
+#[cfg(test)]
+mod uniform_copy_tests {
+    use super::uniform_copy;
+
+    #[test]
+    fn reads_past_the_bound_size_are_covered_by_zeros() {
+        assert_eq!(uniform_copy(256, 64), (64, 256), "64 bytes bound, 256 read");
+        assert_eq!(uniform_copy(64, 256), (64, 64), "only what is read is copied");
+        assert_eq!(uniform_copy(4, 4), (4, 16));
+        assert_eq!(uniform_copy(-1, 4096), (4096, 4096), "indexed at run time: all of it");
+        assert_eq!(uniform_copy(1 << 20, 0x10000), (0x10000, 0x10000));
+    }
+}
+
 /// `n` elements of guest memory at `a`, which need not be aligned for them.
 unsafe fn guest_values<T: Copy>(a: usize, n: usize) -> impl Iterator<Item = T> {
     let p = a as *const T;
@@ -1058,10 +1088,11 @@ impl Ctx {
                             // copied straight from the address found here, without the content memo (it would miss for
                             // these too, at the cost of its lookups and inserts).
                             if a > 0x10000 && len > 0 {
-                                let n = if b.extent >= 0 { (b.extent as usize).max(16).min(len) } else { len };
-                                let x = self.arena.reserve(&self.dev, n).map(|(buf, off, p)| {
+                                let (n, padded) = uniform_copy(b.extent, len);
+                                let x = self.arena.reserve(&self.dev, padded).map(|(buf, off, p)| {
+                                    std::ptr::write_bytes(p.add(n), 0, padded - n);
                                     self.rec.fill(a, p, n, self.ubo_epoch);
-                                    (buf, off, n as u64, len)
+                                    (buf, off, padded as u64, len)
                                 });
                                 let m = (self.ubo_epoch, a, len, x);
                                 self.ubo_memo.insert(k, m);
@@ -1085,20 +1116,21 @@ impl Ctx {
                         // Only what the stage reads at literal offsets (all of it when it indexes at run time); the bound
                         // size still goes to the shader's check.
                         Some(v) if *slot != 0 => {
-                            let n = if b.extent >= 0 { (b.extent as usize).max(16).min(v.len()) } else { v.len() };
-                            let key = (v.as_ptr() as usize, n);
+                            let (n, padded) = uniform_copy(b.extent, v.len());
+                            let key = (v.as_ptr() as usize, n, padded);
                             match self.ubo_copies.get(&key).copied().filter(|c| self.ubo_unchanged(key.0, n, c.0)) {
-                                Some((_, b, o)) => Some((b, o, n as u64, v.len())),
+                                Some((_, b, o)) => Some((b, o, padded as u64, v.len())),
                                 // Copied on vk-record, before the commands after this one.
                                 None => {
-                                    let c = self.arena.reserve(&self.dev, n).map(|(b, o, p)| {
+                                    let c = self.arena.reserve(&self.dev, padded).map(|(b, o, p)| {
+                                        std::ptr::write_bytes(p.add(n), 0, padded - n);
                                         self.rec.fill(v.as_ptr() as usize, p, n, self.ubo_epoch);
                                         (b, o)
                                     });
                                     if let Some((b, o)) = c {
                                         self.ubo_copies.insert(key, (self.ubo_epoch, b, o));
                                     }
-                                    c.map(|(b, o)| (b, o, n as u64, v.len()))
+                                    c.map(|(b, o)| (b, o, padded as u64, v.len()))
                                 }
                             }
                         }

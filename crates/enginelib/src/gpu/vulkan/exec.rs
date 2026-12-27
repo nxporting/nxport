@@ -301,9 +301,9 @@ pub struct Ctx {
     pub(super) supports: rustc_hash::FxHashMap<u64, (vk::Buffer, u64)>,
     /// Restart rewrites of this submit (gpu::restart), by (mode, index type, indices, count, restart, base vertex).
     pub(super) restart_memo: rustc_hash::FxHashMap<(i32, i32, usize, i32, u32, i32), Option<(vk::Buffer, u64, u32)>>,
-    /// Uniform buffer copies of this submit by (host address, length): (epoch made, buffer, offset). Good while no write
+    /// Uniform buffer copies of this submit by (host address, length copied, size with its zeros): (epoch made, buffer, offset). Good while no write
     /// of this submit's commands since overlapped them (ubo_unchanged).
-    pub(super) ubo_copies: rustc_hash::FxHashMap<(usize, usize), (u64, vk::Buffer, u64)>,
+    pub(super) ubo_copies: rustc_hash::FxHashMap<(usize, usize, usize), (u64, vk::Buffer, u64)>,
     /// Uniform buffer bindings this submit copied, by (guest address, bound size, extent read): (epoch made, host
     /// address, length, (buffer, offset, range, bound size)), good as ubo_copies. Cleared when the submit's commands add
     /// a range they write (it may then be bound in place).
@@ -876,8 +876,10 @@ impl Ctx {
     }
 
     /// Records and queues a submit with `serial` (inflight.rs completes it). `fetched`: the lists it reaches, by handle
-    /// (nvn::api::walk_command_lists), taken; with `resolve`, the roots only (vk-decode fetches the rest).
-    pub unsafe fn submit(&mut self, lists: &[u64], serial: u64, fetched: &mut rustc_hash::FxHashMap<u64, std::sync::Arc<crate::nvn::api::RecordedCommandList>>, resolve: bool) {
+    /// (nvn::api::walk_command_lists), taken; with `resolve`, the roots only (vk-decode fetches the rest). False when
+    /// nothing was recorded (no device any more, or no command buffers): its reports are never written.
+    #[must_use]
+    pub unsafe fn submit(&mut self, lists: &[u64], serial: u64, fetched: &mut rustc_hash::FxHashMap<u64, std::sync::Arc<crate::nvn::api::RecordedCommandList>>, resolve: bool) -> bool {
         crate::gpu::history::journal_fmt(format_args!("submit {} lists serial {serial}", lists.len()));
         // Emptied when the previous submit ended.
         std::mem::swap(&mut self.lists, fetched);
@@ -900,7 +902,7 @@ impl Ctx {
             self.lost = true;
             self.decoder.finish();
             super::inflight::watch(empty(serial));
-            return;
+            return false;
         }
         // At most a few submits ahead of the GPU.
         while self.inflight.len() >= 3 {
@@ -911,7 +913,7 @@ impl Ctx {
         let (Some(pool), Some(rec_pool)) = (self.command_pool(), self.command_pool()) else {
             self.decoder.finish();
             super::inflight::watch(empty(serial));
-            return;
+            return false;
         };
         (self.pool, self.rec_pool) = (pool, rec_pool);
         self.spare_cbs.clear();
@@ -919,7 +921,7 @@ impl Ctx {
         let Some(cb) = self.next_cb() else {
             self.decoder.finish();
             super::inflight::watch(empty(serial));
-            return;
+            return false;
         };
         self.bound = Bound::default();
         self.rec.op(record::Op::Submit);
@@ -1098,6 +1100,7 @@ impl Ctx {
         self.ubo_memo_gen += 1;
         self.driver_copies.clear();
         self.cached_epoch += 1;
+        true
     }
 
     /// The pipeline cache.
