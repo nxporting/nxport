@@ -47,11 +47,7 @@ pub(crate) fn nvn_blend_factor(code: u32) -> MTLBlendFactor {
     }
 }
 
-/// Whether sampling NVN format `fmt` reads alpha as one whatever is stored: the formats without an alpha component (the
-/// RGBX family, BGRX8 and RGB DXT1), whose texture descriptors the driver writes with a constant-one alpha.
-pub(crate) fn nvn_alpha_is_one(fmt: i32) -> bool {
-    matches!(fmt, 55 | 58 | 65 | 69 | 109..=120 | 150 | 153 | 155)
-}
+pub(crate) use crate::nvn::layout::alpha_is_one as nvn_alpha_is_one;
 
 /// NVNformat -> Metal pixel format for render targets / sampled textures.
 pub(crate) fn metal_format(fmt: i32) -> (MTLPixelFormat, Option<MTLPixelFormat>) {

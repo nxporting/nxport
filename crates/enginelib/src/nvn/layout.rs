@@ -91,6 +91,12 @@ pub fn depth_twin(fmt: i32) -> Option<i32> {
     }
 }
 
+/// Whether sampling NVN format `fmt` reads alpha as one whatever is stored: the formats without an alpha component (the
+/// RGBX family, BGRX8 and RGB DXT1), whose texture descriptors the driver writes with a constant-one alpha.
+pub fn alpha_is_one(fmt: i32) -> bool {
+    matches!(fmt, 55 | 58 | 65 | 69 | 109..=120 | 150 | 153 | 155)
+}
+
 /// Block size and bytes per block for an NVNformat value.
 pub fn format_info(fmt: i32) -> Option<FormatInfo> {
     match fmt {

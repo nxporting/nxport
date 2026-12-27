@@ -39,17 +39,17 @@ pub fn texture(fmt: i32) -> Option<vk::Format> {
         23 => F::R32G32_UINT,
         24 => F::R32G32_SINT,
         37 | 109 => F::R8G8B8A8_UNORM,
-        38 => F::R8G8B8A8_SNORM,
-        39 => F::R8G8B8A8_UINT,
-        40 => F::R8G8B8A8_SINT,
-        41 => F::R16G16B16A16_SFLOAT,
-        42 => F::R16G16B16A16_UNORM,
-        43 => F::R16G16B16A16_SNORM,
-        44 => F::R16G16B16A16_UINT,
-        45 => F::R16G16B16A16_SINT,
-        46 => F::R32G32B32A32_SFLOAT,
-        47 => F::R32G32B32A32_UINT,
-        48 => F::R32G32B32A32_SINT,
+        38 | 110 => F::R8G8B8A8_SNORM,
+        39 | 111 => F::R8G8B8A8_UINT,
+        40 | 112 => F::R8G8B8A8_SINT,
+        41 | 113 => F::R16G16B16A16_SFLOAT,
+        42 | 114 => F::R16G16B16A16_UNORM,
+        43 | 115 => F::R16G16B16A16_SNORM,
+        44 | 116 => F::R16G16B16A16_UINT,
+        45 | 117 => F::R16G16B16A16_SINT,
+        46 | 118 => F::R32G32B32A32_SFLOAT,
+        47 | 119 => F::R32G32B32A32_UINT,
+        48 | 120 => F::R32G32B32A32_SINT,
         49 => F::S8_UINT,
         50 => F::D16_UNORM,
         51 => F::X8_D24_UNORM_PACK32,
@@ -59,7 +59,7 @@ pub fn texture(fmt: i32) -> Option<vk::Format> {
         55 | 56 => F::R8G8B8A8_SRGB,
         // Packed 16-bit formats name their channels from the low bits (red lowest).
         57 => F::A4B4G4R4_UNORM_PACK16,
-        // Blue lowest: views swap red and blue (packed_swizzle). Vulkan 1.3 has no core format with red lowest here.
+        // Blue lowest: views swap red and blue (sampling_swizzle). Vulkan 1.3 has no core format with red lowest here.
         58 | 59 => F::A1R5G5B5_UNORM_PACK16,
         60 => F::B5G6R5_UNORM_PACK16,
         61 => F::A2B10G10R10_UNORM_PACK32,
@@ -108,6 +108,10 @@ pub fn texture(fmt: i32) -> Option<vk::Format> {
         146 => F::ASTC_10X10_SRGB_BLOCK,
         147 => F::ASTC_12X10_SRGB_BLOCK,
         148 => F::ASTC_12X12_SRGB_BLOCK,
+        // BGR565, BGR5 / BGR5A1 and A1BGR5: blue (or alpha) lowest, as these Vulkan formats have it.
+        149 => F::R5G6B5_UNORM_PACK16,
+        150 | 151 => F::A1R5G5B5_UNORM_PACK16,
+        152 => F::R5G5B5A1_UNORM_PACK16,
         153 | 154 => F::B8G8R8A8_UNORM,
         155 | 156 => F::B8G8R8A8_SRGB,
         _ => return None,
@@ -116,8 +120,8 @@ pub fn texture(fmt: i32) -> Option<vk::Format> {
 
 pub fn kind(fmt: i32) -> Kind {
     match fmt {
-        3 | 8 | 11 | 15 | 20 | 23 | 39 | 44 | 47 | 62 => Kind::Uint,
-        4 | 9 | 12 | 16 | 21 | 24 | 40 | 45 | 48 => Kind::Sint,
+        3 | 8 | 11 | 15 | 20 | 23 | 39 | 44 | 47 | 62 | 111 | 116 | 119 => Kind::Uint,
+        4 | 9 | 12 | 16 | 21 | 24 | 40 | 45 | 48 | 112 | 117 | 120 => Kind::Sint,
         _ => Kind::Float,
     }
 }
@@ -251,15 +255,13 @@ pub fn vertex(fmt: u32) -> Option<(vk::Format, sass2spv::types::AttributeType)> 
 /// Whether an image of NVN format `image` can be viewed as NVN format `view`: same texel block (size and dimensions), as
 /// Vulkan's format compatibility classes require. A compressed texture's one-block-per-texel views are not.
 /// A sampling swizzle (0 zero, 1 one, 2..5 red..alpha) on NVN format `fmt`, as codes for the Vulkan format it is stored
-/// in: RGB5 and RGB5A1 keep red in the low bits, where A1R5G5B5 has blue, and RGB5 has no alpha.
-pub fn packed_swizzle(fmt: i32, swizzle: [u8; 4]) -> [u8; 4] {
-    if !matches!(fmt, 58 | 59) {
-        return swizzle;
-    }
+/// in: RGB5 and RGB5A1 keep red in the low bits, where A1R5G5B5 has blue; a format without alpha reads it as one.
+pub fn sampling_swizzle(fmt: i32, swizzle: [u8; 4]) -> [u8; 4] {
+    let red_lowest = matches!(fmt, 58 | 59);
     swizzle.map(|s| match s {
-        2 => 4,
-        4 => 2,
-        5 if fmt == 58 => 1,
+        2 if red_lowest => 4,
+        4 if red_lowest => 2,
+        5 if crate::nvn::layout::alpha_is_one(fmt) => 1,
         s => s,
     })
 }
