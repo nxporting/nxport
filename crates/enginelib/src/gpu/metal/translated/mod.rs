@@ -418,6 +418,8 @@ pub(super) struct DrawPacket {
     pub(super) color_state: u32,
     pub(super) channel_mask: u32,
     pub(super) point_size: f32,
+    /// Flat inputs from a primitive's last vertex (nvnCommandBufferSetProvokingVertexMode).
+    pub(super) provoking_last: bool,
     pub(super) blend_color: [f32; 4],
     pub(super) viewport: Option<(i32, i32, i32, i32)>,
     pub(super) scissor: Option<(i32, i32, i32, i32)>,
@@ -481,6 +483,7 @@ impl Default for DrawPacket {
             color_state: 0,
             channel_mask: 0,
             point_size: 1.0,
+            provoking_last: true,
             blend_color: [0.0; 4],
             viewport: None,
             scissor: None,
@@ -597,6 +600,7 @@ impl DrawPacket {
         self.color_state = st.color_state;
         self.channel_mask = st.channel_mask;
         self.point_size = st.point_size;
+        self.provoking_last = st.provoking_last;
         self.blend_color = st.blend_color;
         self.viewport = st.viewport;
         self.scissor = st.scissor;

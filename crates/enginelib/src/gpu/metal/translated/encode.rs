@@ -1686,15 +1686,17 @@ impl Gfx {
             enc.push(Op::PushGroup(pair.clone()));
         }
         // Modes Metal lacks (line loops, fans, quads, quad strips, polygons, adjacency) draw as lists through generated indices.
-        if crate::gpu::restart::emulated_mode(mode) {
+        // Flat inputs: every line and triangle mode too, each primitive's provoking vertex leading.
+        let flat = p.provoking_last && fs.is_some_and(|f| f.flat_inputs);
+        if crate::gpu::restart::drawn_as_list(mode, flat) {
             let (v, instances, base_instance) = match call {
                 DrawKind::Arrays { first, count, base_instance, instances } => (
-                    crate::gpu::restart::emulated_indices(mode, first.max(0) as u32..(first.max(0) + count.max(0)) as u32, None),
+                    crate::gpu::restart::list_indices(mode, flat, first.max(0) as u32..(first.max(0) + count.max(0)) as u32, None),
                     instances,
                     base_instance,
                 ),
                 DrawKind::Elements { index_type, count, index_addr, base_vertex, base_instance, instances } => (
-                    crate::gpu::restart::emulated_elements(mode, index_type, index_addr, count, p.prim_restart, base_vertex),
+                    crate::gpu::restart::emulated_elements(mode, index_type, index_addr, count, p.prim_restart, base_vertex, flat),
                     instances,
                     base_instance,
                 ),

@@ -136,6 +136,13 @@ impl Gfx {
             (5, 4) => ([[0, 1, 2, 0], [1, 3, 2, 0]], 2),
             _ => decline!("primitive mode {} with {} vertices", mode, count),
         };
+        // The kernel takes flat inputs from a triangle's first vertex: the provoking one leads.
+        let tris = if st.provoking_last && fs.flat_inputs {
+            let list = crate::gpu::restart::provoking_last_indices(mode, 0..count as u32, None);
+            std::array::from_fn(|t| list.get(3 * t..3 * t + 3).map_or([0; 4], |v| [v[0], v[1], v[2], 0]))
+        } else {
+            tris
+        };
         if indexed && st.prim_restart.is_some() {
             decline!("primitive restart");
         }

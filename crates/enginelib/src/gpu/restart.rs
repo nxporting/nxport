@@ -118,6 +118,22 @@ pub fn emulated_mode(mode: i32) -> bool {
     matches!(mode, 2 | 6..=13)
 }
 
+/// Whether a draw in NVN primitive mode `mode` is drawn as a list through generated indices: the modes Metal lacks, and,
+/// where the fragment stage has flat inputs (`flat`), every line and triangle mode, so each primitive's provoking vertex
+/// can lead (provoking_last_indices).
+pub fn drawn_as_list(mode: i32, flat: bool) -> bool {
+    emulated_mode(mode) || (flat && matches!(mode, 1 | 3 | 4 | 5))
+}
+
+/// The generated list for a draw that drawn_as_list says is one.
+pub fn list_indices(mode: i32, flat: bool, vertices: impl Iterator<Item = u32>, restart: Option<u32>) -> Vec<u32> {
+    if flat {
+        provoking_last_indices(mode, vertices, restart)
+    } else {
+        emulated_indices(mode, vertices, restart)
+    }
+}
+
 /// The list (lines for a line loop and the line adjacency modes, else triangles) that draws `vertices` in NVN primitive
 /// mode `mode`, restarting at each `restart` value (GL rules: the unfinished primitive is dropped). A quad's triangles
 /// both end in its last vertex, which flat inputs come from.
@@ -190,6 +206,103 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
     out
 }
 
+/// The list that draws `vertices` in NVN primitive mode `mode` with each primitive's provoking vertex first, for NVN's
+/// default provoking vertex LAST (GL's table: the last vertex of a line, a list or strip triangle and a fan triangle, a
+/// quad's fourth vertex, a polygon's first) on hosts whose flat inputs come from the first vertex. Triangles keep their
+/// winding (a rotation of the GL vertex order); a quad is split along the diagonal through its fourth vertex so both
+/// halves have it. Points and patches are returned as they are.
+pub fn provoking_last_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart: Option<u32>) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut seg: Vec<u32> = Vec::new();
+    let flush = |seg: &mut Vec<u32>, out: &mut Vec<u32>| {
+        let s = &seg[..];
+        let n = s.len();
+        match mode {
+            0 | 14 => out.extend_from_slice(s),
+            1 => {
+                for l in s.chunks_exact(2) {
+                    out.extend_from_slice(&[l[1], l[0]]);
+                }
+            }
+            2 if n >= 2 => {
+                for i in 0..n {
+                    out.extend_from_slice(&[s[(i + 1) % n], s[i]]);
+                }
+            }
+            3 => {
+                for i in 0..n.saturating_sub(1) {
+                    out.extend_from_slice(&[s[i + 1], s[i]]);
+                }
+            }
+            4 => {
+                for t in s.chunks_exact(3) {
+                    out.extend_from_slice(&[t[2], t[0], t[1]]);
+                }
+            }
+            5 => {
+                for i in 0..n.saturating_sub(2) {
+                    let (a, b, c) = if i % 2 == 0 { (s[i], s[i + 1], s[i + 2]) } else { (s[i + 1], s[i], s[i + 2]) };
+                    out.extend_from_slice(&[c, a, b]);
+                }
+            }
+            6 => {
+                for i in 1..n.saturating_sub(1) {
+                    out.extend_from_slice(&[s[i + 1], s[0], s[i]]);
+                }
+            }
+            7 => {
+                for q in s.chunks_exact(4) {
+                    out.extend_from_slice(&[q[3], q[0], q[1], q[3], q[1], q[2]]);
+                }
+            }
+            8 => {
+                for i in (0..n.saturating_sub(3)).step_by(2) {
+                    let (a, b, c, d) = (s[i], s[i + 1], s[i + 3], s[i + 2]);
+                    out.extend_from_slice(&[c, a, b, c, d, a]);
+                }
+            }
+            9 => {
+                for i in 1..n.saturating_sub(1) {
+                    out.extend_from_slice(&[s[0], s[i], s[i + 1]]);
+                }
+            }
+            10 => {
+                for q in s.chunks_exact(4) {
+                    out.extend_from_slice(&[q[2], q[1]]);
+                }
+            }
+            11 => {
+                for i in 1..n.saturating_sub(2) {
+                    out.extend_from_slice(&[s[i + 1], s[i]]);
+                }
+            }
+            12 => {
+                for q in s.chunks_exact(6) {
+                    out.extend_from_slice(&[q[4], q[0], q[2]]);
+                }
+            }
+            13 => {
+                let k = n.saturating_sub(4) / 2;
+                for j in 0..k {
+                    let (a, b, c) = (s[2 * j], s[2 * j + 2], s[2 * j + 4]);
+                    out.extend_from_slice(&if j % 2 == 0 { [c, a, b] } else { [c, b, a] });
+                }
+            }
+            _ => {}
+        }
+        seg.clear();
+    };
+    for v in vertices {
+        if Some(v) == restart {
+            flush(&mut seg, &mut out);
+        } else {
+            seg.push(v);
+        }
+    }
+    flush(&mut seg, &mut out);
+    out
+}
+
 /// emulated_indices of an indexed draw's guest indices, with the base vertex added (32-bit output).
 pub unsafe fn emulated_elements(
     mode: i32,
@@ -198,6 +311,7 @@ pub unsafe fn emulated_elements(
     count: i32,
     restart: Option<u32>,
     base_vertex: i32,
+    flat: bool,
 ) -> Vec<u32> {
     if addr < 0x10000 || count <= 0 {
         return Vec::new();
@@ -215,7 +329,7 @@ pub unsafe fn emulated_elements(
         _ => return Vec::new(),
     };
     let rebase = |v: u32| (v as i64 + base_vertex as i64).clamp(0, u32::MAX as i64 - 1) as u32;
-    emulated_indices(mode, values.into_iter(), restart).into_iter().map(rebase).collect()
+    list_indices(mode, flat, values.into_iter(), restart).into_iter().map(rebase).collect()
 }
 
 #[cfg(test)]
@@ -234,6 +348,48 @@ mod emulated_tests {
         assert_eq!(e(12, 0..12, None), vec![0, 2, 4, 6, 8, 10]);
         assert_eq!(e(13, 0..6, None), vec![0, 2, 4]);
         assert_eq!(e(13, 0..10, None), vec![0, 2, 4, 4, 2, 6, 4, 6, 8]);
+    }
+}
+
+#[cfg(test)]
+mod provoking_tests {
+    use super::{emulated_indices, provoking_last_indices as p};
+
+    /// The triangle (a, b, c) rotated so `first` leads: the same winding.
+    fn rotation_of(t: &[u32], u: &[u32]) -> bool {
+        (0..3).any(|r| (0..3).all(|k| t[(k + r) % 3] == u[k]))
+    }
+
+    #[test]
+    fn last_vertex_leads() {
+        // Lists: triangle i's provoking vertex is 3i + 2.
+        assert_eq!(p(4, 0..6, None), vec![2, 0, 1, 5, 3, 4]);
+        // Strips: triangle i's is i + 2; odd triangles keep GL's swapped order.
+        assert_eq!(p(5, 0..5, None), vec![2, 0, 1, 3, 2, 1, 4, 2, 3]);
+        // Fans: i + 2.
+        assert_eq!(p(6, 0..5, None), vec![2, 0, 1, 3, 0, 2, 4, 0, 3]);
+        // Quads: the fourth vertex in both halves.
+        assert_eq!(p(7, 0..4, None), vec![3, 0, 1, 3, 1, 2]);
+        // Lines and strips of lines: the second vertex.
+        assert_eq!(p(1, 0..4, None), vec![1, 0, 3, 2]);
+        assert_eq!(p(3, 0..3, None), vec![1, 0, 2, 1]);
+        // Polygons: the first.
+        assert_eq!(p(9, 0..4, None), vec![0, 1, 2, 0, 2, 3]);
+        // Restart drops the unfinished primitive and starts a new one.
+        assert_eq!(p(4, [0, 1, 2, 9, 3, 4, 5].into_iter(), Some(9)), vec![2, 0, 1, 5, 3, 4]);
+    }
+
+    #[test]
+    fn winding_kept() {
+        // Fans, quad strips and the triangle adjacency modes: each triangle a rotation of the plain emulation's.
+        for mode in [6, 8, 12, 13] {
+            let a = emulated_indices(mode, 0..12, None);
+            let b = p(mode, 0..12, None);
+            assert_eq!(a.len(), b.len(), "mode {mode}");
+            for (t, u) in a.chunks(3).zip(b.chunks(3)) {
+                assert!(rotation_of(t, u), "mode {mode}: {t:?} vs {u:?}");
+            }
+        }
     }
 }
 

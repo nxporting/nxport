@@ -81,6 +81,8 @@ pub(crate) struct State {
     pub(crate) ts_pending: Vec<(u64, bool)>,
     /// nvnCommandBufferSetPointSize (used when the vertex shader does not write gl_PointSize).
     pub(super) point_size: f32,
+    /// nvnCommandBufferSetProvokingVertexMode: flat inputs from a primitive's last vertex (NVN's default).
+    pub(super) provoking_last: bool,
     /// NVNblendState per color target (bits 0..3 of the state select the target; 0 = not bound since reset).
     pub(crate) blend_states: [u64; 8],
     pub(crate) color_state: u32,
@@ -610,6 +612,7 @@ impl Default for State {
             main_depth: 0,
             main_viewport: None,
             point_size: 1.0,
+            provoking_last: true,
             blend_states: [0; 8],
             color_state: 1,
             channel_mask: 0xF,

@@ -109,6 +109,8 @@ pub struct CachedStage {
     /// The stage clamps computed constant buffer reads to the bound sizes the engine writes into the driver cbuf (index
     /// line `cl`; msl_specialize.bound_cbuf_reads): it needs binding 17 even when it reads nothing else there.
     pub cbuf_limits: bool,
+    /// A fragment stage with flat inputs (index line `fl`): NVN takes their value from the provoking vertex.
+    pub flat_inputs: bool,
     /// Sampled textures of the bound texture table come from the descriptor heaps (index line `th`): the engine
     /// writes heap addresses and handles into the driver cbuf (binding 17) instead of binding textures.
     pub texture_heap: bool,
@@ -153,6 +155,7 @@ impl CachedStage {
             sbuffers: Vec::new(),
             sb_readonly: Vec::new(),
             cbuf_limits: false,
+            flat_inputs: false,
             texture_heap: false,
             tiny_samplers: false,
             tiny_kernel: false,
@@ -254,6 +257,7 @@ fn parse_index(text: &str) -> Index {
                         sbuffers: Vec::new(),
                         sb_readonly: Vec::new(),
                         cbuf_limits: false,
+                        flat_inputs: false,
                         texture_heap: false,
                         tiny_samplers: false,
                         tiny_kernel: false,
@@ -291,6 +295,11 @@ fn parse_index(text: &str) -> Index {
             ["cl"] => {
                 if let Some((.., st)) = cur.as_mut() {
                     st.cbuf_limits = true;
+                }
+            }
+            ["fl"] => {
+                if let Some((.., st)) = cur.as_mut() {
+                    st.flat_inputs = true;
                 }
             }
             ["th"] => {
@@ -581,6 +590,9 @@ fn save_runtime_stage(weak: u64, full: u64, st: &CachedStage, msl: &str) {
     }
     if st.cbuf_limits {
         r.push_str("cl\n");
+    }
+    if st.flat_inputs {
+        r.push_str("fl\n");
     }
     if st.texture_heap {
         r.push_str("th\n");
@@ -948,6 +960,7 @@ pub unsafe fn lookup_or_translate_dynamic(
     sb_readonly.sort_unstable();
 
     let cbuf_limits = super::msl_specialize::uses_cbuf_limits(&specialized);
+    let flat_inputs = nxport_metalshaderlib::flat_inputs::has_flat_inputs(&specialized);
     let cbuf_extent: Vec<(u32, u32)> = super::msl_specialize::cbuf_extents(&specialized)
         .into_iter()
         .map(|(b, sz)| (b, sz as u32))
@@ -975,6 +988,7 @@ pub unsafe fn lookup_or_translate_dynamic(
         sbuffers,
         sb_readonly,
         cbuf_limits,
+        flat_inputs,
         texture_heap: specialized.contains("nx_heaps["),
         tiny_samplers: tiny.as_deref().is_some_and(nxport_metalshaderlib::tiny_kernels::kernels_bind_samplers),
         tiny_kernel: tiny.is_some(),

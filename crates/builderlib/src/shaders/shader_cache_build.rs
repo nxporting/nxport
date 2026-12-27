@@ -20,6 +20,7 @@
 
 use crate::extract_shaders::fnv1a64;
 use crate::msl_specialize::{early_fragment_tests, specialize, uses_cbuf_limits};
+use nxport_metalshaderlib::flat_inputs::has_flat_inputs;
 use regex::Regex;
 use sass2spv::ShaderStage;
 use serde::{Deserialize, Serialize};
@@ -605,6 +606,7 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         cbext,
         sbro: readonly_sbuffers(&text),
         cl: uses_cbuf_limits(&text),
+        fl: has_flat_inputs(&text),
         th: text.contains("nx_heaps["),
         tks: tiny.as_deref().is_some_and(crate::tiny_kernels::kernels_bind_samplers),
         tk: tiny.is_some(),
@@ -640,6 +642,9 @@ pub struct StageRecord {
     pub sbro: Vec<u32>,
     #[serde(default)]
     pub cl: bool,
+    /// A fragment stage with flat inputs (their value comes from the primitive's provoking vertex).
+    #[serde(default)]
+    pub fl: bool,
     /// Reads textures from the descriptor heaps (--texture-heap).
     #[serde(default)]
     pub th: bool,
@@ -829,6 +834,9 @@ fn write_index(path: &Path, records: &[&StageRecord]) -> std::io::Result<()> {
         if r.cl {
             f.push_str("cl\n");
         }
+        if r.fl {
+            f.push_str("fl\n");
+        }
         if r.th {
             f.push_str("th\n");
             if r.tks {
@@ -979,8 +987,8 @@ pub fn build(o: &Options) -> Result<(), String> {
         let mut st: StateFile = serde_json::from_str(&std::fs::read_to_string(&state_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         // Text-derived metadata is recomputed from the MSL the build kept (work/<stem>.metal), so a fix to its analysis
         // reaches an existing cache without retranslating: the constant-buffer extents (`cx`), descriptor heap reads
-        // (`th`).
-        let mut ext_by_entry: HashMap<String, (BTreeMap<u32, usize>, bool, bool)> = HashMap::new();
+        // (`th`), flat inputs (`fl`).
+        let mut ext_by_entry: HashMap<String, (BTreeMap<u32, usize>, bool, bool, bool)> = HashMap::new();
         for m in collect_metal_files(&work) {
             let Ok(text) = std::fs::read_to_string(&m) else { continue };
             let Some(m) = entry_line_re().find(&text) else { continue };
@@ -990,15 +998,16 @@ pub fn build(o: &Options) -> Result<(), String> {
                 let end = [crate::batch_kernels::MARKER, crate::arg_kernels::MARKER].iter().filter_map(|m| k.find(m)).min().unwrap_or(k.len());
                 crate::tiny_kernels::kernels_bind_samplers(&k[..end])
             });
-            ext_by_entry.insert(name, (cbuf_extents(&text), text.contains("nx_heaps["), tks));
+            ext_by_entry.insert(name, (cbuf_extents(&text), text.contains("nx_heaps["), tks, has_flat_inputs(&text)));
         }
         let mut changed = 0;
         for r in &mut st.records {
-            if let Some((ext, th, tks)) = ext_by_entry.get(&r.entry) {
-                if &r.cbext != ext || r.th != *th || r.tks != (*tks && r.tk) {
+            if let Some((ext, th, tks, fl)) = ext_by_entry.get(&r.entry) {
+                if &r.cbext != ext || r.th != *th || r.tks != (*tks && r.tk) || r.fl != *fl {
                     r.cbext = ext.clone();
                     r.th = *th;
                     r.tks = *tks && r.tk;
+                    r.fl = *fl;
                     changed += 1;
                 }
             }
@@ -1006,7 +1015,7 @@ pub fn build(o: &Options) -> Result<(), String> {
         if changed > 0 {
             std::fs::write(&state_path, serde_json::to_string(&st).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         }
-        println!("[+] constant-buffer extents and heap reads recomputed from {} kept MSL files: {} stages changed", ext_by_entry.len(), changed);
+        println!("[+] constant-buffer extents, heap reads and flat inputs recomputed from {} kept MSL files: {} stages changed", ext_by_entry.len(), changed);
         let records: Vec<&StageRecord> = st.records.iter().collect();
         write_index(&out_dir.join("index.txt"), &records).map_err(|e| e.to_string())?;
         println!("[+] wrote {} ({} stages)", out_dir.join("index.txt").display(), records.len());

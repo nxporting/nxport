@@ -120,7 +120,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferSetPointSize => "nvnCommandBufferSetPointSize",
     hle_nvnCommandBufferSetPolygonOffsetClamp => "nvnCommandBufferSetPolygonOffsetClamp",
     hle_nvnCommandBufferSetProgramSubroutines => "nvnCommandBufferSetProgramSubroutines",
-    hle_nvnCommandBufferSetProvokingVertexMode => "nvnCommandBufferSetProvokingVertexMode",
     hle_nvnCommandBufferSetRenderEnable => "nvnCommandBufferSetRenderEnable",
     hle_nvnCommandBufferSetRenderEnableConditional => "nvnCommandBufferSetRenderEnableConditional",
     hle_nvnCommandBufferSetSampleMask => "nvnCommandBufferSetSampleMask",

@@ -265,11 +265,16 @@ impl Gfx {
             return Err(true);
         }
 
+        // Flat inputs take the provoking vertex; Metal's is the first, NVN's (by default) the last: strips are drawn as lists
+        // with it leading (gpu::restart::list_indices).
+        let flat = st.provoking_last && fs.is_some_and(|f| f.flat_inputs);
         let prim = match mode {
             0 => MTLPrimitiveType::Point,
             1 => MTLPrimitiveType::Line,
+            3 if flat => MTLPrimitiveType::Line,
             3 => MTLPrimitiveType::LineStrip,
             4 => MTLPrimitiveType::Triangle,
+            5 if flat => MTLPrimitiveType::Triangle,
             5 => MTLPrimitiveType::TriangleStrip,
             // Drawn as lists through generated indices (crate::gpu::restart::emulated_indices).
             2 | 10 | 11 => MTLPrimitiveType::Line,

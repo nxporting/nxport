@@ -145,7 +145,7 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnCommandBufferSetOuterTessellationLevels", func!(crate::nvn::api::hle_nvnCommandBufferSetOuterTessellationLevels(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetPatchSize", func!(crate::nvn::api::hle_nvnCommandBufferSetPatchSize(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetProgramSubroutines", func!(crate::nvn::api::hle_nvnCommandBufferSetProgramSubroutines(_, _, _, _, _, _))),
-    Entry("nvnCommandBufferSetProvokingVertexMode", func!(crate::nvn::api::hle_nvnCommandBufferSetProvokingVertexMode(_, _, _, _, _, _))),
+    Entry("nvnCommandBufferSetProvokingVertexMode", func!(crate::nvn::cmd::hle_typed_cb_SetProvokingVertexMode(_, _))),
     Entry("nvnCommandBufferSetSampleMask", func!(crate::nvn::api::hle_nvnCommandBufferSetSampleMask(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetShaderScratchMemory", func!(crate::nvn::api::hle_nvnCommandBufferSetShaderScratchMemory(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetStencilCullCriteria", func!(crate::nvn::api::hle_nvnCommandBufferSetStencilCullCriteria(_, _, _, _, _, _))),

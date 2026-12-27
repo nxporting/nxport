@@ -654,7 +654,7 @@ impl Ctx {
                 }
                 Draw::Elements { index_type, count, addr, base_vertex } => {
                     let a = crate::nvn::api::translate_virtual(addr as usize);
-                    crate::gpu::restart::emulated_elements(mode, index_type, a as u64, count, self.st.prim_restart, base_vertex)
+                    crate::gpu::restart::emulated_elements(mode, index_type, a as u64, count, self.st.prim_restart, base_vertex, false)
                 }
             };
             if v.is_empty() {

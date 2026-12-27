@@ -187,6 +187,9 @@ pub enum Cmd {
     },
     /// nvnCommandBufferSetPointSize: rasterized point size when the vertex shader does not write one.
     SetPointSize(f32),
+    /// nvnCommandBufferSetProvokingVertexMode: whether flat inputs come from a primitive's last vertex (NVN's default,
+    /// LAST = 1) or its first (FIRST = 0).
+    SetProvokingVertexLast(bool),
     /// nvnCommandBufferDispatchCompute with the bound compute program.
     DispatchCompute {
         x: i32,
@@ -1439,6 +1442,11 @@ pub unsafe extern "C" fn hle_typed_cb_SetRenderEnableConditional(
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_SetPointSize(cmd: usize, size: f32) {
     rec!("nvnCommandBufferSetPointSize", cmd, Cmd::SetPointSize(size));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetProvokingVertexMode(cmd: usize, mode: u32) {
+    crate::nvn::coverage::enter();
+    rec!("nvnCommandBufferSetProvokingVertexMode", cmd, Cmd::SetProvokingVertexLast(mode as i32 != 0));
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_DispatchCompute(cmd: usize, x: c_int, y: c_int, z: c_int) {

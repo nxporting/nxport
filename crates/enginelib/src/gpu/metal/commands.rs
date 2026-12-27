@@ -266,6 +266,7 @@ impl Gfx {
                     }
                     st.point_size = *sz;
                 }
+                Cmd::SetProvokingVertexLast(last) => st.provoking_last = *last,
                 Cmd::SetRenderEnableConditional { mode, counters } => self.render_enable_conditional(st, *mode, *counters),
                 Cmd::BindTexturesDeferred {
                     stage,
