@@ -237,6 +237,11 @@ pub unsafe fn load_segments(
     } else {
         (alloc_base, alloc_base + image_aligned)
     };
+    // Loaded again, a module lands on the pages it had, which Windows commits as they are: its .bss starts as zeros all the
+    // same (its own "already initialised" flags are there).
+    if MODULE_RANGES.lock().unwrap().iter().any(|&(b, _)| b == base) {
+        ptr::write_bytes((base + segs[2].0 + segs[2].1.len()) as *mut u8, 0, bss);
+    }
     for (mo, data) in &segs {
         ptr::copy_nonoverlapping(data.as_ptr(), (base + mo) as *mut u8, data.len());
     }
@@ -577,7 +582,10 @@ static RO_MODULES: std::sync::Mutex<Vec<RoLoaded>> = std::sync::Mutex::new(Vec::
 static MODULE_RANGES: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
 
 pub fn add_module_range(base: usize, size: usize) {
-    MODULE_RANGES.lock().unwrap().push((base, size));
+    let mut ranges = MODULE_RANGES.lock().unwrap();
+    if !ranges.contains(&(base, size)) {
+        ranges.push((base, size));
+    }
 }
 
 /// nn::ro::detail::GetExceptionInfo(ExceptionInfo*, uintptr_t pc) -> bool: the unwind table of the module holding `pc`
