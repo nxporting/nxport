@@ -1206,6 +1206,13 @@ path), so the morning starts from a single status.
     overview with captions at f8000 / f17000 (still the intro at f17000, where the Mac reaches the plaza; v0 here,
     2.3.0 there). **Open:** the caption box draws blocky magenta / white garbage on Vulkan (items 31 / 33 territory:
     texture arrays, table handle words).
+    (win-worker, 2026-12-27, v0, headless to frame 24000) The captions draw clean now: closed.
+  - Guest cores on Windows, 2026-12-27 (win-worker): Jamboree ran at 8 fps with them, 60 without. A thread waiting for a
+    core used a condition variable's timed wait of 30 to 200 us, which Windows makes 1 to 15.6 ms (measured). Now, on
+    Windows only (horizon/cores.rs SHORT_WAITS), it waits out the grace period in clock::sleep_ns and lend() wakes a
+    waiting thread: 60 fps, 2.7 CPU cores used against 1.9 without guest cores. Odyssey as before when its pipelines are
+    cached, 4 slow reports in Cap Kingdom against 13. Also applies to Splatoon 3 (not run here). It may be much of why
+    TotK lost two thirds with --guest-cores (2026-11-25): not measured again. Mac and iPhone wait as before.
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the

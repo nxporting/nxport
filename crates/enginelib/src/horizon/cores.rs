@@ -5,7 +5,7 @@
 // calls never hold one.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 
 const CORES: usize = 4;
@@ -23,6 +23,12 @@ static STATE: [AtomicU64; CORES] = [const { AtomicU64::new(0) }; CORES];
 static LENT_AT: [AtomicU64; CORES] = [const { AtomicU64::new(0) }; CORES];
 static WAKE_LOCK: [Mutex<()>; CORES] = [const { Mutex::new(()) }; CORES];
 static WAKE: [Condvar; CORES] = [const { Condvar::new() }; CORES];
+/// Whether a condition variable's timed wait can be as short as the waits here. Windows makes it last until a system
+/// tick, 1 to 15.6 ms: there a thread waits out the grace period in a precise sleep, and lending a core wakes one that
+/// waits.
+const SHORT_WAITS: bool = cfg!(not(windows));
+/// Per core: the threads in WAKE's wait (counted without SHORT_WAITS only).
+static WAITING: [AtomicUsize; CORES] = [const { AtomicUsize::new(0) }; CORES];
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
@@ -136,13 +142,24 @@ fn take(c: usize, me: u64) {
                 }
                 continue;
             }
+            if !SHORT_WAITS {
+                crate::platform::clock::sleep_ns(GRACE_NS - age);
+                continue;
+            }
             GRACE_NS - age
         } else {
             200_000
         };
         let g = WAKE_LOCK[c].lock().unwrap();
-        if STATE[c].load(Ordering::Acquire) == st {
+        if !SHORT_WAITS {
+            WAITING[c].fetch_add(1, Ordering::SeqCst);
+        }
+        // SeqCst, as in lend: either this sees the core lent, or lend sees this thread waiting.
+        if STATE[c].load(Ordering::SeqCst) == st {
             drop(WAKE[c].wait_timeout(g, std::time::Duration::from_nanos(wait_ns.max(5_000))).unwrap());
+        }
+        if !SHORT_WAITS {
+            WAITING[c].fetch_sub(1, Ordering::SeqCst);
         }
     }
 }
@@ -152,7 +169,16 @@ fn lend() {
     let c = HELD.with(|h| h.replace(usize::MAX));
     if c != usize::MAX {
         LENT_AT[c].store(now_ns(), Ordering::Relaxed);
-        STATE[c].store(ID.with(|i| *i) | 1, Ordering::Release);
+        let lent = ID.with(|i| *i) | 1;
+        if SHORT_WAITS {
+            STATE[c].store(lent, Ordering::Release);
+            return;
+        }
+        STATE[c].store(lent, Ordering::SeqCst);
+        if WAITING[c].load(Ordering::SeqCst) != 0 {
+            let _g = WAKE_LOCK[c].lock().unwrap();
+            WAKE[c].notify_one();
+        }
     }
 }
 
