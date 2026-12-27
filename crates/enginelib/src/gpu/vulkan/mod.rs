@@ -697,11 +697,11 @@ impl Arena {
         }
     }
 
-    /// A copy of `data`.
+    /// A copy of `data` (guest memory on a page the report guard holds is read through its alias).
     unsafe fn copy(&mut self, dev: &device::Dev, data: &[u8]) -> Option<(vk::Buffer, u64)> {
         ARENA_BYTES.fetch_add(data.len() as u64, Ordering::Relaxed);
         let (b, off, p) = self.alloc(dev, data.len())?;
-        std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+        crate::gpu::report_guard::engine_copy(std::slice::from_raw_parts_mut(p, data.len()), data.as_ptr());
         guard::patch(data.as_ptr() as usize, p, data.len());
         Some((b, off))
     }

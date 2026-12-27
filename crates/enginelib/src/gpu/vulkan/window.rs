@@ -333,7 +333,10 @@ impl Window {
         let _ = d.end_command_buffer(slot.cb);
         let (cbs, waits, stages, signals) = ([slot.cb], [slot.acquired], [vk::PipelineStageFlags::TRANSFER], [self.done[index as usize]]);
         let submit = vk::SubmitInfo::default().command_buffers(&cbs).wait_semaphores(&waits).wait_dst_stage_mask(&stages).signal_semaphores(&signals);
-        if d.queue_submit(dev.queue, &[submit], slot.fence).is_err() {
+        if let Err(e) = d.queue_submit(dev.queue, &[submit], slot.fence) {
+            if e == vk::Result::ERROR_DEVICE_LOST {
+                super::device::report_lost("copying a frame to the window");
+            }
             return;
         }
         let (chains, indices) = ([self.swapchain], [index]);

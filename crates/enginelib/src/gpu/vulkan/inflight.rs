@@ -98,10 +98,10 @@ unsafe fn finish(device: &ash::Device, period: f32, carried: &mut u64, results: 
             }
         }
     }
-    for &(addr, src, len) in &d.writebacks {
-        super::guard::write_back(addr, src as *const u8, len);
-    }
     if ok {
+        for &(addr, src, len) in &d.writebacks {
+            super::guard::write_back(addr, src as *const u8, len);
+        }
         for (t, level, src, len) in &d.rt_writebacks {
             let total = crate::nvn::layout::compute_layout(&super::texture::Desc::of(t).params).total as usize;
             crate::horizon::call_log::note_guest_write(crate::horizon::call_log::GW_TARGET, t.storage, total);

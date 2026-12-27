@@ -521,7 +521,7 @@ impl Ctx {
         // Checked once per submit while nothing this submit's commands write is added (cached_epoch).
         self.vcache.get(dev, a, len, serial, frame, self.cached_epoch, &|a, b| gpu_writes(dirty, inflight, a, b), &mut |dst, dst_off, src, n| {
             let Some((b, o, p)) = arena.alloc(dev, n) else { return false };
-            std::ptr::copy_nonoverlapping(src, p, n);
+            crate::gpu::report_guard::engine_copy(std::slice::from_raw_parts_mut(p, n), src);
             tex.record_copy(dev, b, o, dst, dst_off, n as u64);
             true
         })
@@ -1019,6 +1019,8 @@ impl Ctx {
             let frame = super::VULKAN.frames.load(std::sync::atomic::Ordering::Relaxed);
             println!("[vulkan] submit of {} lists at presented frame {frame}: vkQueueSubmit: {e}; no more GPU work", lists.len());
             super::device::report_lost("vkQueueSubmit");
+            // For the watcher too: nothing this submit would have written is written back.
+            super::inflight::LOST.store(true, std::sync::atomic::Ordering::Release);
             self.lost = true;
         }
         super::SUBMITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1577,7 +1579,7 @@ impl Ctx {
                 if a > 0x10000 {
                     record::overwriting(self.ubo_epoch, a, a as *const u8, data.len());
                     self.ubo_wrote(a, data.len());
-                    std::ptr::copy_nonoverlapping(data.as_ptr(), a as *mut u8, data.len());
+                    crate::gpu::report_guard::engine_write(a, data);
                 }
             }
             Cmd::DrawArrays { mode, first, count, .. } => self.draw(*mode, Draw::Arrays { first: *first, count: *count }, 0, 1),
@@ -2024,7 +2026,7 @@ impl Ctx {
         let (dev, tex, arena) = (&self.dev, &mut self.tex, &mut self.arena);
         self.vcache.verify(serial, &mut |dst, dst_off, src, n| {
             let Some((b, o, p)) = arena.alloc(dev, n) else { return false };
-            std::ptr::copy_nonoverlapping(src, p, n);
+            crate::gpu::report_guard::engine_copy(std::slice::from_raw_parts_mut(p, n), src);
             tex.record_copy(dev, b, o, dst, dst_off, n as u64);
             true
         });
@@ -2091,6 +2093,7 @@ impl Ctx {
                 if e == vk::Result::ERROR_DEVICE_LOST {
                     super::device::report_lost("vkQueueSubmit of a chunk");
                 }
+                super::inflight::LOST.store(true, std::sync::atomic::Ordering::Release);
                 self.lost = true;
             }
             if self.lost && fence != vk::Fence::null() {
