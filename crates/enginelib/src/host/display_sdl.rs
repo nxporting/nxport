@@ -130,6 +130,10 @@ pub fn run_main_thread() -> ! {
     // Mouse look can be switched in the menu: the window takes or gives back the mouse when it is.
     let mut mouse_look = input::mouse_look_on();
 
+    // The refresh rate is known from the first frame (vsync's limits and steps follow it).
+    if let Ok(mode) = host.window.get_display().and_then(|d| d.get_mode()) {
+        crate::host::live::set_refresh_rate(mode.refresh_rate);
+    }
     WINDOW_UP.store(true, Ordering::Release);
     println!("[+] Display: window up ({w}x{h}); presenting guest frames");
     let start = Instant::now();

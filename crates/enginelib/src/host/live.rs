@@ -93,12 +93,35 @@ pub fn chosen_present_mode() -> crate::settings::PresentMode {
 
 /// The presentation mode in effect: adaptive presents as standard in a window, where macOS composites at the fixed
 /// refresh and variable refresh is not available (a windowed adaptive session: every frame 8.3 or 16.7 ms apart).
+/// Display-synced presents as standard where there is no display link.
 pub fn present_mode() -> crate::settings::PresentMode {
-    let m = chosen_present_mode();
-    if m == crate::settings::PresentMode::Adaptive && !FULL_SCREEN.load(Relaxed) {
-        return crate::settings::PresentMode::Standard;
+    in_effect(chosen_present_mode(), FULL_SCREEN.load(Relaxed), cfg!(target_vendor = "apple"))
+}
+
+/// `chosen` as the host can present it: display-synced presentation is the display link's (Apple hosts), and
+/// adaptive needs full screen; either else is standard.
+fn in_effect(chosen: crate::settings::PresentMode, full_screen: bool, display_link: bool) -> crate::settings::PresentMode {
+    use crate::settings::PresentMode::*;
+    match chosen {
+        Adaptive if !full_screen => Standard,
+        DisplayLink if !display_link => Standard,
+        m => m,
     }
-    m
+}
+
+#[cfg(test)]
+mod present_mode_tests {
+    use super::in_effect;
+    use crate::settings::PresentMode::*;
+
+    #[test]
+    fn modes_a_host_cannot_present_are_standard() {
+        assert_eq!(in_effect(Adaptive, false, false), Standard);
+        assert_eq!(in_effect(Adaptive, true, false), Adaptive);
+        assert_eq!(in_effect(DisplayLink, true, false), Standard);
+        assert_eq!(in_effect(DisplayLink, false, true), DisplayLink);
+        assert_eq!(in_effect(Standard, true, true), Standard);
+    }
 }
 
 static FULL_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
