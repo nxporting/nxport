@@ -1,6 +1,8 @@
 // The Systems window: the game's systems (the modules of its ModuleSystem), each by the name, the colour and the order it
 // gives the developers' tools itself.
 
+use std::collections::BTreeSet;
+use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -8,10 +10,61 @@ use dear_imgui_rs::Ui;
 
 use super::browse;
 use crate::profile::engines::modulesystem::engine::module::module_system::{Module, ModuleSystem};
-use crate::profile::given::Given;
+use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
+use crate::guest::memory::{read_f32, read_u64, write_f32};
+use crate::profile::given::{in_main, Given};
 
 /// English names of systems and components whose own are not, by class (main + the place of its method table).
 pub static ENGLISH: Given<&'static [(usize, &'static str)]> = Given::new();
+
+/// What a pause has to stop (a name of the game's PauseConfig) for a system to stand still, by the system's class; those
+/// of the systems that something of their own stops.
+pub static STOPS: Given<&'static [(usize, &'static CStr)]> = Given::new();
+
+/// A system's own settings: numbers its object (at `object` in the module) took from its parameter file and goes by, each with
+/// the game's name for it (a string at main + `name`) and its place in the object.
+pub struct Settings {
+    pub class: usize,
+    pub object: u64,
+    pub fields: &'static [(usize, u64)],
+}
+
+pub static SETTINGS: Given<&'static [Settings]> = Given::new();
+
+/// The settings of the system `s`, to change while the game runs.
+fn settings(ui: &Ui, s: &System) {
+    let Some(of) = SETTINGS.get().and_then(|all| all.iter().find(|x| x.class == s.class)) else { return };
+    let Some(object) = read_u64(s.module + of.object).filter(|&o| o != 0) else { return };
+    ui.separator();
+    ui.text_disabled("Settings (until the game is closed)");
+    for &(name, at) in of.fields {
+        let (Some(name), Some(mut value)) = (crate::guest::memory::read_cstr(in_main(name), 64), read_f32(object + at)) else { continue };
+        if ui.drag_float(&name, &mut value) && value.is_finite() {
+            crate::profile::game_thread::post(move || {
+                write_f32(object + at, value);
+            });
+        }
+    }
+}
+
+/// What the window has stopped.
+static STOPPED: Mutex<BTreeSet<&'static CStr>> = Mutex::new(BTreeSet::new());
+
+/// Has the game's pause manager stop `thing` alone, or lets it go on: a pause type of that name, which the game has none
+/// of. On the game's main thread.
+fn stop(thing: &'static CStr, on: bool) {
+    let mut stopped = STOPPED.lock().unwrap();
+    if stopped.contains(thing) == on {
+        return;
+    }
+    let (Some(mgr), Some(hash)) = (PauseMgr::instance(), PauseMgr::hash(thing)) else { return };
+    if !on {
+        mgr.release(hash);
+        stopped.remove(thing);
+    } else if mgr.add_type(hash, &[hash]).and_then(|()| mgr.request(hash)).is_some() {
+        stopped.insert(thing);
+    }
+}
 
 /// The width of the list, until it is dragged.
 const LIST_WIDTH: f32 = 260.0;
@@ -60,8 +113,8 @@ fn read_all() {
     let modules = ModuleSystem::instance().map(|s| s.modules()).unwrap_or_default();
     // SAFETY: the game's own modules, on its thread; they live as long as the game.
     let mut systems: Vec<System> = modules.into_iter().filter_map(|m| unsafe { read(m) }).collect();
-    // Those with an order first, the highest at the top; the others stay as the game runs them.
-    systems.sort_by_key(|s| std::cmp::Reverse(s.order.unwrap_or(i32::MIN)));
+    // Those with an order first, the highest at the top; the others, which the game gives none, by name.
+    systems.sort_by_cached_key(|s| (std::cmp::Reverse(s.order.unwrap_or(i32::MIN)), s.label().to_lowercase()));
     *SYSTEMS.lock().unwrap() = systems;
     READING.store(false, Ordering::Release);
 }
@@ -146,6 +199,21 @@ impl Panel {
                     ui.text(value);
                 }
             }
+            if let Some(thing) = STOPS.get().and_then(|t| t.iter().find(|t| t.0 == s.class)).map(|t| t.1) {
+                ui.separator();
+                let mut on = STOPPED.lock().unwrap().contains(thing);
+                if ui.checkbox("Stop this system", &mut on) {
+                    crate::profile::game_thread::post(move || stop(thing, on));
+                }
+                if ui.is_item_hovered() {
+                    let mut text = format!("The game's own pause of {}.", thing.to_string_lossy());
+                    let with = |o: &&System| o.class != s.class && STOPS.get().is_some_and(|t| t.contains(&(o.class, thing)));
+                    for other in systems.iter().filter(with) {
+                        text += &format!("\nIt stops {} too.", other.label());
+                    }
+                    ui.tooltip_text(text);
+                }
+            }
             let module = Module(s.module);
             if let Some(mut on) = module.draws() {
                 ui.separator();
@@ -156,6 +224,7 @@ impl Panel {
                     ui.tooltip_text("The game's own debug drawing of this system, in the world.");
                 }
             }
+            settings(ui, s);
         });
     }
 }
