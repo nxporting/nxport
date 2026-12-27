@@ -549,7 +549,15 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         });
         // Phive's draw-shape thread (main+0x3b0dddc) builds at level of detail 1.
         crate::profile::engines::modulesystem::editor::physics_draw::install(
-            crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
+            crate::profile::engines::modulesystem::editor::physics_draw::At {
+                level_of_detail: 1,
+                // By PhiveConfig's LayerEntityCollection. Its sensors have no layers of their own.
+                roles: &[(
+                    crate::profile::engines::modulesystem::editor::physics_draw::Kind::Character,
+                    crate::profile::libs::phive_config::Layers::Entity,
+                    &["SplPlayer", "MissionEnemy", "SplCoopEnemy"],
+                )],
+            },
         );
     }
     #[cfg(nx_runtime)]
@@ -559,6 +567,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         dynamics_framework: 0xe8,
         worlds: 0xb8,
         hknp_world: 0xc0,
+        filter: None,
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
@@ -566,7 +575,9 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         entity_colors: 0x458,
         sensor_names: 0x338,
         sensor_colors: 0x468,
+        sub_entity: None,
         nav_mesh_materials: None,
+        nav_mesh_characters: None,
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
@@ -587,7 +598,6 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
         filter_info_holder: [0x180, 0x188],
         filter_info: 0x8,
-        layer_mask: 0x1f,
     });
     // As Phive's draw-shape builder calls it (main+0x3c2665c).
     #[cfg(nx_runtime)]

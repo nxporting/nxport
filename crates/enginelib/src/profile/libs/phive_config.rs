@@ -8,13 +8,26 @@ use crate::profile::given::Given;
 #[derive(Clone, Copy, PartialEq)]
 pub struct PhiveConfig(pub u64);
 
-/// A layer table: bodies' (LayerEntityCollection), sensors' (LayerSensorCollection) or nav mesh faces'
-/// (NavMeshMaterialCollection).
+/// A layer table: bodies' (LayerEntityCollection) and their sublayers (SubLayerEntityCollection), sensors'
+/// (LayerSensorCollection), nav mesh faces' (NavMeshMaterialCollection) or the kinds of character that walk on them
+/// (NavMeshCharacterTypeCollection).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Layers {
     Entity,
+    SubEntity,
     Sensor,
     NavMeshMaterial,
+    NavMeshCharacter,
+}
+
+/// What a nav mesh material is to a kind of character, by its cost scale.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Passage {
+    /// Walked on, at this many times the distance.
+    Cost(f32),
+    /// Never entered from another material: only walked on, and left, by one that stands on it already.
+    LeaveOnly,
+    Closed,
 }
 
 /// A layer: its name and display colour (RGBA).
@@ -32,9 +45,17 @@ impl PhiveConfig {
         let Some(at) = AT.get() else { return Vec::new() };
         let (names, colors) = match which {
             Layers::Entity => (at.entity_names, at.entity_colors),
+            Layers::SubEntity => match at.sub_entity {
+                Some(s) => s,
+                None => return Vec::new(),
+            },
             Layers::Sensor => (at.sensor_names, at.sensor_colors),
             Layers::NavMeshMaterial => match at.nav_mesh_materials {
                 Some(m) => m,
+                None => return Vec::new(),
+            },
+            Layers::NavMeshCharacter => match &at.nav_mesh_characters {
+                Some(c) => (c.names, c.colors),
                 None => return Vec::new(),
             },
         };
@@ -57,6 +78,35 @@ impl PhiveConfig {
             })
             .collect()
     }
+
+    /// What each nav mesh material is to the kind of character `character` (CostScaleTable), as the pathfinding reads it.
+    pub fn passages(&self, character: usize) -> Vec<Passage> {
+        let Some(table) = AT.get().and_then(|at| at.nav_mesh_characters.as_ref()).map(|c| self.0 + c.cost_scales) else { return Vec::new() };
+        // Its width (materials) and height (characters), then its rows.
+        let (Some(width), Some(height), Some(rows)) = (read_u32(table), read_u32(table + 4), read_u64(table + 8)) else { return Vec::new() };
+        if character >= height as usize {
+            return Vec::new();
+        }
+        let row = rows + character as u64 * u64::from(width) * 4;
+        (0..u64::from(width)).map_while(|m| read_u32(row + m * 4)).map(|bits| Passage::of(f32::from_bits(bits))).collect()
+    }
+}
+
+impl Passage {
+    fn of(scale: f32) -> Self {
+        match scale {
+            s if s.is_infinite() => Passage::Closed,
+            s if s < 0.0 => Passage::LeaveOnly,
+            s => Passage::Cost(s),
+        }
+    }
+}
+
+/// The kinds of character of the nav mesh: their names and colours, and the scales of what each material costs each.
+pub struct NavMeshCharacters {
+    pub names: u64,
+    pub colors: u64,
+    pub cost_scales: u64,
 }
 
 /// Where a version keeps its members.
@@ -66,8 +116,12 @@ pub struct At {
     pub entity_colors: u64,
     pub sensor_names: u64,
     pub sensor_colors: u64,
+    /// The bodies' sublayers' names and colours, where the version's are known.
+    pub sub_entity: Option<(u64, u64)>,
     /// Its nav mesh materials' names and colours, where the version's are known.
     pub nav_mesh_materials: Option<(u64, u64)>,
+    /// The kinds of character that walk on it, where the version's are known.
+    pub nav_mesh_characters: Option<NavMeshCharacters>,
 }
 
 pub static AT: Given<At> = Given::new();

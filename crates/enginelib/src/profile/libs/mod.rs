@@ -34,6 +34,7 @@ pub mod hknp_shape;
 pub mod hknp_world;
 #[cfg(nx_runtime)]
 pub mod phive_config;
+pub mod phive_nav_mesh_mgr;
 #[cfg(nx_runtime)]
 pub mod phive_rigid_body;
 #[cfg(nx_runtime)]

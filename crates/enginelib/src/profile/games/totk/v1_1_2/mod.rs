@@ -499,6 +499,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         dynamics_framework: 0xc8,
         worlds: 0xc0,
         hknp_world: 0xe0,
+        filter: Some(0x28),
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
@@ -506,7 +507,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entity_colors: 0x450,
         sensor_names: 0x330,
         sensor_colors: 0x460,
+        sub_entity: Some((0x320, 0x480)),
         nav_mesh_materials: Some((0x3d0, 0x4c0)),
+        // CostScaleTable is read there by the pathfinding (main+0x8501bc in TotK 1.1.2).
+        nav_mesh_characters: Some(crate::profile::libs::phive_config::NavMeshCharacters { names: 0x3e0, colors: 0x4b0, cost_scales: 0x410 }),
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
@@ -554,7 +558,6 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
         filter_info_holder: [0x140, 0x148],
         filter_info: 0x8,
-        layer_mask: 0x1f,
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
@@ -572,6 +575,21 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
+    #[cfg(nx_runtime)]
+    // As main+0x112e238 gets it; its slots as its update main+0x104e2a8 walks them (TotK 1.1.2).
+    crate::profile::libs::phive_nav_mesh_mgr::AT.give(crate::profile::libs::phive_nav_mesh_mgr::At {
+        systems: 0x462add8,
+        registry_of: 0xcec860,
+        registry_count: 0x50,
+        registry_entries: 0x58,
+        entry: 8,
+        files: 0x4c8,
+        slots: 0x18,
+        tile_slots: 10,
+        slot_size: 0x78,
+        slot_mesh: 0x8,
+        mesh_instance: 0x10,
+    });
     #[cfg(nx_runtime)]
     crate::profile::libs::hkai_world::AT.give(crate::profile::libs::hkai_world::At {
         holder: 0x462ab88,
@@ -765,7 +783,35 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
         // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.
         crate::profile::engines::modulesystem::editor::physics_draw::install(
-            crate::profile::engines::modulesystem::editor::physics_draw::At { level_of_detail: 1 },
+            crate::profile::engines::modulesystem::editor::physics_draw::At {
+                level_of_detail: 1,
+                // By PhiveConfig's LayerEntityCollection, SubLayerEntityCollection and LayerSensorCollection: what an attack
+                // layer hits in LayerSensorFilterTable is a target.
+                roles: {
+                    use crate::profile::engines::modulesystem::editor::physics_draw::Kind;
+                    &[
+                        (Kind::Helper, crate::profile::libs::phive_config::Layers::SubEntity, &["AirWall"]),
+                        (Kind::Character, crate::profile::libs::phive_config::Layers::Entity, &["Player", "Friendly", "Character", "HugeCharacter", "RiddenRaumiGolem"]),
+                        (
+                            Kind::Target,
+                            crate::profile::libs::phive_config::Layers::Sensor,
+                            &["Object", "SmallObject", "Player", "Enemy", "EnemyZonau", "NPC", "Friendly", "Animal", "TgtHitAll", "Tree"],
+                        ),
+                        (
+                            Kind::Attack,
+                            crate::profile::libs::phive_config::Layers::Sensor,
+                            &["PlayerAttack", "EnemyAttack", "EnemyZonauAttack", "NPCAttack", "FriendlyAttack", "AttackAll"],
+                        ),
+                        (
+                            Kind::Area,
+                            crate::profile::libs::phive_config::Layers::Sensor,
+                            &["InDoor", "StaticGeneralArea", "GeneralArea", "ForbidAutoPlacementArea", "Miasma", "Fluid", "Tar"],
+                        ),
+                        (Kind::Chemical, crate::profile::libs::phive_config::Layers::Sensor, &["ChemicalObject", "ChemicalElement", "SpecialChemical"]),
+                        (Kind::Perception, crate::profile::libs::phive_config::Layers::Sensor, &["PerceptionSensor", "PerceptionEmitter"]),
+                    ]
+                },
+            },
         );
         #[cfg(nx_native)]
         crate::profile::engines::modulesystem::editor::depths_light::LIGHT.give(crate::profile::engines::modulesystem::editor::depths_light::DepthsLight {

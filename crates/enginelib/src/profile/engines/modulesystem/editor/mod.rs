@@ -34,6 +34,7 @@ pub mod navmesh_draw;
 pub mod new_stage;
 pub mod pack_catalog;
 pub mod physics_draw;
+mod physics_params;
 pub mod picking;
 pub mod sculpt;
 pub mod session;

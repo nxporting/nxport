@@ -732,18 +732,13 @@ fn visibility(ui: &Ui, st: &mut State) {
     });
 }
 
-/// The Collision window: which worlds' bodies are drawn, and each layer (in its colour, with how many bodies are in it).
+/// The Collision window: the entities (what collides) and the sensors (volumes that only overlap), each by what its bodies
+/// are for and by layer, with how many bodies there are.
 fn collision(ui: &Ui) {
-    use super::physics_draw;
+    use super::physics_draw::{self, Kind};
     if !physics_draw::shown() {
         ui.text_disabled("Collision is hidden (View > Draw collision).");
         return;
-    }
-    for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
-        let mut on = physics_draw::world_shown(world);
-        if ui.checkbox(format!("{name}##col_world{world}"), &mut on) {
-            physics_draw::show_world(world, on);
-        }
     }
     let mut picking = physics_draw::picking();
     if ui.checkbox("Click picks collision##col_pick", &mut picking) {
@@ -751,31 +746,110 @@ fn collision(ui: &Ui) {
     }
     if let Some(hit) = physics_draw::last_hit() {
         let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::pre_actor::PreActor(o).type_name());
-        ui.text(format!("{} at {:.1} m, {}", hit.layer, hit.distance, owner.map_or("no map entry".to_string(), |n| format!("entry {n}"))));
+        let kind = hit.kind.map_or(String::new(), |k| format!("{}, ", kind_label(k).0));
+        let layer = hit.sub_layer.map_or(hit.layer.clone(), |s| format!("{} / {s}", hit.layer));
+        ui.text_wrapped(format!("{kind}{layer} at {:.1} m, {}", hit.distance, owner.map_or("no map entry".to_string(), |n| format!("entry {n}"))));
+    }
+    use physics_draw::HitsOf;
+    let layers = [physics_draw::layers(0), physics_draw::layers(1)];
+    let name = |of: Option<HitsOf>| match of {
+        None => "Everything".to_string(),
+        Some(HitsOf::Picked) => "What the clicked body hits".to_string(),
+        Some(HitsOf::Layer(w, l)) => {
+            let layer = layers[w].get(l as usize).map_or("", |l| l.0.as_str());
+            format!("What {layer} hits{}", if w == 0 { "" } else { " (sensor)" })
+        }
+    };
+    let now = physics_draw::hits_of();
+    if let Some(_open) = ui.begin_combo("Show##col_hits", name(now)) {
+        let picked = physics_draw::last_hit().map(|_| HitsOf::Picked);
+        let of_layers = (0..layers.len()).flat_map(|w| (0..layers[w].len() as u32).map(move |l| HitsOf::Layer(w, l)));
+        for (i, of) in std::iter::once(None).chain(picked.map(Some)).chain(of_layers.map(Some)).enumerate() {
+            if ui.selectable_config(format!("{}##col_hits{i}", name(of))).selected(of == now).build() {
+                physics_draw::set_hits_of(of);
+            }
+        }
+    }
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Only the bodies the game's collision filter lets it hit.");
     }
     ui.separator();
-    ui.child_window("##col_layers").build(ui, || {
-        for (world, name) in [(0, "Bodies"), (1, "Sensors")] {
-            if !physics_draw::world_shown(world) {
-                continue;
+    ui.child_window("##col_kinds").build(ui, || {
+        for (world, name, about) in [
+            (0, "Entities", "What collides and is simulated (world 0)"),
+            (1, "Sensors", "Volumes that overlap others and never push (world 1)"),
+        ] {
+            let mut on = physics_draw::world_shown(world);
+            if ui.checkbox(format!("{name}##col_world{world}"), &mut on) {
+                physics_draw::show_world(world, on);
             }
-            ui.text_disabled(name);
-            for (i, (layer, color, count, hidden)) in physics_draw::layers(world).into_iter().enumerate() {
-                let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
-                ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
-                ui.dummy([h * 0.8, h]);
-                ui.same_line();
-                let mut shown = !hidden;
-                if ui.checkbox(format!("{layer}  ({count})##col_{world}_{i}"), &mut shown) {
-                    physics_draw::set_layer_hidden(world, i as u32, !shown);
+            if ui.is_item_hovered() {
+                ui.tooltip_text(about);
+            }
+            let _off = ui.begin_disabled_with_cond(!on);
+            ui.indent();
+            for kind in Kind::ALL.into_iter().filter(|k| k.world() == world) {
+                let (label, about) = kind_label(kind);
+                swatch(ui, kind.color());
+                let mut shown = physics_draw::kind_shown(kind);
+                if ui.checkbox(format!("{label}  ({})##col_kind{}", physics_draw::kind_count(kind), kind as u32), &mut shown) {
+                    physics_draw::show_kind(kind, shown);
+                }
+                if ui.is_item_hovered() {
+                    ui.tooltip_text(about);
                 }
             }
+            let layers = physics_draw::layers(world);
+            if let Some(_open) = ui.tree_node(format!("Layers ({})##col_layers{world}", layers.len())) {
+                for (i, (layer, color, count, hidden)) in layers.into_iter().enumerate() {
+                    // Black is no colour: the body's kind gives it.
+                    if color[..3] == [0.0; 3] {
+                        let h = ui.text_line_height();
+                        ui.dummy([h * 0.8, h]);
+                        ui.same_line();
+                    } else {
+                        swatch(ui, color);
+                    }
+                    let mut shown = !hidden;
+                    if ui.checkbox(format!("{layer}  ({count})##col_{world}_{i}"), &mut shown) {
+                        physics_draw::set_layer_hidden(world, i as u32, !shown);
+                    }
+                }
+            }
+            ui.unindent();
         }
     });
 }
 
-/// The Navmesh window: how far faces are drawn, the sections loaded, and each material (in its colour, with how many of
-/// the drawn faces are in it).
+/// A kind of collision body's name, and what it is and how it is drawn.
+fn kind_label(kind: super::physics_draw::Kind) -> (&'static str, &'static str) {
+    use super::physics_draw::Kind;
+    match kind {
+        Kind::Scenery => ("Static scenery", "The map sections' collision, baked into compounds (solid)"),
+        Kind::Static => ("Static bodies", "Objects' own bodies that stay in place (solid)"),
+        Kind::Dynamic => ("Dynamic bodies", "Moved by the simulation (solid)"),
+        Kind::Keyframed => ("Kinematic bodies", "Moved by the game, pushing what they meet (dashed)"),
+        Kind::Character => ("Characters", "Bodies in the character layers (solid)"),
+        Kind::Helper => ("Air walls", "Invisible walls (dotted)"),
+        Kind::Target => ("Targets", "What attacks can hit (dotted)"),
+        Kind::Attack => ("Attacks", "What hits targets (dotted)"),
+        Kind::Area => ("Areas", "Zones: indoors, water, gloom and others (outlines)"),
+        Kind::Chemical => ("Chemistry", "Fire, water, electricity and what they affect (dotted)"),
+        Kind::Perception => ("Perception", "What sees and hears, and what can be noticed (dotted)"),
+        Kind::Sensor => ("Other sensors", "Sensors in any other layer (dotted)"),
+    }
+}
+
+/// A square of a colour at the start of a line.
+fn swatch(ui: &Ui, color: [f32; 4]) {
+    let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
+    ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
+    ui.dummy([h * 0.8, h]);
+    ui.same_line();
+}
+
+/// The Navmesh window: the kind of character the mesh is seen as, the sections loaded, and each material (in the colour it
+/// is drawn in, with how many of the drawn faces are in it and what it is to that character).
 fn navmesh(ui: &Ui) {
     use super::navmesh_draw;
     if !navmesh_draw::shown() {
@@ -784,14 +858,50 @@ fn navmesh(ui: &Ui) {
     }
     let (sections, materials) = navmesh_draw::stats();
     ui.text(format!("Sections loaded: {sections}"));
+    if let Some(counts) = navmesh_draw::sources() {
+        use navmesh_draw::Source;
+        for (source, n) in Source::ALL.into_iter().zip(counts) {
+            let (label, about) = match source {
+                Source::Tile => ("Field tiles", "The field's own nav mesh, the tiles loaded now"),
+                Source::Stage => ("Stage mesh", "The stage's one nav mesh"),
+                Source::Object => ("Objects' meshes", "Made while playing, for single objects"),
+            };
+            let mut on = navmesh_draw::source_shown(source);
+            if ui.checkbox(format!("{label}  ({n})##nav_source{}", source as u32), &mut on) {
+                navmesh_draw::show_source(source, on);
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text(about);
+            }
+        }
+    }
+    let characters = navmesh_draw::characters();
+    if !characters.is_empty() {
+        let view = navmesh_draw::view_as();
+        let name = |v: Option<usize>| v.and_then(|i| characters.get(i)).map_or("Material", |n| n.as_str());
+        if let Some(_open) = ui.begin_combo("View as", name(view)) {
+            for to in std::iter::once(None).chain((0..characters.len()).map(Some)) {
+                if ui.selectable_config(name(to)).selected(to == view).build() {
+                    navmesh_draw::set_view_as(to);
+                }
+            }
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text("By material, or by where a kind of character can go: the costs its paths are found with.");
+        }
+    }
     ui.separator();
     ui.child_window("##nav_materials").build(ui, || {
-        for (name, color, count) in materials {
-            let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
-            ui.get_window_draw_list().add_rect([at[0], at[1] + h * 0.2], [at[0] + h * 0.6, at[1] + h * 0.8], color).filled(true).build();
-            ui.dummy([h * 0.8, h]);
-            ui.same_line();
-            ui.text(format!("{name}  ({count})"));
+        use crate::profile::libs::phive_config::Passage;
+        for (name, color, count, passage) in materials {
+            swatch(ui, color);
+            let passage = match passage {
+                None => String::new(),
+                Some(Passage::Cost(c)) => format!("  cost x{c}"),
+                Some(Passage::LeaveOnly) => "  only left, not entered".to_string(),
+                Some(Passage::Closed) => "  closed".to_string(),
+            };
+            ui.text(format!("{name}  ({count}){passage}"));
         }
     });
 }

@@ -9,6 +9,7 @@ use dear_imgui_rs::Ui;
 use super::actor_pack::ActorPack;
 use super::byml::Byml;
 use super::document::Document;
+use super::physics_params::Physics;
 use super::ui::field_widget;
 
 /// One parameter file of the pack.
@@ -28,6 +29,8 @@ pub struct Params {
     pub actor: Vec<ParamFile>,
     /// Each component (by its name in Components), the file that names it, and its file chain, nearest first.
     pub components: Vec<(String, String, Vec<ParamFile>)>,
+    /// The bodies its Physics component makes, where it has one.
+    pub physics: Option<Physics>,
 }
 
 #[derive(Default)]
@@ -92,6 +95,11 @@ impl Panel {
         }
         ui.separator();
         ui.child_window("##actor_params").build(ui, || {
+            if let Some(physics) = &p.physics {
+                if let Some(_open) = ui.tree_node(format!("Physics ({} bodies)###physics", physics.count())) {
+                    physics.draw(ui);
+                }
+            }
             if let Some(_open) = ui.tree_node_config("Actor").default_open(true).push() {
                 chain(ui, &mut p.actor);
             }
@@ -181,7 +189,10 @@ fn params(name: &str) -> Result<Params, String> {
             }
         }
     }
-    Ok(Params { name: name.to_string(), pack: format!("Pack/Actor/{name}.pack"), actor, components })
+    // The first Physics component along the actor's files, as above.
+    let reference = actor.iter().find_map(|f| f.doc.as_ref().ok()?.get("Components")?.get("PhysicsRef")?.as_str().map(str::to_string));
+    let physics = reference.and_then(|r| Physics::read(&pack, &r));
+    Ok(Params { name: name.to_string(), pack: format!("Pack/Actor/{name}.pack"), actor, components, physics })
 }
 
 /// The file `reference` names and the files it takes values from.

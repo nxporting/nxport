@@ -122,6 +122,19 @@ impl HknpWorld {
     }
 }
 
+/// hknpMotionType::Enum.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum MotionType {
+    Static,
+    Keyframed,
+    Dynamic,
+}
+
+// hknpBody::FlagsEnum, the same in the reflection data of TotK 1.1.2 and Splatoon 3 1.0.0.
+const IS_STATIC: u32 = 0x1;
+const IS_DYNAMIC: u32 = 0x2;
+const IS_KEYFRAMED: u32 = 0x4;
+
 // A body is read where HknpWorld::bodies found it, in the world's mapped body array.
 impl HknpBody {
     // Members.
@@ -134,6 +147,18 @@ impl HknpBody {
     /// Whether it is in the world.
     pub fn added(&self) -> bool {
         AT.get().is_some_and(|at| unsafe { load::<u32>(self.0 + at.flags) } & at.flags_added != 0)
+    }
+
+    /// How it moves, by its flags. None for a body in no world.
+    pub fn motion_type(&self) -> Option<MotionType> {
+        let flags: u32 = unsafe { load(self.0 + AT.get()?.flags) };
+        if flags & IS_KEYFRAMED != 0 {
+            Some(MotionType::Keyframed)
+        } else if flags & IS_STATIC != 0 {
+            Some(MotionType::Static)
+        } else {
+            (flags & IS_DYNAMIC != 0).then_some(MotionType::Dynamic)
+        }
     }
 
     /// Its transform: rotation (row-major 3x3) and translation.

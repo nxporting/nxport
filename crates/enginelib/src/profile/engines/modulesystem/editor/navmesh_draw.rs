@@ -1,6 +1,6 @@
 // The nav mesh viewer: the faces of the AI world's loaded nav mesh sections as their edges, drawn by the world layer's
 // gsys::ModelScene::drawDebug next to the collision viewer. Faces take the colour Phive's config gives their nav mesh
-// material. Each section's edges are made once, when the section appears or moves, into a retained mesh per material
+// material, or, seen as a kind of character, a colour for what the material is to it. Each section's edges are made once, when the section appears or moves, into a retained mesh per material
 // (physics_draw's line sets) and drawn when in view. The mesh lies in the ground it was built from, so its lines are
 // drawn over the scene.
 
@@ -11,7 +11,8 @@ use std::sync::Mutex;
 use crate::profile::engines::modulesystem::editor::debug_draw;
 use crate::profile::engines::modulesystem::editor::physics_draw::{self, LineSet};
 use crate::profile::libs::hkai_world::HkaiWorld;
-use crate::profile::libs::phive_config::{Layer, Layers};
+use crate::profile::libs::phive_config::{Layer, Layers, Passage};
+use crate::profile::libs::phive_nav_mesh_mgr::{Files, NavMeshMgr};
 use crate::profile::libs::phive_system::PhiveSystem;
 
 type Vec3 = [f32; 3];
@@ -20,6 +21,73 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// The materials (names, colours) and how many faces are in each; the sections loaded.
 static MATERIALS: Mutex<Vec<(Layer, usize)>> = Mutex::new(Vec::new());
 static SECTIONS: AtomicU32 = AtomicU32::new(0);
+/// How many sections of each source are loaded (the game's NavMeshMgr known), and which sources are hidden.
+static SOURCES: Mutex<Option<[usize; Source::ALL.len()]>> = Mutex::new(None);
+static SOURCES_HIDDEN: AtomicU32 = AtomicU32::new(0);
+
+/// Where a section comes from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    /// A tile of the field.
+    Tile,
+    /// The stage's one mesh.
+    Stage,
+    /// Made for an object.
+    Object,
+}
+
+impl Source {
+    pub const ALL: [Source; 3] = [Source::Tile, Source::Stage, Source::Object];
+}
+
+pub fn source_shown(source: Source) -> bool {
+    SOURCES_HIDDEN.load(Ordering::Relaxed) >> source as u32 & 1 == 0
+}
+
+pub fn show_source(source: Source, on: bool) {
+    let bit = 1 << source as u32;
+    if on {
+        SOURCES_HIDDEN.fetch_and(!bit, Ordering::Relaxed);
+    } else {
+        SOURCES_HIDDEN.fetch_or(bit, Ordering::Relaxed);
+    }
+}
+
+/// How many sections of each source are loaded, where the version's NavMeshMgr is known.
+pub fn sources() -> Option<[usize; Source::ALL.len()]> {
+    *SOURCES.lock().unwrap()
+}
+
+/// The kind of character the mesh is seen as (its index in the config's table; `NO_CHARACTER`: by material).
+static VIEW_AS: AtomicU32 = AtomicU32::new(NO_CHARACTER);
+const NO_CHARACTER: u32 = u32::MAX;
+/// What each material is to that kind of character (empty by material).
+static PASSAGES: Mutex<Vec<Passage>> = Mutex::new(Vec::new());
+
+/// The colour of a material by what it is to a kind of character.
+pub fn passage_color(p: Passage) -> [f32; 4] {
+    match p {
+        Passage::Cost(c) if c > 1.0 => [0.95, 0.65, 0.1, 1.0],
+        Passage::Cost(c) if c < 1.0 => [0.2, 0.8, 0.9, 1.0],
+        Passage::Cost(_) => [0.3, 0.8, 0.35, 1.0],
+        Passage::LeaveOnly => [0.75, 0.4, 0.95, 1.0],
+        Passage::Closed => [0.95, 0.2, 0.2, 1.0],
+    }
+}
+
+/// The kinds of character of the nav mesh.
+pub fn characters() -> Vec<String> {
+    let config = PhiveSystem::instance().and_then(|s| s.config());
+    config.map(|c| c.layers(Layers::NavMeshCharacter)).unwrap_or_default().into_iter().map(|l| l.name).collect()
+}
+
+pub fn view_as() -> Option<usize> {
+    Some(VIEW_AS.load(Ordering::Relaxed)).filter(|&v| v != NO_CHARACTER).map(|v| v as usize)
+}
+
+pub fn set_view_as(character: Option<usize>) {
+    VIEW_AS.store(character.map_or(NO_CHARACTER, |c| c as u32), Ordering::Relaxed);
+}
 
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
@@ -41,9 +109,15 @@ pub fn show(on: bool) {
     SHOW.store(on, Ordering::Relaxed);
 }
 
-/// The sections loaded; the materials: name, colour and how many of the drawn faces are in it.
-pub fn stats() -> (u32, Vec<(String, [f32; 4], usize)>) {
-    let materials = MATERIALS.lock().unwrap().iter().map(|(l, n)| (l.name.clone(), l.color, *n)).collect();
+/// The sections loaded; the materials: name, the colour they are drawn in, how many of the drawn faces are in it and what
+/// it is to the kind of character the mesh is seen as.
+pub fn stats() -> (u32, Vec<(String, [f32; 4], usize, Option<Passage>)>) {
+    let passages = PASSAGES.lock().unwrap().clone();
+    let row = |(i, (l, n)): (usize, &(Layer, usize))| {
+        let passage = passages.get(i).copied();
+        (l.name.clone(), passage.map_or(l.color, passage_color), *n, passage)
+    };
+    let materials = MATERIALS.lock().unwrap().iter().enumerate().map(row).collect();
     (SECTIONS.load(Ordering::Relaxed), materials)
 }
 
@@ -67,21 +141,36 @@ fn refresh() {
         return;
     }
     let (Some(at), Some(world)) = (AT.get(), HkaiWorld::instance()) else { return };
-    let mut materials: Vec<(Layer, usize)> =
-        PhiveSystem::instance().and_then(|s| s.config()).map(|c| c.layers(Layers::NavMeshMaterial)).unwrap_or_default().into_iter().map(|l| (l, 0)).collect();
+    let config = PhiveSystem::instance().and_then(|s| s.config());
+    let mut materials: Vec<(Layer, usize)> = config.map(|c| c.layers(Layers::NavMeshMaterial)).unwrap_or_default().into_iter().map(|l| (l, 0)).collect();
+    let character = view_as();
+    let passages = config.zip(character).map(|(c, k)| c.passages(k)).unwrap_or_default();
     let sections = world.sections();
     let mut made_guard = MADE.lock().unwrap();
     let made = made_guard.get_or_insert_with(HashMap::new);
     let mut sets = Vec::new();
     let mut keep = HashSet::new();
     let mut present = HashSet::new();
+    let files = NavMeshMgr::instance().and_then(|m| m.loaded());
+    let mut counts_by_source = [0; Source::ALL.len()];
     for (index, instance) in &sections {
+        if let Some((files, loaded)) = &files {
+            let source = match files {
+                _ if !loaded.contains(instance) => Source::Object,
+                Files::Tiles => Source::Tile,
+                Files::Stage => Source::Stage,
+            };
+            counts_by_source[source as usize] += 1;
+            if !source_shown(source) {
+                continue;
+            }
+        }
         let Some((rot, pos)) = instance.transform() else { continue };
         let bounds = instance.bounds();
         let stamp = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (instance.0, materials.len()).hash(&mut h);
+            (instance.0, materials.len(), character).hash(&mut h);
             rot.map(f32::to_bits).hash(&mut h);
             pos.map(f32::to_bits).hash(&mut h);
             bounds.map(|(a, b)| (a.map(f32::to_bits), b.map(f32::to_bits))).hash(&mut h);
@@ -113,6 +202,17 @@ fn refresh() {
             let slot = material.filter(|&m| m < materials.len()).unwrap_or(materials.len());
             counts[slot] += 1;
             let (vertices, lines) = &mut by[slot];
+            // Where the character cannot go, the face is crossed out from its corners to its middle.
+            if passages.get(slot) == Some(&Passage::Closed) {
+                let corners: Vec<Vec3> = edges.iter().map(|e| points[e.a as usize]).collect();
+                let middle: Vec3 = std::array::from_fn(|k| corners.iter().map(|c| c[k]).sum::<f32>() / corners.len() as f32 - origin[k]);
+                let center = vertices.len() as u32;
+                vertices.push(middle);
+                for c in &corners {
+                    vertices.push(std::array::from_fn(|k| c[k] - origin[k]));
+                    lines.push([center, vertices.len() as u32 - 1]);
+                }
+            }
             for e in edges {
                 if drawn.insert((e.a.min(e.b), e.a.max(e.b))) {
                     let mut point = |p: Vec3| {
@@ -125,7 +225,7 @@ fn refresh() {
             }
         }
         for (slot, (vertices, edges)) in by.into_iter().enumerate() {
-            let color = materials.get(slot).map_or([0.0, 0.0, 0.0, 1.0], |m| m.0.color);
+            let color = passages.get(slot).map(|&p| passage_color(p)).or(materials.get(slot).map(|m| m.0.color)).unwrap_or([0.0, 0.0, 0.0, 1.0]);
             if let Some(m) = materials.get_mut(slot) {
                 m.1 += counts[slot];
             }
@@ -138,8 +238,10 @@ fn refresh() {
     }
     made.retain(|k, _| present.contains(k));
     drop(made_guard);
+    *SOURCES.lock().unwrap() = files.map(|_| counts_by_source);
     SECTIONS.store(sections.len() as u32, Ordering::Relaxed);
     *MATERIALS.lock().unwrap() = materials;
+    *PASSAGES.lock().unwrap() = passages;
     physics_draw::retain_line_sets(OWNER, sets, &keep);
 }
 

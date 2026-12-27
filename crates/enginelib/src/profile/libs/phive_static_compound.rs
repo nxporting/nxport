@@ -43,7 +43,7 @@ impl StaticCompoundSet {
     }
 
     /// The first set `pick` takes, in the owner's list.
-    fn find(pick: impl Fn(u64) -> bool) -> Option<Self> {
+    fn find(mut pick: impl FnMut(u64) -> bool) -> Option<Self> {
         let at = AT.get()?;
         let sets = Self::owner()?;
         // A sead::OffsetList: its head, and where each set's link is.
@@ -61,6 +61,18 @@ impl StaticCompoundSet {
             node = read_u64(node + 8)?;
         }
         None
+    }
+
+    /// The live sets, each with its id.
+    pub fn all() -> Vec<(Self, u32)> {
+        let mut out = Vec::new();
+        if let Some(at) = AT.get() {
+            Self::find(|set| {
+                out.extend(read_u32(set + at.set_id).map(|id| (Self(set), id)));
+                false
+            });
+        }
+        out
     }
 
     // Members.
@@ -235,6 +247,13 @@ impl StaticCompoundFile {
         })
     }
 
+    /// The compound shapes the bodies of a set of it are made with. On the game's thread.
+    pub fn shapes(&self) -> Vec<HknpCompoundShape> {
+        let Some(at) = AT.get() else { return Vec::new() };
+        let (Some(count), Some(parts)) = (read_u32(self.0 + at.part_count), read_u64(self.0 + at.parts)) else { return Vec::new() };
+        (0..u64::from(count)).filter_map(|k| shape_of(read_u64(parts + k * 8).filter(|&p| p != 0)?)).collect()
+    }
+
     /// Entry `entry`'s instances, each with the body `body_of(group, instance, record)` gives (0 if none).
     fn instances_by(&self, entry: u64, body_of: impl Fn(u64, u32, u64) -> u64) -> Vec<(HknpCompoundShape, u16)> {
         let mut out = Vec::new();
@@ -252,25 +271,28 @@ impl StaticCompoundFile {
         let (Some(count), Some(records)) = (read_u32(info + at.instance_count), read_u64(info + at.instances)) else {
             return out;
         };
-        let base = crate::guest::loader::main_base() as u64;
-        let Some(key) = read_u64(base + at.component_key).filter(|&k| read_u64(k).is_some_and(|v| v != 0)) else {
-            return out;
-        };
         if first as i32 >= 0 {
             for i in first..=last.min(count.saturating_sub(1)) {
                 let record = records + u64::from(i) * at.instance_size;
                 let body = body_of(layer, i, record);
-                let Some(holder) = (body != 0).then(|| read_u64(body + at.body_holder)).flatten().filter(|&h| h != 0) else { continue };
-                let Some(get) = read_u64(holder).and_then(read_u64) else { continue };
-                // SAFETY: the holder's own virtual, as the game calls it.
-                let part = unsafe { crate::guest::call(get as usize, &[holder, key]) };
-                let Some(shape) = (part != 0).then(|| read_u64(part + at.part_shape)).flatten().filter(|&s| s != 0) else { continue };
+                let Some(shape) = (body != 0).then(|| shape_of(body)).flatten() else { continue };
                 let Some(id) = read_u32(record + at.instance_id).map(|v| v as u16) else { continue };
-                out.push((HknpCompoundShape(shape), id));
+                out.push((shape, id));
             }
         }
         out
     }
+}
+
+/// The compound shape of `body` (a set's, or what a file has for one), from its part holder as the game takes it.
+fn shape_of(body: u64) -> Option<HknpCompoundShape> {
+    let at = AT.get()?;
+    let key = read_u64(in_main(at.component_key as usize)).filter(|&k| read_u64(k).is_some_and(|v| v != 0))?;
+    let holder = read_u64(body + at.body_holder).filter(|&h| h != 0)?;
+    let get = read_u64(holder).and_then(read_u64)?;
+    // SAFETY: the holder's own virtual, as the game calls it.
+    let part = unsafe { crate::guest::call(get as usize, &[holder, key]) };
+    (part != 0).then(|| read_u64(part + at.part_shape)).flatten().filter(|&s| s != 0).map(HknpCompoundShape)
 }
 
 /// Where a version keeps it (main + offset) and its members.

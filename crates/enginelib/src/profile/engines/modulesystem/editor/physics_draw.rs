@@ -8,13 +8,14 @@
 // The blocks come from sead heaps over memory the engine adds (as a development unit's extra memory): each refresh
 // that meets new shapes makes one heap of what their blocks need, freed with the last of its shapes. A version without
 // a mesh program's data (draw_capsule's or dev_util's) draws the edges as agl's immediate lines instead. A click can
-// pick collision: the nearest triangle the ray meets and the map entry that owns it. Bodies (world 0) are shown,
-// sensors (world 1) are not, until the editor says otherwise; layers can be hidden one by one.
+// pick collision: the nearest triangle the ray meets and the map entry that owns it. What is shown is chosen by world
+// (entities, which collide, and sensors, which only overlap), by kind (Kind: what a body is for, each with its own line
+// style and, where the config gives a layer no colour, its own colour) and by layer.
 
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
@@ -24,8 +25,10 @@ use crate::profile::libs::agl_index_stream::{self, IndexStream};
 use crate::profile::libs::agl_vertex_buffer::VertexBuffer;
 use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp_shape::{HknpShape, SurfaceGeometry};
-use crate::profile::libs::hknp_world::HknpBody;
+use crate::profile::libs::hknp_world::{HknpBody, MotionType};
 use crate::profile::libs::phive_config::{Layer, Layers, PhiveConfig};
+use crate::profile::libs::phive_rigid_body::FilterInfo;
+use crate::profile::libs::phive_static_compound::StaticCompoundSet;
 use crate::profile::libs::phive_system::{PhiveSystem, WORLDS};
 use crate::profile::libs::sead_exp_heap::ExpHeap;
 
@@ -37,11 +40,99 @@ const LINE_WIDTH: f32 = 1.0;
 /// How wide the cells placements are baked in are: the grain of rebuilding when something in a cell changes.
 const BAKE_CELL: f32 = 64.0;
 
+/// What a body is for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Kind {
+    /// The map sections' static compounds.
+    Scenery,
+    Static,
+    Dynamic,
+    Keyframed,
+    Character,
+    Helper,
+    Target,
+    Attack,
+    Area,
+    Chemical,
+    Perception,
+    /// A sensor in a layer the version gives no role.
+    Sensor,
+}
+
+/// How a kind's lines are drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Style {
+    Solid,
+    Dashed,
+    Dotted,
+    /// Solid, without the edges between triangles of one plane.
+    Outline,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 12] = [
+        Kind::Scenery,
+        Kind::Static,
+        Kind::Dynamic,
+        Kind::Keyframed,
+        Kind::Character,
+        Kind::Helper,
+        Kind::Target,
+        Kind::Attack,
+        Kind::Area,
+        Kind::Chemical,
+        Kind::Perception,
+        Kind::Sensor,
+    ];
+
+    /// Its world: the entities' or the sensors'.
+    pub fn world(self) -> usize {
+        usize::from(self >= Kind::Target)
+    }
+
+    /// Its colour, for layers the config gives none.
+    pub fn color(self) -> [f32; 4] {
+        let [r, g, b] = match self {
+            Kind::Scenery => [0.55, 0.55, 0.55],
+            Kind::Static => [0.85, 0.85, 0.85],
+            Kind::Dynamic => [1.0, 0.8, 0.2],
+            Kind::Keyframed => [0.4, 0.9, 0.4],
+            Kind::Character => [1.0, 0.45, 0.8],
+            Kind::Helper => [0.45, 0.55, 0.7],
+            Kind::Target => [0.3, 0.7, 1.0],
+            Kind::Attack => [1.0, 0.35, 0.15],
+            Kind::Area => [0.7, 0.5, 1.0],
+            Kind::Chemical => [0.2, 0.9, 0.8],
+            Kind::Perception => [0.95, 0.95, 0.4],
+            Kind::Sensor => [0.6, 0.7, 0.8],
+        };
+        [r, g, b, 1.0]
+    }
+
+    fn style(self) -> Style {
+        match self {
+            Kind::Scenery | Kind::Static | Kind::Dynamic | Kind::Character => Style::Solid,
+            Kind::Keyframed => Style::Dashed,
+            Kind::Area => Style::Outline,
+            Kind::Helper | Kind::Target | Kind::Attack | Kind::Chemical | Kind::Perception | Kind::Sensor => Style::Dotted,
+        }
+    }
+
+    fn bit(self) -> usize {
+        1 << self as usize
+    }
+}
+
 static SHOW: AtomicBool = AtomicBool::new(false);
-/// Which worlds are shown: the bodies, not the sensors.
+/// Which kinds are hidden (a bit each), and how many bodies there are of each.
+static KINDS_HIDDEN: AtomicUsize = AtomicUsize::new(0);
+static KIND_COUNTS: [AtomicUsize; Kind::ALL.len()] = [const { AtomicUsize::new(0) }; Kind::ALL.len()];
+/// Which worlds are shown: the entities, not the sensors.
 static WORLD_SHOWN: [AtomicBool; WORLDS] = [AtomicBool::new(true), AtomicBool::new(false)];
 /// Hidden layers (world, layer).
 static HIDDEN: Mutex<BTreeSet<(usize, u32)>> = Mutex::new(BTreeSet::new());
+/// Whose hits alone are shown.
+static HITS_OF: Mutex<Option<HitsOf>> = Mutex::new(None);
 /// What to draw, made between frames: a mesh, its matrix (row-major 3x4), its colour, and the sphere (center, radius in
 /// the world) around it.
 static BODIES: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
@@ -85,14 +176,14 @@ struct Mesh {
 /// A mesh: a shape's, or a cell's.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum MeshKey {
-    Shape(HknpShape),
+    Shape(HknpShape, Style),
     Cell(CellKey),
     /// A set of lines of another viewer (owner, id).
     Extra(u8, u64),
 }
 
-/// A cell of collision's lines: its world, its layer and where it is.
-type CellKey = (usize, u32, [i32; 3]);
+/// A cell of collision's lines: its kind, its layer and where it is.
+type CellKey = (Kind, u32, [i32; 3]);
 
 /// Placements that stayed put (scenery: compounds of instances, single bodies) are drawn by cell: the lines of every
 /// placed shape in a cell baked into one mesh in the cell's space, made again when what is in the cell changes (a shape
@@ -121,11 +212,11 @@ struct Group {
     radius: f32,
 }
 
-/// The meshes made, by shape, with the cell their lines are grouped by, and the heaps their blocks are in (dropped
+/// The meshes made, by shape and line style, with the cell their lines are grouped by, and the heaps their blocks are in (dropped
 /// after the meshes); and what is no longer drawn but may still be in frames on their way to the GPU.
 #[derive(Default)]
 struct Meshes {
-    by_shape: HashMap<HknpShape, Mesh>,
+    by_shape: HashMap<(HknpShape, Style), Mesh>,
     by_cell: HashMap<CellKey, Cell>,
     /// Lines of other viewers: the mesh, where its space is in the world and its colour.
     extras: HashMap<(u8, u64), (Mesh, Vec3, [f32; 4])>,
@@ -151,7 +242,7 @@ struct Retired {
 impl Meshes {
     fn mesh(&mut self, key: MeshKey) -> Option<&mut Mesh> {
         match key {
-            MeshKey::Shape(s) => self.by_shape.get_mut(&s),
+            MeshKey::Shape(s, style) => self.by_shape.get_mut(&(s, style)),
             MeshKey::Cell(c) => self.by_cell.get_mut(&c).map(|c| &mut c.mesh),
             MeshKey::Extra(o, i) => self.extras.get_mut(&(o, i)).map(|e| &mut e.0),
         }
@@ -222,7 +313,7 @@ struct Placed {
     /// From the body to the shape (its compound instances' matrices).
     local: [f32; 12],
     body: HknpBody,
-    world: usize,
+    kind: Kind,
     layer: u32,
     instance: Option<(HknpCompoundShape, u16)>,
 }
@@ -233,7 +324,10 @@ pub struct Hit {
     pub point: Vec3,
     pub distance: f32,
     pub world: usize,
+    pub kind: Option<Kind>,
     pub layer: String,
+    /// Its sublayer, where the version's names are known.
+    pub sub_layer: Option<String>,
     pub body: HknpBody,
     /// The compound and instance it is, where the body is a compound of instances (static scenery).
     pub instance: Option<(HknpCompoundShape, u16)>,
@@ -279,6 +373,132 @@ pub fn show_world(world: usize, on: bool) {
     }
 }
 
+pub fn kind_shown(kind: Kind) -> bool {
+    KINDS_HIDDEN.load(Ordering::Relaxed) & kind.bit() == 0
+}
+
+pub fn show_kind(kind: Kind, on: bool) {
+    if on {
+        KINDS_HIDDEN.fetch_and(!kind.bit(), Ordering::Relaxed);
+    } else {
+        KINDS_HIDDEN.fetch_or(kind.bit(), Ordering::Relaxed);
+    }
+}
+
+/// What the collision shown is narrowed to the hits of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum HitsOf {
+    /// A layer (its world, its index).
+    Layer(usize, u32),
+    /// The body last clicked on.
+    Picked,
+}
+
+/// The test for it, against the bodies of its world.
+struct Hits {
+    world: usize,
+    layer: u32,
+    /// The layers its layer hits, and the body's own filter info where it is a body.
+    layers: u32,
+    body: Option<FilterInfo>,
+}
+
+impl HitsOf {
+    fn test(self) -> Option<Hits> {
+        let world_of = |world| PhiveSystem::instance()?.dynamics_framework()?.world(world);
+        let (world, layer, body) = match self {
+            HitsOf::Layer(world, layer) => (world, layer, None),
+            HitsOf::Picked => {
+                let hit = last_hit()?;
+                // It may be gone since: only a body its world still has is read.
+                let body = world_of(hit.world)?.hknp_world()?.bodies().into_iter().find(|b| *b == hit.body)?;
+                let info = body.rigid_body()?.filter_info(hit.world)?;
+                (hit.world, info.layer(), Some(info))
+            }
+        };
+        Some(Hits { world, layer, layers: world_of(world)?.layers_hit(layer)?, body })
+    }
+}
+
+impl Hits {
+    fn takes(&self, world: usize, body: HknpBody) -> bool {
+        world == self.world
+            && body.rigid_body().and_then(|r| r.filter_info(world)).is_some_and(|other| match self.body {
+                Some(info) => info.hits(&other, self.layers),
+                None => self.layers >> (other.layer() & 0x1f) & 1 == 1 && other.takes_layer(self.layer),
+            })
+    }
+}
+
+pub fn hits_of() -> Option<HitsOf> {
+    *HITS_OF.lock().unwrap()
+}
+
+pub fn set_hits_of(of: Option<HitsOf>) {
+    *HITS_OF.lock().unwrap() = of;
+}
+
+/// How many bodies of `kind` its world has.
+pub fn kind_count(kind: Kind) -> usize {
+    KIND_COUNTS[kind as usize].load(Ordering::Relaxed)
+}
+
+/// The version's roles by layer index, looked up by the config's names.
+struct Roles {
+    sub_entity: Vec<Option<Kind>>,
+    entity: Vec<Option<Kind>>,
+    sensor: Vec<Option<Kind>>,
+}
+
+impl Roles {
+    fn new(at: &At, config: Option<PhiveConfig>) -> Self {
+        let of = |which: Layers| -> Vec<Option<Kind>> {
+            let role = |name: &str| at.roles.iter().find(|(_, w, names)| *w == which && names.contains(&name)).map(|r| r.0);
+            layer_table(config, which).iter().map(|l| role(&l.name)).collect()
+        };
+        Self { sub_entity: of(Layers::SubEntity), entity: of(Layers::Entity), sensor: of(Layers::Sensor) }
+    }
+
+    /// What `body` of world `world` is for: by its sublayer's or layer's role, else what it is made of and how it moves.
+    fn kind(&self, body: HknpBody, world: usize, layer: u32, scenery: &FxHashSet<u64>) -> Kind {
+        let role = |table: &[Option<Kind>], i: u32| table.get(i as usize).copied().flatten();
+        if world != 0 {
+            return role(&self.sensor, layer).unwrap_or(Kind::Sensor);
+        }
+        let sub_layer = body.rigid_body().and_then(|r| r.sub_layer(world));
+        if let Some(k) = sub_layer.and_then(|s| role(&self.sub_entity, s)).or_else(|| role(&self.entity, layer)) {
+            return k;
+        }
+        if body.shape().is_some_and(|s| scenery.contains(&s.0)) {
+            return Kind::Scenery;
+        }
+        match body.motion_type() {
+            Some(MotionType::Dynamic) => Kind::Dynamic,
+            Some(MotionType::Keyframed) => Kind::Keyframed,
+            _ => Kind::Static,
+        }
+    }
+}
+
+/// The compound shapes of the loaded map sections, looked up again when the sets are others.
+fn scenery_shapes() -> Arc<FxHashSet<u64>> {
+    static LAST: Mutex<Option<(Vec<(u64, u32)>, Arc<FxHashSet<u64>>)>> = Mutex::new(None);
+    let sets = StaticCompoundSet::all();
+    let ids: Vec<(u64, u32)> = sets.iter().map(|(s, id)| (s.0, *id)).collect();
+    let mut last = LAST.lock().unwrap();
+    if let Some((_, shapes)) = last.as_ref().filter(|l| l.0 == ids) {
+        return shapes.clone();
+    }
+    let shapes: Arc<FxHashSet<u64>> = Arc::new(sets.iter().filter_map(|(s, _)| s.file()).flat_map(|f| f.shapes()).map(|s| s.0).collect());
+    *last = Some((ids, shapes.clone()));
+    shapes
+}
+
+/// A layer's colour, or its kind's where the config gives the layer none (black).
+fn color_of(layers: &[Vec<(Layer, usize)>; WORLDS], kind: Kind, layer: u32) -> [f32; 4] {
+    layers[kind.world()].get(layer as usize).map(|l| l.0.color).filter(|c| c[..3] != [0.0; 3]).unwrap_or(kind.color())
+}
+
 /// A world's layers: name, colour, bodies in it, and whether it is hidden.
 pub fn layers(world: usize) -> Vec<(String, [f32; 4], usize, bool)> {
     let hidden = HIDDEN.lock().unwrap();
@@ -320,7 +540,11 @@ fn refresh() {
     let config = system.config();
     let framework = system.dynamics_framework();
     let hidden = HIDDEN.lock().unwrap().clone();
+    let hits = hits_of().and_then(HitsOf::test);
     let meshes_drawn = DevTools::mesh_vertex_layout().is_some();
+    let roles = Roles::new(at, config);
+    let scenery = scenery_shapes();
+    let mut counts = [0usize; Kind::ALL.len()];
     let mut placed: Vec<Placed> = Vec::new();
     let mut seen = FxHashSet::default();
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
@@ -328,52 +552,57 @@ fn refresh() {
     let meshes = guard.get_or_insert_with(Meshes::default);
     let level_of_detail = at.level_of_detail;
     for world in 0..WORLDS {
-        layers[world] = layer_table(config, world).into_iter().map(|l| (l, 0)).collect();
+        layers[world] = layer_table(config, LAYER_TABLES[world]).into_iter().map(|l| (l, 0)).collect();
         let Some(hknp) = framework.and_then(|f| f.world(world)).and_then(|w| w.hknp_world()) else { continue };
         for body in hknp.bodies() {
             let Some(layer) = body.rigid_body().and_then(|r| r.layer(world)) else { continue };
             if let Some(l) = layers[world].get_mut(layer as usize) {
                 l.1 += 1;
             }
-            if !world_shown(world) || hidden.contains(&(world, layer)) {
+            let kind = roles.kind(body, world, layer, &scenery);
+            counts[kind as usize] += 1;
+            let left_out = hits.as_ref().is_some_and(|h| !h.takes(world, body));
+            if !world_shown(world) || !kind_shown(kind) || hidden.contains(&(world, layer)) || left_out {
                 continue;
             }
             let (Some(shape), Some((rot, pos))) = (body.shape(), body.transform()) else { continue };
-            let at = Where { body, world, layer, to_world: affine(rot, pos), local: affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3]), instance: None };
+            let at = Where { body, kind, layer, to_world: affine(rot, pos), local: affine([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3]), instance: None };
             let mut surface_of = |shape: HknpShape| {
-                seen.insert(shape.0);
-                let made = meshes.by_shape.entry(shape).or_insert_with(|| mesh(shape, level_of_detail));
+                let key = (shape, kind.style());
+                seen.insert(key);
+                let made = meshes.by_shape.entry(key).or_insert_with(|| mesh(shape, kind.style(), level_of_detail));
                 made.surface.clone()
             };
             place(shape, at, &mut surface_of, &mut placed, 0);
         }
     }
-    // Placements that stayed (or are new) are baked by the cell of their sphere's middle; what moved is drawn by itself
-    // until it stays. A cell is made again when a placement joins or leaves it.
+    // Static placements are baked by the cell of their sphere's middle; what has a motion is drawn by itself. A cell is
+    // made again when a placement joins or leaves it.
     let mut baked = vec![false; placed.len()];
     let mut dirty: FxHashSet<CellKey> = FxHashSet::default();
     let mut instances_seen = FxHashSet::default();
     if meshes_drawn {
         for (n, p) in placed.iter().enumerate() {
-            let Some(mesh) = meshes.by_shape.get(&p.shape) else { continue };
+            let Some(mesh) = meshes.by_shape.get(&(p.shape, p.kind.style())) else { continue };
             let Some(g) = mesh.groups.first() else { continue };
             let key = match p.instance {
                 Some((compound, id)) => (compound.0, Some(id), p.shape),
                 None => (p.body.0, None, p.shape),
             };
             instances_seen.insert(key);
-            let cell_key = (p.world, p.layer, cell_of(apply34(&p.to_world, g.center)));
+            let cell_key = (p.kind, p.layer, cell_of(apply34(&p.to_world, g.center)));
             let was = meshes.instances.get(&key).copied();
             let stays = was.is_some_and(|w| w.matrix == p.to_world);
-            // Where it was baked, if it was: left when it moved or changed cells.
-            if let Some(w) = was.filter(|w| w.baked && (!stays || w.cell != cell_key)) {
+            // Dynamic and keyframed bodies are never baked: they are drawn from their body's transform at each draw. Static
+            // ones are baked at once, and again where they are moved (an entry the editor moves).
+            let bake = p.body.motion_type() == Some(MotionType::Static);
+            // Where it was baked, if it was: left when it moved, changed cells or is no longer baked.
+            if let Some(w) = was.filter(|w| w.baked && (!stays || w.cell != cell_key || !bake)) {
                 if let Some(members) = meshes.members.get_mut(&w.cell) {
                     members.remove(&key);
                 }
                 dirty.insert(w.cell);
             }
-            // First sightings are baked at once; what moved waits a refresh to see whether it stays.
-            let bake = was.is_none() || stays;
             if bake && !was.is_some_and(|w| w.baked && w.cell == cell_key && stays) {
                 meshes.members.entry(cell_key).or_default().insert(key, p.to_world);
                 dirty.insert(cell_key);
@@ -402,16 +631,16 @@ fn refresh() {
             continue;
         }
         members.sort_by_key(|(k, _)| (k.0, k.1, k.2 .0));
-        let made = cell_mesh(meshes, key.2, &members);
+        let made = cell_mesh(meshes, key, &members);
         stale.extend(meshes.by_cell.insert(key, Cell { mesh: made }).map(|c| c.mesh));
         new.push(MeshKey::Cell(key));
     }
     // Shapes drawn by themselves get their buffers the first time.
     for (n, p) in placed.iter().enumerate() {
         if meshes_drawn && !baked[n] {
-            if let Some(m) = meshes.by_shape.get_mut(&p.shape).filter(|m| !m.asked && !m.surface.edges.is_empty()) {
+            if let Some(m) = meshes.by_shape.get_mut(&(p.shape, p.kind.style())).filter(|m| !m.asked && !m.surface.edges.is_empty()) {
                 m.asked = true;
-                new.push(MeshKey::Shape(p.shape));
+                new.push(MeshKey::Shape(p.shape, p.kind.style()));
             }
         }
     }
@@ -421,7 +650,7 @@ fn refresh() {
     let mut bodies: Vec<Drawn> = Vec::new();
     let mut lines = Vec::new();
     for (key, c) in &meshes.by_cell {
-        let color = layers[key.0].get(key.1 as usize).map_or([0.0, 0.0, 0.0, 1.0], |l| l.0.color);
+        let color = color_of(&layers, key.0, key.1);
         let origin = cell_origin(key.2);
         let Some(g) = c.mesh.groups.first() else { continue };
         if c.mesh.buffers.is_some() {
@@ -433,13 +662,13 @@ fn refresh() {
         if baked[n] {
             continue;
         }
-        let color = layers[p.world].get(p.layer as usize).map_or([0.0, 0.0, 0.0, 1.0], |l| l.0.color);
+        let color = color_of(&layers, p.kind, p.layer);
         let m = &p.to_world;
-        let Some(mesh) = meshes.by_shape.get(&p.shape) else { continue };
+        let Some(mesh) = meshes.by_shape.get(&(p.shape, p.kind.style())) else { continue };
         let Some(g) = mesh.groups.first() else { continue };
         if meshes_drawn {
             if mesh.buffers.is_some() {
-                bodies.push((MeshKey::Shape(p.shape), *m, color, apply34(m, g.center), g.radius * stretch(m), Some((p.body, p.local))));
+                bodies.push((MeshKey::Shape(p.shape, p.kind.style()), *m, color, apply34(m, g.center), g.radius * stretch(m), Some((p.body, p.local))));
             }
         } else {
             let points: Vec<Vec3> = p.surface.vertices.iter().map(|&v| apply34(m, v)).collect();
@@ -450,14 +679,23 @@ fn refresh() {
     }
     if let Some((origin, direction)) = PICK_REQUEST.lock().unwrap().take() {
         // The world's own ray cast where it meets what the drawn triangles would (nothing hidden); else the triangles drawn.
-        let hit = (if hidden.is_empty() { cast_hit(origin, direction, &layers) } else { None })
+        let all = hidden.is_empty() && Kind::ALL.iter().all(|&k| kind_shown(k) || !world_shown(k.world()));
+        let mut hit = (if all { cast_hit(origin, direction, &layers) } else { None })
             .unwrap_or_else(|| hit_of(&placed, origin, direction, &layers));
+        if let Some(h) = &mut hit {
+            let filter = h.body.rigid_body();
+            h.kind = filter.and_then(|r| r.layer(h.world)).map(|l| roles.kind(h.body, h.world, l, &scenery));
+            if h.world == 0 {
+                let names = layer_table(config, Layers::SubEntity);
+                h.sub_layer = filter.and_then(|r| r.sub_layer(0)).and_then(|s| names.get(s as usize)).map(|l| l.name.clone());
+            }
+        }
         *PICK_RESULT.lock().unwrap() = Some(hit);
     }
     // The lists first, so nothing drawn names a mesh about to be retired; the old line list is freed after the lock.
     *BODIES.lock().unwrap() = bodies;
     let _old = std::mem::replace(&mut *LINES.lock().unwrap(), lines);
-    let gone: Vec<HknpShape> = meshes.by_shape.keys().filter(|s| !seen.contains(&s.0)).copied().collect();
+    let gone: Vec<(HknpShape, Style)> = meshes.by_shape.keys().filter(|s| !seen.contains(*s)).copied().collect();
     let mut gone: Vec<Mesh> = gone.iter().filter_map(|s| meshes.by_shape.remove(s)).collect();
     gone.extend(stale);
     meshes.retire_unused(gone);
@@ -466,6 +704,9 @@ fn refresh() {
     log_memory(heaps, bytes);
     drop(guard);
     *LAYERS.lock().unwrap() = layers;
+    for (shown, n) in KIND_COUNTS.iter().zip(counts) {
+        shown.store(n, Ordering::Relaxed);
+    }
 }
 
 /// The nearest collision `direction` meets from `origin` in the shown worlds, by Havok's castRay as far as the camera sees:
@@ -496,30 +737,87 @@ fn cast_hit(origin: Vec3, direction: Vec3, layers: &[Vec<(Layer, usize)>; WORLDS
     let owner = instance.and_then(|(shape, id)| {
         crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
     });
-    Some(Some(Hit { point: h.point, distance: h.fraction * far, world, layer, body, instance, owner }))
+    Some(Some(Hit { point: h.point, distance: h.fraction * far, world, kind: None, layer, sub_layer: None, body, instance, owner }))
 }
 
-/// A world's layer table, read from the config once (again when the config is another).
-fn layer_table(config: Option<PhiveConfig>, world: usize) -> Vec<Layer> {
-    static READ: Mutex<Option<(u64, [Vec<Layer>; WORLDS])>> = Mutex::new(None);
+/// The worlds' layer tables.
+const LAYER_TABLES: [Layers; WORLDS] = [Layers::Entity, Layers::Sensor];
+
+/// A layer table, read from the config once (again when the config is another).
+fn layer_table(config: Option<PhiveConfig>, which: Layers) -> Vec<Layer> {
+    static READ: Mutex<Vec<(u64, Layers, Vec<Layer>)>> = Mutex::new(Vec::new());
     let Some(config) = config else { return Vec::new() };
     let mut read = READ.lock().unwrap();
-    if read.as_ref().is_none_or(|(c, _)| *c != config.0) {
-        *read = Some((config.0, [config.layers(Layers::Entity), config.layers(Layers::Sensor)]));
+    read.retain(|r| r.0 == config.0);
+    if let Some(r) = read.iter().find(|r| r.1 == which) {
+        return r.2.clone();
     }
-    read.as_ref().map_or(Vec::new(), |(_, t)| t[world].clone())
+    let table = config.layers(which);
+    read.push((config.0, which, table.clone()));
+    table
 }
 
-/// A shape's surface as Havok builds it: the mesh (no buffers yet), one group of all its lines.
-fn mesh(shape: HknpShape, level_of_detail: u32) -> Mesh {
-    let SurfaceGeometry { vertices, triangles } = shape.build_surface_geometry(level_of_detail).unwrap_or_default();
+/// A shape's surface as Havok builds it: the mesh (no buffers yet), one group of all its lines, in `style`.
+fn mesh(shape: HknpShape, style: Style, level_of_detail: u32) -> Mesh {
+    let SurfaceGeometry { mut vertices, triangles } = shape.build_surface_geometry(level_of_detail).unwrap_or_default();
     let mut edges: Vec<[u32; 2]> =
         triangles.iter().flat_map(|&[a, b, c]| [[a, b], [b, c], [c, a]]).map(|[a, b]| [a.min(b), a.max(b)]).collect();
     edges.sort_unstable();
     edges.dedup();
     let (center, radius) = sphere(vertices.iter().copied());
+    match style {
+        Style::Solid => {}
+        Style::Dashed => edges = pieces(&mut vertices, &edges, radius / 10.0, 0.5),
+        Style::Dotted => edges = pieces(&mut vertices, &edges, radius / 25.0, 0.3),
+        Style::Outline => edges = outline(&vertices, &triangles, edges),
+    }
     let groups = if edges.is_empty() { Vec::new() } else { vec![Group { first: 0, count: edges.len(), center, radius }] };
     Mesh { surface: Arc::new(Surface { vertices, triangles, edges }), buffers: None, groups, heap: 0, asked: false }
+}
+
+/// The pieces drawn of broken lines: each edge in whole periods near `period` long, the drawn `part` of each split over its
+/// ends, so that corners stay closed. The pieces' ends are added to `vertices`.
+fn pieces(vertices: &mut Vec<Vec3>, edges: &[[u32; 2]], period: f32, part: f32) -> Vec<[u32; 2]> {
+    let mut out = Vec::new();
+    for &[a, b] in edges {
+        let (p, q) = (vertices[a as usize], vertices[b as usize]);
+        let periods = if period > 0.0 { (dist2(p, q).sqrt() / period).round().max(1.0) } else { 1.0 };
+        let mut at = |t: f32| {
+            vertices.push(std::array::from_fn(|k| p[k] + (q[k] - p[k]) * t / periods));
+            vertices.len() as u32 - 1
+        };
+        let half = part / 2.0;
+        let mut from = a;
+        for k in 0..periods as u32 {
+            out.push([from, at(k as f32 + half)]);
+            from = at((k + 1) as f32 - half);
+        }
+        out.push([from, b]);
+    }
+    out
+}
+
+/// The edges without those inside a flat face: between two triangles of one plane.
+fn outline(vertices: &[Vec3], triangles: &[[u32; 3]], edges: Vec<[u32; 2]>) -> Vec<[u32; 2]> {
+    /// How far from 1 the cosine between two normals may be from rounding.
+    const FLAT: f32 = 1e-4;
+    let mut sides: HashMap<[u32; 2], Vec<Vec3>> = HashMap::default();
+    for t in triangles {
+        let [a, b, c] = t.map(|i| vertices[i as usize]);
+        let (u, v): (Vec3, Vec3) = (std::array::from_fn(|k| b[k] - a[k]), std::array::from_fn(|k| c[k] - a[k]));
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let length = dist2(n, [0.0; 3]).sqrt();
+        if length > 0.0 {
+            for [i, j] in [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]] {
+                sides.entry([i.min(j), i.max(j)]).or_default().push(n.map(|x| x / length));
+            }
+        }
+    }
+    let flat = |e: &[u32; 2]| match sides.get(e).map(Vec::as_slice) {
+        Some([m, n]) => (0..3).map(|k| m[k] * n[k]).sum::<f32>() > 1.0 - FLAT,
+        _ => false,
+    };
+    edges.into_iter().filter(|e| !flat(e)).collect()
 }
 
 /// A sphere around points: the middle of their box and the farthest one's distance from it.
@@ -554,11 +852,11 @@ fn cell_of(p: Vec3) -> [i32; 3] {
 
 /// A cell's mesh: the lines of `instances`, whole, in the cell's space, with their triangles (for programs that read
 /// normals).
-fn cell_mesh(meshes: &Meshes, c: [i32; 3], instances: &[(InstanceKey, [f32; 12])]) -> Mesh {
-    let origin = cell_origin(c);
+fn cell_mesh(meshes: &Meshes, cell: CellKey, instances: &[(InstanceKey, [f32; 12])]) -> Mesh {
+    let origin = cell_origin(cell.2);
     let (mut vertices, mut triangles, mut edges) = (Vec::new(), Vec::new(), Vec::new());
     for (key, to_world) in instances {
-        let Some(surface) = meshes.by_shape.get(&key.2).map(|m| &m.surface) else { continue };
+        let Some(surface) = meshes.by_shape.get(&(key.2, cell.0.style())).map(|m| &m.surface) else { continue };
         let base = vertices.len() as u32;
         vertices.extend(surface.vertices.iter().map(|&v| {
             let p = apply34(to_world, v);
@@ -685,7 +983,7 @@ fn log_memory(heaps: usize, bytes: u64) {
 #[derive(Clone, Copy)]
 struct Where {
     body: HknpBody,
-    world: usize,
+    kind: Kind,
     layer: u32,
     to_world: [f32; 12],
     local: [f32; 12],
@@ -710,7 +1008,7 @@ fn place(shape: HknpShape, at: Where, surface_of: &mut dyn FnMut(HknpShape) -> A
         return;
     }
     let surface = surface_of(shape);
-    out.push(Placed { shape, surface, to_world: at.to_world, local: at.local, body: at.body, world: at.world, layer: at.layer, instance: at.instance });
+    out.push(Placed { shape, surface, to_world: at.to_world, local: at.local, body: at.body, kind: at.kind, layer: at.layer, instance: at.instance });
 }
 
 /// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
@@ -755,15 +1053,17 @@ fn hit_of(placed: &[Placed], origin: Vec3, direction: Vec3, layers: &[Vec<(Layer
     }
     let (t, p) = best?;
     let distance = t * direction.iter().map(|v| v * v).sum::<f32>().sqrt();
-    let layer = layers[p.world].get(p.layer as usize).map_or(String::new(), |l| l.0.name.clone());
+    let layer = layers[p.kind.world()].get(p.layer as usize).map_or(String::new(), |l| l.0.name.clone());
     let owner = p.instance.and_then(|(shape, id)| {
         crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
     });
     Some(Hit {
         point: std::array::from_fn(|k| origin[k] + direction[k] * t),
         distance,
-        world: p.world,
+        world: p.kind.world(),
+        kind: Some(p.kind),
         layer,
+        sub_layer: None,
         body: p.body,
         instance: p.instance,
         owner,
@@ -960,6 +1260,9 @@ pub unsafe fn draw_line_sets(ctx: u64, owner: u8, wanted: impl Fn(u64) -> bool, 
 pub struct At {
     /// The level of detail Phive's draw-shape thread builds surfaces at.
     pub level_of_detail: u32,
+    /// The kinds the version's layers are for, by the names its config gives them; a sublayer's role comes before its
+    /// layer's.
+    pub roles: &'static [(Kind, Layers, &'static [&'static str])],
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
@@ -980,5 +1283,23 @@ mod tests {
         for center in [[0.0, 0.0, 10.0], [15.0, 0.0, -10.0], [-15.0, 0.0, -10.0], [0.0, 15.0, -10.0], [0.0, -15.0, -10.0]] {
             assert!(!in_view(&planes, center, 1.0), "{center:?}");
         }
+    }
+
+    #[test]
+    fn broken_lines_keep_their_ends() {
+        let mut v = vec![[0.0; 3], [1.0, 0.0, 0.0]];
+        let e = pieces(&mut v, &[[0, 1]], 0.25, 0.5);
+        assert_eq!(e.len(), 5);
+        assert_eq!((e[0][0], e[4][1]), (0, 1));
+        let drawn: f32 = e.iter().map(|p| v[p[1] as usize][0] - v[p[0] as usize][0]).sum();
+        assert!((drawn - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn outline_drops_a_flat_faces_diagonal() {
+        let v = [[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let t = [[0, 1, 2], [0, 2, 3], [0, 1, 4]];
+        let e = outline(&v, &t, vec![[0, 1], [0, 2], [0, 3], [0, 4], [1, 2], [1, 4], [2, 3]]);
+        assert_eq!(e, vec![[0, 1], [0, 3], [0, 4], [1, 2], [1, 4], [2, 3]]);
     }
 }
