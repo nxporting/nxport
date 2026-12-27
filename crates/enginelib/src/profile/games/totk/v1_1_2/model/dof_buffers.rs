@@ -434,7 +434,7 @@ unsafe fn alloc(p: &mut Port, w: usize, name: usize, format: u32, width: u32, he
     let pool = p.m.r64(p.m.r64(p.base + TARGET_POOL));
     let name: [u64; 2] = [(p.base + name) as u64, 0];
     let args = [pool as u64, w as u64, name.as_ptr() as u64, format as u64, width as u64, height as u64, levels as u64, 0, 0, 1, 0, 0];
-    Ok(p.call_stack("depth of field buffer allocated by the call", ALLOC, &args)? as usize)
+    Ok(super::temp_target::allocate(p, "depth of field buffer allocated by the call", &args)? as usize)
 }
 
 /// main+0x7f0354(pool, target): gives the target of the record's slot at `at` back (when set) and clears the slot.

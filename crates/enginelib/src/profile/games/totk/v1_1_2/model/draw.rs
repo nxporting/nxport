@@ -327,7 +327,7 @@ impl Port {
     }
 
     /// nvnCommandBufferBarrier.
-    pub(super) unsafe fn barrier(&mut self, cmd: usize, bits: u32) {
+    pub(super) unsafe fn barrier(&self, cmd: usize, bits: u32) {
         if self.native {
             return self.push(cmd, crate::nvn::cmd::ModelItem::Barrier(bits));
         }

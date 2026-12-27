@@ -150,7 +150,7 @@ unsafe fn pool(p: &Port) -> usize {
 unsafe fn alloc(p: &mut Port, c: &Ctx, name: usize, format: u32, width: u32, height: u32, x7: u64) -> R<usize> {
     let name: [u64; 2] = [(p.base + name) as u64, 0];
     let args = [pool(p) as u64, c.w as u64, name.as_ptr() as u64, format as u64, width as u64, height as u64, 1, x7, 0, 1, 0, 0];
-    Ok(p.call_stack("volume mask target allocated by the call", ALLOC_TARGET, &args)? as usize)
+    Ok(super::temp_target::allocate(p, "volume mask target allocated by the call", &args)? as usize)
 }
 
 

@@ -36,6 +36,7 @@ mod program_draws;
 mod render_list;
 mod ring;
 mod target_setup;
+mod temp_target;
 mod scene_passes;
 mod scene_points;
 mod shadow_systems;
