@@ -29,6 +29,8 @@ pub struct Dev {
     pub zero_past_vertices: bool,
     /// Largest allocation the device makes.
     pub max_allocation: u64,
+    /// The wideLines feature: line widths other than 1 (set per draw; MoltenVK has none).
+    pub wide_lines: bool,
     /// VK_EXT_image_2d_view_of_3d with sampling: a shader declaring a 2D texture where the game binds a 3D one samples a
     /// slice through a 2D view (3D images are then made 2D_VIEW_COMPATIBLE). Without it only portability implementations
     /// (MoltenVK's imageView2DOn3DImage) allow such views.
@@ -441,6 +443,7 @@ impl Dev {
                 dual_src_blend: supported.dual_src_blend,
                 logic_op: supported.logic_op,
                 shader_clip_distance: supported.shader_clip_distance,
+                wide_lines: supported.wide_lines,
                 shader_float64: supported.shader_float64,
                 shader_int64: supported.shader_int64,
                 geometry_shader: supported.geometry_shader,
@@ -471,8 +474,6 @@ impl Dev {
                 bindless_textures: false,
                 // One set per stage, resources matched by binding (shader.rs build_stage): arrays take consecutive bindings.
                 array_sets: false,
-                // Geometry runs natively on Vulkan (SPIR-V EMIT_VERTEX); no VS-capture pairing needed.
-                vtg_capture: false,
             };
             // Stages that may be required to run 32 lanes wide (Module::stage): sass2spv writes subgroup operations for 32.
             let subgroup_32 = {
@@ -655,6 +656,7 @@ impl Dev {
                 last_vertex_provokes,
                 zero_past_vertices: qr2.robust_buffer_access2 != 0,
                 max_allocation,
+                wide_lines: supported.wide_lines != 0,
                 view_2d_of_3d,
                 validation,
                 // MoltenVK's bounds checking does not cover uniform buffers (reads past a binding return what lies

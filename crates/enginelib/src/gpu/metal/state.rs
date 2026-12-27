@@ -55,7 +55,8 @@ pub(crate) struct State {
     pub(crate) images_bound: BindTable<u64>,
     /// Queue render enable (nvnCommandBufferSetRenderEnable): when false, draws and clears are discarded.
     pub(crate) render_enabled: bool,
-    /// nvnCommandBufferSetRasterizerDiscard: draws make no fragments, so they are skipped.
+    /// nvnCommandBufferSetRasterizerDiscard: draws make no fragments; only those whose vertex stage writes a buffer are
+    /// made, without targets (plan_draw).
     pub(crate) rasterizer_discard: bool,
     /// SAMPLES_PASSED occlusion queries (nvnCommandBufferResetCounter / ReportCounter counter 1).
     pub(super) occl: Occlusion,
@@ -83,6 +84,8 @@ pub(crate) struct State {
     pub(super) point_size: f32,
     /// nvnCommandBufferSetProvokingVertexMode: flat inputs from a primitive's last vertex (NVN's default).
     pub(super) provoking_last: bool,
+    /// nvnCommandBufferSetLineWidth: width in pixels of line primitives.
+    pub(super) line_width: f32,
     /// NVNblendState per color target (bits 0..3 of the state select the target; 0 = not bound since reset).
     pub(crate) blend_states: [u64; 8],
     pub(crate) color_state: u32,
@@ -172,7 +175,7 @@ pub(crate) struct State {
     pub(super) ubo_epoch_plan: u64,
     /// plan_uniforms' decision per (stage, Metal binding), valid while the binding's (address, size, copy length) and
     /// ubo_plan_epoch are unchanged (most of a frame's uniform bindings repeat a few hundred buffers).
-    pub(super) ubo_decisions: Box<[[Option<translated::UboDecision>; 32]; 2]>,
+    pub(super) ubo_decisions: Box<[[Option<translated::UboDecision>; 32]; 3]>,
     /// Bumped by everything that can change a uniform decision: GPU-written ranges, executor writes (inline updates,
     /// reports), a new submit.
     pub(super) ubo_plan_epoch: u64,
@@ -613,6 +616,7 @@ impl Default for State {
             main_viewport: None,
             point_size: 1.0,
             provoking_last: true,
+            line_width: 1.0,
             blend_states: [0; 8],
             color_state: 1,
             channel_mask: 0xF,

@@ -310,12 +310,13 @@ impl Port {
         self.query_f(self.pfn(PFN_SET_POINT_SIZE), &[cmd as u64], &[size]);
     }
 
-    /// nvnCommandBufferSetLineWidth: natively nothing (the executor has no line width; Metal draws one-pixel lines).
+    /// nvnCommandBufferSetLineWidth.
     pub(super) unsafe fn line_width(&mut self, cmd: usize, width: f32) {
-        if !self.native {
-            self.flush();
-            self.query_f(self.pfn(PFN_SET_LINE_WIDTH), &[cmd as u64], &[width]);
+        if self.native {
+            return self.push(cmd, crate::nvn::cmd::ModelItem::LineWidth(width));
         }
+        self.flush();
+        self.query_f(self.pfn(PFN_SET_LINE_WIDTH), &[cmd as u64], &[width]);
     }
 
     /// nvnCommandBufferSetPrimitiveRestart.

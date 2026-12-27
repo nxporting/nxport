@@ -443,6 +443,10 @@ impl Batcher {
                 };
                 self.pipe = Some(p.clone());
             }
+            Op::MeshPipeline(..) | Op::GeometryPipeline(..) => {
+                self.info = None;
+                self.pipe = None;
+            }
             Op::End | Op::Commit(..) => self.reset(false),
             _ => {}
         }

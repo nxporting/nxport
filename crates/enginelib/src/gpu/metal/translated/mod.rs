@@ -24,6 +24,8 @@ mod binding;
 pub(crate) use binding::DepthCopy;
 mod compute;
 mod tiny;
+mod wide_line;
+mod geometry;
 mod plan;
 mod encode;
 mod pipeline_build;
@@ -58,6 +60,7 @@ use crate::gpu::metal::shader_cache::{CachedStage, StageKind, TexBinding};
 
 const STAGE_VERTEX: i32 = 0;
 const STAGE_FRAGMENT: i32 = 1;
+const STAGE_GEOMETRY: i32 = 2;
 
 /// Size of Ryujinx's SupportBuffer (FragmentAlphaTest, FragmentIsBgra[8], ViewportInverse, ViewportSize,
 /// FragmentRenderScaleCount, RenderScale[73], TfeOffset, TfeVertexCount; one vec4 each).
@@ -396,7 +399,9 @@ pub(super) struct DrawPacket {
     pub(super) call: DrawKind,
     pub(super) vs: Option<&'static CachedStage>,
     pub(super) fs: Option<&'static CachedStage>,
+    pub(super) gs: Option<&'static CachedStage>,
     pub(super) vs_code: CodeRef,
+    pub(super) gs_code: Option<CodeRef>,
     pub(super) fs_code: Option<CodeRef>,
     /// Textures resolved by the plan (feedback decisions), else None.
     pub(super) resolved_tex: Option<ResolvedTex>,
@@ -420,6 +425,7 @@ pub(super) struct DrawPacket {
     pub(super) point_size: f32,
     /// Flat inputs from a primitive's last vertex (nvnCommandBufferSetProvokingVertexMode).
     pub(super) provoking_last: bool,
+    pub(super) line_width: f32,
     pub(super) blend_color: [f32; 4],
     pub(super) viewport: Option<(i32, i32, i32, i32)>,
     pub(super) scissor: Option<(i32, i32, i32, i32)>,
@@ -465,6 +471,8 @@ impl Default for DrawPacket {
             },
             vs: None,
             fs: None,
+            gs: None,
+            gs_code: None,
             vs_code: CodeRef {
                 data: 0,
                 control: 0,
@@ -484,6 +492,7 @@ impl Default for DrawPacket {
             channel_mask: 0,
             point_size: 1.0,
             provoking_last: true,
+            line_width: 1.0,
             blend_color: [0.0; 4],
             viewport: None,
             scissor: None,
@@ -520,6 +529,7 @@ impl DrawPacket {
         fs: Option<&'static CachedStage>,
         vs_code: &super::programs::StageCode,
         fs_code: Option<&super::programs::StageCode>,
+        gs_code: Option<&super::programs::StageCode>,
         resolved_tex: Option<ResolvedTex>,
         target_size: (f64, f64),
         target_scale: u32,
@@ -543,6 +553,8 @@ impl DrawPacket {
             data: c.data,
             control: c.control,
         });
+        self.gs = gs_code.and_then(|c| c.cached);
+        self.gs_code = gs_code.map(|c| CodeRef { data: c.data, control: c.control });
         self.resolved_tex = resolved_tex;
         self.target_size = target_size;
         self.target_scale = target_scale;
@@ -565,7 +577,7 @@ impl DrawPacket {
         self.sbufs.clear();
         self.ubos.clear();
         self.handles.clear();
-        for (stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs)] {
+        for (stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs), (STAGE_GEOMETRY, self.gs)] {
             let Some(c) = cached else { continue };
             // Storage buffer descriptors: for the stage's storage buffers and its driver cbuf (slot 0).
             if !c.sbuffers.is_empty() || c.cbuffers.iter().any(|&(_, slot)| slot == 0) {
@@ -601,6 +613,7 @@ impl DrawPacket {
         self.channel_mask = st.channel_mask;
         self.point_size = st.point_size;
         self.provoking_last = st.provoking_last;
+        self.line_width = st.line_width;
         self.blend_color = st.blend_color;
         self.viewport = st.viewport;
         self.scissor = st.scissor;

@@ -110,7 +110,6 @@ impl FeatureFlags {
     pub const LOCAL_MEMORY: Self = Self(1 << 10);
     pub const SHARED_MEMORY: Self = Self(1 << 11);
     pub const STORE: Self = Self(1 << 12);
-    pub const VTG_AS_COMPUTE: Self = Self(1 << 13);
 
     pub fn has(self, f: Self) -> bool {
         self.0 & f.0 == f.0
@@ -435,18 +434,6 @@ impl ShaderDefinitions {
 
     pub fn is_attribute_packed_rgb10_a2_signed(&self, _location: i32) -> bool {
         false
-    }
-
-    pub fn geometry_output_index_buffer_stride_per_instance(&self) -> i32 {
-        self.max_output_vertices
-            + match self.output_topology {
-                OutputTopology::LineStrip => self.max_output_vertices / 2,
-                OutputTopology::TriangleStrip => self.max_output_vertices / 3,
-                _ => self.max_output_vertices,
-            }
-    }
-    pub fn geometry_output_index_buffer_stride(&self) -> i32 {
-        self.geometry_output_index_buffer_stride_per_instance() * self.threads_per_input_primitive
     }
 }
 

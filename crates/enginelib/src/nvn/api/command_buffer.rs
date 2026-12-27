@@ -1237,12 +1237,6 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetAlphaRef(cmd: *mut NvnCommandBuf
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnCommandBufferSetLineWidth(cmd: *mut NvnCommandBuffer, width: f32) {
-    crate::nvn::coverage::enter();
-    record_generic("nvnCommandBufferSetLineWidth", cmd, width.to_bits() as u64, 0, 0, 0, 0);
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetConservativeRasterDilate(cmd: *mut NvnCommandBuffer, dilate: f32) {
     crate::nvn::coverage::enter();
     record_generic("nvnCommandBufferSetConservativeRasterDilate", cmd, dilate.to_bits() as u64, 0, 0, 0, 0);

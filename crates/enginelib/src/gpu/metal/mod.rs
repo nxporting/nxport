@@ -97,6 +97,9 @@ struct Gfx {
 unsafe impl Send for Gfx {}
 unsafe impl Sync for Gfx {}
 
+/// What the key of a pass of draws with rasterizer discard begins with.
+pub(crate) const VERTEX_ONLY_PASS: u64 = 0x7A46_0001;
+
 /// The highest MSAA sample count `device` supports that is <= `requested` (Apple GPUs cap at 4; a game may ask for 8).
 /// Applied at both texture creation and pipeline creation so attachments and the render pipeline agree.
 pub(crate) fn clamp_sample_count(device: &Device, requested: u32) -> u32 {

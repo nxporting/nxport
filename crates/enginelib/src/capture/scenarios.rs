@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -30,11 +30,14 @@ const R11G11B10F: i32 = 0x3F;
 const DEPTH32F: i32 = 0x34;
 const DEPTH24_STENCIL8: i32 = 0x35;
 const TRIANGLES: i32 = 4;
+const LINES: i32 = 1;
+const LINE_STRIP: i32 = 3;
 const TARGET_2D: i32 = 1;
 const TARGET_2D_MULTISAMPLE: i32 = crate::nvn::layout::NVN_TARGET_2D_MULTISAMPLE;
 const TEXTURE_COMPRESSIBLE: i32 = 0x8;
 const STAGE_FRAGMENT: i32 = 1;
 const STAGES_VERTEX_FRAGMENT: i32 = 0x3;
+const STAGES_VERTEX_GEOMETRY_FRAGMENT: i32 = 0x7;
 const BLEND_ONE: i32 = 2;
 const BLEND_SRC_ALPHA: i32 = 5;
 const BLEND_ONE_MINUS_SRC_ALPHA: i32 = 6;
@@ -187,16 +190,18 @@ impl Env {
     }
 
     unsafe fn program(&mut self, vertex: &[u8], fragment: &[u8]) -> usize {
-        let v = self.data(vertex, 0x100);
-        let f = self.data(fragment, 0x100);
+        self.program_of(&[vertex, fragment])
+    }
+
+    unsafe fn program_of(&mut self, shaders: &[&[u8]]) -> usize {
         let stages = self.alloc(0x40) as *mut u64;
-        *stages = v as u64;
-        *stages.add(1) = 0;
-        *stages.add(2) = f as u64;
-        *stages.add(3) = 0;
+        for (i, code) in shaders.iter().enumerate() {
+            *stages.add(2 * i) = self.data(code, 0x100) as u64;
+            *stages.add(2 * i + 1) = 0;
+        }
         let p = self.alloc(0x100);
         nvn::hle_nvnProgramInitialize(p as *mut nvn::NvnProgram, self.device);
-        assert!(nvn::hle_nvnProgramSetShaders(p as *mut nvn::NvnProgram, 2, stages) != 0, "program");
+        assert!(nvn::hle_nvnProgramSetShaders(p as *mut nvn::NvnProgram, shaders.len() as i32, stages) != 0, "program");
         p
     }
 
@@ -314,6 +319,14 @@ impl Env {
         }
     }
 
+    /// Line primitives of `mode` (LINES / LINE_STRIP) `width` pixels wide.
+    unsafe fn draw_lines(&mut self, program: usize, mode: i32, width: f32, v: &[[f32; 8]]) {
+        cmd::hle_nvnCommandBufferBindProgram(self.cmd, program, STAGES_VERTEX_FRAGMENT);
+        self.vertices(v);
+        cmd::hle_typed_cb_SetLineWidth(self.cmd, width);
+        cmd::hle_nvnCommandBufferDrawArrays(self.cmd, mode, 0, v.len() as i32);
+    }
+
     unsafe fn draw(&mut self, program: usize, v: &[[f32; 8]]) {
         cmd::hle_nvnCommandBufferBindProgram(self.cmd, program, STAGES_VERTEX_FRAGMENT);
         self.vertices(v);
@@ -347,6 +360,24 @@ fn uv_quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<[f32; 8]> {
 /// Vertex shader: position from attribute 0, varying 0 from attribute 1.
 fn passthrough_vs() -> Vec<u8> {
     mx::vertex(&[mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::exit()])
+}
+
+/// Geometry shader: the triangle's vertices and a fourth, (0.9, -0.9), as one strip, then a white triangle of its own.
+fn added_triangles_gs() -> Vec<u8> {
+    let mut code = Vec::new();
+    for i in 0..3 {
+        code.extend([mx::mov32i(8, i), mx::ald_of(0, POSITION, 8, 4), mx::ald_of(4, attr(0), 8, 4), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::out_emit(false)]);
+    }
+    let mut own = |[x, y]: [f32; 2], rgb: [f32; 3], cut: bool| {
+        code.extend([x, y, 0.0, 1.0, rgb[0], rgb[1], rgb[2], 1.0].iter().zip(0..).map(|(&f, r)| mx::movf(r, f)));
+        code.extend([mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::out_emit(cut)]);
+    };
+    own([0.9, -0.9], [0.0, 0.0, 1.0], true);
+    own([-0.5, 0.9], [1.0; 3], false);
+    own([0.5, 0.9], [1.0; 3], false);
+    own([0.0, 0.5], [1.0; 3], true);
+    code.push(mx::exit());
+    mx::geometry(&code, 7)
 }
 
 /// Fragment shader: color target 0 = varying 0.
@@ -528,6 +559,39 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             cmd::hle_nvnCommandBufferBindProgram(e.cmd, draws, STAGES_VERTEX_FRAGMENT);
             cmd::hle_nvnCommandBufferBindVertexBuffer(e.cmd, 0, written as u64, bytes);
             cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, v.len() as i32);
+            e.end();
+            (t, vec![])
+        }
+        // Line primitives of several widths: a one-pixel list line, a wide list line, and a wide strip whose color
+        // varies along it.
+        "wide_lines" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let (r, g, b) = ([1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            e.draw_lines(p, LINES, 1.0, &[vtx(-0.9, 0.8, 0.0, r), vtx(0.9, 0.6, 0.0, g)]);
+            e.draw_lines(p, LINES, 7.0, &[vtx(-0.9, 0.4, 0.0, r), vtx(0.9, 0.0, 0.0, g), vtx(-0.9, 0.0, 0.0, b), vtx(-0.2, 0.3, 0.0, r)]);
+            e.draw_lines(p, LINE_STRIP, 12.0, &[vtx(-0.8, -0.9, 0.0, r), vtx(-0.3, -0.3, 0.0, g), vtx(0.3, -0.8, 0.0, b), vtx(0.8, -0.2, 0.0, r)]);
+            e.end();
+            (t, vec![])
+        }
+        // A geometry stage: two triangles drawn from each one, and a strip of its own.
+        "geometry" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program_of(&[&passthrough_vs(), &added_triangles_gs(), &varying_fs()]);
+            let (r, g) = ([1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_GEOMETRY_FRAGMENT);
+            e.vertices(&[vtx(-0.9, -0.9, 0.0, r), vtx(-0.9, 0.3, 0.0, r), vtx(0.0, -0.9, 0.0, g)]);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, 3);
             e.end();
             (t, vec![])
         }

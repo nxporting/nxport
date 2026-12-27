@@ -48,6 +48,8 @@ pub struct ShaderProgram {
     pub binary_code: Vec<u8>,
     /// MSL (Target::Msl), else empty.
     pub msl: String,
+    /// A geometry stage's arrays (Target::Msl).
+    pub geometry: Option<crate::translation::geometry_mesh::GeometryMesh>,
     /// The stage's size in bytes (TranslatorContext.Size): where its code ends.
     pub size: i32,
 }
@@ -146,7 +148,7 @@ pub fn translate_functions(
         }
         Target::Msl(entry) => (Vec::new(), crate::msl::generate(&mut s_info, &d.tc.definitions, &rm.properties, &host, entry)?),
     };
-    Ok(ShaderProgram { info, binary_code, msl, size: d.tc.size })
+    Ok(ShaderProgram { info, binary_code, msl, geometry: rm.geometry_mesh, size: d.tc.size })
 }
 
 /// The resource manifest the engine reads: which guest constant buffer or texture handle feeds each binding.

@@ -215,15 +215,6 @@ impl Gfx {
                 *st.ignored_cmds.entry(op.name).or_insert(0) += 1;
                 continue;
             };
-            if st.rasterizer_discard
-                && matches!(
-                    cmd,
-                    Cmd::DrawArrays { .. } | Cmd::DrawArraysInstanced { .. } | Cmd::DrawElements { .. } | Cmd::DrawElementsInstanced { .. }
-                )
-            {
-                journal(|| format!("  discard-skip program {:#x}", st.program.unwrap_or(0)));
-                continue;
-            }
             if !st.render_enabled
                 && matches!(
                     cmd,
@@ -267,6 +258,7 @@ impl Gfx {
                     st.point_size = *sz;
                 }
                 Cmd::SetProvokingVertexLast(last) => st.provoking_last = *last,
+                Cmd::SetLineWidth(w) => st.line_width = *w,
                 Cmd::SetRenderEnableConditional { mode, counters } => self.render_enable_conditional(st, *mode, *counters),
                 Cmd::BindTexturesDeferred {
                     stage,
@@ -588,6 +580,10 @@ impl Gfx {
                     if bits & 0x10 != 0 {
                         st.fb_epoch += 1;
                     }
+                    // What the vertex stages of a pass without rasterization wrote is read after this.
+                    if st.enc.is_some() && st.enc_key.first() == Some(&VERTEX_ONLY_PASS) {
+                        self.end_encoder(st);
+                    }
                 }
                 Cmd::SetDepthRange { near, far } => {
                     st.depth_range = (*near, *far);
@@ -690,6 +686,7 @@ impl Gfx {
                             ModelItem::Fixed(f) => apply_fixed(st, *f),
                             ModelItem::UpdateUniform { addr, offset, data } => update_uniform(st, *addr, *offset, data),
                             ModelItem::PointSize(sz) => st.point_size = *sz,
+                            ModelItem::LineWidth(w) => st.line_width = *w,
                             ModelItem::PrimitiveRestart { enable, index } => st.prim_restart = enable.then_some(*index),
                             ModelItem::Barrier(bits) => {
                                 if bits & 0x10 != 0 {

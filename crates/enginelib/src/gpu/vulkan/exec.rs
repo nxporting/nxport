@@ -5,6 +5,7 @@ use std::hash::{Hash, Hasher};
 
 use ash::vk;
 use sass2spv::accessor::GraphicsState;
+use sass2spv::types::InputTopology;
 use sass2spv::types::AttributeType;
 
 use super::device::Dev;
@@ -106,6 +107,8 @@ struct Nvn {
     rasterizer_discard: bool,
     polygon_offset: (f32, f32, f32),
     point_size: f32,
+    /// nvnCommandBufferSetLineWidth.
+    line_width: f32,
     /// The object the game draws (Cmd::Object), 0 where it names none (pick.rs).
     object: u64,
     /// The frame the submitted list the command is reached from was recorded in (pick.rs).
@@ -754,6 +757,7 @@ impl Ctx {
                 depth_range: (0.0, 1.0),
                 stencil: [[0, 0], [0xFF, 0xFF], [0xFF, 0xFF]],
                 point_size: 1.0,
+                line_width: 1.0,
                 ..Default::default()
             },
             cb: vk::CommandBuffer::null(),
@@ -1437,6 +1441,7 @@ impl Ctx {
                 | Cmd::SetStencilValue { .. }
                 | Cmd::SetBlendColor(_)
                 | Cmd::SetPolygonOffset { .. }
+                | Cmd::SetLineWidth(_)
         ) {
             self.dynamic_gen += 1;
         } else if matches!(c, Cmd::BindVertexAttribState(_) | Cmd::BindVertexStreamState(_)) {
@@ -1647,6 +1652,7 @@ impl Ctx {
             }
             Cmd::ResetCounter { counter: 1 } => self.occlusion_reset(),
             Cmd::SetPointSize(s) => self.st.point_size = *s,
+            Cmd::SetLineWidth(w) => self.st.line_width = *w,
             Cmd::ResetCounter { .. } | Cmd::SetDepthBounds { .. } => {}
             other => {
                 // Once per kind (formatting the command for every occurrence would cost every frame).

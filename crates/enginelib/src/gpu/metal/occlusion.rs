@@ -208,7 +208,7 @@ impl Gfx {
         if st.outline_probes {
             return self.outline_record(st);
         }
-        if !st.occl.counting || st.occl.cur.is_some() {
+        if !st.occl.counting || st.occl.cur.is_some() || st.rasterizer_discard {
             return;
         }
         let Some(enc) = st.enc.clone() else { return };

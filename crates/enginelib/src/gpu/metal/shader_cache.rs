@@ -508,9 +508,21 @@ fn compile_msl(
     src: &str,
     entry: &str,
 ) -> Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLLibrary>>> {
+    compile_msl_as(src, entry, None)
+}
+
+/// compile_msl with a language version (mesh functions need Metal 3).
+fn compile_msl_as(
+    src: &str,
+    entry: &str,
+    version: Option<objc2_metal::MTLLanguageVersion>,
+) -> Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLLibrary>>> {
     let device = super::device()?;
     let options = objc2_metal::MTLCompileOptions::new();
     options.setPreserveInvariance(true);
+    if let Some(v) = version {
+        options.setLanguageVersion(v);
+    }
     match device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&options)) {
         Ok(l) => Some(l),
         Err(e) => {
@@ -758,11 +770,23 @@ pub(super) struct RuntimeStage {
     pub attrs: Vec<u32>,
     pub colors: Vec<u32>,
     pub varyings: Vec<u32>,
+    /// A geometry stage's vertex arrays.
+    pub geometry: Option<sass2spv::translation::geometry_mesh::GeometryMesh>,
 }
 
 /// Translates the guest stage at `data` (control section `control`; `stage_index` 1 = fragment when its header does not
 /// say) to specialized MSL.
 pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usize) -> Option<RuntimeStage> {
+    translate_for(data, control, stage_index, None)
+}
+
+/// translate_runtime of a geometry stage for the primitives it is given.
+pub(super) unsafe fn translate_geometry(data: u64, control: u64, input: sass2spv::types::InputTopology) -> Option<RuntimeStage> {
+    let state = sass2spv::accessor::GraphicsState { topology: input, ..sass2spv::accessor::GraphicsState::engine() };
+    translate_for(data, control, 2, Some(state))
+}
+
+unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>) -> Option<RuntimeStage> {
     let magic = *(data as *const u32);
     // Compute stages: TotK's carry a 0x12345679 preamble; older GLSLC output has none and is told apart by its control
     // section's workgroup size, as in the cache build.
@@ -825,10 +849,10 @@ pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usi
     // Stages near the end of a mapping: a fixed window would read past it.
     let code_slice = std::slice::from_raw_parts(data as *const u8, crate::guest::exec::crash_handler::readable_len(data as usize, crate::gpu::stage_extent(control)));
     let target = sass2spv::Target::Msl(sass2spv::MSL_ENTRY_PLACEHOLDER.into());
-    let (msl, info, size) = match sass2spv::translate_stage_to(code_slice, stage_hint, cb1, compute_fields, &target) {
+    let (msl, info, size, geometry) = match sass2spv::pipeline::translate_stage_for(code_slice, stage_hint, cb1, compute_fields, &target, state, Default::default()) {
         Ok(p) if !p.msl.is_empty() => {
             let info = p.manifest();
-            (p.msl, info, p.size as usize)
+            (p.msl, info, p.size as usize, p.geometry)
         }
         Ok(_) => {
             eprintln!("[dynamic-shader] sass2spv produced no MSL at 0x{data:x}");
@@ -853,7 +877,28 @@ pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usi
     let msl_raw = msl.replace(sass2spv::MSL_ENTRY_PLACEHOLDER, &entry);
     let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize(&msl_raw);
 
-    Some(RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings })
+    Some(RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings, geometry })
+}
+
+/// A library with the wide-line mesh function (`wlm_<entry>`, tiny_kernels::wide_line_mesh) of the vertex stage whose
+/// guest code is at `data`: the stage is translated again here, and only draws of wide lines need it. None when the
+/// stage cannot run as a mesh function or translates to another entry than the cache's.
+pub(super) unsafe fn wide_line_library(
+    data: u64,
+    control: u64,
+    entry: &str,
+) -> Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLLibrary>>> {
+    let rs = translate_runtime(data, control, 0)?;
+    if rs.stage != sass2spv::ShaderStage::Vertex || rs.entry != entry {
+        return None;
+    }
+    let mesh = nxport_metalshaderlib::tiny_kernels::wide_line_mesh(&rs.specialized)?;
+    compile_msl_as(&format!("{}{}", rs.specialized, mesh), entry, Some(objc2_metal::MTLLanguageVersion::Version3_0))
+}
+
+/// Compiles the mesh function of a draw with a geometry stage (translated/geometry.rs).
+pub(super) fn compile_mesh(src: &str, entry: &str) -> Option<objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLLibrary>>> {
+    compile_msl_as(src, entry, Some(objc2_metal::MTLLanguageVersion::Version3_0))
 }
 
 /// Compiles a variant of a stage (metal/tile_feedback.rs) from MSL.
@@ -874,7 +919,7 @@ pub unsafe fn lookup_or_translate_dynamic(
         return Some(st);
     }
 
-    let RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings } =
+    let RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings, geometry: _ } =
         translate_runtime(data, control, stage_index)?;
     if let Some(by_hash) = DYNAMIC_STAGES_BY_HASH.get() {
         if let Some(&existing) = by_hash.lock().unwrap().get(&full) {
@@ -894,18 +939,23 @@ pub unsafe fn lookup_or_translate_dynamic(
         sass2spv::ShaderStage::Vertex => nxport_metalshaderlib::tiny_kernels::vertex_kernel(&specialized),
         _ => None,
     };
+    // A geometry stage is no function of its own: it is compiled into a mesh function at its first draw.
+    let is_geometry = stage == sass2spv::ShaderStage::Geometry;
     let (specialized, lib, tiny) = match tiny.and_then(|k| {
         let text = format!("{specialized}{k}");
         let lib = compile_msl(&text, &entry)?;
         Some((text, lib, k))
     }) {
-        Some((text, lib, k)) => (text, lib, Some(k)),
+        Some((text, lib, k)) => (text, Some(lib), Some(k)),
+        None if is_geometry => (specialized, None, None),
         None => {
             let lib = compile_msl(&specialized, &entry)?;
-            (specialized, lib, None)
+            (specialized, Some(lib), None)
         }
     };
-    super::translated::register_dynamic_library(&entry, lib);
+    if let Some(lib) = lib {
+        super::translated::register_dynamic_library(&entry, lib);
+    }
     COMPILED.get_or_init(Default::default).lock().unwrap().insert(entry.clone());
 
     let cbuffers: Vec<(u32, u32)> = info
@@ -1005,7 +1055,7 @@ pub unsafe fn lookup_or_translate_dynamic(
     if cached.kind == StageKind::Fragment {
         cached.fs_effects.get_or_init(|| fragment_effects(data));
     }
-    if code_slice.len() >= WEAK_LEN {
+    if code_slice.len() >= WEAK_LEN && !is_geometry {
         save_runtime_stage(fnv1a64(&code_slice[..WEAK_LEN]), full, cached, &specialized);
     }
 

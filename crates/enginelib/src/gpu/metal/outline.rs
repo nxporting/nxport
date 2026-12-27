@@ -118,7 +118,7 @@ impl Gfx {
     pub(super) fn outline_draw(&self, st: &mut State, draw: impl FnOnce(&Self, &mut State)) {
         let Some(o) = st.outline.as_ref() else { return };
         // The views of the world, drawn with a depth test; not shadows (no colours).
-        if !o.objects.contains(&st.object) || st.colors.is_empty() || st.depth.is_none() || st.depth_stencil & 1 == 0 {
+        if !o.objects.contains(&st.object) || st.colors.is_empty() || st.depth.is_none() || st.depth_stencil & 1 == 0 || st.rasterizer_discard {
             return;
         }
         if !o.blocks.is_empty() && !st.uniform_buffers.iter().any(|(_, &(at, _))| o.blocks.contains(&at)) {

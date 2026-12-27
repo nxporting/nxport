@@ -33,6 +33,20 @@ pub(super) static SYNC_STATS: [std::sync::atomic::AtomicU64; 2] = [
     std::sync::atomic::AtomicU64::new(0),
 ];
 
+/// What a wide-line mesh function needs besides the draw: tk_VParams' attribute table (stream, format, offset, stride
+/// per location), the viewport size in pixels and half the line width in pixels.
+pub(super) struct MeshLines {
+    pub attrs: [u32; 64],
+    pub viewport: [f32; 2],
+    pub half_width: f32,
+}
+
+/// The mesh pipeline bound in a render encoder.
+enum Mesh {
+    Lines(Box<MeshLines>),
+    Geometry,
+}
+
 pub(super) enum Op {
     Begin {
         cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
@@ -50,6 +64,19 @@ pub(super) enum Op {
     /// A resource draws reach only through descriptor heaps (metal/tex_heap.rs): made resident once per encoder.
     Use(Retained<ProtocolObject<dyn MTLResource>>, MTLResourceUsage),
     Pipeline(Retained<ProtocolObject<dyn MTLRenderPipelineState>>),
+    /// A mesh pipeline that draws line primitives as quads of a width (translated/wide_line.rs): until the next
+    /// Op::Pipeline the vertex stage's bindings go to the mesh stage and Line / LineStrip draws are mesh draws.
+    MeshPipeline(Retained<ProtocolObject<dyn MTLRenderPipelineState>>, Box<MeshLines>),
+    /// A mesh pipeline that runs a geometry stage (translated/geometry.rs): the vertex stage's bindings go to the mesh
+    /// stage until the next Op::Pipeline, and it draws by Op::MeshDraw.
+    GeometryPipeline(Retained<ProtocolObject<dyn MTLRenderPipelineState>>),
+    MeshDraw {
+        /// tk_VParams (buffer 27) and gm_Params (buffer 26).
+        vertex: Box<[u32; 72]>,
+        params: [u32; 4],
+        index: Option<(Buf, usize)>,
+        groups: MTLSize,
+    },
     Viewport(MTLViewport),
     Scissor(MTLScissorRect),
     Cull(MTLCullMode),
@@ -271,6 +298,8 @@ unsafe fn exec(op: Op, enc: &mut Option<Enc>, cenc: &mut Option<CEnc>) {
 }
 
 thread_local! {
+    /// The wide-line mesh pipeline bound in the current render encoder, if any.
+    static MESH: std::cell::RefCell<Option<Mesh>> = const { std::cell::RefCell::new(None) };
     /// Resources made resident (useResource) in the current render encoder, with their usage.
     static RESIDENT: std::cell::RefCell<rustc_hash::FxHashSet<(usize, usize)>> = std::cell::RefCell::new(Default::default());
 }
@@ -279,6 +308,7 @@ thread_local! {
 unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
     if let Op::Begin { cb, desc, label } = op {
         RESIDENT.with(|r| r.borrow_mut().clear());
+        MESH.with(|m| *m.borrow_mut() = None);
         if super::pass_graph::on() {
             super::pass_graph::render_pass(&desc, &label);
         }
@@ -296,6 +326,7 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         return;
     }
     if let Op::End = op {
+        MESH.with(|m| *m.borrow_mut() = None);
         if let Some(e) = enc.take() {
             e.endEncoding();
         }
@@ -314,7 +345,29 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
     }
     let Some(e) = enc.as_ref() else { return };
     match op {
-        Op::Pipeline(p) => e.setRenderPipelineState(&p),
+        Op::Pipeline(p) => {
+            MESH.with(|m| *m.borrow_mut() = None);
+            e.setRenderPipelineState(&p)
+        }
+        Op::MeshPipeline(p, lines) => {
+            e.setRenderPipelineState(&p);
+            MESH.with(|m| *m.borrow_mut() = Some(Mesh::Lines(lines)));
+        }
+        Op::GeometryPipeline(p) => {
+            e.setRenderPipelineState(&p);
+            MESH.with(|m| *m.borrow_mut() = Some(Mesh::Geometry));
+        }
+        Op::MeshDraw { .. } if null_draws_b() == 2 || (super::replay_b() && null_draws_b() == 1) => {}
+        Op::MeshDraw { vertex, params, index, groups } => {
+            let ptr = |v: &[u32]| std::ptr::NonNull::new(v.as_ptr() as *mut libc::c_void).unwrap();
+            e.setMeshBytes_length_atIndex(ptr(&vertex[..]), vertex.len() * 4, 27);
+            e.setMeshBytes_length_atIndex(ptr(&params), params.len() * 4, 26);
+            if let Some((b, off)) = &index {
+                e.setMeshBuffer_offset_atIndex(Some(b), *off, 28);
+            }
+            let one = MTLSize { width: 1, height: 1, depth: 1 };
+            e.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(groups, one, one);
+        }
         Op::Viewport(v) => e.setViewport(v),
         Op::Scissor(r) => e.setScissorRect(r),
         Op::Cull(m) => e.setCullMode(m),
@@ -328,7 +381,7 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         Op::Use(x, usage) => {
             let k = (&*x as *const ProtocolObject<dyn MTLResource> as *const u8 as usize, usage.0);
             if RESIDENT.with(|r| r.borrow_mut().insert(k)) {
-                e.useResource_usage_stages(&x, usage, MTLRenderStages::Vertex | MTLRenderStages::Fragment);
+                e.useResource_usage_stages(&x, usage, MTLRenderStages::Vertex | MTLRenderStages::Mesh | MTLRenderStages::Fragment);
             }
         }
         Op::ArgStructs { v, f, res } => {
@@ -353,6 +406,10 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
                 }
             }
         }
+        Op::VBuf(b, off, i) if meshing() => e.setMeshBuffer_offset_atIndex(Some(&b), off, i),
+        Op::VBufOff(off, i) if meshing() => e.setMeshBufferOffset_atIndex(off, i),
+        Op::VTex(t, i) if meshing() => e.setMeshTexture_atIndex(Some(&t), i),
+        Op::VSamp(s, i) if meshing() => e.setMeshSamplerState_atIndex(s.as_deref(), i),
         Op::VBuf(b, off, i) => e.setVertexBuffer_offset_atIndex(Some(&b), off, i),
         Op::FBuf(b, off, i) => e.setFragmentBuffer_offset_atIndex(Some(&b), off, i),
         Op::VBufOff(off, i) => e.setVertexBufferOffset_atIndex(off, i),
@@ -375,6 +432,9 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         // --replay-ab-null-draws: replay side B encodes every pass and its state but no draw calls (measurement:
         // what the passes' loads / stores and state cost without geometry).
         Op::Draw { .. } | Op::DrawIndexed { .. } if null_draws_b() == 2 || (super::replay_b() && null_draws_b() == 1) => {}
+        Op::Draw { prim, start, count, instances, base_instance } if mesh_lines(e, prim, start, count, None, 0, instances, base_instance) => {}
+        Op::DrawIndexed { prim, count, ty, ref buf, off, instances, base_vertex, base_instance }
+            if mesh_lines(e, prim, 0, count, Some((buf, off, ty)), base_vertex, instances, base_instance) => {}
         Op::Draw { prim, start, count, instances, base_instance } => {
             e.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(prim, start, count, instances, base_instance)
         }
@@ -389,6 +449,76 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         Op::CBegin(..) | Op::CPipeline(_) | Op::CBuf(..) | Op::CTex(..) | Op::CSamp(..) | Op::CUse(..) | Op::CDispatch(..) | Op::CJoin(..) | Op::CLinger | Op::Blit { .. } => {}
         Op::DrawJob(_) | Op::SubmitStart => {} // handled by the issuer thread's loop (never queued in inline mode)
     }
+}
+
+fn meshing() -> bool {
+    MESH.with(|m| m.borrow().is_some())
+}
+
+/// A line draw while a wide-line mesh pipeline is bound: binds the mesh function's parameters and draws one
+/// threadgroup per WL_SEGMENTS segments (per instance along z). False when the draw is not a line draw / no mesh
+/// pipeline is bound.
+#[allow(clippy::too_many_arguments)]
+unsafe fn mesh_lines(
+    e: &Enc,
+    prim: MTLPrimitiveType,
+    first: usize,
+    count: usize,
+    index: Option<(&Buf, usize, MTLIndexType)>,
+    base_vertex: isize,
+    instances: usize,
+    base_instance: usize,
+) -> bool {
+    use nxport_metalshaderlib::tiny_kernels::{WL_GROUPS_X, WL_SEGMENTS};
+    MESH.with(|m| {
+        let m = m.borrow();
+        let Some(Mesh::Lines(m)) = m.as_ref() else { return false };
+        let strip = match prim {
+            MTLPrimitiveType::Line => false,
+            MTLPrimitiveType::LineStrip => true,
+            _ => return false,
+        };
+        let segments = if strip { count.saturating_sub(1) } else { count / 2 };
+        if segments == 0 || instances == 0 {
+            return true;
+        }
+        // tk_VParams: count, first, index type, base vertex, base instance, 3 pad, then the attribute table.
+        let mut vp = [0u32; 72];
+        vp[0] = count as u32;
+        vp[1] = if index.is_some() { 0 } else { first as u32 };
+        vp[2] = match index {
+            None => 0,
+            Some((_, _, MTLIndexType::UInt16)) => 2,
+            Some(_) => 4,
+        };
+        vp[3] = base_vertex as i32 as u32;
+        vp[4] = base_instance as u32;
+        vp[8..].copy_from_slice(&m.attrs);
+        // wl_Params: viewport, half width, strip, segments, 3 pad.
+        let wl = [
+            m.viewport[0].to_bits(),
+            m.viewport[1].to_bits(),
+            m.half_width.to_bits(),
+            strip as u32,
+            segments as u32,
+            0,
+            0,
+            0,
+        ];
+        let ptr = |v: &[u32]| std::ptr::NonNull::new(v.as_ptr() as *mut libc::c_void).unwrap();
+        e.setMeshBytes_length_atIndex(ptr(&vp), vp.len() * 4, 27);
+        e.setMeshBytes_length_atIndex(ptr(&wl), wl.len() * 4, 26);
+        if let Some((b, off, _)) = index {
+            e.setMeshBuffer_offset_atIndex(Some(b), off, 28);
+        }
+        let groups = segments.div_ceil(WL_SEGMENTS);
+        e.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
+            MTLSize { width: groups.min(WL_GROUPS_X), height: groups.div_ceil(WL_GROUPS_X), depth: instances },
+            MTLSize { width: 1, height: 1, depth: 1 },
+            MTLSize { width: WL_SEGMENTS, height: 1, depth: 1 },
+        );
+        true
+    })
 }
 
 struct Shared {

@@ -31,7 +31,11 @@ impl Gfx {
         // Points take the command buffer's point size (only point draws, so other draws share one pipeline).
         let point_size = if mode == 0 { p.point_size } else { 1.0 };
         // Argument-buffer draws: both stages bind their resources through one struct each (their ab_ variants).
+        // Lines wider than a pixel draw through a mesh pipeline (wide_line.rs), which has no argument-buffer variant.
+        let wide_candidate = p.gs.is_none() && p.line_width > 1.0 && p.tiny.is_none() && matches!(prim, MTLPrimitiveType::Line | MTLPrimitiveType::LineStrip);
         let use_ab = args_on()
+            && !wide_candidate
+            && p.gs.is_none()
             && p.tiny.is_none()
             && !super::batch::enabled()
             && vs.args.is_some()
@@ -60,7 +64,21 @@ impl Gfx {
             .as_ref()
             .filter(|(k, _)| k.as_slice() == memo_key.as_slice())
             .map(|(_, e)| e.clone());
-        let layout: std::sync::Arc<LayoutMemo> = match last_hit.or_else(|| {
+        // A draw with a geometry stage has a pipeline of its own (geometry.rs), outside these memos and the pipeline lists.
+        let mut geometry = None;
+        let layout: std::sync::Arc<LayoutMemo> = if let Some(gs) = p.gs {
+            let l = derive_layout(vs, &p.attr_bits, &p.vertex_streams);
+            let Some(g) = self.geometry_pipe(p, vs, gs, fs, &l, depth_gl, point_size, &blends) else {
+                if super::tracing_frame() {
+                    println!("[ftrace] SKIP draw: geometry stage {} has no mesh pipeline", gs.entry);
+                }
+                return false;
+            };
+            let Layout { attr_descs, streams_used, needs_default_attr, streams_eff, repack } = l;
+            let pipe = g.pipe.clone();
+            geometry = Some(g);
+            std::sync::Arc::new(LayoutMemo { attr_descs, streams_used, needs_default_attr, streams_eff, repack, pipe })
+        } else { match last_hit.or_else(|| {
             env.cx.layout_memo.get(memo_key.as_slice()).cloned()
         }) {
             Some(e) => {
@@ -319,7 +337,7 @@ impl Gfx {
                 env.cx.layout_last = Some((memo_key.clone(), e.clone()));
                 e
             }
-        };
+        } };
         let (attr_descs, streams_used, needs_default_attr, streams_eff, repack, pipe) = (
             &layout.attr_descs,
             layout.streams_used,
@@ -373,7 +391,23 @@ impl Gfx {
             env.cx.ec = EncCache::default();
             env.cx.ec.rec = Some(TinyRec::default());
         }
-        env.cx.ec.pipeline(&enc, &pipe);
+        let wide = if wide_candidate {
+            self.wide_line_plan(p, vs, fs, attr_descs, &streams_used, streams_eff, depth_gl, point_size, &blends)
+        } else {
+            None
+        };
+        let is_wide = wide.is_some();
+        if let Some((mesh_pipe, lines)) = wide {
+            env.cx.ec = EncCache::default();
+            env.cx.ec.mesh_taint = true;
+            enc.push(Op::MeshPipeline(mesh_pipe, lines));
+        } else if geometry.is_some() {
+            env.cx.ec = EncCache::default();
+            env.cx.ec.mesh_taint = true;
+            enc.push(Op::GeometryPipeline(pipe.clone()));
+        } else {
+            env.cx.ec.pipeline(&enc, &pipe);
+        }
         if let Some(b) = debug_vpos_buffer() {
             // Through the cache, so it knows what index 26 holds (offset-only updates rely on that).
             env.cx.ec.vbuf(&enc, &b.0, 0, 26);
@@ -436,11 +470,11 @@ impl Gfx {
         // Polygon state: cull[0..2) NVNface, front face[2] (CW=0, CCW=1), mode[3..5) (POINT, LINE, FILL). Culling and
         // polygon offset apply to triangles only (GL semantics, as NVN): points and lines are never culled.
         let poly = p.polygon;
-        let is_tri = matches!(
-            prim,
-            MTLPrimitiveType::Triangle | MTLPrimitiveType::TriangleStrip
-        );
+        // What a geometry stage makes is what is rasterized.
+        let is_tri = geometry.as_ref().map_or(matches!(prim, MTLPrimitiveType::Triangle | MTLPrimitiveType::TriangleStrip), |g| g.triangles);
+        // A wide line is a pair of triangles: never culled, never drawn as the polygon mode's lines.
         let cull = match poly & 3 {
+            _ if is_wide => MTLCullMode::None,
             1 => MTLCullMode::Front,
             2 => MTLCullMode::Back,
             _ => MTLCullMode::None,
@@ -478,7 +512,7 @@ impl Gfx {
         );
         env.cx.ec.fill(
             &enc,
-            if (poly >> 3) & 3 == 1 {
+            if (poly >> 3) & 3 == 1 && !is_wide {
                 MTLTriangleFillMode::Lines
             } else {
                 MTLTriangleFillMode::Fill
@@ -847,16 +881,26 @@ impl Gfx {
         for (nvn_stage, code, cached) in [
             (STAGE_VERTEX, Some(vs_code), Some(vs)),
             (STAGE_FRAGMENT, fs_code, fs),
+            (STAGE_GEOMETRY, p.gs_code.as_ref(), p.gs),
         ] {
             let (Some(code), Some(cached)) = (code, cached) else {
                 continue;
             };
-            let is_vs = nvn_stage == STAGE_VERTEX;
+            let is_vs = nvn_stage != STAGE_FRAGMENT;
+            // A geometry stage's resources go to the slots its mesh function has for them; one it does not declare is not bound.
+            let moved = geometry.as_ref().filter(|_| nvn_stage == STAGE_GEOMETRY).map(|g| g.slots.clone());
+            let buffer_slot = |i: usize| moved.as_ref().map_or(Some(i), |m| geometry::slot(&m.buffers, i));
+            let texture_slot = |i: usize| moved.as_ref().map_or(Some(i), |m| geometry::slot(&m.textures, i));
+            let sampler_slot = |i: usize| moved.as_ref().map_or(Some(i), |m| geometry::slot(&m.samplers, i));
             // Storage buffers. The NVN driver keeps a 0x100-byte block of {u64 address, u32 size, pad} descriptors per
-            // hardware stage in cbuf 0, starting at 0x110 (vertex = block 0, fragment = block 4; inferred from shaders
+            // hardware stage in cbuf 0, starting at 0x110 (vertex = block 0, geometry = 3, fragment = 4; inferred from shaders
             // against the games' BindStorageBuffer calls). A shader may instead read a descriptor the game wrote
             // into one of its own uniform buffers.
-            let sb_block = 0x110 + 0x100 * if is_vs { 0 } else { 4 };
+            let sb_block = 0x110 + 0x100 * match nvn_stage {
+                STAGE_VERTEX => 0,
+                STAGE_GEOMETRY => 3,
+                _ => 4,
+            };
             let mut sb_descs: Vec<(usize, u64, u64)> = Vec::new(); // (cbuf0 byte offset, address, size)
                                                                    // p.sbufs holds the non-empty bindings of both stages in index order (DrawPacket::fill).
             for &(s, i, addr, size) in &p.sbufs {
@@ -925,7 +969,9 @@ impl Gfx {
                     }
                 };
                 if is_vs {
-                    env.cx.ec.vbuf(&enc, &buf, off, binding as usize);
+                    if let Some(i) = buffer_slot(binding as usize) {
+                        env.cx.ec.vbuf(&enc, &buf, off, i);
+                    }
                 } else {
                     env.cx.ec.fbuf(&enc, &buf, off, binding as usize);
                 }
@@ -986,7 +1032,9 @@ impl Gfx {
                 }
                 if let Some((buf, off)) = env.cx.support_cache.get(&key).cloned() {
                     if is_vs {
-                        env.cx.ec.vbuf(&enc, &buf, off, 0);
+                        if let Some(i) = buffer_slot(0) {
+                            env.cx.ec.vbuf(&enc, &buf, off, i);
+                        }
                     } else {
                         env.cx.ec.fbuf(&enc, &buf, off, 0);
                     }
@@ -1126,7 +1174,9 @@ impl Gfx {
             {
                 if let Some((buf, off)) = driver_cb(env) {
                     if is_vs {
-                        env.cx.ec.vbuf(&enc, &buf, off, 17);
+                        if let Some(i) = buffer_slot(17) {
+                            env.cx.ec.vbuf(&enc, &buf, off, i);
+                        }
                     } else {
                         env.cx.ec.fbuf(&enc, &buf, off, 17);
                     }
@@ -1326,7 +1376,9 @@ impl Gfx {
                     }
                 };
                 if is_vs {
-                    env.cx.ec.vbuf(&enc, &buf, off, binding as usize);
+                    if let Some(i) = buffer_slot(binding as usize) {
+                        env.cx.ec.vbuf(&enc, &buf, off, i);
+                    }
                 } else {
                     env.cx.ec.fbuf(&enc, &buf, off, binding as usize);
                 }
@@ -1420,15 +1472,17 @@ impl Gfx {
                     .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
                     .or_else(|| self.default_sampler(&mut *env.sh));
                 if is_vs {
-                    env.cx.ec.vtex(&enc, &tex, tb.binding as usize);
+                    if let Some(i) = texture_slot(tb.binding as usize) {
+                        env.cx.ec.vtex(&enc, &tex, i);
+                    }
                 } else {
                     env.cx.ec.ftex(&enc, &tex, tb.binding as usize);
                 }
                 if (tb.binding as usize) < EXTRA_SAMPLER_BASE {
                     if is_vs {
-                        env.cx
-                            .ec
-                            .vsamp(&enc, sampler.as_deref(), tb.binding as usize);
+                        if let Some(i) = sampler_slot(tb.binding as usize) {
+                            env.cx.ec.vsamp(&enc, sampler.as_deref(), i);
+                        }
                     } else {
                         env.cx
                             .ec
@@ -1440,7 +1494,9 @@ impl Gfx {
             }
             if let Some((buf, off)) = self.extra_sampler_buffer(&mut *env.cx, &extra_samplers) {
                 if is_vs {
-                    env.cx.ec.vbuf(&enc, &buf, off, EXTRA_SAMPLER_BUFFER);
+                    if let Some(i) = buffer_slot(EXTRA_SAMPLER_BUFFER) {
+                        env.cx.ec.vbuf(&enc, &buf, off, i);
+                    }
                 } else {
                     env.cx.ec.fbuf(&enc, &buf, off, EXTRA_SAMPLER_BUFFER);
                 }
@@ -1695,8 +1751,12 @@ impl Gfx {
         // Modes Metal lacks (line loops, fans, quads, quad strips, polygons, adjacency) draw as lists through generated indices.
         // Flat inputs: every line and triangle mode too, each primitive's provoking vertex leading.
         let flat = p.provoking_last && fs.is_some_and(|f| f.flat_inputs);
-        if crate::gpu::restart::drawn_as_list(mode, flat) {
-            let (v, instances, base_instance) = match call {
+        if let Some(g) = &geometry {
+            if let Some(op) = self.draw_geometry(env, p, g) {
+                enc.push(op);
+            }
+        } else if crate::gpu::restart::drawn_as_list(mode, flat) {
+            let (mut v, instances, base_instance) = match call {
                 DrawKind::Arrays { first, count, base_instance, instances } => (
                     crate::gpu::restart::list_indices(mode, flat, first.max(0) as u32..(first.max(0) + count.max(0)) as u32, None),
                     instances,
@@ -1708,6 +1768,9 @@ impl Gfx {
                     base_instance,
                 ),
             };
+            if !p.provoking_last {
+                crate::gpu::restart::first_vertex_leads(mode, &mut v);
+            }
             if !v.is_empty() && instances > 0 {
                 let bytes: &[u8] = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4);
                 if let Some((buf, off)) = env.cx.arena.alloc(&self.device, bytes) {

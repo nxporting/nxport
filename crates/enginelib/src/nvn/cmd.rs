@@ -187,9 +187,6 @@ pub enum Cmd {
     },
     /// nvnCommandBufferSetPointSize: rasterized point size when the vertex shader does not write one.
     SetPointSize(f32),
-    /// nvnCommandBufferSetProvokingVertexMode: whether flat inputs come from a primitive's last vertex (NVN's default,
-    /// LAST = 1) or its first (FIRST = 0).
-    SetProvokingVertexLast(bool),
     /// nvnCommandBufferDispatchCompute with the bound compute program.
     DispatchCompute {
         x: i32,
@@ -314,6 +311,11 @@ pub enum Cmd {
     /// nvnCommandBufferDrawTexture: `handle`'s texture, source rectangle `src` (x0, y0, x1, y1 in texels; mirrored when
     /// x0 > x1 or y0 > y1) drawn over `dst` (window pixels) into color target 0.
     DrawTexture { handle: u64, dst: [f32; 4], src: [f32; 4] },
+    /// nvnCommandBufferSetProvokingVertexMode: whether flat inputs come from a primitive's last vertex (NVN's default,
+    /// LAST = 1) or its first (FIRST = 0).
+    SetProvokingVertexLast(bool),
+    /// nvnCommandBufferSetLineWidth: width in pixels of line primitives (NVN's default is 1).
+    SetLineWidth(f32),
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
@@ -427,6 +429,7 @@ pub enum ModelItem {
     TexturesDeferred { stage: i32, first: i32, count: i32, handles: u64 },
     /// A compute dispatch with the bound compute program.
     Dispatch { x: i32, y: i32, z: i32 },
+    LineWidth(f32),
 }
 
 impl ModelItem {
@@ -446,6 +449,7 @@ impl ModelItem {
             ModelItem::UpdateUniform { addr, offset, ref data } => Cmd::UpdateUniformBuffer { addr, offset, data: data.clone() },
             ModelItem::RenderEnable(e) => Cmd::SetRenderEnable(e),
             ModelItem::PointSize(s) => Cmd::SetPointSize(s),
+            ModelItem::LineWidth(w) => Cmd::SetLineWidth(w),
             ModelItem::PrimitiveRestart { enable, index } => Cmd::SetPrimitiveRestart { enable, index },
             ModelItem::Barrier(bits) => Cmd::Barrier(bits),
             ModelItem::RenderEnableConditional { mode, counters } => Cmd::SetRenderEnableConditional { mode, counters },
@@ -1447,6 +1451,11 @@ pub unsafe extern "C" fn hle_typed_cb_SetPointSize(cmd: usize, size: f32) {
 pub unsafe extern "C" fn hle_typed_cb_SetProvokingVertexMode(cmd: usize, mode: u32) {
     crate::nvn::coverage::enter();
     rec!("nvnCommandBufferSetProvokingVertexMode", cmd, Cmd::SetProvokingVertexLast(mode as i32 != 0));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetLineWidth(cmd: usize, width: f32) {
+    crate::nvn::coverage::enter();
+    rec!("nvnCommandBufferSetLineWidth", cmd, Cmd::SetLineWidth(width));
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_DispatchCompute(cmd: usize, x: c_int, y: c_int, z: c_int) {

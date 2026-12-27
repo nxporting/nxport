@@ -582,7 +582,8 @@ fn scan(c: &mut Ctx) -> R<()> {
         for node in nodes_of(info, f.main_block) {
             let Some(o) = info.ast.as_operation(node) else { continue };
             let base = o.inst.base();
-            if (base == I::STORE || o.inst.is_atomic()) && o.storage_kind == StorageKind::StorageBuffer {
+            let thread_array = o.sources.first().copied().flatten().and_then(|b| info.ast.as_operand(b)).is_some_and(|b| is_geometry_array(b.value));
+            if (base == I::STORE || o.inst.is_atomic()) && o.storage_kind == StorageKind::StorageBuffer && !thread_array {
                 c.buffer_writes = true;
             }
             if o.inst.is_atomic() || base == I::IMAGE_ATOMIC {
@@ -757,6 +758,12 @@ pub fn texture_type(ty: SamplerType, component: &str, access: Option<&str>) -> R
     })
 }
 
+/// The arrays in thread memory a geometry stage reads and appends its vertices to.
+fn is_geometry_array(binding: i32) -> bool {
+    use crate::translation::geometry_mesh::{INPUT_BINDING, OUTPUT_BINDING};
+    binding == INPUT_BINDING || binding == OUTPUT_BINDING
+}
+
 fn builtin_param(v: IoVariable) -> R<(&'static str, &'static str, &'static str)> {
     use IoVariable as V;
     Ok(match v {
@@ -868,8 +875,7 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
         }
     }
     c.has_stage_in = !in_members.is_empty();
-    // A geometry stage runs as a Metal compute kernel (VtG-as-compute): no stage-in/out struct, it reads the capture
-    // buffer and writes the output storage buffers.
+    // A geometry stage has neither: its vertices are in arrays (translation/geometry_mesh.rs).
     c.has_stage_out = !matches!(stage, ShaderStage::Compute | ShaderStage::Geometry) && (!out_members.is_empty() || !out_builtins.is_empty());
     let e = c.entry.clone();
     if c.has_stage_out {
@@ -908,6 +914,11 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
             continue;
         }
         let s = struct_for_buffer(c, b, true)?;
+        if is_geometry_array(b.binding) {
+            let decl = format!("thread {s}& {}", b.name);
+            buffers.push((b.binding, g, decl.clone(), decl));
+            continue;
+        }
         buffers.push((b.binding, g, format!("{space} {s}& {} [[buffer({})]]", b.name, b.binding), format!("{space} {s}& {}", b.name)));
     }
     buffers.sort_by_key(|b| b.0);
@@ -1211,7 +1222,7 @@ fn emit_function(c: &mut Ctx, f: usize, io: &IoDecls) -> R<()> {
     if is_main {
         let kind = match c.stage {
             ShaderStage::Vertex => "vertex",
-            // A geometry stage is lowered to a compute kernel (Metal has no geometry stage).
+            // Taken as a function of a mesh function (metalshaderlib::geometry_mesh), not compiled by itself.
             ShaderStage::Geometry => "kernel",
             ShaderStage::Fragment => "fragment",
             _ => "kernel",

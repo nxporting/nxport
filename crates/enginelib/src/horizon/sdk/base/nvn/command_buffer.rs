@@ -139,7 +139,7 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnCommandBufferSetControlMemoryCallbackEnabled", func!(crate::nvn::api::hle_nvnCommandBufferSetControlMemoryCallbackEnabled(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetDebugLabel", func!(crate::nvn::api::hle_nvnCommandBufferSetDebugLabel(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetInnerTessellationLevels", func!(crate::nvn::api::hle_nvnCommandBufferSetInnerTessellationLevels(_, _, _, _, _, _))),
-    Entry("nvnCommandBufferSetLineWidth", func!(crate::nvn::api::hle_nvnCommandBufferSetLineWidth(_, _))),
+    Entry("nvnCommandBufferSetLineWidth", func!(crate::nvn::cmd::hle_typed_cb_SetLineWidth(_, _))),
     Entry("nvnCommandBufferSetMemoryCallback", func!(crate::nvn::api::hle_nvnCommandBufferSetMemoryCallback(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetMemoryCallbackData", func!(crate::nvn::api::hle_nvnCommandBufferSetMemoryCallbackData(_, _, _, _, _, _))),
     Entry("nvnCommandBufferSetOuterTessellationLevels", func!(crate::nvn::api::hle_nvnCommandBufferSetOuterTessellationLevels(_, _, _, _, _, _))),

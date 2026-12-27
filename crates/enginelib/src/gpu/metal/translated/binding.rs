@@ -1032,6 +1032,7 @@ pub(crate) fn is_depth_or_srgb(pf: MTLPixelFormat) -> bool {
 pub(crate) struct TexReuseKey {
     pub(crate) vs: usize,
     pub(crate) fs: usize,
+    pub(crate) gs: usize,
     pub(crate) handles: smallvec::SmallVec<[Option<u64>; 16]>,
     pub(crate) epochs: [u64; 4],
 }

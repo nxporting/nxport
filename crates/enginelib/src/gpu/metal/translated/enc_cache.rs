@@ -31,6 +31,9 @@ pub(crate) struct EncCache {
     pub(crate) bind_rec: Option<TinyRec>,
     /// Resources made resident for heap reads in this encoder (Op::Use), by pointer.
     pub(crate) heap_used: rustc_hash::FxHashSet<usize>,
+    /// A wide-line mesh pipeline was set after this cache's last reset: the vertex-stage bindings it recorded went to
+    /// the mesh stage, so none of it describes the render stages. The next pipeline() forgets everything.
+    pub(crate) mesh_taint: bool,
 }
 
 /// Bindings encode_draw made for a draw that runs as compute: (object, offset / none, index) per stage.
@@ -69,6 +72,7 @@ impl Default for EncCache {
             rec: None,
             bind_rec: None,
             heap_used: Default::default(),
+            mesh_taint: false,
         }
     }
 }
@@ -95,6 +99,9 @@ impl EncCache {
     ) {
         if self.rec.is_some() {
             return;
+        }
+        if self.mesh_taint {
+            *self = EncCache::default();
         }
         let k = ptr_of(Some(p));
         if self.pipe != k {

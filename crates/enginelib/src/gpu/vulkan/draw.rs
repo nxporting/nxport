@@ -434,8 +434,16 @@ impl Ctx {
         }
         let gkey = match gs {
             Some((gd, gc, gh)) => {
-                let gkey = hash(&(gh, self.stages[&(vd, vkey)].outputs));
-                if !self.stage(gd, gc, 4, GraphicsState::engine(), gkey, 4, None, false, true) {
+                // The stage's input primitive is the draw's.
+                let input = match topology {
+                    vk::PrimitiveTopology::POINT_LIST => InputTopology::Points,
+                    vk::PrimitiveTopology::LINE_LIST | vk::PrimitiveTopology::LINE_STRIP => InputTopology::Lines,
+                    vk::PrimitiveTopology::LINE_LIST_WITH_ADJACENCY | vk::PrimitiveTopology::LINE_STRIP_WITH_ADJACENCY => InputTopology::LinesAdjacency,
+                    vk::PrimitiveTopology::TRIANGLE_LIST_WITH_ADJACENCY | vk::PrimitiveTopology::TRIANGLE_STRIP_WITH_ADJACENCY => InputTopology::TrianglesAdjacency,
+                    _ => InputTopology::Triangles,
+                };
+                let gkey = hash(&(gh, self.stages[&(vd, vkey)].outputs, input as u32));
+                if !self.stage(gd, gc, 4, GraphicsState { topology: input, ..GraphicsState::engine() }, gkey, 4, None, false, true) {
                     return None;
                 }
                 Some((gd, gkey))
@@ -673,7 +681,7 @@ impl Ctx {
                 return None;
             }
             if self.st.first_provokes {
-                crate::gpu::restart::quads_from_first(mode, &mut v);
+                crate::gpu::restart::first_vertex_leads(mode, &mut v);
             }
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4);
             let (buf, off) = self.arena.copy(&self.dev, bytes)?;
@@ -2311,6 +2319,7 @@ impl Ctx {
             for f in [factor, units, clamp] {
                 hs.write_u32(f.to_bits());
             }
+            hs.write_u32(self.st.line_width.to_bits());
             hs.finish()
         };
         if self.dynamic_memo == Some(key) {
@@ -2320,6 +2329,11 @@ impl Ctx {
         let [r, vm, wm] = self.st.stencil;
         let blend = self.st.blend_color;
         let (factor, units, clamp) = self.st.polygon_offset;
+        // Widths the device does not support are clamped to its range; without wideLines every line is one pixel wide.
+        let line_width = self.dev.wide_lines.then(|| {
+            let [lo, hi] = self.dev.limits.line_width_range;
+            self.st.line_width.clamp(lo, hi.max(lo))
+        });
         self.rec.cmd(move |d, cb| {
             let d = &d.device;
             d.cmd_set_viewport(cb, 0, &[vp]);
@@ -2331,6 +2345,9 @@ impl Ctx {
             }
             d.cmd_set_blend_constants(cb, &blend);
             d.cmd_set_depth_bias(cb, units, clamp, factor);
+            if let Some(w) = line_width {
+                d.cmd_set_line_width(cb, w);
+            }
         });
     }
 }

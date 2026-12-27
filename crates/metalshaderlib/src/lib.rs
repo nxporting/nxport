@@ -6,6 +6,7 @@
 pub const SOURCE_HASH: &str = env!("METALSHADERLIB_SOURCE_HASH");
 
 pub mod flat_inputs;
+pub mod geometry_mesh;
 pub mod msl_specialize;
 pub mod source_pack;
 pub mod tiny_kernels;

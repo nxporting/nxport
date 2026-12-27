@@ -55,7 +55,7 @@ fn debug() -> bool {
 
 pub const MARKER: &str = "\n#ifndef TK_COMMON";
 
-const COMMON: &str = r#"
+pub(crate) const COMMON: &str = r#"
 #ifndef TK_COMMON
 #define TK_COMMON
 struct tk_FParams {
@@ -633,8 +633,8 @@ TK_CLEAR_UNCOVERED        }
     Some(k)
 }
 
-/// Appends `tkv_<entry>` to a translated vertex stage (see module docs). None: no kernel.
-pub fn vertex_kernel(msl: &str) -> Option<String> {
+/// Takes a translated vertex stage apart. None: its body cannot run outside a vertex function.
+pub(crate) fn parse_vertex(msl: &str) -> Option<VertexParts> {
     let (ret, name, params, b0, b1) = entry(msl, "vertex")?;
     let (body_owned, heap_samplers) = heap_samplers_as_params(&msl[b0..b1])?;
     let body = body_owned.as_str();
@@ -715,6 +715,32 @@ pub fn vertex_kernel(msl: &str) -> Option<String> {
     if outs.iter().any(|o| o.2 > 31) {
         return None;
     }
+    Some(VertexParts { ret, name, body: body.to_string(), pass_decls: pass.iter().map(|p| (p.decl.clone(), p.attr.clone(), p.name.clone())).collect(), in_ty, vid_name, iid_name, bv_name, bi_name, attrs, outs, pos })
+}
+
+/// A vertex entry point taken apart: its body (as an inline function once wrapped), resource parameters, inputs
+/// (type, member, location, function constant) and outputs (type, member, user location).
+pub(crate) struct VertexParts {
+    pub ret: String,
+    pub name: String,
+    pub body: String,
+    pub pass_decls: Vec<(String, String, String)>,
+    pub in_ty: Option<String>,
+    pub vid_name: Option<String>,
+    pub iid_name: Option<String>,
+    pub bv_name: Option<String>,
+    pub bi_name: Option<String>,
+    pub attrs: Vec<(String, String, usize, Option<String>)>,
+    pub outs: Vec<(String, String, usize)>,
+    pub pos: String,
+}
+
+/// Appends `tkv_<entry>` to a translated vertex stage (see module docs). None: no kernel.
+pub fn vertex_kernel(msl: &str) -> Option<String> {
+    let VertexParts { ret, name, body, pass_decls, in_ty, vid_name, iid_name, bv_name, bi_name, attrs, outs, pos } = parse_vertex(msl)?;
+    let body = body.as_str();
+    let pass: Vec<Param> = pass_decls.iter().map(|(d, a, n)| Param { decl: d.clone(), attr: a.clone(), name: n.clone() }).collect();
+    let pass: Vec<&Param> = pass.iter().collect();
     let mut decls: Vec<String> = pass.iter().map(|p| p.decl.clone()).collect();
     let mut args: Vec<String> = pass.iter().map(|p| p.name.clone()).collect();
     if let Some(v) = &vid_name {
@@ -796,4 +822,156 @@ fn width(ty: &str) -> Option<usize> {
 /// Swizzle taking a value of this type from a four-component one.
 fn swizzle(ty: &str) -> Option<&'static str> {
     Some(match width(ty)? { 1 => ".x", 2 => ".xy", 3 => ".xyz", _ => "" })
+}
+
+/// Segments one wide-line mesh threadgroup expands (one thread each; four vertices and two triangles per segment).
+pub const WL_SEGMENTS: usize = 32;
+/// Threadgroups along x of a wide-line draw's grid: the segment group number is y * WL_GROUPS_X + x.
+pub const WL_GROUPS_X: usize = 1024;
+
+const WIDE_COMMON: &str = r#"
+#ifndef WL_COMMON
+#define WL_COMMON
+struct wl_Params {
+    float2 viewport;     // pixels
+    float half_width;    // pixels
+    uint strip;          // 1: line strip, 0: line list
+    uint segments;
+    uint pad[3];
+};
+#endif
+"#;
+
+/// A mesh function `wlm_<entry>` that draws the stage's line primitives as quads of the given width: per segment the
+/// vertex body runs for both ends, the ends are clipped to w > 0 and the quad is offset by half the width in window
+/// space (the line's rectangle, as for wide lines in Vulkan). Vertex fetch, parameters and buffers follow the tiny
+/// kernels (tk_VParams at buffer 27; streams 0 / 1 at buffers 30 / 29, the index buffer at 28, wl_Params at 26).
+/// Fragment inputs match the vertex outputs by user location. None when the stage's vertex function cannot be used
+/// that way (see parse_vertex) or writes outputs the mesh vertex type lacks (layer, viewport index).
+pub fn wide_line_mesh(msl: &str) -> Option<String> {
+    let VertexParts { ret, name, body, pass_decls, in_ty, vid_name, iid_name, bv_name, bi_name, attrs, outs, pos } = parse_vertex(msl)?;
+    // The mesh function binds streams and the index at 28..30; stage resources there would collide.
+    if pass_decls.iter().any(|(_, a, _)| (26..=30).any(|i| a.contains(&format!("buffer({})", i)))) {
+        return None;
+    }
+    // Layer / viewport index outputs are per-primitive in a mesh.
+    if struct_body(msl, &ret)?.lines().any(|l| l.contains("render_target_array_index") || l.contains("viewport_array_index")) {
+        return None;
+    }
+    let mut decls: Vec<String> = pass_decls.iter().map(|p| p.0.clone()).collect();
+    let mut args: Vec<String> = pass_decls.iter().map(|p| p.2.clone()).collect();
+    if let Some(v) = &vid_name {
+        decls.push(format!("uint {}", v));
+        args.push("tk_vid".into());
+    }
+    if let Some(i) = &iid_name {
+        decls.push(format!("uint {}", i));
+        args.push("tk_iid".into());
+    }
+    if let Some(b) = &bv_name {
+        decls.push(format!("uint {}", b));
+        args.push("uint(tv.base_vertex)".into());
+    }
+    if let Some(b) = &bi_name {
+        decls.push(format!("uint {}", b));
+        args.push("tv.base_instance".into());
+    }
+    let in_param = in_ty.as_ref().map(|t| format!("{} in{}", t, if decls.is_empty() { "" } else { ", " })).unwrap_or_default();
+    let in_arg = if in_ty.is_some() { format!("tk_in{}", if args.is_empty() { "" } else { ", " }) } else { String::new() };
+    let mut k = String::new();
+    k.push_str(COMMON);
+    k.push_str(WIDE_COMMON);
+    k.push_str(&format!("\nstatic inline {} {}_wlbody({}{})\n{}\n", ret, name, in_param, decls.join(", "), body));
+    // Mesh vertex type: the position and the user outputs.
+    k.push_str(&format!("struct {}_wlv\n{{\n    float4 position [[position]];\n", name));
+    for (oty, m, loc) in &outs {
+        k.push_str(&format!("    {} {} [[user(locn{})]];\n", oty, m, loc));
+    }
+    k.push_str("};\n");
+    k.push_str(&format!("using {n}_wlmesh = metal::mesh<{n}_wlv, void, {v}, {p}, metal::topology::triangle>;\n", n = name, v = WL_SEGMENTS * 4, p = WL_SEGMENTS * 2));
+    let mut kparams: Vec<String> = vec![format!("{}_wlmesh m", name)];
+    kparams.extend(pass_decls.iter().map(|p| format!("{} {}", p.0, p.1)));
+    kparams.push("constant tk_VParams& tv [[buffer(27)]]".into());
+    kparams.push("constant wl_Params& wp [[buffer(26)]]".into());
+    kparams.push("const device uchar* tk_s0 [[buffer(30)]]".into());
+    kparams.push("const device uchar* tk_s1 [[buffer(29)]]".into());
+    kparams.push("const device uchar* wl_idx [[buffer(28)]]".into());
+    kparams.push("uint3 wl_gid [[threadgroup_position_in_grid]]".into());
+    kparams.push("uint wl_lane [[thread_index_in_threadgroup]]".into());
+    k.push_str(&format!("\n[[mesh, max_total_threads_per_threadgroup({})]]\nvoid wlm_{}({})\n{{\n", WL_SEGMENTS, name, kparams.join(", ")));
+    k.push_str(&format!(r#"    uint wl_group = wl_gid.y * {gx}u + wl_gid.x;
+    uint wl_first = wl_group * {seg}u;
+    if (wl_lane == 0) m.set_primitive_count(min(uint({seg}), wp.segments - min(wp.segments, wl_first)) * 2u);
+    uint wl_seg = wl_first + wl_lane;
+    if (wl_seg >= wp.segments) return;
+    uint tk_iid = tv.base_instance + wl_gid.z;
+    {ret} wl_o[2];
+    bool wl_live = true;
+    for (uint wl_e = 0; wl_e < 2; wl_e++) {{
+        uint wl_k = (wp.strip != 0 ? wl_seg : wl_seg * 2u) + wl_e;
+        uint tk_vid;
+        if (tv.index_type == 0) tk_vid = tv.first + wl_k;
+        else if (tv.index_type == 2) tk_vid = uint(((const device ushort*)wl_idx)[tv.first + wl_k]);
+        else {{
+            tk_vid = ((const device uint*)wl_idx)[tv.first + wl_k];
+            if (tk_vid == 0xFFFFFFFFu) wl_live = false;
+        }}
+        tk_vid = uint(int(tk_vid) + tv.base_vertex);
+"#, gx = WL_GROUPS_X, seg = WL_SEGMENTS, ret = ret));
+    if let Some(ty) = &in_ty {
+        k.push_str(&format!("        {} tk_in;\n", ty));
+        for (aty, m, loc, fc) in &attrs {
+            let f = match aty.as_str() { t if t.starts_with("uint") => "tk_fetch_u", t if t.starts_with("int") => "tk_fetch_i", _ => "tk_fetch_f" };
+            let fetch = format!("{f}((tv.attr[{l}].stream == 0 ? tk_s0 : tk_s1) + tv.attr[{l}].offset + tv.attr[{l}].stride * tk_vid, tv.attr[{l}].format)", f = f, l = loc);
+            match fc {
+                Some(c) => k.push_str(&format!("        if ({}) tk_in.{} = {};\n", c, m, fetch)),
+                None => k.push_str(&format!("        tk_in.{} = {};\n", m, fetch)),
+            }
+        }
+    }
+    k.push_str(&format!("        wl_o[wl_e] = {}_wlbody({}{});\n    }}\n", name, in_arg, args.join(", ")));
+    // Clip both ends to w > 0 (the rasterizer clips the rest), then offset in window space.
+    k.push_str(&format!(r#"    float4 wl_p0 = wl_o[0].{pos};
+    float4 wl_p1 = wl_o[1].{pos};
+    const float wl_wmin = 1.0 / 16777216.0;
+    if (!(wl_p0.w > wl_wmin || wl_p1.w > wl_wmin)) wl_live = false;
+    float wl_t0 = 0.0, wl_t1 = 1.0;
+    if (wl_live) {{
+        if (wl_p0.w <= wl_wmin) wl_t0 = (wl_wmin - wl_p0.w) / (wl_p1.w - wl_p0.w);
+        if (wl_p1.w <= wl_wmin) wl_t1 = (wl_wmin - wl_p0.w) / (wl_p1.w - wl_p0.w);
+    }}
+    float4 wl_c[2] = {{ mix(wl_p0, wl_p1, wl_t0), mix(wl_p0, wl_p1, wl_t1) }};
+    float2 wl_s0 = wl_c[0].xy / wl_c[0].w * 0.5 * wp.viewport;
+    float2 wl_s1 = wl_c[1].xy / wl_c[1].w * 0.5 * wp.viewport;
+    float2 wl_d = wl_s1 - wl_s0;
+    float wl_len = length(wl_d);
+    if (!(wl_len > 0.0) || !isfinite(wl_len)) wl_live = false;
+    float2 wl_n = wl_live ? float2(-wl_d.y, wl_d.x) / wl_len * wp.half_width * 2.0 / wp.viewport : float2(0.0);
+"#, pos = pos));
+    // Per end: varyings interpolated to the clipped point (floats; integers keep the end's value), position offset
+    // by +- the normal scaled by w.
+    k.push_str(&format!("    uint wl_vbase = wl_lane * 4u;\n    for (uint wl_e = 0; wl_e < 2; wl_e++) {{\n        float wl_t = wl_e == 0 ? wl_t0 : wl_t1;\n        {n}_wlv wl_v;\n", n = name));
+    for (oty, m, _) in &outs {
+        if scalar(oty)? == "float" {
+            k.push_str(&format!("        wl_v.{m} = mix(wl_o[0].{m}, wl_o[1].{m}, wl_t);\n", m = m));
+        } else {
+            k.push_str(&format!("        wl_v.{m} = wl_o[wl_e].{m};\n", m = m));
+        }
+    }
+    k.push_str(r#"        for (uint wl_side = 0; wl_side < 2; wl_side++) {
+            float4 wl_q = wl_live ? wl_c[wl_e] : float4(0.0, 0.0, 0.0, 1.0);
+            wl_q.xy += (wl_side == 0 ? -wl_n : wl_n) * wl_q.w;
+            wl_v.position = wl_q;
+            m.set_vertex(wl_vbase + wl_e * 2u + wl_side, wl_v);
+        }
+    }
+    // Corners: 0 / 1 at the first end, 2 / 3 at the last. Flat inputs come from the segment's first vertex, which is the
+    // provoking one (gpu::restart::list_indices): a triangle takes them from its first index.
+    uint wl_ib = wl_lane * 6u;
+    uchar wl_b = uchar(wl_vbase);
+    m.set_index(wl_ib + 0u, uchar(wl_b + 0)); m.set_index(wl_ib + 1u, uchar(wl_b + 1)); m.set_index(wl_ib + 2u, uchar(wl_b + 2));
+    m.set_index(wl_ib + 3u, uchar(wl_b + 1)); m.set_index(wl_ib + 4u, uchar(wl_b + 3)); m.set_index(wl_ib + 5u, uchar(wl_b + 2));
+}
+"#);
+    Some(k)
 }

@@ -206,9 +206,14 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
     out
 }
 
-/// Splits the quads of `list` (emulated_indices of quads or quad strips) along the diagonal through the quad's first
-/// vertex, which then leads both triangles: where flat inputs come from the first vertex (NVN's provoking vertex FIRST).
-pub fn quads_from_first(mode: i32, list: &mut [u32]) {
+/// Puts the vertex flat inputs come from under NVN's provoking vertex FIRST at the head of each triangle of `list`
+/// (emulated_indices of `mode`): a quad is split along the diagonal through its first vertex, which leads both halves; a
+/// fan's triangle takes its second vertex, not the fan's centre (GL's table), and keeps its winding.
+pub fn first_vertex_leads(mode: i32, list: &mut [u32]) {
+    if mode == 6 {
+        list.chunks_exact_mut(3).for_each(|t| t.rotate_left(1));
+        return;
+    }
     for t in list.chunks_exact_mut(6) {
         // The quad's vertices in the order around it.
         let [a, b, c, d] = match mode {
@@ -317,6 +322,38 @@ pub fn provoking_last_indices(mode: i32, vertices: impl Iterator<Item = u32>, re
     out
 }
 
+/// An indexed draw's guest indices as a geometry stage takes them, without the base vertex: as they are without restart;
+/// with it, whole primitives only and strips, loops and fans as lists, each triangle's vertices in the order the stage sees.
+pub unsafe fn input_elements(mode: i32, index_type: i32, addr: u64, count: i32, restart: Option<u32>) -> Vec<u32> {
+    let values = guest_elements(index_type, addr, count);
+    match restart {
+        Some(r) => input_lists(mode, &values, r),
+        None => values,
+    }
+}
+
+fn input_lists(mode: i32, values: &[u32], restart: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    for s in values.split(|&v| v == restart) {
+        let n = s.len();
+        let whole = |k: usize| &s[..n / k * k];
+        match mode {
+            1 => out.extend_from_slice(whole(2)),
+            2 if n >= 2 => (0..n).for_each(|i| out.extend([s[i], s[(i + 1) % n]])),
+            3 => s.windows(2).for_each(|w| out.extend_from_slice(w)),
+            4 => out.extend_from_slice(whole(3)),
+            5 => s.windows(3).enumerate().for_each(|(i, w)| out.extend(if i & 1 == 0 { [w[0], w[1], w[2]] } else { [w[1], w[0], w[2]] })),
+            6 => (1..n.saturating_sub(1)).for_each(|i| out.extend([s[0], s[i], s[i + 1]])),
+            10 => out.extend_from_slice(whole(4)),
+            11 => s.windows(4).for_each(|w| out.extend_from_slice(w)),
+            12 => out.extend_from_slice(whole(6)),
+            0 => out.extend_from_slice(s),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// emulated_indices of an indexed draw's guest indices, with the base vertex added (32-bit output).
 pub unsafe fn emulated_elements(
     mode: i32,
@@ -327,6 +364,13 @@ pub unsafe fn emulated_elements(
     base_vertex: i32,
     flat: bool,
 ) -> Vec<u32> {
+    let values = guest_elements(index_type, addr, count);
+    let rebase = |v: u32| (v as i64 + base_vertex as i64).clamp(0, u32::MAX as i64 - 1) as u32;
+    list_indices(mode, flat, values.into_iter(), restart).into_iter().map(rebase).collect()
+}
+
+/// An indexed draw's guest indices as 32-bit ones.
+unsafe fn guest_elements(index_type: i32, addr: u64, count: i32) -> Vec<u32> {
     if addr < 0x10000 || count <= 0 {
         return Vec::new();
     }
@@ -336,14 +380,24 @@ pub unsafe fn emulated_elements(
         let v = held.as_deref().unwrap_or_else(|| unsafe { std::slice::from_raw_parts(addr as *const T, n) });
         v.iter().map(|&x| x.into()).collect()
     }
-    let values: Vec<u32> = match index_type {
+    match index_type {
         0 => widen::<u8>(addr, n),
         1 => widen::<u16>(addr, n),
         2 => widen::<u32>(addr, n),
-        _ => return Vec::new(),
-    };
-    let rebase = |v: u32| (v as i64 + base_vertex as i64).clamp(0, u32::MAX as i64 - 1) as u32;
-    list_indices(mode, flat, values.into_iter(), restart).into_iter().map(rebase).collect()
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::input_lists;
+
+    #[test]
+    fn restarts_end_strips() {
+        assert_eq!(input_lists(5, &[0, 1, 2, 3, 9, 4, 5, 6], 9), [0, 1, 2, 2, 1, 3, 4, 5, 6]);
+        assert_eq!(input_lists(4, &[0, 1, 9, 2, 3, 4], 9), [2, 3, 4]);
+        assert_eq!(input_lists(3, &[0, 1, 2, 9, 3], 9), [0, 1, 1, 2]);
+    }
 }
 
 #[cfg(test)]
@@ -367,17 +421,18 @@ mod emulated_tests {
 
 #[cfg(test)]
 mod provoking_tests {
-    use super::{emulated_indices, provoking_last_indices as p, quads_from_first};
+    use super::{emulated_indices, provoking_last_indices as p, first_vertex_leads};
 
     #[test]
-    fn quads_split_from_their_first_vertex() {
+    fn first_vertex_leads_quads_and_fans() {
         let split = |mode, n| {
             let mut v = emulated_indices(mode, 0..n, None);
-            quads_from_first(mode, &mut v);
+            first_vertex_leads(mode, &mut v);
             v
         };
         assert_eq!(split(7, 8), [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
         assert_eq!(split(8, 6), [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]);
+        assert_eq!(split(6, 5), [1, 2, 0, 2, 3, 0, 3, 4, 0]);
         assert_eq!(split(2, 3), emulated_indices(2, 0..3, None));
     }
 

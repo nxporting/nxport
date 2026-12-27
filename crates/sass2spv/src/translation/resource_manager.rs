@@ -49,15 +49,10 @@ pub struct ResourceManager {
     pub local_memory_id: i32,
     pub shared_memory_id: i32,
     pub properties: ShaderProperties,
-    /// Set for a vertex / geometry stage lowered to compute (VtG-as-compute). None otherwise.
-    pub reservations: Option<crate::translation::vtg_compute::GeoReservations>,
-    /// Geometry-as-compute staging: the current output vertex's words, and the per-invocation output vertex / index
-    /// counters (crate::translation::vtg_compute). -1 when not a geometry-as-compute stage.
-    pub local_vertex_data_memory_id: i32,
-    pub local_geo_output_vertex_count_id: i32,
-    pub local_geo_output_index_count_id: i32,
-    /// Geometry-as-compute: the input-primitive vertex remap table (local memory), indexed by the primitive's vertex.
-    pub local_topology_remap_memory_id: i32,
+    /// Set for a geometry stage lowered to arrays in thread memory (translation/geometry_mesh.rs).
+    pub geometry_mesh: Option<crate::translation::geometry_mesh::GeometryMesh>,
+    /// The local memory holding the words of the vertex such a stage is building, or -1.
+    pub geometry_vertex_memory_id: i32,
 }
 
 pub fn shader_stage_prefix(stage: ShaderStage) -> &'static str {
@@ -82,11 +77,8 @@ impl ResourceManager {
             local_memory_id: -1,
             shared_memory_id: -1,
             properties: ShaderProperties::default(),
-            reservations: None,
-            local_vertex_data_memory_id: -1,
-            local_geo_output_vertex_count_id: -1,
-            local_geo_output_index_count_id: -1,
-            local_topology_remap_memory_id: -1,
+            geometry_mesh: None,
+            geometry_vertex_memory_id: -1,
         };
         rm.properties.add_or_update_constant_buffer(BufferDefinition {
             layout: BufferLayout::Std140,
@@ -111,51 +103,24 @@ impl ResourceManager {
         };
     }
 
-    /// Set up a geometry stage to run as a Metal compute kernel (VtG-as-compute): build the binding reservations from
-    /// the stage's input (captured VS output) and output I/O usage, and allocate the local-memory arrays the transform
-    /// stages its output vertex and counters in. Call before run_pass. The storage buffers / VertexInfo cbuf are
-    /// declared separately (declare_vtg_compute_buffers). `max_input_vertices` is the input primitive's vertex count.
-    pub fn setup_vtg_compute(
-        &mut self,
-        input: Option<crate::translation::definitions::IoUsage>,
-        output: crate::translation::definitions::IoUsage,
-        host_viewport_index: bool,
-        host_viewport_mask: bool,
-        max_input_vertices: i32,
-    ) {
-        use crate::translation::properties::MemoryDefinition;
-        let r = crate::translation::vtg_compute::GeoReservations::new(input, output, host_viewport_index, host_viewport_mask);
-        let out_words = r.output_size_per_invocation.max(1);
-        let (vinfo, vout, vb, ib) = (
-            r.vertex_info_cb_binding,
-            r.vertex_output_sb_binding,
-            r.geometry_vertex_output_sb_binding,
-            r.geometry_index_output_sb_binding,
-        );
-        self.reservations = Some(r);
-        // The vertex-state constant buffer (the kernels read the vertex count from field 0) and the three storage buffers:
-        // the VS-capture records, and the geometry stage's output vertices and indices (runtime uint arrays).
-        self.properties.add_or_update_constant_buffer(BufferDefinition {
-            layout: BufferLayout::Std140,
-            set: 0,
-            binding: vinfo,
-            name: "vtg_vertex_info".into(),
-            ty: StructureType { fields: vec![StructureField::new(AggregateType::ARRAY | AggregateType::U32, "vertex_counts", 4)] },
-        });
-        for (binding, name) in [(vout, "vtg_vertex_output"), (vb, "vtg_geo_vertex_output"), (ib, "vtg_geo_index_output")] {
+    /// Lowers a geometry stage to the arrays of translation/geometry_mesh.rs (transforms::geometry_to_arrays).
+    pub fn set_geometry_mesh(&mut self, g: crate::translation::geometry_mesh::GeometryMesh) {
+        use crate::translation::geometry_mesh::{INPUT_BINDING, OUTPUT_BINDING};
+        for (binding, name, words) in [(INPUT_BINDING, "gs_in", g.input_words()), (OUTPUT_BINDING, "gs_out", g.output_words())] {
             self.properties.add_or_update_storage_buffer(BufferDefinition {
                 layout: BufferLayout::Std430,
                 set: 0,
                 binding,
                 name: name.into(),
-                ty: StructureType { fields: vec![StructureField::new(AggregateType::ARRAY | AggregateType::U32, "data", 0)] },
+                ty: StructureType { fields: vec![StructureField::new(AggregateType::ARRAY | AggregateType::U32, "data", words)] },
             });
         }
-        let u32_array = |len: i32| MemoryDefinition { name: "gs_local", ty: AggregateType::ARRAY | AggregateType::U32, array_length: len.max(1) };
-        self.local_vertex_data_memory_id = self.properties.add_local_memory(MemoryDefinition { name: "gs_vertex_data", ..u32_array(out_words) });
-        self.local_geo_output_vertex_count_id = self.properties.add_local_memory(MemoryDefinition { name: "gs_out_vertex_count", ..u32_array(1) });
-        self.local_geo_output_index_count_id = self.properties.add_local_memory(MemoryDefinition { name: "gs_out_index_count", ..u32_array(1) });
-        self.local_topology_remap_memory_id = self.properties.add_local_memory(MemoryDefinition { name: "gs_topology_remap", ..u32_array(max_input_vertices) });
+        self.geometry_vertex_memory_id = self.properties.add_local_memory(MemoryDefinition {
+            name: "gs_vertex",
+            ty: AggregateType::ARRAY | AggregateType::U32,
+            array_length: g.output.len() as i32,
+        });
+        self.geometry_mesh = Some(g);
     }
 
     pub fn set_current_shared_memory(&mut self, size: i32, is_used: bool) {

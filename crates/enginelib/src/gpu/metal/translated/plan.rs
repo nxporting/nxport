@@ -145,7 +145,7 @@ impl Gfx {
         // With asynchronous pipelines, a draw in an open pass whose targets are drawn every frame is skipped while one of
         // its stages is still being translated (the next frame draws it), as while its pipeline compiles; other draws wait.
         // Not in a traced frame: the capture must show what the frame draws.
-        let may_skip = super::pipelines::async_pipelines() && !super::tracing_frame() && !draw_details() && !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() && st.enc_recur;
+        let may_skip = super::pipelines::async_pipelines() && !super::tracing_frame() && !draw_details() && !st.rasterizer_discard && !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() && st.enc_recur;
         let lookup = |p: usize| -> Result<Option<std::sync::Arc<Vec<super::programs::StageCode>>>, ()> {
             if !may_skip {
                 return Ok(super::programs::stages(p));
@@ -194,7 +194,8 @@ impl Gfx {
             warn_once(format!("novs-{:x}", program), format!("program 0x{:x} has no translated vertex stage (shader cache miss?): its draws are skipped", program));
             return Err(false);
         };
-        // Any stage we have no translation for (geometry, tessellation, or a failed one): the draw is skipped.
+        let gs_code = stages.iter().find(|s| s.cached.is_some_and(|c| c.kind == StageKind::Geometry));
+        // Any stage we have no translation for (tessellation, or a failed one): the draw is skipped.
         if stages.iter().any(|s| s.cached.is_none())
             || (fprog != Some(program) && fstages.iter().any(|s| s.cached.is_none()))
         {
@@ -244,6 +245,18 @@ impl Gfx {
         }
         let vs = vs_code.cached.unwrap();
         let fs = fs_code.and_then(|s| s.cached);
+        let gs = gs_code.and_then(|s| s.cached);
+        let vertex_only = st.rasterizer_discard;
+        if vertex_only {
+            if gs.is_some() {
+                warn_once(format!("discard-gs-{program:x}"), format!("program {program:#x}: draws of a geometry stage with rasterizer discard are not made"));
+                return Err(true);
+            }
+            if vs.sbuffers.iter().all(|s| vs.sb_readonly.contains(&s.0)) {
+                return Err(true);
+            }
+        }
+        let fs = fs.filter(|_| !vertex_only);
         super::trace_trigger_check(&[vs.entry.as_str(), fs.map_or("", |f| f.entry.as_str())]);
         // Debug: --skip-shader=s_<hash>,... drops every draw whose vertex or fragment entry is listed.
         static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -300,7 +313,7 @@ impl Gfx {
         // The pass's resolved targets are reused while it stays open and SetRenderTargets did not run.
         // Shared (Arc), not copied: the targets, formats and pass key are ~600 bytes and a retain per texture per draw.
         let (rts, targetless): (std::sync::Arc<super::CachedPassRts>, Option<(usize, usize)>) =
-            if !st.rts_dirty && st.enc.is_some() && st.cached_rts.is_some() {
+            if !st.rts_dirty && !vertex_only && st.enc.is_some() && st.cached_rts.is_some() {
                 (st.cached_rts.clone().unwrap(), None)
             } else {
                 let mut demoted = false;
@@ -310,7 +323,7 @@ impl Gfx {
                         smallvec::SmallVec::new();
                     let mut bc: smallvec::SmallVec<[(Tex, Tex, usize); 1]> =
                         smallvec::SmallVec::new();
-                    let ncolors = st.colors.len().min(8);
+                    let ncolors = if vertex_only { 0 } else { st.colors.len().min(8) };
                     for i in 0..ncolors {
                         let rt = &st.colors[i].clone();
                         if rt.texture == 0 {
@@ -341,7 +354,7 @@ impl Gfx {
                         }
                     }
                     let depth_tex = match st.depth {
-                        Some(d) if d.texture != 0 => {
+                        Some(d) if d.texture != 0 && !vertex_only => {
                             self.target_texture(&mut st.tc, d.texture).map(|t| (t, d))
                         }
                         _ => None,
@@ -375,7 +388,9 @@ impl Gfx {
                 // pass of explicit size; the viewport (or scissor) gives the size. Skipping these draws would report 0 samples,
                 // and the game would cull whatever the queries guard.
                 let targetless: Option<(usize, usize)> =
-                    if color_texs.is_empty() && depth_tex.is_none() {
+                    if vertex_only {
+                        Some((1, 1))
+                    } else if color_texs.is_empty() && depth_tex.is_none() {
                         let size = st
                             .viewport
                             .map(|(x, y, w, h)| {
@@ -488,7 +503,7 @@ impl Gfx {
                     .chain(
                         targetless
                             .iter()
-                            .flat_map(|&(w, h)| [0x7A46_0000u64, w as u64, h as u64]),
+                            .flat_map(|&(w, h)| [if vertex_only { super::VERTEX_ONLY_PASS } else { 0x7A46_0000u64 }, w as u64, h as u64]),
                     )
                     .collect();
                 let target_size = color_texs
@@ -577,6 +592,7 @@ impl Gfx {
         let mut key = TexReuseKey {
             vs: vs as *const CachedStage as usize,
             fs: fs.map_or(0, |f| f as *const CachedStage as usize),
+            gs: gs.map_or(0, |g| g as *const CachedStage as usize),
             handles: smallvec::SmallVec::new(),
             epochs: [
                 crate::nvn::api::tex_table_epoch(),
@@ -585,7 +601,7 @@ impl Gfx {
                 super::presented_frames(),
             ],
         };
-        for (nvn_stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs)] {
+        for (nvn_stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs), (STAGE_GEOMETRY, gs)] {
             let Some(cached) = cached else { continue };
             for tb in &cached.textures {
                 key.handles.push(super::binding::texture_handle(st, nvn_stage, tb));
@@ -598,7 +614,7 @@ impl Gfx {
             TEX_REUSE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         } else {
             let twins_before = st.tc.twin_uses;
-            for (nvn_stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs)] {
+            for (nvn_stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs), (STAGE_GEOMETRY, gs)] {
                 let Some(cached) = cached else { continue };
                 for tb in &cached.textures {
                     let (t, samp, root) = self.bound_texture_root(st, nvn_stage, tb);
@@ -630,7 +646,7 @@ impl Gfx {
             fs = super::outline::stage(&self.device);
         }
         let mut tile = false;
-        if super::tile_feedback::active() && st.enc.is_some() && st.enc_fb_epoch != st.fb_epoch && !y_negate() {
+        if gs.is_none() && super::tile_feedback::active() && st.enc.is_some() && st.enc_fb_epoch != st.fb_epoch && !y_negate() {
             if let (Some(f), Some(fc)) = (fs, fs_code) {
                 let depth = depth_tex.as_ref().map(|(t, _)| t);
                 if let Some(map) = self.tile_map(st, &color_texs, depth, &resolved) {
@@ -654,9 +670,8 @@ impl Gfx {
         self.depth_feedback(st, depth_tex.as_ref().map(|(t, _)| t), &mut resolved);
 
         // Tiny passes as compute: no render pass for this draw.
-        if let Some(tp) =
-            self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved)
-        {
+        let tiny = if gs.is_none() { self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved) } else { None };
+        if let Some(tp) = tiny {
             pkt.fill(
                 st,
                 mode,
@@ -666,6 +681,7 @@ impl Gfx {
                 fs,
                 vs_code,
                 fs_code,
+                gs_code,
                 Some(resolved),
                 target_size,
                 target_scale,
@@ -1041,6 +1057,7 @@ impl Gfx {
             fs,
             vs_code,
             fs_code,
+            gs_code,
             resolved_tex,
             target_size,
             target_scale,
@@ -1070,7 +1087,7 @@ impl Gfx {
             st.ubo_epoch_plan = epoch;
             st.ubo_plan_epoch += 1;
         }
-        for (si, (stage, cached)) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, pkt.fs)]
+        for (si, (stage, cached)) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, pkt.fs), (STAGE_GEOMETRY, pkt.gs)]
             .into_iter()
             .enumerate()
         {

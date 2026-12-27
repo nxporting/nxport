@@ -28,6 +28,16 @@ pub fn ast(offset: u64, rs: u64, words: u64) -> u64 {
     (0x1DFE << 51) | ((words - 1) << 47) | (RZ << 39) | (offset << 20) | PT | (RZ << 8) | rs
 }
 
+/// ALD Rd, a[offset][Rv]: of vertex Rv of a geometry stage's input primitive.
+pub fn ald_of(rd: u64, offset: u64, rv: u64, words: u64) -> u64 {
+    (ald(rd, offset, words) & !(RZ << 39)) | (rv << 39)
+}
+
+/// OUT.EMIT / OUT.EMIT_THEN_CUT: a geometry stage's vertex from the outputs stored; `cut`: its strip ends with it.
+pub fn out_emit(cut: bool) -> u64 {
+    (0b11111011111000 << 50) | ((1 | (cut as u64) << 1) << 39) | (RZ << 20) | PT | (RZ << 8) | RZ
+}
+
 /// IPA.PASS Rd, a[offset]: an interpolated fragment input (as the header's imap interpolates it).
 pub fn ipa(rd: u64, offset: u64) -> u64 {
     (0xE0 << 56) | (7 << 47) | (RZ << 39) | (offset << 28) | (RZ << 20) | PT | (RZ << 8) | rd
@@ -100,6 +110,17 @@ pub const IMAP_CONSTANT: u8 = 0b01_01_01_01;
 pub fn vertex(code: &[u64]) -> Vec<u8> {
     let mut h = [0u32; 20];
     h[0] = 1 | (3 << 5) | (1 << 10);
+    binary(&h, code)
+}
+
+/// A geometry shader binary from its code: triangle strips of at most `vertices` vertices in all, run once per primitive.
+pub fn geometry(code: &[u64], vertices: u32) -> Vec<u8> {
+    const TRIANGLE_STRIP: u32 = 7;
+    let mut h = [0u32; 20];
+    h[0] = 1 | (3 << 5) | (4 << 10);
+    h[2] = 1 << 24;
+    h[3] = TRIANGLE_STRIP << 24;
+    h[4] = vertices;
     binary(&h, code)
 }
 

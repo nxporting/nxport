@@ -272,7 +272,7 @@ pub unsafe fn create(
         })
         .collect();
     let cbs = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
-    let dyns = [
+    let mut dyns = vec![
         vk::DynamicState::VIEWPORT,
         vk::DynamicState::SCISSOR,
         vk::DynamicState::STENCIL_REFERENCE,
@@ -281,6 +281,9 @@ pub unsafe fn create(
         vk::DynamicState::BLEND_CONSTANTS,
         vk::DynamicState::DEPTH_BIAS,
     ];
+    if dev.wide_lines {
+        dyns.push(vk::DynamicState::LINE_WIDTH);
+    }
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyns);
     let mut ri = vk::PipelineRenderingCreateInfo::default()
         .color_attachment_formats(&color_fmts)

@@ -52,6 +52,9 @@ impl Pick {
 impl Gfx {
     /// Before a draw: the same draw of the pixel looked at, writing nothing, counted (see the top of this file).
     pub(super) fn pick_draw(&self, st: &mut State, draw: impl FnOnce(&Self, &mut State)) {
+        if st.rasterizer_discard {
+            return;
+        }
         let Some((x, y, w, h)) = st.viewport else { return };
         // A view of the world (colours and depth) drawn from a submitted list recorded before naming began (or in the frame
         // it began, maybe before).
