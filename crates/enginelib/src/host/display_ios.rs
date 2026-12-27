@@ -839,3 +839,8 @@ pub fn run_main_thread() -> ! {
     }
     std::process::exit(0);
 }
+
+/// Pixels per point the overlay's workspace canvas uses: the workspace is macOS only, so 1.
+pub fn window_scale() -> f64 {
+    1.0
+}

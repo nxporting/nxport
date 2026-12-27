@@ -162,12 +162,21 @@ mod render_impl {
 
             let Some(state) = lock.as_mut() else { return };
 
-            let w = target.width() as f32;
-            let h = target.height() as f32;
+            // The workspace's canvas is the window in pixels (host/display.rs content_size_changed): Dear ImGui lays out
+            // in points and draws its fonts at the display's density. The overlays over the game's picture are drawn at
+            // the picture's own resolution.
+            let scale = if workspace { crate::host::display::window_scale() as f32 } else { 1.0 };
+            let w = target.width() as f32 / scale;
+            let h = target.height() as f32 / scale;
             let io = state.ctx.io_mut();
             io.set_display_size([w, h]);
-            io.set_display_framebuffer_scale([1.0, 1.0]);
-            io.set_delta_time(0.016);
+            io.set_display_framebuffer_scale([scale, scale]);
+            thread_local! {
+                static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+            }
+            let now = std::time::Instant::now();
+            let dt = LAST.with(|l| l.replace(Some(now))).map_or(1.0 / 60.0, |t| now.duration_since(t).as_secs_f32());
+            io.set_delta_time(dt.max(1e-4));
             if workspace {
                 crate::host::workspace::ui::apply_input(state.ctx.io_mut());
             }

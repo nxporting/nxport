@@ -42,6 +42,14 @@ define_class!(
     unsafe impl NSObjectProtocol for AppDelegate {}
 
     impl AppDelegate {
+        /// The game window moved to a display of another pixel density (NSWindowDidChangeBackingPropertiesNotification).
+        #[unsafe(method(backingChanged:))]
+        fn backing_changed(&self, _note: &NSNotification) {
+            if let Some(w) = game_window(MainThreadMarker::from(self)) {
+                set_window_scale(w.backingScaleFactor());
+            }
+        }
+
         /// The game window was covered or uncovered (NSWindowDidChangeOcclusionStateNotification).
         #[unsafe(method(occlusionChanged:))]
         fn occlusion_changed(&self, _note: &NSNotification) {
@@ -413,7 +421,10 @@ pub fn run_main_thread() -> ! {
         let center: *mut objc2::runtime::AnyObject = msg_send![objc2::class!(NSNotificationCenter), defaultCenter];
         let name = NSString::from_str("NSWindowDidChangeOcclusionStateNotification");
         let _: () = msg_send![center, addObserver: &*delegate, selector: sel!(occlusionChanged:), name: &*name, object: &*window];
+        let name = NSString::from_str("NSWindowDidChangeBackingPropertiesNotification");
+        let _: () = msg_send![center, addObserver: &*delegate, selector: sel!(backingChanged:), name: &*name, object: &*window];
     }
+    set_window_scale(window.backingScaleFactor());
 
     WINDOW_UP.store(true, Ordering::Release);
     println!("[+] Display: window up ({w}x{h}); presenting guest frames");
@@ -430,7 +441,9 @@ pub fn run_main_thread() -> ! {
 /// image, presented widened).
 pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64, shape: Option<f64>) {
     let size = if crate::host::workspace::picture_area().is_some() {
-        layer.bounds().size
+        // In the window's pixels: the workspace draws at the display's density (its units stay points).
+        let (b, s) = (layer.bounds().size, window_scale());
+        NSSize::new((b.width * s).round(), (b.height * s).round())
     } else {
         NSSize::new(shape.map_or(w, |a| (h * a).round()), h)
     };
@@ -441,6 +454,20 @@ pub fn content_size_changed(layer: &CAMetalLayer, w: f64, h: f64, shape: Option<
 }
 
 static WINDOW_ASPECT: AtomicU64 = AtomicU64::new(0);
+
+/// Pixels per point of the display the game window is on (f64 bits; 1 until the window is up).
+static WINDOW_SCALE: AtomicU64 = AtomicU64::new(0x3ff0_0000_0000_0000);
+
+fn set_window_scale(scale: f64) {
+    if scale > 0.0 {
+        WINDOW_SCALE.store(scale.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Pixels per point of the display the game window is on.
+pub fn window_scale() -> f64 {
+    f64::from_bits(WINDOW_SCALE.load(Ordering::Relaxed))
+}
 
 pub fn current_window_aspect() -> Option<f64> {
     let bits = WINDOW_ASPECT.load(Ordering::Relaxed);
