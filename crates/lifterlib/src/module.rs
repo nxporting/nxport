@@ -218,13 +218,15 @@ fn scan(l: &Lifted, entry: u64, end: u64) -> Scan {
     // labels): every instruction table entries can reach, or, when even that is not known, every block start (case
     // bodies start after a block ends, unless a case falls into the next one). A target that is not a start stops as
     // code that was not lifted, naming it. The function is then split at those starts, so the targets of its switches
-    // become starts too: a switch and its cases may end up in different pieces.
+    // become starts too: a switch and its cases may end up in different pieces. The targets lie in the real function,
+    // of which entry..end may be a piece that ends before them (a start at the address the cases are relative to).
+    let whole = real_function(l, entry, end);
     let mut block_starts = false;
     for t in s.tables.values() {
         if let Table::All { known, reach, blocks } = t {
             s.external.extend(known);
             for r in reach {
-                let (lo, hi) = ((*r.start()).max(entry), (*r.end()).min(end - 4));
+                let (lo, hi) = ((*r.start()).max(whole.start), (*r.end()).min(whole.end - 4));
                 s.external.extend((lo.next_multiple_of(4)..=hi).step_by(4));
             }
             block_starts |= blocks;
@@ -238,8 +240,8 @@ fn scan(l: &Lifted, entry: u64, end: u64) -> Scan {
         }
     }
     if block_starts {
-        let mut a = entry;
-        while a + 4 < end {
+        let mut a = whole.start;
+        while a + 4 < whole.end {
             if l.at(a).ends_block() {
                 s.external.insert(a + 4);
             }
@@ -333,6 +335,14 @@ fn branch_table(
         return if known.is_empty() { None } else { exact(known) };
     }
     Some(Table::All { known, reach, blocks })
+}
+
+/// The real function (Module::functions) that entry..end is part of; entry..end itself where none is known.
+fn real_function(l: &Lifted, entry: u64, end: u64) -> std::ops::Range<u64> {
+    let text = &l.m.text;
+    let Some(&start) = l.m.functions.range(text.start..=entry).next_back() else { return entry..end };
+    let next = l.m.functions.range(entry + 1..text.end).next().copied().unwrap_or(text.end);
+    start..next.max(end)
 }
 
 /// The direct branches to each address in [entry, end) from inside it (as scan builds them).
@@ -1647,6 +1657,19 @@ mod tests {
         let m = Module { name: "t".into(), base: 0x1000, image: &img, text: 0x1000..0x101c, seeds: BTreeSet::from([0x1000]), functions: BTreeSet::new(), landing_pads: Vec::new() };
         let out = lift_module(&m, &Options::default());
         assert_eq!((out.functions, out.unresolved_computed), (4, 1)); // a start at each instruction a byte reaches
+        assert!(out.files[0].1.contains("RT_FN void f_1014(Cpu *c) {"));
+    }
+
+    #[test]
+    fn unresolved_branch_in_a_piece_that_ends_before_its_cases() {
+        // table_out_of_sight's code, with a start at the address the cases are relative to (0x1010): the piece with the
+        // `br` ends there, and the second case (0x1014) is entered in the next piece.
+        let mut img = Vec::new();
+        for w in [0x10000089u32, 0x3860682a, 0x8b0a0929, 0xd61f0120, 0xd2800020, 0xd2800040, 0xd65f03c0] {
+            img.extend_from_slice(&w.to_le_bytes());
+        }
+        let m = Module { name: "t".into(), base: 0x1000, image: &img, text: 0x1000..0x101c, seeds: BTreeSet::from([0x1000, 0x1010]), functions: BTreeSet::from([0x1000]), landing_pads: Vec::new() };
+        let out = lift_module(&m, &Options::default());
         assert!(out.files[0].1.contains("RT_FN void f_1014(Cpu *c) {"));
     }
 

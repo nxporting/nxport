@@ -1260,6 +1260,16 @@ path), so the morning starts from a single status.
   - Known limit, not changed: vertices written through several storage bindings and read as one vertex buffer in the
     same submit come from guest memory, as from before the writes (shadow.rs: a range over more than one slot). No game
     was seen to do it.
+  - Jamboree stopped at the CPU level page before a board with "a branch to code that was not lifted" (v0, menu01.nro
+    +0x631f0; win-worker, 2026-12-27; fixed in the lifter, so for every host that runs lifted code). A switch the
+    matcher cannot read gets every address its entries can reach as a start, but only up to the end of the piece of the
+    function being scanned; here a start lay at the address the cases are relative to, so the piece ended before all of
+    them. The real function bounds them now. In Jamboree this adds starts in main, the SDK, bd01 and about 50 minigame
+    modules; TotK 1.1.2's C is the same to the byte. iPhone and Windows builds of Jamboree need a new lift.
+    **For mac-worker, not changed:** builderlib's cross_module_seeds treats the game's own NROs as mods (`game` is main
+    and sdk only), so the `adr` of every byte table switch in them is a start and splits its function. Correct now, but
+    it is slower code for games built from NROs. And jt::bound does not follow the index past a `cbz` between its copy
+    and the check (menu01.nro +0x6307c / +0x63158), so such switches get a start per instruction instead of cases.
   - `--capture-frame` was so slow on Windows it looked hung (it asked the system about each page apart); it asks once per
     run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M
     calls, log noise only: handles are reused by address).
