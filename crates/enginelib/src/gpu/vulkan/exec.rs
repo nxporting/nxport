@@ -1734,7 +1734,7 @@ impl Ctx {
         let image = img.image;
         let all_of_it = img.levels == 1 && img.layers == 1 && img.extent.depth == 1;
         let target = (desc, all_of_it, extent);
-        let view = Textures::view(&self.dev, img, ty, fmt, level, 1, layer, 1, [2, 3, 4, 5], false)?;
+        let view = Textures::view(&self.dev, img, ty, fmt, level, 1, layer, 1, [2, 3, 4, 5], None)?;
         self.last_target = Some(target);
         self.last_sub = (level, layer);
         Some((t, view, fmt, extent, samples, image))
@@ -2303,7 +2303,7 @@ impl Ctx {
         }
         let p = self.bc_proxies.get_mut(&key).unwrap();
         let (extent, samples, image) = ((p.extent.width, p.extent.height), p.samples, p.image);
-        let v = Textures::view(&self.dev, p, vk::ImageViewType::TYPE_2D, fmt, 0, 1, r.layer as u32, 1, [2, 3, 4, 5], false)?;
+        let v = Textures::view(&self.dev, p, vk::ImageViewType::TYPE_2D, fmt, 0, 1, r.layer as u32, 1, [2, 3, 4, 5], None)?;
         Some((*t, v, fmt, extent, samples, image))
     }
 

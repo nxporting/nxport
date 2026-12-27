@@ -1998,7 +1998,7 @@ impl Ctx {
             t.depth
         ));
         let layers = if declared == vk::ImageViewType::TYPE_2D || declared == vk::ImageViewType::TYPE_3D { 1 } else { img.layers - layer };
-        Textures::view(&self.dev, img, declared, fmt, level, 1, layer, layers, [2, 3, 4, 5], false).unwrap_or(vk::ImageView::null())
+        Textures::view(&self.dev, img, declared, fmt, level, 1, layer, layers, [2, 3, 4, 5], None).unwrap_or(vk::ImageView::null())
     }
 
     /// The bound vertex streams as the pipeline reads them: in place, or repacked where the device needs aligned strides

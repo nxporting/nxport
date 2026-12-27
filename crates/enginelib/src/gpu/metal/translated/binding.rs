@@ -436,7 +436,8 @@ impl Gfx {
                 }
                 let tex_swizzle = info.map_or([2, 3, 4, 5], |(_, snap)| snap.swizzle);
                 let tex_format = info.map_or(0, |(_, snap)| snap.format);
-                let v = texture_for_binding(&mut tc.view_cache, &t, view.as_ref(), want, tex_swizzle, tex_format);
+                let stencil = info.is_some_and(|(_, snap)| crate::nvn::api::samples_stencil(&snap, view.as_ref()));
+                let v = texture_for_binding(&mut tc.view_cache, &t, view.as_ref(), want, tex_swizzle, tex_format, stencil);
                 // Depth comparison of a colour texture: its memory read as depth (layout::depth_twin).
                 match (tb.shadow, v, info) {
                     (true, Some(v), Some((gen, snap))) => self.depth_twin(tc, &t, &v, gen, &snap).or(Some(v)),
@@ -782,6 +783,7 @@ pub(crate) unsafe fn texture_for_binding(
     want: MTLTextureType,
     tex_swizzle: [u8; 4],
     tex_format: i32,
+    stencil: bool,
 ) -> Option<Tex> {
     let have = t.textureType();
     let levels_total = t.mipmapLevelCount();
@@ -810,6 +812,9 @@ pub(crate) unsafe fn texture_for_binding(
             }
         }
     }
+    if stencil && pf == MTLPixelFormat::Depth32Float_Stencil8 {
+        pf = MTLPixelFormat::X32_Stencil8;
+    }
     // The texture's own swizzle (nvnTextureBuilderSetSwizzle, e.g. ONE, ONE, ONE, R for an R8 mask); a view's swizzle
     // replaces it (NVN: view swizzles override the builder's). Composing them would read a texture and view both
     // swizzled G, B, A, R as B, A, R, G.
@@ -827,6 +832,14 @@ pub(crate) unsafe fn texture_for_binding(
     let fmt = view.map(|v| v.format as i32).filter(|&f| f != 0).unwrap_or(tex_format);
     if let Some(m) = packed_channels(fmt) {
         eff = eff.map(|c| if (2..=5).contains(&c) { m[(c - 2) as usize] } else { c });
+    }
+    // Stencil reads as (s, s, s, 1), as depth does.
+    if stencil {
+        eff = eff.map(|c| match c {
+            3 | 4 => 2,
+            5 => 1,
+            c => c,
+        });
     }
     // A format without alpha reads alpha as one.
     if nvn_alpha_is_one(fmt) {

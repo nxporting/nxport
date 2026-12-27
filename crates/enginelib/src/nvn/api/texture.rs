@@ -22,7 +22,7 @@ pub struct NvnTextureBuilder {
     pub pool_offset: i64,
     /// nvnTextureBuilderSetSwizzle (NVN_TEXTURE_SWIZZLE_*: 0 zero, 1 one, 2..5 r, g, b, a).
     pub swizzle: [u8; 4],
-    /// nvnTextureBuilderSetDepthStencilMode (0 depth, 1 stencil); only reported back, not yet used for sampling.
+    /// nvnTextureBuilderSetDepthStencilMode (0 depth, 1 stencil).
     pub depth_stencil_mode: i32,
     /// nvnTextureBuilderSetPackagedTextureLayout: the texture packager's layout descriptor (NVNpackagedTextureLayout,
     /// 8 bytes) for packaged texture data, and whether one was set.
@@ -56,7 +56,16 @@ pub struct NvnTexture {
     pub size: usize,
     /// The builder's swizzle; a view's replaces it (see metal::translated::texture_for_binding).
     pub swizzle: [u8; 4],
-    pub _reserved: [u8; 44],
+    /// The builder's depth/stencil mode (0 depth, 1 stencil); a view's replaces it (samples_stencil).
+    pub depth_stencil_mode: u8,
+    pub _reserved: [u8; 43],
+}
+
+/// Whether sampling `t` through `view` returns its stencil: the view's depth/stencil mode when it names one, else the
+/// texture's. Formats without both components ignore the mode.
+pub fn samples_stencil(t: &NvnTexture, view: Option<&NvnTextureView>) -> bool {
+    let mode = view.and_then(|v| v.depth_stencil_mode.checked_sub(1)).unwrap_or(t.depth_stencil_mode);
+    mode == 1 && matches!(t.format, 53 | 54)
 }
 
 pub(crate) fn builder_layout_params(b: &NvnTextureBuilder) -> crate::nvn::layout::TextureParams {
@@ -354,7 +363,8 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
             } else {
                 (*builder).swizzle
             },
-            _reserved: [0; 44],
+            depth_stencil_mode: (*builder).depth_stencil_mode as u8,
+            _reserved: [0; 43],
         },
     );
     log_swizzle("Initialize", (*tex).format, (*tex).swizzle);
@@ -653,8 +663,8 @@ pub fn capture_texture(addr: usize) {
     }
     let live = unsafe { std::ptr::read(addr as *const NvnTexture) };
     let same = |a: &NvnTexture, b: &NvnTexture| {
-        (a.target, a.width, a.height, a.depth, a.levels, a.format, a.flags, a.samples, a.stride, a.storage, a.size, a.swizzle)
-            == (b.target, b.width, b.height, b.depth, b.levels, b.format, b.flags, b.samples, b.stride, b.storage, b.size, b.swizzle)
+        (a.target, a.width, a.height, a.depth, a.levels, a.format, a.flags, a.samples, a.stride, a.storage, a.size, (a.swizzle, a.depth_stencil_mode))
+            == (b.target, b.width, b.height, b.depth, b.levels, b.format, b.flags, b.samples, b.stride, b.storage, b.size, (b.swizzle, b.depth_stencil_mode))
     };
     match texture_snapshot(addr) {
         Some((_, snap)) if same(&snap, &live) => {}
@@ -897,10 +907,10 @@ pub unsafe extern "C" fn hle_nvnTextureGetSwizzle(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnTextureGetDepthStencilMode(_tex: *const NvnTexture) -> i32 {
+pub unsafe extern "C" fn hle_nvnTextureGetDepthStencilMode(tex: *const NvnTexture) -> i32 {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureGetDepthStencilMode");
-    0
+    tex.as_ref().map_or(0, |t| t.depth_stencil_mode as i32)
 }
 
 #[no_mangle]
@@ -948,6 +958,7 @@ pub unsafe extern "C" fn hle_nvnTextureCompare(a: *const NvnTexture, b: *const N
         && a.levels == b.levels
         && a.samples == b.samples
         && a.swizzle == b.swizzle
+        && a.depth_stencil_mode == b.depth_stencil_mode
         && a.stride == b.stride
         && a.storage == b.storage
         && a.pool == b.pool
@@ -1160,6 +1171,7 @@ pub struct NvnTextureView {
     pub num_layers: u16,
     pub format: u16,
     pub target: u8,
+    /// 0 when the view names none, else 1 + the NVNtextureDepthStencilMode.
     pub depth_stencil_mode: u8,
     pub swizzle: [u8; 4],
 }
@@ -1234,7 +1246,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetDepthStencilMode(
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetDepthStencilMode");
     if !view.is_null() {
-        (*view).depth_stencil_mode = mode as u8;
+        (*view).depth_stencil_mode = 1 + mode as u8;
     }
 }
 
@@ -1248,8 +1260,8 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetTarget(view: *mut NvnTextureView, 
 }
 
 // The texture view getters return whether the view specifies the attribute and write its value (the default when it
-// does not) through their pointers. The view's 16 bytes leave no room to record which attributes were set, so target,
-// depth/stencil mode and swizzle count as specified when they differ from the defaults.
+// does not) through their pointers. The view's 16 bytes leave no room to record which attributes were set, so target
+// and swizzle count as specified when they differ from the defaults.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewGetLevels(
     view: *const NvnTextureView,
@@ -1322,11 +1334,11 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetSwizzle(
 pub unsafe extern "C" fn hle_nvnTextureViewGetDepthStencilMode(view: *const NvnTextureView, mode: *mut i32) -> bool {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetDepthStencilMode");
-    let m = view.as_ref().map_or(0, |v| v.depth_stencil_mode as i32); // 0: DEPTH
+    let set = view.as_ref().and_then(|v| v.depth_stencil_mode.checked_sub(1));
     if !mode.is_null() {
-        *mode = m;
+        *mode = set.unwrap_or(0) as i32; // 0: DEPTH
     }
-    m != 0
+    set.is_some()
 }
 
 #[no_mangle]

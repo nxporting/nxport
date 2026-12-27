@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -136,6 +136,11 @@ impl Env {
 
     /// A multisample texture when `samples` > 1.
     unsafe fn texture_ms(&mut self, w: i32, h: i32, format: i32, flags: i32, samples: i32) -> usize {
+        self.texture_mode(w, h, format, flags, samples, 0)
+    }
+
+    /// A texture with the depth/stencil mode `mode` (0 depth, 1 stencil).
+    unsafe fn texture_mode(&mut self, w: i32, h: i32, format: i32, flags: i32, samples: i32, mode: i32) -> usize {
         let b = self.alloc(0x100) as *mut nvn::NvnTextureBuilder;
         nvn::hle_nvnTextureBuilderSetDefaults(b);
         nvn::hle_nvnTextureBuilderSetDevice(b, self.device);
@@ -145,6 +150,7 @@ impl Env {
         nvn::hle_nvnTextureBuilderSetHeight(b, h);
         nvn::hle_nvnTextureBuilderSetFormat(b, format);
         nvn::hle_nvnTextureBuilderSetFlags(b, flags);
+        nvn::hle_nvnTextureBuilderSetDepthStencilMode(b, mode);
         let size = nvn::hle_nvnTextureBuilderGetStorageSize(b);
         let align = nvn::hle_nvnTextureBuilderGetStorageAlignment(b).max(0x200);
         let (off, _) = self.pool_alloc(size, align);
@@ -156,13 +162,24 @@ impl Env {
 
     /// A texture registered in the texture pool with a nearest-filtering sampler: its handle.
     unsafe fn sampled(&mut self, tex: usize) -> u64 {
+        self.sampled_as(tex, None)
+    }
+
+    /// sampled, through a view that names the depth/stencil mode `mode`.
+    unsafe fn sampled_as(&mut self, tex: usize, mode: Option<i32>) -> u64 {
+        let view = mode.map_or(0, |mode| {
+            let v = self.alloc(0x40);
+            nvn::hle_nvnTextureViewSetDefaults(v as *mut nvn::NvnTextureView);
+            nvn::hle_nvnTextureViewSetDepthStencilMode(v as *mut nvn::NvnTextureView, mode);
+            v
+        });
         let id = self.next_texture_id;
         self.next_texture_id += 1;
         nvn::hle_nvnTexturePoolRegisterTexture(
             self.texture_pool as *const nvn::NvnTexturePool,
             id,
             tex as *const nvn::NvnTexture,
-            std::ptr::null(),
+            view as *const (),
         );
         let sb = self.alloc(0x100) as *mut nvn::NvnSamplerBuilder;
         nvn::hle_nvnSamplerBuilderSetDefaults(sb);
@@ -1046,6 +1063,43 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 e.end();
             }
             (first, vec![])
+        }
+        // Stencil sampled as the texture asks and as a view asks; then a view that asks for a stencil texture's depth.
+        "stencil_sampling" => {
+            let fs = mx::fragment(
+                &[mx::ipa(4, attr(0)), mx::ipa(5, attr(0) + 4), mx::texs_2d(0, 2, 4, 5, 8), mx::u2f(0, 0), mx::movf(1, 0.5), mx::movf(2, 0.0), mx::movf(3, 1.0), mx::exit()],
+                &[(0, mx::IMAP_PERSPECTIVE)],
+                0xF,
+            );
+            let stencil = e.program(&passthrough_vs(), &fs);
+            let depth = e.program(&passthrough_vs(), &texture_fs());
+            let rt = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[rt], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            for (fmt, y) in [(DEPTH24_STENCIL8, -0.9), (DEPTH32F_STENCIL8, 0.1)] {
+                for (texture_mode, view_mode, x) in [(1, None, -0.9), (0, Some(1), -0.3), (1, Some(0), 0.3)] {
+                    let ds = e.texture_mode(8, 8, fmt, 0, 1, texture_mode);
+                    let texels: Vec<u8> = (0..64u32)
+                        .flat_map(|i| {
+                            let s = (i % 8 + i / 8) % 2;
+                            match fmt {
+                                DEPTH32F_STENCIL8 => [(i as f32 / 63.0).to_le_bytes(), s.to_le_bytes()].concat(),
+                                _ => ((i << 18 | i << 12 | i << 6 | i) << 8 | s).to_le_bytes().to_vec(),
+                            }
+                        })
+                        .collect();
+                    e.fill(ds, &texels);
+                    let handle = e.sampled_as(ds, view_mode);
+                    cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                    let program = if view_mode == Some(0) { depth } else { stencil };
+                    e.draw(program, &uv_quad(x, y, x + 0.5, y + 0.75));
+                }
+            }
+            e.end();
+            (rt, vec![])
         }
         _ => return Err(format!("no scenario {name} (scenarios: {})", NAMES.join(", "))),
     })

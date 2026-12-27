@@ -1516,7 +1516,7 @@ impl Textures {
             let s = &r.image_subresource;
             let unorm = vk::Format::R8G8B8A8_UNORM;
             let ty = vk::ImageViewType::TYPE_2D;
-            let Some(view) = Self::view(dev, img, ty, unorm, s.mip_level, 1, s.base_array_layer, 1, [2, 3, 4, 5], false) else {
+            let Some(view) = Self::view(dev, img, ty, unorm, s.mip_level, 1, s.base_array_layer, 1, [2, 3, 4, 5], None) else {
                 continue;
             };
             let (w, h) = (r.image_extent.width, r.image_extent.height);
@@ -1630,7 +1630,7 @@ impl Textures {
         f(b.cb.unwrap());
     }
 
-    /// A view of `img` for sampling or rendering.
+    /// A view of `img` for sampling or rendering; of the aspect `only` where the format has it.
     #[allow(clippy::too_many_arguments)]
     pub unsafe fn view(
         dev: &Dev,
@@ -1642,12 +1642,10 @@ impl Textures {
         base_layer: u32,
         layers: u32,
         swizzle: [u8; 4],
-        depth_only: bool,
+        only: Option<vk::ImageAspectFlags>,
     ) -> Option<vk::ImageView> {
-        let mut aspect = format::aspects(fmt);
-        if depth_only && aspect.contains(vk::ImageAspectFlags::DEPTH) {
-            aspect = vk::ImageAspectFlags::DEPTH;
-        }
+        let aspects = format::aspects(fmt);
+        let aspect = only.filter(|a| aspects.contains(*a)).unwrap_or(aspects);
         let base_level = base_level.min(img.levels - 1);
         let levels = levels.clamp(1, img.levels - base_level);
         // 2D views of a 3D image name its depth slices (at the level) as layers.
@@ -1759,7 +1757,8 @@ impl Textures {
             vk::ImageViewType::TYPE_2D | vk::ImageViewType::TYPE_1D | vk::ImageViewType::TYPE_3D => 1,
             _ => layers,
         };
-        Self::view(dev, img, declared, fmt, base_level, levels, base_layer, layers, swizzle, true)
+        let aspect = if crate::nvn::api::samples_stencil(t, view) { vk::ImageAspectFlags::STENCIL } else { vk::ImageAspectFlags::DEPTH };
+        Self::view(dev, img, declared, fmt, base_level, levels, base_layer, layers, swizzle, Some(aspect))
     }
 
     /// `plain`: the draw keeps the game's anisotropy (gpu::sampler_anisotropy).
