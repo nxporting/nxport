@@ -465,17 +465,22 @@ pub fn view_offset(layout: &TextureLayout, min_level: u32, min_layer: u32) -> u6
 /// grouped into blocks of `block_h_gobs` GOBs vertically. `pitch` is the row pitch in bytes
 /// (a multiple of 64). Within a GOB the 512 bytes follow the Tegra X1 swizzle.
 pub fn block_linear_offset(x_bytes: usize, y: usize, pitch: usize, block_h_gobs: usize) -> usize {
-    let gob_x = x_bytes / 64;
+    block_linear_row(y, pitch, block_h_gobs) + block_linear_in_row(x_bytes, block_h_gobs)
+}
+
+/// block_linear_offset's part that a row's bytes share.
+fn block_linear_row(y: usize, pitch: usize, block_h_gobs: usize) -> usize {
     let gob_y = y / 8;
-    let block_y = gob_y / block_h_gobs;
-    let gob_in_block = gob_y % block_h_gobs;
-    let gobs_per_row = pitch / 64;
-    let gob_index = (block_y * gobs_per_row + gob_x) * block_h_gobs + gob_in_block;
-    let xx = x_bytes % 64;
+    let gob_index = (gob_y / block_h_gobs) * (pitch / 64) * block_h_gobs + gob_y % block_h_gobs;
     let yy = y % 8;
-    let in_gob =
-        (xx / 32) * 256 + (yy / 2) * 64 + ((xx % 32) / 16) * 32 + (yy % 2) * 16 + (xx % 16);
-    gob_index * 512 + in_gob
+    gob_index * 512 + (yy / 2) * 64 + (yy % 2) * 16
+}
+
+/// block_linear_offset's part that depends on the byte's place in its row.
+#[inline(always)]
+fn block_linear_in_row(x_bytes: usize, block_h_gobs: usize) -> usize {
+    let xx = x_bytes % 64;
+    (x_bytes / 64) * block_h_gobs * 512 + (xx / 32) * 256 + ((xx % 32) / 16) * 32 + xx % 16
 }
 
 /// Linear textures (NVN_TEXTURE_FLAGS_LINEAR / LINEAR_RENDER_TARGET): one level of rows `pitch` bytes apart, the pitch
@@ -599,12 +604,12 @@ pub unsafe fn write_texels_2d(
     // Aligned 16-byte runs within a GOB row are contiguous: copy runs (see read_texels_2d).
     for r in 0..rows {
         let src_row = data.add(r * row_bytes);
+        let row = base.add(block_linear_row(by + r, pitch, bh));
         let mut x = 0usize;
         while x < row_bytes {
             let xb = x0 + x;
             let n = (16 - xb % 16).min(row_bytes - x);
-            let off = block_linear_offset(xb, by + r, pitch, bh);
-            std::ptr::copy_nonoverlapping(src_row.add(x), base.add(off), n);
+            std::ptr::copy_nonoverlapping(src_row.add(x), row.add(block_linear_in_row(xb, bh)), n);
             x += n;
         }
     }
@@ -778,15 +783,15 @@ pub unsafe fn read_texels_2d(
         return true;
     }
     // Within a GOB row, every aligned 16-byte run is contiguous: copy runs, not bytes (one address computation per
-    // 16 bytes).
+    // 16 bytes, without the divisions by the block height that a row's bytes share).
     for r in 0..rows {
         let dst_row = out_data.add(r * row_bytes);
+        let row = base.add(block_linear_row(by + r, pitch, bh));
         let mut x = 0usize;
         while x < row_bytes {
             let xb = x0 + x;
             let n = (16 - xb % 16).min(row_bytes - x);
-            let off = block_linear_offset(xb, by + r, pitch, bh);
-            std::ptr::copy_nonoverlapping(base.add(off), dst_row.add(x), n);
+            std::ptr::copy_nonoverlapping(row.add(block_linear_in_row(xb, bh)), dst_row.add(x), n);
             x += n;
         }
     }
