@@ -102,7 +102,7 @@ struct Nvn {
     depth_clamp: bool,
     /// nvnCommandBufferSetProvokingVertexMode FIRST: flat inputs from a primitive's first vertex (NVN's default is LAST).
     first_provokes: bool,
-    /// nvnCommandBufferSetRasterizerDiscard: draws are skipped (their vertex stages write nothing the engine keeps).
+    /// nvnCommandBufferSetRasterizerDiscard: draws make no fragments (Ctx::vertex_only_draw).
     rasterizer_discard: bool,
     polygon_offset: (f32, f32, f32),
     point_size: f32,

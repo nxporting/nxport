@@ -348,8 +348,9 @@ impl Ctx {
 
     /// `fragment_inputs`: for a fragment stage, the varyings its vertex stage writes (part of `key`).
     /// `vertex`: a graphics vertex stage (its translation depends only on the attributes it reads).
+    /// `may_skip`: the draw may be skipped while the async workers translate the stage.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn stage(&mut self, data: u64, control: u64, index: usize, state: GraphicsState, key: u64, set: u32, fragment_inputs: Option<u32>, vertex: bool) -> bool {
+    unsafe fn stage(&mut self, data: u64, control: u64, index: usize, state: GraphicsState, key: u64, set: u32, fragment_inputs: Option<u32>, vertex: bool, may_skip: bool) -> bool {
         let discard_depth = set == 1 && self.discard_depth();
         let k = (data, key);
         if self.stages.contains_key(&k) {
@@ -373,7 +374,7 @@ impl Ctx {
         // dispatch would leave later passes without its output).
         let translated = if (vertex || set != 0) && crate::gpu::vulkan::async_pipe::is_async() {
             use crate::gpu::vulkan::async_pipe::{query_stage, AsyncStage, StageJob};
-            let wait = !self.targets_recur();
+            let wait = !may_skip || !self.targets_recur();
             let dev = &self.dev;
             let job = || StageJob { dev: dev.clone(), code: code.to_vec(), prep, known, state, vertex, base, fragment_inputs, discard_depth };
             match query_stage(k, wait, job) {
@@ -428,13 +429,13 @@ impl Ctx {
         };
         let (vstate, vkey) = self.vertex_state(topology == vk::PrimitiveTopology::POINT_LIST);
         let vkey = hash(&(vkey, vh));
-        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true) {
+        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, true) {
             return None;
         }
         let gkey = match gs {
             Some((gd, gc, gh)) => {
                 let gkey = hash(&(gh, self.stages[&(vd, vkey)].outputs));
-                if !self.stage(gd, gc, 4, GraphicsState::engine(), gkey, 4, None, false) {
+                if !self.stage(gd, gc, 4, GraphicsState::engine(), gkey, 4, None, false, true) {
                     return None;
                 }
                 Some((gd, gkey))
@@ -453,7 +454,7 @@ impl Ctx {
             Some((fd, fc, fh)) => {
                 let (fstate, fkey) = self.fragment_state();
                 let fkey = hash(&(fkey, fh, varyings));
-                if !self.stage(fd, fc, 1, fstate, fkey, 1, varyings, false) {
+                if !self.stage(fd, fc, 1, fstate, fkey, 1, varyings, false, true) {
                     return None;
                 }
                 Some((fd, fkey))
@@ -555,7 +556,11 @@ impl Ctx {
             let cache = self.pipeline_cache();
             crate::gpu::vulkan::listed::start(self.dev.clone(), cache);
         }
-        if self.st.render_disabled || self.st.rasterizer_discard || instances <= 0 {
+        if self.st.render_disabled || instances <= 0 {
+            return;
+        }
+        if self.st.rasterizer_discard {
+            self.vertex_only_draw(mode, call, base_instance, instances);
             return;
         }
         self.gpu_written_vertices();
@@ -645,6 +650,13 @@ impl Ctx {
         // The stages, the target size and how many storage buffers it binds (writes there are the usual cause of a lost device).
         let extent = self.pass.as_ref().map_or(0, |p| (p.extent.0 as u64) << 32 | p.extent.1 as u64);
         self.checkpoint_each("draw (vertex, fragment, target WxH, storage buffers)", [vd, fs.map_or(0, |f| f.0), extent, storage]);
+        if let Some(op) = self.draw_command(mode, call, base_instance, instances) {
+            self.draw_op(op);
+        }
+    }
+
+    /// The command that draws `call`, its index buffer bound (None: nothing to draw).
+    unsafe fn draw_command(&mut self, mode: i32, call: Draw, base_instance: i32, instances: i32) -> Option<record::Op> {
         // Modes Vulkan lacks (line loops, quads, quad strips) are drawn as lists (state::topology) through generated
         // 32-bit indices, the vertex numbers (base vertex included) in them.
         if matches!(mode, 2 | 7 | 8) {
@@ -658,20 +670,19 @@ impl Ctx {
                 }
             };
             if v.is_empty() {
-                return;
+                return None;
             }
             if self.st.first_provokes {
                 crate::gpu::restart::quads_from_first(mode, &mut v);
             }
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4);
-            let Some((buf, off)) = self.arena.copy(&self.dev, bytes) else { return };
+            let (buf, off) = self.arena.copy(&self.dev, bytes)?;
             self.index_buffer_bind(buf, off, vk::IndexType::UINT32);
-            self.draw_op(record::Op::DrawIndexed(v.len() as u32, instances as u32, 0, 0, base_instance.max(0) as u32));
-            return;
+            return Some(record::Op::DrawIndexed(v.len() as u32, instances as u32, 0, 0, base_instance.max(0) as u32));
         }
         match call {
             Draw::Arrays { first, count } => {
-                self.draw_op(record::Op::Draw(count.max(0) as u32, instances as u32, first.max(0) as u32, base_instance.max(0) as u32));
+                Some(record::Op::Draw(count.max(0) as u32, instances as u32, first.max(0) as u32, base_instance.max(0) as u32))
             }
             Draw::Elements { index_type, count, addr, base_vertex } => {
                 // Restart indices present: Metal-based hosts restart only strips and compare after adding the base
@@ -692,15 +703,111 @@ impl Ctx {
                     };
                     if let Some((buf, off, n)) = rewritten {
                         self.index_buffer_bind(buf, off, vk::IndexType::UINT32);
-                        self.draw_op(record::Op::DrawIndexed(n, instances as u32, 0, 0, base_instance.max(0) as u32));
+                        return Some(record::Op::DrawIndexed(n, instances as u32, 0, 0, base_instance.max(0) as u32));
+                    }
+                }
+                let (buf, off, ty) = self.index_buffer(index_type, count, addr)?;
+                self.index_buffer_bind(buf, off, ty);
+                Some(record::Op::DrawIndexed(count.max(0) as u32, instances as u32, 0, base_vertex, base_instance.max(0) as u32))
+            }
+        }
+    }
+
+    /// A draw with rasterizer discard on: only its vertex stage runs, for the storage buffers it writes (Mario Party
+    /// Jamboree blends its characters' face shapes this way). One whose vertex stage writes none has no effect. It draws
+    /// in a rendering scope of its own without targets: its writes are ordered against what reads them by the barriers
+    /// around it, which a pass cannot hold.
+    unsafe fn vertex_only_draw(&mut self, mode: i32, call: Draw, base_instance: i32, instances: i32) {
+        let Some(topology) = state::topology(mode) else { return };
+        let Some(((vd, vc, vh), gs, _)) = self.graphics_stages() else { return };
+        if gs.is_some() {
+            self.warn("a geometry stage's draw with rasterizer discard is not run".to_string());
+            return;
+        }
+        let (vstate, vkey) = self.vertex_state(topology == vk::PrimitiveTopology::POINT_LIST);
+        let vkey = hash(&(vkey, vh));
+        // Waited for where the async workers translate it: a skipped draw would leave its buffer unwritten.
+        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, false) {
+            return;
+        }
+        let vstage = self.stages[&(vd, vkey)].clone();
+        if !vstage.bindings.iter().any(|b| matches!(b.feed, Feed::Sbuf { write: true, .. })) {
+            return;
+        }
+        self.gpu_written_vertices();
+        self.end_pass();
+        let Some((set_layout, layout, push)) = self.graphics_layout((vd, vkey), None, None) else { return };
+        let vl = self.vertex_layout(&vstage.known.inputs);
+        let restart = self.st.prim_restart.is_some()
+            && matches!(topology, vk::PrimitiveTopology::LINE_STRIP | vk::PrimitiveTopology::TRIANGLE_STRIP | vk::PrimitiveTopology::TRIANGLE_FAN);
+        let (_, color_state, channel_mask, depth_stencil) = pipelines::normalize(&[0; 8], 0, None, None, &[], vk::Format::UNDEFINED);
+        let desc = pipelines::Desc {
+            vs: vstage.id,
+            gs: None,
+            fs: None,
+            topology: topology.as_raw(),
+            restart,
+            streams: desc_streams(&vl),
+            blend: [0; 8],
+            color_state,
+            channel_mask,
+            depth_stencil,
+            polygon: 0,
+            multisample: 0,
+            depth_clamp: false,
+            first_provokes: false,
+            colors: Vec::new(),
+            depth: vk::Format::UNDEFINED.as_raw(),
+            samples: vk::SampleCountFlags::TYPE_1.as_raw(),
+            upper_left: crate::nvn::api::window_origin_mode() == 1,
+            gl_depth: crate::nvn::api::depth_mode() == 0,
+            rasterizer_discard: true,
+        };
+        let key = hash(&desc);
+        let pipe = match self.pipelines.get(&key) {
+            Some(&(p, _)) => p,
+            None => {
+                let cache = self.pipeline_cache();
+                crate::gpu::vulkan::PIPELINES_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                crate::gpu::vulkan::hitch_add(crate::gpu::vulkan::HITCH_PIPELINES, 1);
+                match pipelines::create(&self.dev, &desc, &vstage, None, None, layout, cache) {
+                    Ok(p) => {
+                        self.pipelines.insert(key, (p, layout));
+                        p
+                    }
+                    Err(e) => {
+                        self.warn(format!("pipeline for {vd:#x} with rasterizer discard: {e}"));
                         return;
                     }
                 }
-                let Some((buf, off, ty)) = self.index_buffer(index_type, count, addr) else { return };
-                self.index_buffer_bind(buf, off, ty);
-                self.draw_op(record::Op::DrawIndexed(count.max(0) as u32, instances as u32, 0, base_vertex, base_instance.max(0) as u32));
             }
+        };
+        if crate::gpu::history::journal_on() {
+            let count = match call {
+                Draw::Arrays { count, .. } | Draw::Elements { count, .. } => count,
+            };
+            crate::gpu::history::journal_fmt(format_args!("vertex-only draw s_{:016x} {count} x{instances}", vstage.known.full));
         }
+        let mut j = self.rec.job();
+        self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
+        self.barrier();
+        let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: 1, height: 1 } };
+        self.rec.cmd(move |d, cb| {
+            d.device.cmd_begin_rendering(cb, &vk::RenderingInfo::default().render_area(area).layer_count(1));
+            let viewport = vk::Viewport { x: 0.0, y: 0.0, width: 1.0, height: 1.0, min_depth: 0.0, max_depth: 1.0 };
+            d.device.cmd_set_viewport(cb, 0, &[viewport]);
+            d.device.cmd_set_scissor(cb, 0, &[area]);
+        });
+        self.rec.op(record::Op::Pipeline(vk::PipelineBindPoint::GRAPHICS, pipe));
+        self.bound.pipeline = pipe;
+        self.bind_writes(j, vk::PipelineBindPoint::GRAPHICS, layout, set_layout, push);
+        self.bind_bindless(layout);
+        self.bind_vertex_buffers(&vl, &call, base_instance, instances);
+        if let Some(op) = self.draw_command(mode, call, base_instance, instances) {
+            self.rec.op(op);
+        }
+        self.rec.cmd(|d, cb| d.device.cmd_end_rendering(cb));
+        self.barrier();
     }
 
     pub(super) unsafe fn dispatch(&mut self, x: i32, y: i32, z: i32) {
@@ -712,7 +819,7 @@ impl Ctx {
             self.warn(format!("compute program {:#x} has no stage", self.st.compute_program));
             return;
         };
-        if !self.stage(data, control, 0, GraphicsState::zeroed(), content, 0, None, false) {
+        if !self.stage(data, control, 0, GraphicsState::zeroed(), content, 0, None, false, false) {
             return;
         }
         if crate::gpu::history::journal_on() {
@@ -860,6 +967,7 @@ impl Ctx {
             samples: pass.samples.as_raw(),
             upper_left,
             gl_depth,
+            rasterizer_discard: false,
         };
         let made = pipelines::take(hash(&desc)).filter(|&(_, l)| l == layout);
         let pipe = match made {

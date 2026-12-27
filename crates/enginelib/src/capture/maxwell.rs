@@ -13,6 +13,10 @@ pub const fn attr(n: u64) -> u64 {
 }
 /// The position output.
 pub const POSITION: u64 = 0x70;
+/// The vertex index input.
+pub const VERTEX_ID: u64 = 0x2FC;
+/// The register that reads zero.
+pub const ZERO: u64 = RZ;
 
 /// ALD.{32,64,96,128} Rd, a[offset]: loads `words` consecutive input attribute words into Rd..
 pub fn ald(rd: u64, offset: u64, words: u64) -> u64 {
@@ -63,6 +67,17 @@ pub fn ldg(rd: u64, ra: u64, imm: u64, size: u64) -> u64 {
 /// STG.E [Ra + imm], Rs: a global store through the 64-bit address in Ra, Ra+1.
 pub fn stg(rs: u64, ra: u64, imm: u64, size: u64) -> u64 {
     (0b1110111011011 << 51) | (size << 48) | (1 << 45) | (imm << 20) | PT | (ra << 8) | rs
+}
+
+/// ISCADD Rd, Ra, Rb, shift: (Ra << shift) + Rb.
+pub fn iscadd(rd: u64, ra: u64, rb: u64, shift: u64) -> u64 {
+    (0x5C18 << 48) | (shift << 39) | (rb << 20) | PT | (ra << 8) | rd
+}
+
+/// Rd, Rd+1 = Ra, Ra+1 + Rb (unsigned): IADD.CC, then IADD.X with RZ.
+pub fn iadd_wide(rd: u64, ra: u64, rb: u64) -> [u64; 2] {
+    let iadd = |rd: u64, ra: u64, rb: u64| (0x5C10 << 48) | (rb << 20) | PT | (ra << 8) | rd;
+    [iadd(rd, ra, rb) | (1 << 47), iadd(rd + 1, ra + 1, RZ) | (1 << 43)]
 }
 
 /// The driver cbuf offset of storage buffer `i`'s descriptor for graphics stage `stage` (vertex 0, fragment 4): the

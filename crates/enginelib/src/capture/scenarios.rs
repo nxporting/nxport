@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -493,6 +493,41 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 e.vertices(&v);
                 cmd::hle_nvnCommandBufferDrawArrays(e.cmd, mode, 0, v.len() as i32);
             }
+            e.end();
+            (t, vec![])
+        }
+        // A draw with rasterizer discard on, whose vertex stage writes the vertices of the draw after it.
+        "vertex_writes" => {
+            const POINTS: i32 = 0;
+            // NVN_BARRIER_ORDER_PRIMITIVES
+            const ORDER_PRIMITIVES: i32 = 0x2;
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let draws = e.program(&passthrough_vs(), &varying_fs());
+            // Both attributes, to the vertex's place in storage buffer 0.
+            let mut code = vec![mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64)];
+            code.extend([mx::ald(10, mx::VERTEX_ID, 1), mx::iscadd(10, 10, mx::ZERO, 5)]);
+            code.extend(mx::iadd_wide(8, 8, 10));
+            code.extend((0..8).map(|i| mx::stg(i, 8, i * 4, mx::B32)));
+            code.extend([mx::ast(POSITION, 0, 4), mx::exit()]);
+            let writes = e.program(&mx::vertex(&code), &varying_fs());
+            let v = quad(-0.5, -0.5, 0.5, 0.5, 0.0, [0.0, 1.0, 0.0, 1.0]);
+            let bytes = v.len() * 32;
+            let written = e.data(&vec![0u8; bytes], 0x100);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, writes, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&v);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 1);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, written as u64, bytes);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, v.len() as i32);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 0);
+            cmd::hle_typed_cb_Barrier(e.cmd, ORDER_PRIMITIVES);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, draws, STAGES_VERTEX_FRAGMENT);
+            cmd::hle_nvnCommandBufferBindVertexBuffer(e.cmd, 0, written as u64, bytes);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, v.len() as i32);
             e.end();
             (t, vec![])
         }

@@ -1236,11 +1236,24 @@ path), so the morning starts from a single status.
     that is not ready stops with a message, as the SDK aborts. A finished fiber no longer starts over: the game had only
     switched to it again because it did not look finished. v0 now goes through the player count, the character
     select and into the plaza tutorial at 60 fps, 31000 frames. Windows only; Apple runs the SDK's own fibers.
-  - **Open** (win-worker, on it): from the character select on, very large brown and dark red polygons cover the picture
-    wherever Mario is shown (Jamboree v0, Vulkan). The rest of the plaza draws right.
-  - Seen in the same runs: `--capture-frame` hangs Jamboree at the captured frame on Vulkan (not looked into;
-    `--history-dump-at` works), and nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M calls, log
-    noise only: handles are reused by address).
+  - Jamboree's characters: from the character select on, very large brown and dark red polygons covered the picture
+    wherever Mario was shown (v0, Vulkan; win-worker, 2026-12-27; fixed on Vulkan). The game blends a face's shapes
+    with draws that have rasterizer discard on and whose vertex stage writes the blended vertices to a storage buffer
+    (v0: main+0x6c5b30); the engine skipped every draw with rasterizer discard, so the face drew from whatever that
+    memory held. Vulkan now runs those whose vertex stage writes a storage buffer, in a rendering scope without targets
+    (Ctx::vertex_only_draw); the others still cost nothing.
+    **For Metal:** it skips them too (gpu/metal/commands.rs, rasterizer_discard), so faces there draw from unwritten
+    memory. The new scenario vertex_writes shows it: its green square is missing where they are skipped, so it will
+    fail on Metal until they run. A geometry stage's draw with discard on is still not run on Vulkan (it warns).
+  - The same scenario found a stage Vulkan refused ("binding 17 is not in the manifest"): one that takes nothing from
+    constant buffer 0 but a storage buffer's address, with the offsets known. The buffer is declared and never read;
+    such declarations now need no descriptor.
+  - Known limit, not changed: vertices written through several storage bindings and read as one vertex buffer in the
+    same submit come from guest memory, as from before the writes (shadow.rs: a range over more than one slot). No game
+    was seen to do it.
+  - `--capture-frame` was so slow on Windows it looked hung (it asked the system about each page apart); it asks once per
+    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M
+    calls, log noise only: handles are reused by address).
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the

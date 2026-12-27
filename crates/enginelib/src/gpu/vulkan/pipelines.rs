@@ -37,6 +37,8 @@ pub struct Desc {
     pub samples: u32,
     pub upper_left: bool,
     pub gl_depth: bool,
+    /// No fragments: only the vertex stage runs.
+    pub rasterizer_discard: bool,
 }
 
 /// The parts of the blend state, blend enables, channel mask and depth-stencil state a pipeline for these targets
@@ -238,6 +240,7 @@ pub unsafe fn create(
     let mut last = vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT::default().provoking_vertex_mode(vk::ProvokingVertexModeEXT::LAST_VERTEX);
     let mut rs = vk::PipelineRasterizationStateCreateInfo::default()
         .depth_clamp_enable(d.depth_clamp)
+        .rasterizer_discard_enable(d.rasterizer_discard)
         .polygon_mode(pm)
         .cull_mode(cull)
         .front_face(front)
