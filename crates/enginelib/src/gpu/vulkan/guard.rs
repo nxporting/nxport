@@ -305,6 +305,60 @@ pub(super) fn note_read(a: usize, len: usize) {
     }
 }
 
+/// Guest memory the submits still running write (storage buffers, copy destinations, linear render targets), by serial:
+/// what an invalidation of a CPU-cached mapping waits for (invalidate_mapped).
+static WRITTEN: Mutex<Vec<(u64, Vec<(usize, usize)>)>> = Mutex::new(Vec::new());
+/// The last serial a frame wait of the game's returned for, complete or not.
+pub(super) static FENCED: AtomicU64 = AtomicU64::new(0);
+
+/// Submit `serial` writes these ranges [start, end).
+pub(super) fn submit_writes(serial: u64, ranges: Vec<(usize, usize)>) {
+    if !enabled() {
+        return;
+    }
+    let done = super::inflight::completed();
+    let mut w = WRITTEN.lock().unwrap();
+    w.retain(|(s, _)| *s > done);
+    if !ranges.is_empty() {
+        w.push((serial, ranges));
+    }
+}
+
+/// The newest submit still running (after `done`), up to `fenced`, that writes into [a, b).
+fn writer_of(written: &[(u64, Vec<(usize, usize)>)], done: u64, fenced: u64, a: usize, b: usize) -> Option<u64> {
+    written.iter().filter(|(s, r)| *s > done && *s <= fenced && r.iter().any(|&(x, y)| x < b && y > a)).map(|(s, _)| *s).max()
+}
+
+/// The CPU is about to read [a, a+len) of a CPU-cached mapping: waits for the newest work the game has fenced that
+/// writes there (its fence may have returned with that work queued). Later work is not waited for: the game has not
+/// asked for it, and on the console it could be running while the game reads.
+pub(super) fn invalidate_mapped(a: usize, len: usize) {
+    let (done, fenced) = (super::inflight::completed(), FENCED.load(Ordering::Acquire));
+    if fenced <= done {
+        return;
+    }
+    let writer = writer_of(&WRITTEN.lock().unwrap(), done, fenced, a, a.saturating_add(len));
+    if let Some(serial) = writer {
+        if !super::inflight::wait(serial, 2_000_000_000) {
+            crate::gpu::note_guard_timeout(b"mapped-range invalidation", a, serial);
+        }
+    }
+}
+
+#[cfg(test)]
+mod written_tests {
+    use super::writer_of;
+
+    #[test]
+    fn invalidation_waits_for_the_newest_fenced_writer() {
+        let w = [(4, vec![(0x1000, 0x2000)]), (5, vec![(0x8000, 0x9000), (0x1800, 0x1900)]), (6, vec![(0x1000, 0x2000)])];
+        assert_eq!(writer_of(&w, 3, 5, 0x1000, 0x2000), Some(5));
+        assert_eq!(writer_of(&w, 3, 5, 0x1000, 0x1100), Some(4), "5 writes elsewhere, 6 is not fenced");
+        assert_eq!(writer_of(&w, 4, 5, 0x1000, 0x1100), None, "4 is complete");
+        assert_eq!(writer_of(&w, 3, 6, 0x2000, 0x8000), None, "range ends are exclusive");
+    }
+}
+
 /// The submit being recorded (or the watcher, for it) writes host memory [a, a+len): pages held now are released.
 pub(super) fn note_write(a: usize, len: usize) {
     if !enabled() {
