@@ -478,8 +478,10 @@ impl Ctx {
         });
         let fkey = match fs {
             Some((fd, fc, fh)) => {
-                let (fstate, fkey) = self.fragment_state();
-                let fkey = hash(&(fkey, fh, varyings));
+                let (mut fstate, fkey) = self.fragment_state();
+                let ds = self.st.depth_stencil.unwrap_or_else(state::default_depth_stencil);
+                fstate.early_z_force = shader::prep(shader::guest_code(fd, fc), shader::guest_ctrl(fc), 1).tests_early(&self.dev, ds);
+                let fkey = hash(&(fkey, fh, varyings, fstate.early_z_force));
                 if !self.stage(fd, fc, 1, fstate, fkey, 1, varyings, false, true) {
                     return None;
                 }
