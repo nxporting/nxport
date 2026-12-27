@@ -1,11 +1,17 @@
 // Load around camera: the game's first reference position (the player's) is set to where the camera is, and the player's
 // place is kept as the last extra one, so both are loaded. The player's update would set the first one back every frame;
 // it does not while a cutscene keeps it, and now while the editor has it either.
+// The static collision sections and the nav mesh tiles are not loaded from reference positions: the game's per-frame
+// distribution of the focus actor's place hands it to each system (the section loader's centre, the nav mesh manager's
+// centre, ...). Each of those has one centre, so while the camera has it, the player's sections and tiles are let go;
+// the editor keeps the world standing still until they are back.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::reference_position::ReferencePositions;
+use crate::profile::libs::hkai_world::HkaiWorld;
 
 /// The player's position (the first), and the extra one the player's place is kept as (the last: the game fills them
 /// from the first).
@@ -15,6 +21,48 @@ const KEPT: u64 = 3;
 /// Whether the editor has the first one, and the player's place before it did.
 static TAKEN: AtomicBool = AtomicBool::new(false);
 static PLAYERS: Mutex<[f32; 3]> = Mutex::new([0.0; 3]);
+
+/// What was loaded around the player before the camera took the place: the static sections' files and the nav mesh tiles'
+/// places. Kept until all of it is loaded again.
+struct Around {
+    sections: BTreeSet<String>,
+    tiles: BTreeSet<[i32; 3]>,
+}
+
+static BEFORE: Mutex<Option<Around>> = Mutex::new(None);
+
+/// The static sections and nav mesh tiles loaded now.
+fn loaded() -> Around {
+    let tiles = HkaiWorld::instance()
+        .map(|w| w.sections())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, s)| s.transform())
+        .map(|(_, t)| t.map(|v| v.round() as i32))
+        .collect();
+    Around { sections: crate::profile::libs::phive_static_compound::loaded_files().into_iter().collect(), tiles }
+}
+
+/// Whether what was loaded around the player before the camera took over is still to come back. On the game's main thread.
+pub fn player_area_pending() -> bool {
+    let mut before = BEFORE.lock().unwrap();
+    let Some(was) = before.as_ref() else { return false };
+    if TAKEN.load(Ordering::Relaxed) {
+        return false;
+    }
+    let now = loaded();
+    if (was.sections.is_subset(&now.sections) && was.tiles.is_subset(&now.tiles)) || super::freeze::game_goes_elsewhere() {
+        *before = None;
+        return false;
+    }
+    true
+}
+
+/// Where the camera is, as the systems with one centre are given it.
+#[repr(align(16))]
+struct Place([AtomicU32; 3]);
+
+static PLACE: Place = Place([const { AtomicU32::new(0) }; 3]);
 
 /// Has the game load the world around `place` instead of the player, and around where the player was too; or around the
 /// player again. On the game's main thread.
@@ -29,7 +77,14 @@ pub fn set(place: Option<[f32; 3]>) {
             if !TAKEN.load(Ordering::Relaxed) {
                 let Some(player) = positions.try_get(PLAYER) else { return };
                 *players = player;
+                let mut before = BEFORE.lock().unwrap();
+                if before.is_none() {
+                    *before = Some(loaded());
+                }
                 TAKEN.store(true, Ordering::Relaxed);
+            }
+            for (to, v) in PLACE.0.iter().zip(place) {
+                to.store(v.to_bits(), Ordering::Relaxed);
             }
             positions.set(place, PLAYER);
             positions.set_extra(*players, KEPT);
@@ -68,7 +123,64 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         println!("[!] Reference position: main+{site:#x}: {e}");
         return;
     }
+    install_focus(base, mem_space, at.focus, at.focus_code);
     crate::profile::game_thread::each_frame(update);
+}
+
+/// The focus actor's place as the distribution of it takes it: the instruction that makes the pointer to it (`add xD, xN,
+/// #offset`, the actor's place member) is replaced by a call that gives it, or where the camera is. The registers a call
+/// may change are dead there (a call came just before).
+#[cfg(nx_runtime)]
+unsafe fn install_focus(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, site: usize, was: u32) {
+    const ADD_X: u32 = 0x9100_0000;
+    if was & 0xffc0_0000 != ADD_X {
+        println!("[!] Focus place: main+{site:#x}: not the expected pointer to the place");
+        return;
+    }
+    let (rd, rn) = (was & 31, (was >> 5) & 31);
+    PLACE_OFFSET.store(((was >> 10) & 0xfff) as usize, Ordering::Relaxed);
+    let at = (base + site) as *mut u32;
+    if std::ptr::read(at) != was {
+        println!("[!] Focus place: main+{site:#x}: unexpected code");
+        return;
+    }
+    let cave = mem_space.make_code_block(6) as usize;
+    let tramp = mem_space.make_hle_trampoline(crate::hle!(focus(_))) as usize;
+    let b = |from: usize, to: usize, link: bool| -> Option<u32> {
+        let d = to as i64 - from as i64;
+        (d.abs() < 1 << 27).then(|| (if link { 0x9400_0000 } else { 0x1400_0000 }) | ((d >> 2) as u32 & 0x03ff_ffff))
+    };
+    let (Some(to_cave), Some(call), Some(back)) = (b(at as usize, cave, false), b(cave + 8, tramp, true), b(cave + 20, at as usize + 4, false)) else {
+        println!("[!] Focus place: main+{site:#x}: out of branch range");
+        return;
+    };
+    let code: [u32; 6] = [
+        0xa9bf_7bfd,           // stp x29, x30, [sp, #-16]!
+        0xaa00_03e0 | rn << 16, // mov x0, xN
+        call,                  // bl focus
+        0xaa00_03e0 | rd,      // mov xD, x0
+        0xa8c1_7bfd,           // ldp x29, x30, [sp], #16
+        back,                  // b site+4
+    ];
+    for (k, c) in code.iter().enumerate() {
+        std::ptr::write((cave as *mut u32).add(k), *c);
+    }
+    crate::platform::os::flush_icache(cave, code.len() * 4);
+    std::ptr::write(at, to_cave);
+    crate::platform::os::flush_icache(at as usize, 4);
+}
+
+/// The place member's offset in the focus actor (from the version's own code).
+static PLACE_OFFSET: AtomicUsize = AtomicUsize::new(0);
+
+/// Where the distribution reads the focus actor's place: the actor's own, or the camera's while it has the first position.
+#[cfg(nx_runtime)]
+unsafe extern "C" fn focus(actor: u64) -> u64 {
+    if TAKEN.load(Ordering::Relaxed) {
+        PLACE.0.as_ptr() as u64
+    } else {
+        actor + PLACE_OFFSET.load(Ordering::Relaxed) as u64
+    }
 }
 
 /// The check's new code (the manager to x0, a call to `kept`, the two loads it moved past, and a cbnz in the b.gt's
@@ -99,6 +211,9 @@ pub struct At {
     /// ldr x23, [x23, #..]; b.gt #0x68`, as the version has it.
     pub kept: usize,
     pub kept_code: [u32; 6],
+    /// The focus place's distribution: the `add xD, xN, #offset` that points at the actor's place, and its code.
+    pub focus: usize,
+    pub focus_code: u32,
 }
 
 #[cfg(test)]

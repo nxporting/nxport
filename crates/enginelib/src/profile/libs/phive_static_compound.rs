@@ -113,6 +113,20 @@ fn sections() -> Option<u64> {
     (owner != 0).then_some(owner)
 }
 
+/// The files of the sections loaded now (the records with a set), by file name. On the game's thread.
+pub fn loaded_files() -> Vec<String> {
+    let (Some(at), Some(owner)) = (AT.get(), sections()) else { return Vec::new() };
+    at.record_banks
+        .iter()
+        .flat_map(|&bank| (0..at.records_per_bank).map(move |i| owner + bank + i * at.record_size))
+        .filter_map(|r| {
+            (read_u64(r + at.record_set)? != 0).then_some(())?;
+            let resource = read_u64(r + at.record_resource).filter(|&u| u != 0)?;
+            crate::guest::memory::read_cstr(read_u64(resource + at.resource_path).filter(|&p| p != 0)?, 256)
+        })
+        .collect()
+}
+
 /// The name of the field whose sections it loads ("MainField"), the folder of their files.
 pub fn field() -> Option<String> {
     let at = AT.get()?;
