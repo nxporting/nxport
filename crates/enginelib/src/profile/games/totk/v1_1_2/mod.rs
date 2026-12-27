@@ -482,6 +482,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         systems: 0x462add8,
         section_owner_of: 0x11af654,
         field_name: 0x940,
+        load_kind: 0x93c,
+        around_loaded: 0xb60,
         record_banks: &[0x30, 0x4b0],
         records_per_bank: 16,
         record_size: 0x48,

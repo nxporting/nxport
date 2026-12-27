@@ -4,14 +4,12 @@
 // The static collision sections and the nav mesh tiles are not loaded from reference positions: the game's per-frame
 // distribution of the focus actor's place hands it to each system (the section loader's centre, the nav mesh manager's
 // centre, ...). Each of those has one centre, so while the camera has it, the player's sections and tiles are let go;
-// the editor keeps the world standing still until they are back.
+// the editor keeps the world standing still until the sections are back.
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::reference_position::ReferencePositions;
-use crate::profile::libs::hkai_world::HkaiWorld;
 
 /// The player's position (the first), and the extra one the player's place is kept as (the last: the game fills them
 /// from the first).
@@ -22,37 +20,20 @@ const KEPT: u64 = 3;
 static TAKEN: AtomicBool = AtomicBool::new(false);
 static PLAYERS: Mutex<[f32; 3]> = Mutex::new([0.0; 3]);
 
-/// What was loaded around the player before the camera took the place: the static sections' files and the nav mesh tiles'
-/// places. Kept until all of it is loaded again.
-struct Around {
-    sections: BTreeSet<String>,
-    tiles: BTreeSet<[i32; 3]>,
-}
+/// Set when the player's place is given back, until the ground around him is loaded; and how often the focus place was
+/// handed out since. At the second time, each system has had the first one's and updated from it.
+static RETURNING: AtomicBool = AtomicBool::new(false);
+static HANDED_OUT: AtomicU32 = AtomicU32::new(0);
 
-static BEFORE: Mutex<Option<Around>> = Mutex::new(None);
-
-/// The static sections and nav mesh tiles loaded now.
-fn loaded() -> Around {
-    let tiles = HkaiWorld::instance()
-        .map(|w| w.sections())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|(_, s)| s.transform())
-        .map(|(_, t)| t.map(|v| v.round() as i32))
-        .collect();
-    Around { sections: crate::profile::libs::phive_static_compound::loaded_files().into_iter().collect(), tiles }
-}
-
-/// Whether what was loaded around the player before the camera took over is still to come back. On the game's main thread.
+/// Whether the ground around the player is still to come back after the camera had the place, as its loader says. (Not the
+/// nav mesh: nothing stands on it, and its loader may settle on another tile block than before.) On the game's main thread.
 pub fn player_area_pending() -> bool {
-    let mut before = BEFORE.lock().unwrap();
-    let Some(was) = before.as_ref() else { return false };
-    if TAKEN.load(Ordering::Relaxed) {
+    if !RETURNING.load(Ordering::Relaxed) {
         return false;
     }
-    let now = loaded();
-    if (was.sections.is_subset(&now.sections) && was.tiles.is_subset(&now.tiles)) || super::freeze::game_goes_elsewhere() {
-        *before = None;
+    let here = HANDED_OUT.load(Ordering::Relaxed) >= 2 && crate::profile::libs::phive_static_compound::around_loaded();
+    if here || super::freeze::game_goes_elsewhere() {
+        RETURNING.store(false, Ordering::Relaxed);
         return false;
     }
     true
@@ -77,10 +58,7 @@ pub fn set(place: Option<[f32; 3]>) {
             if !TAKEN.load(Ordering::Relaxed) {
                 let Some(player) = positions.try_get(PLAYER) else { return };
                 *players = player;
-                let mut before = BEFORE.lock().unwrap();
-                if before.is_none() {
-                    *before = Some(loaded());
-                }
+                RETURNING.store(false, Ordering::Relaxed);
                 TAKEN.store(true, Ordering::Relaxed);
             }
             for (to, v) in PLACE.0.iter().zip(place) {
@@ -92,6 +70,8 @@ pub fn set(place: Option<[f32; 3]>) {
         None if TAKEN.swap(false, Ordering::Relaxed) => {
             positions.set(*players, PLAYER);
             positions.clear_extra(KEPT);
+            HANDED_OUT.store(0, Ordering::Relaxed);
+            RETURNING.store(true, Ordering::Relaxed);
         }
         None => {}
     }
@@ -179,6 +159,9 @@ unsafe extern "C" fn focus(actor: u64) -> u64 {
     if TAKEN.load(Ordering::Relaxed) {
         PLACE.0.as_ptr() as u64
     } else {
+        if RETURNING.load(Ordering::Relaxed) {
+            HANDED_OUT.fetch_add(1, Ordering::Relaxed);
+        }
         actor + PLACE_OFFSET.load(Ordering::Relaxed) as u64
     }
 }
