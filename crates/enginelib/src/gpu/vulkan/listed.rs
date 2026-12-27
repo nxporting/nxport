@@ -197,6 +197,7 @@ pub unsafe fn desc(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option
         polygon: n.polygon,
         multisample: n.multisample,
         depth_clamp: n.depth_clamp,
+        first_provokes: false,
         colors: colors.iter().map(|f| f.as_raw()).collect(),
         depth: depth.as_raw(),
         samples: super::texture::samples(dev, n.samples.max(1) as i32).as_raw(),

@@ -30,6 +30,8 @@ pub struct Desc {
     pub polygon: u32,
     pub multisample: u64,
     pub depth_clamp: bool,
+    /// Flat inputs come from a primitive's first vertex, not its last.
+    pub first_provokes: bool,
     pub colors: Vec<i32>,
     pub depth: i32,
     pub samples: u32,
@@ -241,7 +243,7 @@ pub unsafe fn create(
         .front_face(front)
         .depth_bias_enable(bias)
         .line_width(1.0);
-    if dev.last_vertex_provokes {
+    if dev.last_vertex_provokes && !d.first_provokes {
         rs = rs.push_next(&mut last);
     }
     let samples = vk::SampleCountFlags::from_raw(d.samples);

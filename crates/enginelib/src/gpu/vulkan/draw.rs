@@ -492,7 +492,7 @@ impl Ctx {
             let st = &self.st;
             let h = hash(&(
                 (st.stage_programs, st.attribs, &st.streams, st.blend),
-                (st.color_state, st.channel_mask, st.depth_stencil, st.polygon, st.multisample, st.depth_clamp, st.prim_restart),
+                (st.color_state, st.channel_mask, st.depth_stencil, st.polygon, st.multisample, st.depth_clamp, st.prim_restart, st.first_provokes),
             ));
             self.memo_hashes.0 = self.pipe_gen;
             self.memo_hashes.1 = h;
@@ -648,7 +648,7 @@ impl Ctx {
         // Modes Vulkan lacks (line loops, quads, quad strips) are drawn as lists (state::topology) through generated
         // 32-bit indices, the vertex numbers (base vertex included) in them.
         if matches!(mode, 2 | 7 | 8) {
-            let v = match call {
+            let mut v = match call {
                 Draw::Arrays { first, count } => {
                     crate::gpu::restart::emulated_indices(mode, first.max(0) as u32..(first.max(0) + count.max(0)) as u32, None)
                 }
@@ -659,6 +659,9 @@ impl Ctx {
             };
             if v.is_empty() {
                 return;
+            }
+            if self.st.first_provokes {
+                crate::gpu::restart::quads_from_first(mode, &mut v);
             }
             let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 4);
             let Some((buf, off)) = self.arena.copy(&self.dev, bytes) else { return };
@@ -829,7 +832,7 @@ impl Ctx {
             (vs, gs, fs, vl_hash, &blend),
             (color_state, channel_mask, depth_stencil, self.st.polygon, self.st.multisample),
             (color_fmts.iter().map(|f| f.as_raw()).collect::<smallvec::SmallVec<[i32; 8]>>(), depth_fmt.as_raw(), pass.samples.as_raw()),
-            (topology.as_raw(), restart, self.st.depth_clamp, upper_left, gl_depth),
+            (topology.as_raw(), restart, self.st.depth_clamp, self.st.first_provokes, upper_left, gl_depth),
         ));
         if let Some(&p) = self.pipelines.get(&key) {
             return Some(p);
@@ -851,6 +854,7 @@ impl Ctx {
             polygon: self.st.polygon,
             multisample: self.st.multisample,
             depth_clamp: self.st.depth_clamp,
+            first_provokes: self.st.first_provokes,
             colors: color_fmts.iter().map(|f| f.as_raw()).collect(),
             depth: depth_fmt.as_raw(),
             samples: pass.samples.as_raw(),
@@ -1825,9 +1829,10 @@ pub(in crate::gpu::vulkan) fn vertex_streams(dev: &Dev, attribs: impl Iterator<I
 }
 
 impl Ctx {
-    /// Adds a new pipeline to the pipeline list, and checks that the entry gives back this pipeline (listed.rs).
+    /// Adds a new pipeline to the pipeline list, and checks that the entry gives back this pipeline (listed.rs). Entries
+    /// have NVN's default provoking vertex: pipelines with the other are made when drawn.
     unsafe fn record_pipeline(&self, mode: i32, vstage: &Stage, _gstage: Option<&Stage>, fstage: Option<&Stage>, desc: &pipelines::Desc) {
-        let Some(pass) = self.pass.as_ref() else { return };
+        let Some(pass) = self.pass.as_ref().filter(|_| !desc.first_provokes) else { return };
         let attribs = self.st.attribs.as_slice();
         let e = nxport_pipelines::Entry {
             vs: crate::gpu::vulkan::listed::name(vstage.known.full),

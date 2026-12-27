@@ -100,6 +100,8 @@ struct Nvn {
     render_disabled: bool,
     prim_restart: Option<u32>,
     depth_clamp: bool,
+    /// nvnCommandBufferSetProvokingVertexMode FIRST: flat inputs from a primitive's first vertex (NVN's default is LAST).
+    first_provokes: bool,
     /// nvnCommandBufferSetRasterizerDiscard: draws are skipped (their vertex stages write nothing the engine keeps).
     rasterizer_discard: bool,
     polygon_offset: (f32, f32, f32),
@@ -1407,6 +1409,7 @@ impl Ctx {
         let st = &self.st;
         let changed = match c {
             Cmd::SetDepthClamp(e) => st.depth_clamp != *e,
+            Cmd::SetProvokingVertexLast(last) => st.first_provokes == *last,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
             Cmd::BindProgram { program, stages } => {
                 let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
@@ -1467,6 +1470,7 @@ impl Ctx {
                 }
             }
             Cmd::SetDepthClamp(e) => self.st.depth_clamp = *e,
+            Cmd::SetProvokingVertexLast(last) => self.st.first_provokes = !last,
             Cmd::Object(o) => self.st.object = *o,
             Cmd::MainViewDepth => {
                 self.pick_main_view_depth();

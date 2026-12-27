@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -460,8 +460,9 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.end();
             (t, vec![])
         }
-        // A flat input is the primitive's last vertex's, in each mode that shares vertices between primitives.
-        "provoking_vertex" => {
+        // A flat input is the primitive's last vertex's (its first's when the game sets that), in each mode that shares
+        // vertices between primitives.
+        "provoking_vertex" | "provoking_vertex_first" => {
             const COLORS: [[f32; 4]; 6] = [
                 [1.0, 0.0, 0.0, 1.0],
                 [0.0, 1.0, 0.0, 1.0],
@@ -482,6 +483,9 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.default_state();
             e.clear(0, [0.0, 0.0, 0.0, 1.0]);
             cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            if name == "provoking_vertex_first" {
+                cmd::hle_typed_cb_SetProvokingVertexMode(e.cmd, 0);
+            }
             for (i, (mode, at)) in draws.into_iter().enumerate() {
                 let i = i as i32;
                 e.viewport(i % 2 * size / 2, i / 2 * 20, size / 2, 20);

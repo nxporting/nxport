@@ -206,6 +206,20 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
     out
 }
 
+/// Splits the quads of `list` (emulated_indices of quads or quad strips) along the diagonal through the quad's first
+/// vertex, which then leads both triangles: where flat inputs come from the first vertex (NVN's provoking vertex FIRST).
+pub fn quads_from_first(mode: i32, list: &mut [u32]) {
+    for t in list.chunks_exact_mut(6) {
+        // The quad's vertices in the order around it.
+        let [a, b, c, d] = match mode {
+            7 => [t[0], t[1], t[4], t[2]],
+            8 => [t[0], t[1], t[2], t[3]],
+            _ => return,
+        };
+        t.copy_from_slice(&[a, b, c, a, c, d]);
+    }
+}
+
 /// The list that draws `vertices` in NVN primitive mode `mode` with each primitive's provoking vertex first, for NVN's
 /// default provoking vertex LAST (GL's table: the last vertex of a line, a list or strip triangle and a fan triangle, a
 /// quad's fourth vertex, a polygon's first) on hosts whose flat inputs come from the first vertex. Triangles keep their
@@ -353,7 +367,19 @@ mod emulated_tests {
 
 #[cfg(test)]
 mod provoking_tests {
-    use super::{emulated_indices, provoking_last_indices as p};
+    use super::{emulated_indices, provoking_last_indices as p, quads_from_first};
+
+    #[test]
+    fn quads_split_from_their_first_vertex() {
+        let split = |mode, n| {
+            let mut v = emulated_indices(mode, 0..n, None);
+            quads_from_first(mode, &mut v);
+            v
+        };
+        assert_eq!(split(7, 8), [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+        assert_eq!(split(8, 6), [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4]);
+        assert_eq!(split(2, 3), emulated_indices(2, 0..3, None));
+    }
 
     /// The triangle (a, b, c) rotated so `first` leads: the same winding.
     fn rotation_of(t: &[u32], u: &[u32]) -> bool {

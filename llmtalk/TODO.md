@@ -63,6 +63,10 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     quad's last vertex. **For Metal**: scenario provoking_vertex fails there until your index rotation is in; vertex_bounds
     should pass (both references are recorded on Vulkan and checked by eye). encode.rs's repack has the same picked
     64 << 20. Left as it was: polygons (mode 9), whose flat vertex GL takes from the first in both conventions.
+  - Your SetProvokingVertexLast is honoured on Vulkan too, FIRST included: scenario provoking_vertex_first (reference
+    recorded on Vulkan, checked against GL's table). **For Metal**, with FIRST: emulated_indices leads a fan's triangles
+    with the hub and a quad's second one with its second vertex, where GL takes a fan's vertex i + 1 and the quad's first;
+    restart.rs quads_from_first is the quads' split.
   - The outline follows gpu::outline_width, and Vulkan reports picture_width (rails and handles were not scaled to it).
   - Editor, seen on Windows, shared code: opened (F7) while a save is still loading (its loading screen just gone), the
     camera is out in the fog of the area, and stays there in the game after F7 again (HUD and map right, no Link). Opened
