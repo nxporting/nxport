@@ -157,13 +157,17 @@ pub struct DebugDraw {
 pub struct Drawer {
     pub wants: fn(&str) -> bool,
     pub draw: unsafe fn(&DebugDraw),
+    /// Drawn after those that are not, over their lines.
+    pub last: bool,
 }
 
 static DRAWERS: Mutex<Vec<Drawer>> = Mutex::new(Vec::new());
 
 /// Adds a debug drawer to every model scene's drawDebug.
 pub fn add_debug_drawer(drawer: Drawer) {
-    DRAWERS.lock().unwrap().push(drawer);
+    let mut drawers = DRAWERS.lock().unwrap();
+    let at = if drawer.last { drawers.len() } else { drawers.iter().take_while(|d| !d.last).count() };
+    drawers.insert(at, drawer);
 }
 
 // Hooks: ModelScene::drawDebug now binds the view's default frame buffer and runs the debug drawers added with

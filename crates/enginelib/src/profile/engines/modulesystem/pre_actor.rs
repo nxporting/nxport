@@ -212,6 +212,17 @@ impl PreActor {
         f.fetch_and(!at.flag_taken_out, Ordering::SeqCst) & at.flags_hidden == at.flag_taken_out
     }
 
+    /// Has the game make its actor's bodies that it leaves out where a map section's static compound has them (StaticBody).
+    /// To be asked before the actor is made.
+    /// # Safety
+    /// A live PreActor whose actor is not being made on another thread.
+    pub unsafe fn make_own_bodies(&self) {
+        if let Some((offset, bit)) = AT.get().and_then(|at| at.own_bodies) {
+            let word = &*((self.0 + offset) as *const std::sync::atomic::AtomicU32);
+            word.fetch_or(bit, Ordering::SeqCst);
+        }
+    }
+
     /// Fills a new PreActor in as a copy of `from`'s entry: its SRTHash, its parameters and physics in the map file, its
     /// group, its entry's Name, and the flags the loader gives it of its entry.
     /// # Safety
@@ -346,6 +357,8 @@ pub struct At {
     pub copied: [(u64, usize); 5],
     /// Its static compound handle.
     pub static_compound: u64,
+    /// The word and the bit that has its actor make the bodies a static compound has otherwise, where known.
+    pub own_bodies: Option<(u64, u32)>,
 }
 
 pub static AT: Given<At> = Given::new();
