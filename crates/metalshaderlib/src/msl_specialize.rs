@@ -684,6 +684,15 @@ pub fn discard_depth(msl: &str, alpha_tested: bool) -> String {
     )
 }
 
+/// What a fragment input reads where the previous stage writes nothing: (0, 0, 0, 1).
+fn unwritten_input(ty: &str) -> String {
+    match ty {
+        "float4" => "float4(0, 0, 0, 1)".into(),
+        "uint4" | "int4" => format!("as_type<{ty}>(float4(0, 0, 0, 1))"),
+        _ => format!("{ty}(0)"),
+    }
+}
+
 /// Fragment stage: depth output and varying inputs conditional on function constants (see the module doc).
 pub fn fragment_optional_inputs(msl: &str) -> String {
     let mut msl = msl.to_string();
@@ -727,7 +736,7 @@ pub fn fragment_optional_inputs(msl: &str) -> String {
             body = replace_word(
                 &body,
                 &format!(r"\bin\.{}\b", regex::escape(name)),
-                &format!("(in{loc}_present ? in.{name} : {ty}(0))"),
+                &format!("(in{loc}_present ? in.{name} : {})", unwritten_input(ty)),
             );
         }
         msl = head + &body;

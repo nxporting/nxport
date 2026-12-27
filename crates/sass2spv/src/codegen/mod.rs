@@ -158,7 +158,7 @@ impl CodeGenContext<'_> {
     }
 
     /// A fragment input at a location the vertex stage does not write (HostCapabilities::fragment_inputs): a private
-    /// variable holding zero.
+    /// variable holding (0, 0, 0, 1).
     pub fn unlinked_input(&self, io: &IoDefinition) -> bool {
         self.definitions.stage == ShaderStage::Fragment
             && io.io_variable == IoVariable::UserDefined
