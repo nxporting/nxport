@@ -62,20 +62,23 @@ pub(super) fn takes_window(layer: &CAMetalLayer) -> bool {
     }
 }
 
-/// The canvas the game's present draws into, the size of the window's drawables (made again when that changes).
+/// The canvas the game's present draws into, the size of the window's drawables (a new one when that changes: shown once
+/// the picture is in it, `drawn`).
 pub(super) fn canvas(device: &ProtocolObject<dyn MTLDevice>, layer: &CAMetalLayer) -> Option<Texture> {
     let size = layer.drawableSize();
     let (w, h) = (size.width.max(1.0) as usize, size.height.max(1.0) as usize);
-    let mut c = CANVAS.lock().unwrap();
-    if c.as_ref().is_none_or(|t| t.0.width() != w || t.0.height() != h) {
-        let d = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(layer.pixelFormat(), w, h, false)
-        };
-        d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
-        d.setStorageMode(MTLStorageMode::Private);
-        *c = Some(Canvas(device.newTextureWithDescriptor(&d)?));
+    if let Some(c) = CANVAS.lock().unwrap().as_ref().filter(|t| t.0.width() == w && t.0.height() == h) {
+        return Some(c.0.clone());
     }
-    c.as_ref().map(|t| t.0.clone())
+    let d = unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(layer.pixelFormat(), w, h, false) };
+    d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+    d.setStorageMode(MTLStorageMode::Private);
+    device.newTextureWithDescriptor(&d)
+}
+
+/// The game's picture is in `canvas` (its drawing is committed): the window shows it from now on.
+pub(super) fn drawn(canvas: Texture) {
+    *CANVAS.lock().unwrap() = Some(Canvas(canvas));
 }
 
 struct Layer(Retained<CAMetalLayer>);
@@ -123,13 +126,14 @@ fn refresh(layer: &CAMetalLayer) {
     let Some(canvas) = CANVAS.lock().unwrap().as_ref().map(|c| c.0.clone()) else { return };
     let Some(drawable) = layer.nextDrawable() else { return };
     let target = drawable.texture();
-    let Some(cb) = g.queue.commandBuffer() else { return };
-    if target.width() == canvas.width() && target.height() == canvas.height() {
-        if let Some(blit) = cb.blitCommandEncoder() {
-            unsafe { blit.copyFromTexture_toTexture(&canvas, &target) };
-            blit.endEncoding();
-        }
+    // The window changed size and the game has not drawn its picture at the new one: what the window shows stays.
+    if target.width() != canvas.width() || target.height() != canvas.height() {
+        return;
     }
+    let Some(cb) = g.queue.commandBuffer() else { return };
+    let Some(blit) = cb.blitCommandEncoder() else { return };
+    unsafe { blit.copyFromTexture_toTexture(&canvas, &target) };
+    blit.endEncoding();
     crate::host::overlay::render(&g.device, &cb, &target);
     cb.presentDrawable(ProtocolObject::<dyn objc2_metal::MTLDrawable>::from_ref(&*drawable));
     cb.commit();

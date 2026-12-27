@@ -435,6 +435,9 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                     }
                 }
                 cb.commit();
+                if let Some(canvas) = canvas {
+                    super::ui_present::drawn(canvas);
+                }
                 // Remember it: it is never waited on, so check how it ended when the next frame is presented. A failure here
                 // would make the next rendering buffer an "innocent victim" in `submit`'s report.
                 let prev_present = {
