@@ -1,20 +1,20 @@
-// The New actor window: every actor type of the game's actor table, searched by name, each with the game's icon for it where
-// the UI has one, under collapsible headers by the game's own category of each. Dragging one over the Game window shows where it would go (where the game's ray cast from the cursor
+// The New actor window: every actor type of the game's actor table, searched by name, as a grid of cards with the game's
+// icon for each where the UI has one, beside a list of the game's own categories. Dragging one over the Game window shows where it would go (where the game's ray cast from the cursor
 // through the view meets the world); letting go adds an entry of it there, in the Dynamic map file of the area, and selects
 // it. The button places it where the ray through the centre of the view meets the world.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use super::actor_types::Type;
+use super::browse;
 use super::document::Document;
 use super::objects::{MapEntry, Transform, View};
 use crate::horizon::fs::mod_writer::Project;
 use crate::host::workspace::Game;
 use crate::host::workspace::DRAG_PAYLOAD;
-use dear_imgui_rs::{ListClipper, Ui};
+use dear_imgui_rs::Ui;
 
-#[derive(Default)]
 pub struct Panel {
     filter: String,
     selected: Option<String>,
@@ -23,21 +23,30 @@ pub struct Panel {
     message: String,
     /// The type being dragged.
     dragging: Option<String>,
-    /// The groups unfolded (all start folded).
-    open: HashSet<String>,
+    /// The group shown ("" every type).
+    group: String,
+    /// Side of a card (the smallest makes a list), and the width of the group list.
+    icon: f32,
+    side: f32,
 }
 
-/// A line of the list: a group's header, or one of its types.
-enum Row<'a> {
-    Header(&'a str, usize, bool),
-    Type(&'a str),
+impl Default for Panel {
+    fn default() -> Self {
+        Panel {
+            filter: String::new(),
+            selected: None,
+            asked: None,
+            message: String::new(),
+            dragging: None,
+            group: String::new(),
+            icon: browse::DEFAULT_ICON,
+            side: 150.0,
+        }
+    }
 }
 
 /// The marker's colour (Blender's gizmo orange-yellow).
 const GHOST: [f32; 3] = [1.0, 0.7, 0.2];
-
-/// Side of the icon in a row, in points.
-const ICON: f32 = 28.0;
 
 impl Panel {
     pub fn draw(&mut self, ui: &Ui, document: &mut Document, project: &Project, game: &Game) {
@@ -46,62 +55,86 @@ impl Panel {
             ui.text_disabled("Reading the actor table...");
             return;
         };
-        ui.set_next_item_width(-1.0);
-        ui.input_text("##palette_filter", &mut self.filter).hint("search actor types").build();
+        ui.set_next_item_width(-70.0);
+        ui.input_text("##palette_filter", &mut self.filter).hint("Search").build();
+        ui.same_line();
+        browse::size_popup(ui, &mut self.icon);
         let needle = self.filter.to_lowercase();
-        let searching = !needle.is_empty();
-        let shown: Vec<&Type> = types.iter().filter(|t| !searching || t.name.to_lowercase().contains(&needle)).collect();
-        // Groups in name order, each with its types; a search opens every group that has a match.
-        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for t in &shown {
-            groups.entry(&t.group).or_default().push(&t.name);
+        let matching: Vec<&Type> = types.iter().filter(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle)).collect();
+        // Groups in name order with what matches in each.
+        let mut groups: BTreeMap<&str, usize> = BTreeMap::new();
+        for t in &matching {
+            *groups.entry(&t.group).or_default() += 1;
         }
-        let mut rows = Vec::new();
-        for (group, names) in &groups {
-            let open = searching || self.open.contains(*group);
-            rows.push(Row::Header(group, names.len(), open));
-            if open {
-                rows.extend(names.iter().map(|n| Row::Type(n)));
-            }
+        if !self.group.is_empty() && !groups.contains_key(self.group.as_str()) {
+            self.group.clear();
         }
+        let shown: Vec<&str> = matching.iter().filter(|t| self.group.is_empty() || t.group == self.group).map(|t| t.name.as_str()).collect();
         let footer = ui.frame_height_with_spacing() * 2.0;
+        let height = ui.content_region_avail()[1] - footer;
+        let side = self.side;
+        ui.child_window("##palette_groups").size([side, height]).build(ui, || {
+            let mut row = |ui: &Ui, label: &str, count: usize, on: bool| {
+                let picked = ui.selectable_config(format!("{label}##group_{label}")).selected(on).build();
+                let text = count.to_string();
+                let w = ui.calc_text_size(&text)[0];
+                let min = ui.item_rect_min();
+                let max = ui.item_rect_max();
+                ui.get_window_draw_list().add_text([max[0] - w - 6.0, min[1]], [0.62, 0.62, 0.64, 1.0], text);
+                picked
+            };
+            if row(ui, "All", matching.len(), self.group.is_empty()) {
+                self.group.clear();
+            }
+            for (group, count) in &groups {
+                if row(ui, group, *count, self.group == *group) {
+                    self.group = group.to_string();
+                }
+            }
+        });
+        browse::splitter(ui, &mut self.side, height);
         let mut place = None;
         let mut dropped = None;
-        ui.child_window("##palette_list").size([0.0, -footer]).build(ui, || {
-            let clipper = ListClipper::new(rows.len()).items_height(ICON + ui.text_line_height_with_spacing() - ui.text_line_height()).begin(ui);
-            for i in clipper.iter() {
-                let name = match rows[i] {
-                    Row::Header(group, count, open) => {
-                        let label = format!("{} {group} ({count})##palette_group_{group}", if open { "v" } else { ">" });
-                        if ui.selectable_config(label).size([0.0, ICON]).build() && !searching {
-                            if !self.open.remove(group) {
-                                self.open.insert(group.to_string());
-                            }
+        ui.child_window("##palette_grid").size([0.0, height]).build(ui, || {
+            let chosen = self.selected.clone();
+            let mut dragging = None;
+            let click = browse::grid(
+                ui,
+                shown.len(),
+                self.icon,
+                &|i| chosen.as_deref() == Some(shown[i]),
+                &mut |ui, i, card| {
+                    let name = shown[i];
+                    match super::actor_icon::get(name) {
+                        Some(icon) => {
+                            let min = card.min;
+                            let at = [min[0] + (card.size[0] - card.icon) / 2.0, min[1]];
+                            let at = if card.list { min } else { at };
+                            ui.get_window_draw_list().add_image(icon, at, [at[0] + card.icon, at[1] + card.icon], [0.0, 0.0], [1.0, 1.0], [1.0, 1.0, 1.0, 1.0]);
                         }
-                        continue;
+                        None => blank(ui, card, name),
                     }
-                    Row::Type(name) => name.to_string(),
-                };
-                let name = &name;
-                let on = self.selected.as_ref() == Some(name);
-                let at = ui.cursor_screen_pos();
-                if ui.selectable_config(format!("##palette{i}")).selected(on).size([0.0, ICON]).build() {
-                    self.selected = Some(name.clone());
+                    browse::name(ui, card, name, [0.92, 0.92, 0.92, 1.0]);
+                },
+                &mut |ui, i| {
+                    if let Some(tip) = ui.drag_drop_source_config(DRAG_PAYLOAD).begin() {
+                        dragging = Some(shown[i].to_string());
+                        ui.text(shown[i]);
+                        tip.end();
+                    }
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text(shown[i]);
+                    }
+                },
+            );
+            if dragging.is_some() {
+                self.dragging = dragging;
+            }
+            if let Some(click) = click {
+                self.selected = Some(shown[click.index].to_string());
+                if click.double {
+                    place = self.selected.clone();
                 }
-                if ui.is_item_hovered() && ui.is_mouse_double_clicked(dear_imgui_rs::MouseButton::Left) {
-                    place = Some(name.clone());
-                }
-                if let Some(tip) = ui.drag_drop_source_config(DRAG_PAYLOAD).begin() {
-                    self.dragging = Some(name.clone());
-                    ui.text(name);
-                    tip.end();
-                }
-                let draw = ui.get_window_draw_list();
-                if let Some(icon) = super::actor_icon::get(name) {
-                    draw.add_image(icon, at, [at[0] + ICON, at[1] + ICON], [0.0, 0.0], [1.0, 1.0], [1.0, 1.0, 1.0, 1.0]);
-                }
-                let line = ui.text_line_height();
-                draw.add_text([at[0] + ICON + 6.0, at[1] + (ICON - line) / 2.0], [0.92, 0.92, 0.92, 1.0], name);
             }
         });
         if game.dropped {
@@ -181,5 +214,18 @@ impl Panel {
             Err(TryRecvError::Disconnected) => self.message = "The game did not answer.".to_string(),
         }
         self.asked = None;
+    }
+}
+
+/// The picture of a type the UI has no icon for: a dark tile with the first letters of its name.
+fn blank(ui: &Ui, card: &browse::Card, name: &str) {
+    let draw = ui.get_window_draw_list();
+    let at = if card.list { card.min } else { [card.min[0] + (card.size[0] - card.icon) / 2.0, card.min[1]] };
+    let end = [at[0] + card.icon, at[1] + card.icon];
+    draw.add_rect(at, end, [0.24, 0.25, 0.28, 1.0]).filled(true).rounding(4.0).build();
+    if card.icon >= 40.0 {
+        let initials: String = name.chars().filter(|c| c.is_uppercase() || c.is_ascii_digit()).take(2).collect();
+        let w = ui.calc_text_size(&initials)[0];
+        draw.add_text([at[0] + (card.icon - w) / 2.0, at[1] + (card.icon - ui.text_line_height()) / 2.0], [0.7, 0.72, 0.78, 1.0], initials);
     }
 }
