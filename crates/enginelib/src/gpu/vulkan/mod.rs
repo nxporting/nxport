@@ -759,6 +759,8 @@ impl Imports {
                     self.retired.push((b, m, st, size));
                 }
             }
+            // The texture cache's list, which this backend does not read (a texture's contents are compared).
+            crate::nvn::api::take_tex_released();
             self.failed.clear();
             self.gen = gen;
         }
@@ -776,6 +778,12 @@ impl Imports {
         let align = dev.host_memory.as_ref()?.1 as usize;
         let start = base / align * align;
         let end = (base + size).next_multiple_of(align);
+        // Pools lie inside others: the import found above may be of a small one before `addr`, with this pool's further back.
+        if let Some(&(size, b, _)) = self.by_start.get(&start) {
+            if addr + len <= start + size {
+                return Some((b, (addr - start) as u64));
+            }
+        }
         if self.failed.contains(&(start, end)) {
             return None;
         }
@@ -807,7 +815,10 @@ impl Imports {
         }
         match dev.import(start, end - start) {
             Some((b, m)) => {
-                self.by_start.insert(start, (end - start, b, m));
+                // A shorter pool's import from the same start: what is recorded may still use it.
+                if let Some((size, b, m)) = self.by_start.insert(start, (end - start, b, m)) {
+                    self.retired.push((b, m, start, size));
+                }
                 Some((b, (addr - start) as u64))
             }
             None => {
