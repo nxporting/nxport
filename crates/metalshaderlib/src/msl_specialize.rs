@@ -52,7 +52,6 @@ pub struct TranslationOptions {
     pub no_invariant: bool,
     pub no_cbuf_limits: bool,
     pub no_discard_depth: bool,
-    pub early_tests: bool,
 }
 
 impl Default for TranslationOptions {
@@ -64,7 +63,6 @@ impl Default for TranslationOptions {
             no_invariant: false,
             no_cbuf_limits: false,
             no_discard_depth: false,
-            early_tests: false,
         }
     }
 }
@@ -350,16 +348,24 @@ pub fn no_contraction(msl: &str) -> String {
     format!("#pragma METAL fp math_mode(relaxed)\n#pragma METAL fp contract(off)\n{msl}")
 }
 
-/// Marks the fragment entry point [[early_fragment_tests]]. Used for stages whose GLSLC control section sets the
-/// early-fragment-tests flag (+0x718 bit 0): the NVN driver then sets Maxwell's EarlyZForce. Without it Metal runs the depth test after
-/// any fragment shader that writes memory, which disables early-Z and hidden surface removal for those draws.
-pub fn early_fragment_tests(msl: &str) -> String {
-    let frag = re!(r"(?m)^fragment ");
-    if !frag.is_match(msl) || msl.contains("[[early_fragment_tests]]") || msl.contains("[[depth(") {
-        return msl.to_string();
+/// Start of the appended early-test variant.
+pub const EARLY_MARKER: &str = "\n// ---- ft: early fragment tests ----";
+
+/// `ft_<entry>`: the fragment entry point of `msl` marked [[early_fragment_tests]], for stages whose GLSLC control section
+/// asks for them (+0x718 bit 0; the console then tests depth before the shader). Metal tests late when a shader writes
+/// memory, which costs early rejection, and early anyway when it writes none: only stages that write memory get the
+/// variant. None for stages that discard or write depth.
+pub fn early_variant(msl: &str) -> Option<String> {
+    let (ret, name, params, b0, b1) = crate::tiny_kernels::entry(msl, "fragment")?;
+    let writes = params.split(',').any(|p| {
+        let p = p.trim();
+        p.starts_with("device ") || p.contains("access::write") || p.contains("access::read_write")
+    });
+    let body = &msl[b0..b1];
+    if !writes || body.contains("discard_fragment") || msl[..b0].contains("[[depth(") {
+        return None;
     }
-    frag.replacen(msl, 1, "[[early_fragment_tests]]\nfragment ")
-        .into_owned()
+    Some(format!("{EARLY_MARKER}\n[[early_fragment_tests]]\nfragment {ret} ft_{name}({params})\n{body}\n"))
 }
 
 /// Inserts `text` after the `using namespace metal;` line.
@@ -381,6 +387,11 @@ fn replace_word(body: &str, pattern: &str, with: &str) -> String {
 /// The specialized MSL with the stage's (attribute locations, color output locations, varying locations). Varyings:
 /// the user(locnN) locations a vertex stage writes or a fragment stage reads.
 pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
+    specialize_for(msl, false)
+}
+
+/// specialize; with `alpha_tested`, a fragment stage tests colour 0's alpha (function constants 44 and 45: function, reference).
+pub fn specialize_for(msl: &str, alpha_tested: bool) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
     let mut msl = no_contraction(&guard_loops(msl));
     let attrs: Vec<(String, u32)> = attr_re()
         .captures_iter(&msl)
@@ -404,7 +415,7 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
         Vec::new()
     };
     if is_fragment {
-        msl = fragment_optional_inputs(&discard_depth(&msl));
+        msl = fragment_optional_inputs(&discard_depth(&msl, alpha_tested));
     }
     if is_vertex || is_fragment {
         let compute_attrs = [
@@ -463,6 +474,13 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
         k.push(format!("constant bool out{loc}_dst_u = logic_on && out{loc}_kind == 1;"));
         k.push(format!("constant bool out{loc}_dst_i = logic_on && out{loc}_kind == 2;"));
         consts.extend(k);
+    }
+    // nvnColorStateSetAlphaTest / nvnCommandBufferSetAlphaRef: tests colour target 0's alpha (NVN's function numbers: 1 never,
+    // 2 less, 3 equal, 4 lequal, 5 greater, 6 notequal, 7 gequal).
+    let alpha_color = colors.iter().find(|(_, loc)| alpha_tested && *loc == 0).map(|(name, _)| name.clone());
+    if alpha_color.is_some() {
+        consts.push("constant uint alpha_func [[function_constant(44)]];".into());
+        consts.push("constant float alpha_ref [[function_constant(45)]];".into());
     }
 
     msl = attr_re()
@@ -527,6 +545,11 @@ pub fn specialize(msl: &str) -> (String, Vec<u32>, Vec<u32>, Vec<u32>) {
                 &body,
                 &format!(r"\bout\.{}\b", regex::escape(name)),
                 &format!("{name}_raw"),
+            );
+        }
+        if let Some(name) = &alpha_color {
+            epilogue = format!(
+                "    if (out0_kind_f) {{\n        float nx_alpha = as_type<float>({name}_raw.w);\n        bool nx_pass = alpha_func == 2u ? nx_alpha < alpha_ref : alpha_func == 3u ? nx_alpha == alpha_ref : alpha_func == 4u ? nx_alpha <= alpha_ref : alpha_func == 5u ? nx_alpha > alpha_ref : alpha_func == 6u ? nx_alpha != alpha_ref : alpha_func == 7u ? nx_alpha >= alpha_ref : alpha_func != 1u;\n        if (!nx_pass) discard_fragment();\n    }}\n{epilogue}"
             );
         }
         body = body.replace("return out;", &format!("{epilogue}    return out;"));
@@ -678,9 +701,10 @@ pub fn uses_cbuf_limits(msl: &str) -> bool {
 /// pre-pass and then a colour pass with depth EQUAL, which would fail at scattered pixels (dark dots in tree canopies).
 /// depth(greater) is a true promise (the value is equal) and keeps early rejection for LESS tests.
 /// Off without a depth target (constant 43). --no-discard-depth disables.
-pub fn discard_depth(msl: &str) -> String {
+/// So does a stage specialised with the alpha test (`alpha_tested`).
+pub fn discard_depth(msl: &str, alpha_tested: bool) -> String {
     if get_options().no_discard_depth
-        || !msl.contains("discard_fragment()")
+        || !(alpha_tested || msl.contains("discard_fragment()"))
         || msl.contains("[[depth(")
     {
         return msl.to_string();
@@ -719,6 +743,15 @@ pub fn discard_depth(msl: &str) -> String {
         "\n\nconstant bool discard_depth_fc [[function_constant(43)]];\n\
          constant bool discard_depth_on = is_function_constant_defined(discard_depth_fc) ? discard_depth_fc : true;\n",
     )
+}
+
+/// What a fragment input reads where the previous stage writes nothing: (0, 0, 0, 1).
+fn unwritten_input(ty: &str) -> String {
+    match ty {
+        "float4" => "float4(0, 0, 0, 1)".into(),
+        "uint4" | "int4" => format!("as_type<{ty}>(float4(0, 0, 0, 1))"),
+        _ => format!("{ty}(0)"),
+    }
 }
 
 /// Fragment stage: depth output and varying inputs conditional on function constants (see the module doc).
@@ -764,7 +797,7 @@ pub fn fragment_optional_inputs(msl: &str) -> String {
             body = replace_word(
                 &body,
                 &format!(r"\bin\.{}\b", regex::escape(name)),
-                &format!("(in{loc}_present ? in.{name} : {ty}(0))"),
+                &format!("(in{loc}_present ? in.{name} : {})", unwritten_input(ty)),
             );
         }
         msl = head + &body;
@@ -812,3 +845,16 @@ pub fn cbuf_extents(msl: &str) -> std::collections::BTreeMap<u32, usize> {
     out
 }
 
+#[cfg(test)]
+mod early_tests {
+    use super::*;
+
+    #[test]
+    fn early_variant_of_stages_that_write_memory() {
+        let stage = |params: &str, body: &str| format!("#include <metal_stdlib>\nfragment s_x_out s_x(s_x_in in [[stage_in]], {params})\n{{\n    {body}\n}}\n");
+        let v = early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "fp_s0._m0[1] = 1u;")).unwrap();
+        assert!(v.contains("[[early_fragment_tests]]\nfragment s_x_out ft_s_x(s_x_in in [[stage_in]], device _3& fp_s0 [[buffer(18)]])"));
+        assert!(early_variant(&stage("const device _3& fp_s0 [[buffer(18)]]", "return {};")).is_none());
+        assert!(early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "discard_fragment();")).is_none());
+    }
+}

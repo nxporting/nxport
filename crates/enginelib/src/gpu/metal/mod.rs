@@ -73,6 +73,7 @@ pub mod shader_cache;
 mod tex_backing;
 mod tex_heap;
 mod tile_feedback;
+mod alpha_test;
 mod translated;
 
 use crate::nvn::api::NvnTexture;

@@ -39,9 +39,9 @@ fn entry_span(msl: &str, kind: &str, entry: &str) -> Option<(usize, usize, usize
     None
 }
 
-/// `(inN_present ? in.locN : float4(0))` -> `in.locN` (msl_specialize's optional fragment inputs).
+/// `(inN_present ? in.locN : float4(0, 0, 0, 1))` -> `in.locN` (msl_specialize's optional fragment inputs).
 fn plain_inputs(e: &str) -> String {
-    let re = regex::Regex::new(r"\(in(\d+)_present \? in\.loc(\d+) : float4\(0\)\)").unwrap();
+    let re = regex::Regex::new(r"\(in(\d+)_present \? in\.loc(\d+) : float4\(0, 0, 0, 1\)\)").unwrap();
     re.replace_all(e, |c: &regex::Captures| {
         if c[1] == c[2] {
             format!("in.loc{}", &c[2])
@@ -530,9 +530,9 @@ mod tests {
     const FS: &str = "fragment s_f_out s_f(s_f_in in [[stage_in]], texture2d<float> fp_t_tcb_2A [[texture(0)]], texture2d<float> fp_t_tcb_10 [[texture(3)]], sampler fp_t_tcb_2ASmplr [[sampler(0)]], sampler fp_t_tcb_10Smplr [[sampler(3)]], float4 gl_FragCoord [[position]])
 {
     s_f_out out = {};
-    float2 t2 = fp_t_tcb_2A.sample(fp_t_tcb_2ASmplr, float2((in3_present ? in.loc3 : float4(0)).x, (in3_present ? in.loc3 : float4(0)).y)).xy;
-    float t9 = 1.0 / (in2_present ? in.loc2 : float4(0)).w;
-    if (0.0 <= fp_t_tcb_10.sample(fp_t_tcb_10Smplr, float2(spvFMul((in2_present ? in.loc2 : float4(0)).x, t9), spvFMul((in2_present ? in.loc2 : float4(0)).y, t9))).x)
+    float2 t2 = fp_t_tcb_2A.sample(fp_t_tcb_2ASmplr, float2((in3_present ? in.loc3 : float4(0, 0, 0, 1)).x, (in3_present ? in.loc3 : float4(0, 0, 0, 1)).y)).xy;
+    float t9 = 1.0 / (in2_present ? in.loc2 : float4(0, 0, 0, 1)).w;
+    if (0.0 <= fp_t_tcb_10.sample(fp_t_tcb_10Smplr, float2(spvFMul((in2_present ? in.loc2 : float4(0, 0, 0, 1)).x, t9), spvFMul((in2_present ? in.loc2 : float4(0, 0, 0, 1)).y, t9))).x)
     {
         out.color7_f = float4(t2, 0.0, 1.0);
     }

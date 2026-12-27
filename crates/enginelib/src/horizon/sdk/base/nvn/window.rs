@@ -25,4 +25,6 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnWindowAcquireTexture", func!(crate::nvn::api::hle_nvnWindowAcquireTexture(_, _, _))),
     Entry("nvnWindowSetCrop", func!(crate::nvn::api::hle_nvnWindowSetCrop(_, _, _, _, _))),
     Entry("nvnWindowSetNumActiveTextures", func!(crate::nvn::api::hle_nvnWindowSetNumActiveTextures(_, _))),
+    Entry("nvnWindowGetNativeWindow", func!(crate::nvn::api::hle_nvnWindowGetNativeWindow(_))),
+    Entry("nvnWindowBuilderGetNativeWindow", func!(crate::nvn::api::hle_nvnWindowGetNativeWindow(_))),
 ];

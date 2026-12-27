@@ -131,6 +131,10 @@ pub struct CachedStage {
     /// struct's members in order, (class, original binding) with class b'c' constant buffer, b'b' device buffer,
     /// b't' texture, b's' sampler.
     pub args: Option<Vec<(u8, u32)>>,
+    /// The stage as drawn with early fragment tests (index line `et`): the same but for `ft_<entry>` as its function.
+    pub early: Option<Box<CachedStage>>,
+    /// This is such a twin.
+    pub tests_early: bool,
     /// Compute workgroup size (the kernel does not declare it; Metal takes it at dispatch).
     pub local_size: [u32; 3],
     /// Fragment stage only: its SPH says it can discard (KillsPixels), writes depth or sample mask, or stores to
@@ -139,6 +143,21 @@ pub struct CachedStage {
 }
 
 impl CachedStage {
+    /// Adds the twin drawn with early fragment tests.
+    fn add_early(&mut self) {
+        let mut e = self.clone();
+        e.tests_early = true;
+        self.early = Some(Box::new(e));
+    }
+
+    /// The stage for a draw with this depth-stencil state: its early-testing twin where there is one. Not for depth EQUAL:
+    /// Metal's early test there fails against the depth a discarding pre-pass left (TotK's foliage loses pixels).
+    pub(crate) fn for_tests(&self, depth_stencil: u64) -> &CachedStage {
+        const EQUAL: u64 = 3;
+        let tested = depth_stencil & 1 != 0 && (depth_stencil >> 2) & 0xF != EQUAL;
+        self.early.as_deref().filter(|_| tested).unwrap_or(self)
+    }
+
     /// A fragment stage of the engine's own, which binds nothing of the game's.
     pub(crate) fn fragment_of_engine(entry: &str) -> Self {
         CachedStage {
@@ -163,6 +182,8 @@ impl CachedStage {
             tiny_clears: false,
             batch_cbufs: None,
             args: None,
+            early: None,
+            tests_early: false,
             local_size: [0; 3],
             fs_effects: OnceLock::new(),
         }
@@ -228,6 +249,7 @@ fn parse_index(text: &str) -> Index {
         stages: Vec::new(),
     };
     let mut cur: Option<(u64, usize, u64, CachedStage)> = None;
+    let mut early = false;
     for line in text.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         match f.as_slice() {
@@ -265,6 +287,8 @@ fn parse_index(text: &str) -> Index {
                         tiny_clears: false,
                         batch_cbufs: None,
                         args: None,
+                        early: None,
+                        tests_early: false,
                         local_size: [1, 1, 1],
                         fs_effects: OnceLock::new(),
                     },
@@ -297,6 +321,7 @@ fn parse_index(text: &str) -> Index {
                     st.cbuf_limits = true;
                 }
             }
+            ["et"] => early = true,
             ["fl"] => {
                 if let Some((.., st)) = cur.as_mut() {
                     st.flat_inputs = true;
@@ -392,7 +417,10 @@ fn parse_index(text: &str) -> Index {
                 }
             }
             ["E"] => {
-                if let Some((weak, size, full, st)) = cur.take() {
+                if let Some((weak, size, full, mut st)) = cur.take() {
+                    if std::mem::take(&mut early) {
+                        st.add_early();
+                    }
                     idx.stages.push(st);
                     let stage = idx.stages.len() - 1;
                     idx.weak
@@ -603,6 +631,9 @@ fn save_runtime_stage(weak: u64, full: u64, st: &CachedStage, msl: &str) {
     if st.cbuf_limits {
         r.push_str("cl\n");
     }
+    if st.early.is_some() {
+        r.push_str("et\n");
+    }
     if st.flat_inputs {
         r.push_str("fl\n");
     }
@@ -777,16 +808,29 @@ pub(super) struct RuntimeStage {
 /// Translates the guest stage at `data` (control section `control`; `stage_index` 1 = fragment when its header does not
 /// say) to specialized MSL.
 pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usize) -> Option<RuntimeStage> {
-    translate_for(data, control, stage_index, None)
+    translate_for(data, control, stage_index, None, false)
+}
+
+/// translate_runtime of a fragment stage with the alpha test (alpha_test.rs).
+pub(super) unsafe fn translate_alpha_tested(data: u64, control: u64) -> Option<RuntimeStage> {
+    translate_for(data, control, 1, None, true)
 }
 
 /// translate_runtime of a geometry stage for the primitives it is given.
 pub(super) unsafe fn translate_geometry(data: u64, control: u64, input: sass2spv::types::InputTopology) -> Option<RuntimeStage> {
     let state = sass2spv::accessor::GraphicsState { topology: input, ..sass2spv::accessor::GraphicsState::engine() };
-    translate_for(data, control, 2, Some(state))
+    translate_for(data, control, 2, Some(state), false)
 }
 
-unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>) -> Option<RuntimeStage> {
+/// GLSLC control section +0x718 bit 0: the stage asks for early fragment tests.
+unsafe fn asks_early_tests(control: u64) -> bool {
+    control >= 0x1_0000_0000
+        && *(control as *const u32) == 0x9876_1234
+        && *((control + 0x20) as *const u32) >= 0x71c
+        && *((control + 0x718) as *const u32) & 1 != 0
+}
+
+unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>, alpha_tested: bool) -> Option<RuntimeStage> {
     let magic = *(data as *const u32);
     // Compute stages: TotK's carry a 0x12345679 preamble; older GLSLC output has none and is told apart by its control
     // section's workgroup size, as in the cache build.
@@ -875,7 +919,7 @@ unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Opti
 
     let entry = format!("s_{full:016x}");
     let msl_raw = msl.replace(sass2spv::MSL_ENTRY_PLACEHOLDER, &entry);
-    let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize(&msl_raw);
+    let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize_for(&msl_raw, alpha_tested);
 
     Some(RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings, geometry })
 }
@@ -939,6 +983,11 @@ pub unsafe fn lookup_or_translate_dynamic(
         sass2spv::ShaderStage::Vertex => nxport_metalshaderlib::tiny_kernels::vertex_kernel(&specialized),
         _ => None,
     };
+    let early = (stage == sass2spv::ShaderStage::Fragment && asks_early_tests(control))
+        .then(|| super::msl_specialize::early_variant(&specialized))
+        .flatten();
+    let has_early = early.is_some();
+    let specialized = specialized + early.as_deref().unwrap_or("");
     // A geometry stage is no function of its own: it is compiled into a mesh function at its first draw.
     let is_geometry = stage == sass2spv::ShaderStage::Geometry;
     let (specialized, lib, tiny) = match tiny.and_then(|k| {
@@ -1024,7 +1073,7 @@ pub unsafe fn lookup_or_translate_dynamic(
         _ => StageKind::Other,
     };
 
-    let cached = Box::leak(Box::new(CachedStage {
+    let mut cached = CachedStage {
         kind: stage_kind,
         entry,
         code_end: total,
@@ -1048,9 +1097,15 @@ pub unsafe fn lookup_or_translate_dynamic(
         tiny_clears: tiny.as_deref().is_some_and(nxport_metalshaderlib::tiny_kernels::applies_clears),
         batch_cbufs: None,
         args: None,
+        early: None,
+        tests_early: false,
         local_size: compute_fields.map_or([1, 1, 1], |c| [c[0].max(1) as u32, c[1].max(1) as u32, c[2].max(1) as u32]),
         fs_effects: OnceLock::new(),
-    }));
+    };
+    if has_early {
+        cached.add_early();
+    }
+    let cached: &'static CachedStage = Box::leak(Box::new(cached));
 
     if cached.kind == StageKind::Fragment {
         cached.fs_effects.get_or_init(|| fragment_effects(data));

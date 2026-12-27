@@ -15,7 +15,7 @@ impl Gfx {
             return false;
         };
         let Some(vs) = p.vs else { return false };
-        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs);
+        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs.map(|f| f.for_tests(p.depth_stencil)));
         let vs_code = &p.vs_code;
         let fs_code = p.fs_code.as_ref();
         // Vertex layout and pipeline: a pure function of the shaders, attribute / stream state, target formats and blend
@@ -31,8 +31,9 @@ impl Gfx {
         // Points take the command buffer's point size (only point draws, so other draws share one pipeline).
         let point_size = if mode == 0 { p.point_size } else { 1.0 };
         // Argument-buffer draws: both stages bind their resources through one struct each (their ab_ variants).
-        // Lines wider than a pixel draw through a mesh pipeline (wide_line.rs), which has no argument-buffer variant.
-        let wide_candidate = p.gs.is_none() && p.line_width > 1.0 && p.tiny.is_none() && matches!(prim, MTLPrimitiveType::Line | MTLPrimitiveType::LineStrip);
+        // Lines wider than a pixel draw through a mesh pipeline (wide_line.rs), which has no argument-buffer variant and
+        // needs the vertex count.
+        let wide_candidate = p.gs.is_none() && p.line_width > 1.0 && p.tiny.is_none() && !matches!(call, DrawKind::Indirect { .. }) && matches!(prim, MTLPrimitiveType::Line | MTLPrimitiveType::LineStrip);
         let use_ab = args_on()
             && !wide_candidate
             && p.gs.is_none()
@@ -46,6 +47,7 @@ impl Gfx {
             fs.map_or(0, |f| f as *const CachedStage as u64),
             depth_gl as u64,
             p.color_state as u64,
+            p.alpha_ref.to_bits() as u64,
             p.channel_mask as u64,
             depth_pf.0 as u64,
         ];
@@ -173,6 +175,7 @@ impl Gfx {
                     &streams_used,
                     &streams_eff,
                     p.nvn_targets.2,
+                    p.alpha_ref,
                 );
                 if use_ab {
                     key.push(AB_KEY);
@@ -201,6 +204,7 @@ impl Gfx {
                         depth_pf,
                         depth_gl,
                         point_size,
+                        alpha_ref: p.alpha_ref,
                         blends,
                         color_state: p.color_state,
                         channel_mask: p.channel_mask,
@@ -278,6 +282,7 @@ impl Gfx {
                             depth_pf,
                             depth_gl,
                             point_size,
+                            p.alpha_ref,
                             &blends,
                             p.color_state,
                             p.channel_mask,
@@ -594,10 +599,12 @@ impl Gfx {
             let bits = p.vertex_streams.get(s).copied().unwrap_or(0);
             let (stride, divisor) = ((bits & 0xFFFF_FFFF) as u64, bits >> 32);
             // A stream that steps by instances: the element of the draw's last one.
-            let last_instance = (divisor > 0).then(|| {
-                let (DrawKind::Arrays { base_instance, instances, .. } | DrawKind::Elements { base_instance, instances, .. }) = call;
-                base_instance.max(0) as u64 + (instances.max(1) as u64 - 1) / divisor
-            });
+            let last_instance = (divisor > 0).then(|| match call {
+                DrawKind::Arrays { base_instance, instances, .. } | DrawKind::Elements { base_instance, instances, .. } => {
+                    Some(base_instance.max(0) as u64 + (instances.max(1) as u64 - 1) / divisor)
+                }
+                DrawKind::Indirect { .. } => None,
+            }).flatten();
             if let Some((_, new_stride, copies)) = repack.iter().find(|r| r.0 == s) {
                 let last = last_instance.unwrap_or_else(|| {
                     exact_cache
@@ -858,6 +865,7 @@ impl Gfx {
                         index_type, index_addr, base_vertex, base_instance, instances
                     ),
                 ),
+                DrawKind::Indirect { index_type, draws, .. } => (0, format!("indirect type={index_type} draws={draws}")),
             };
             if want_notes {
                 notes.push(format!(
@@ -877,6 +885,7 @@ impl Gfx {
             DrawKind::Arrays { base_instance, .. } | DrawKind::Elements { base_instance, .. } => {
                 base_instance
             }
+            DrawKind::Indirect { .. } => 0,
         };
         for (nvn_stage, code, cached) in [
             (STAGE_VERTEX, Some(vs_code), Some(vs)),
@@ -1511,6 +1520,7 @@ impl Gfx {
                 | DrawKind::Elements {
                     count, instances, ..
                 } => (count as i64, instances as i64),
+                DrawKind::Indirect { .. } => (0, 1),
             };
             if inst > 1 {
                 env.cx.instanced_stats.0 += 1;
@@ -1543,6 +1553,7 @@ impl Gfx {
             let (count, indexed) = match call {
                 DrawKind::Arrays { count, .. } => (count, false),
                 DrawKind::Elements { count, .. } => (count, true),
+                DrawKind::Indirect { index_type, .. } => (0, index_type >= 0),
             };
             // Inputs: vertex stream 0 (as half4 and float4), index buffer, user cbuf contents, texture provenance.
             if let Some((addr, size)) = p.vertex_buffers[0] {
@@ -1651,6 +1662,7 @@ impl Gfx {
                 fs.map_or("-", |f| &f.entry),
                 match call {
                     DrawKind::Arrays { count, .. } | DrawKind::Elements { count, .. } => count,
+                    DrawKind::Indirect { draws, .. } => draws as i32,
                 }
             )
         } else {
@@ -1755,6 +1767,32 @@ impl Gfx {
             if let Some(op) = self.draw_geometry(env, p, g) {
                 enc.push(op);
             }
+        } else if let DrawKind::Indirect { index_type, index_buf, index_off, args_buf, args_off, draws, stride } = call {
+            // Strips and the like are rewritten into lists from their indices, which are not known here: drawn only as
+            // Metal draws them.
+            let native_restart = match (index_type, p.prim_restart) {
+                (_, None) | (-1, _) => true,
+                (1, Some(r)) => r == 0xFFFF && matches!(mode, 3 | 5),
+                (_, Some(r)) => r == u32::MAX && matches!(mode, 3 | 5),
+            };
+            if crate::gpu::restart::drawn_as_list(mode, flat) || !native_restart {
+                super::warn_once(
+                    format!("indirect-mode-{mode}-{flat}-{:?}", p.prim_restart),
+                    format!("indirect draw of primitive mode {mode} (flat inputs {flat}, restart {:?}) needs its indices rewritten on the CPU: skipped", p.prim_restart),
+                );
+            } else {
+                // The Metal buffers: pool buffers and arena chunks the planning side obtained for this submit.
+                let retain = |p: usize| Retained::retain(p as *mut ProtocolObject<dyn MTLBuffer>).unwrap();
+                for i in 0..draws as usize {
+                    let (buf, off) = (retain(args_buf), args_off + i * stride as usize);
+                    if index_type < 0 {
+                        enc.push(Op::DrawIndirect { prim, buf, off });
+                    } else {
+                        let ty = if index_type == 1 { MTLIndexType::UInt16 } else { MTLIndexType::UInt32 };
+                        enc.push(Op::DrawIndexedIndirect { prim, ty, ibuf: retain(index_buf), ioff: index_off, buf, off });
+                    }
+                }
+            }
         } else if crate::gpu::restart::drawn_as_list(mode, flat) {
             let (mut v, instances, base_instance) = match call {
                 DrawKind::Arrays { first, count, base_instance, instances } => (
@@ -1767,6 +1805,7 @@ impl Gfx {
                     instances,
                     base_instance,
                 ),
+                DrawKind::Indirect { .. } => unreachable!("indirect draws are handled first"),
             };
             if !p.provoking_last {
                 crate::gpu::restart::first_vertex_leads(mode, &mut v);
@@ -1788,6 +1827,7 @@ impl Gfx {
             }
         } else {
             match call {
+                DrawKind::Indirect { .. } => unreachable!("indirect draws are handled first"),
                 DrawKind::Arrays {
                     first,
                     count,

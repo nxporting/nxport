@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "border_colors", "logic_op"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "logic_op"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -27,8 +27,11 @@ const R32F: i32 = 0x0A;
 const RG16F: i32 = 0x11;
 const RGB10A2: i32 = 0x3D;
 const R11G11B10F: i32 = 0x3F;
+const DEPTH16: i32 = 0x32;
+const DEPTH24: i32 = 0x33;
 const DEPTH32F: i32 = 0x34;
 const DEPTH24_STENCIL8: i32 = 0x35;
+const DEPTH32F_STENCIL8: i32 = 0x36;
 const TRIANGLES: i32 = 4;
 const LINES: i32 = 1;
 const LINE_STRIP: i32 = 3;
@@ -133,6 +136,11 @@ impl Env {
 
     /// A multisample texture when `samples` > 1.
     unsafe fn texture_ms(&mut self, w: i32, h: i32, format: i32, flags: i32, samples: i32) -> usize {
+        self.texture_mode(w, h, format, flags, samples, 0)
+    }
+
+    /// A texture with the depth/stencil mode `mode` (0 depth, 1 stencil).
+    unsafe fn texture_mode(&mut self, w: i32, h: i32, format: i32, flags: i32, samples: i32, mode: i32) -> usize {
         let b = self.alloc(0x100) as *mut nvn::NvnTextureBuilder;
         nvn::hle_nvnTextureBuilderSetDefaults(b);
         nvn::hle_nvnTextureBuilderSetDevice(b, self.device);
@@ -142,6 +150,7 @@ impl Env {
         nvn::hle_nvnTextureBuilderSetHeight(b, h);
         nvn::hle_nvnTextureBuilderSetFormat(b, format);
         nvn::hle_nvnTextureBuilderSetFlags(b, flags);
+        nvn::hle_nvnTextureBuilderSetDepthStencilMode(b, mode);
         let size = nvn::hle_nvnTextureBuilderGetStorageSize(b);
         let align = nvn::hle_nvnTextureBuilderGetStorageAlignment(b).max(0x200);
         let (off, _) = self.pool_alloc(size, align);
@@ -153,18 +162,33 @@ impl Env {
 
     /// A texture registered in the texture pool with a nearest-filtering sampler: its handle.
     unsafe fn sampled(&mut self, tex: usize) -> u64 {
-        self.sampled_with(tex, 7, [0.0; 4])
+        self.sampled_as(tex, None)
     }
 
     /// `sampled` with an NVN wrap mode for every axis and a border color.
     unsafe fn sampled_with(&mut self, tex: usize, wrap: i32, border: [f32; 4]) -> u64 {
+        self.sampler_handle(tex, None, wrap, border)
+    }
+
+    /// sampled, through a view that names the depth/stencil mode `mode`.
+    unsafe fn sampled_as(&mut self, tex: usize, mode: Option<i32>) -> u64 {
+        self.sampler_handle(tex, mode, 7, [0.0; 4])
+    }
+
+    unsafe fn sampler_handle(&mut self, tex: usize, mode: Option<i32>, wrap: i32, border: [f32; 4]) -> u64 {
+        let view = mode.map_or(0, |mode| {
+            let v = self.alloc(0x40);
+            nvn::hle_nvnTextureViewSetDefaults(v as *mut nvn::NvnTextureView);
+            nvn::hle_nvnTextureViewSetDepthStencilMode(v as *mut nvn::NvnTextureView, mode);
+            v
+        });
         let id = self.next_texture_id;
         self.next_texture_id += 1;
         nvn::hle_nvnTexturePoolRegisterTexture(
             self.texture_pool as *const nvn::NvnTexturePool,
             id,
             tex as *const nvn::NvnTexture,
-            std::ptr::null(),
+            view as *const (),
         );
         let sb = self.alloc(0x100) as *mut nvn::NvnSamplerBuilder;
         nvn::hle_nvnSamplerBuilderSetDefaults(sb);
@@ -873,6 +897,135 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.end();
             (t, vec![])
         }
+        // Draws whose parameters are in memory: a DrawArraysIndirect (the red quad) and a DrawElementsIndirect with a first index
+        // and base vertex (the green quad); the other quads are decoys.
+        "indirect" => {
+            const COLORS: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
+            const RECTS: [[f32; 4]; 5] =
+                [[-0.9, -0.9, -0.1, -0.1], [0.1, -0.9, 0.9, -0.1], [-0.9, 0.1, -0.1, 0.9], [0.1, 0.1, 0.9, 0.9], [-0.1, -0.1, 0.1, 0.1]];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let verts: Vec<[f32; 8]> = (0..5).flat_map(|i| quad(RECTS[i][0], RECTS[i][1], RECTS[i][2], RECTS[i][3], 0.0, COLORS[i])).collect();
+            let words = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|w| w.to_le_bytes()).collect() };
+            let indices: Vec<u8> = [99u16, 99, 99, 0, 1, 2, 3, 4, 5].iter().flat_map(|i| i.to_le_bytes()).collect();
+            let ib = e.data(&indices, 0x100) as u64;
+            let arrays = e.data(&words(&[6, 1, 0, 0]), 0x100) as u64;
+            let elements = e.data(&words(&[6, 1, 3, 6, 0]), 0x100) as u64;
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&verts);
+            cmd::hle_typed_cb_DrawArraysIndirect(e.cmd, TRIANGLES, arrays);
+            cmd::hle_typed_cb_DrawElementsIndirect(e.cmd, TRIANGLES, 1, ib, elements);
+            e.end();
+            (t, vec![])
+        }
+        // Draws whose parameters are in memory: two quads from multi-draws: a multi-draw of arrays whose count (1 of 3) stops before its decoy, and a multi-draw
+        // of elements (count 2 of 3) with its own record stride, which draws two triangles of a quad but not its decoy.
+        "multi_draw_indirect" => {
+            const COLORS: [[f32; 4]; 5] = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 0.0, 1.0], [1.0, 0.0, 1.0, 1.0]];
+            const RECTS: [[f32; 4]; 5] =
+                [[-0.9, -0.9, -0.1, -0.1], [0.1, -0.9, 0.9, -0.1], [-0.9, 0.1, -0.1, 0.9], [0.1, 0.1, 0.9, 0.9], [-0.1, -0.1, 0.1, 0.1]];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let verts: Vec<[f32; 8]> = (0..5).flat_map(|i| quad(RECTS[i][0], RECTS[i][1], RECTS[i][2], RECTS[i][3], 0.0, COLORS[i])).collect();
+            let words = |v: &[i32]| -> Vec<u8> { v.iter().flat_map(|w| w.to_le_bytes()).collect() };
+            let indices: Vec<u8> = [99u16, 99, 99, 0, 1, 2, 3, 4, 5].iter().flat_map(|i| i.to_le_bytes()).collect();
+            let ib = e.data(&indices, 0x100) as u64;
+            let multi_arrays = e.data(&words(&[6, 1, 12, 0, 0, 0, 0, 0, 6, 1, 24, 0, 0, 0, 0, 0, 6, 1, 24, 0, 0, 0, 0, 0]), 0x100) as u64;
+            let multi_elements = e.data(&words(&[3, 1, 3, 18, 0, 0, 3, 1, 6, 18, 0, 0, 6, 1, 3, 24, 0, 0]), 0x100) as u64;
+            let count1 = e.data(&words(&[1]), 0x100) as u64;
+            let count2 = e.data(&words(&[2]), 0x100) as u64;
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&verts);
+            cmd::hle_typed_cb_MultiDrawArraysIndirectCount(e.cmd, TRIANGLES, multi_arrays, count1, 3, 32);
+            cmd::hle_typed_cb_MultiDrawElementsIndirectCount(e.cmd, TRIANGLES, 1, ib, multi_elements, count2, 3, 24);
+            e.end();
+            (t, vec![])
+        }
+        // The colour state's alpha test: four columns of alpha 0.25, 0.5, 0.75 and 1 against a reference of 0.5 in four rows:
+        // greater (the last two columns pass), less or equal (the first two), never (none), always (all).
+        "alpha_test" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_typed_cb_SetAlphaRef(e.cmd, 0.5);
+            for (row, func) in [5, 4, 1, 8].into_iter().enumerate() {
+                let s = e.alloc(0x40) as *mut state::ColorState;
+                state::hle_nvnColorStateSetDefaults(s);
+                state::hle_nvnColorStateSetAlphaTest(s, func);
+                cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
+                let y0 = -1.0 + row as f32 * 0.5;
+                let verts: Vec<[f32; 8]> = (0..4)
+                    .flat_map(|c| {
+                        let x0 = -1.0 + c as f32 * 0.5;
+                        quad(x0 + 0.05, y0 + 0.05, x0 + 0.45, y0 + 0.45, 0.0, [1.0, 0.0, 0.0, 0.25 * (c + 1) as f32])
+                    })
+                    .collect();
+                e.draw(p, &verts);
+            }
+            e.end();
+            (t, vec![])
+        }
+        // The sample mask on a single-sample target: a mask without bit 0 covers nothing, one with it draws.
+        "sample_mask" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            for (mask, rect, color) in [
+                (0u32, [-0.9, -0.5, -0.1, 0.5], [1.0, 0.0, 0.0, 1.0]),
+                (u32::MAX, [0.1, -0.5, 0.9, 0.5], [0.0, 1.0, 0.0, 1.0]),
+                (1, [-0.9, 0.6, 0.9, 0.9], [0.0, 0.0, 1.0, 1.0]),
+                (u32::MAX - 1, [-0.9, -0.9, 0.9, -0.6], [1.0, 1.0, 0.0, 1.0]),
+            ] {
+                cmd::hle_typed_cb_SetSampleMask(e.cmd, mask);
+                e.draw(p, &quad(rect[0], rect[1], rect[2], rect[3], 0.0, color));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Alpha to coverage on a 4-sample target resolved to one sample: a quad of alpha 0.5 covers half the samples, so the
+        // resolved pixels are about (128, 0, 0, 191) inside it against the cleared black; the quad beside it, without, is (255, 0, 0, 128).
+        "alpha_to_coverage" => {
+            let ms = e.texture_ms(size, size, RGBA8, TEXTURE_COMPRESSIBLE, 4);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[ms], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            let m = e.alloc(0x40) as *mut state::MultisampleState;
+            state::hle_nvnMultisampleStateSetDefaults(m);
+            state::hle_nvnMultisampleStateSetSamples(m, 4);
+            state::hle_nvnMultisampleStateSetAlphaToCoverageEnable(m, 1);
+            cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, m as *const u64);
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            e.draw(p, &quad(-0.9, -0.5, -0.1, 0.5, 0.0, [1.0, 0.0, 0.0, 0.5]));
+            let off = e.alloc(0x40) as *mut state::MultisampleState;
+            state::hle_nvnMultisampleStateSetDefaults(off);
+            state::hle_nvnMultisampleStateSetSamples(off, 4);
+            cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, off as *const u64);
+            e.draw(p, &quad(0.1, -0.5, 0.9, 0.5, 0.0, [1.0, 0.0, 0.0, 0.5]));
+            cmd::hle_typed_cb_Downsample(e.cmd, ms, t);
+            e.end();
+            (t, vec![])
+        }
         // The same draw into color targets of several formats (values beyond [0, 1] for the float ones).
         "formats" => {
             let p = e.program(&passthrough_vs(), &varying_fs());
@@ -898,6 +1051,119 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 e.end();
             }
             (first, vec![])
+        }
+        // Attribute components the vertex stage does not write read (0, 0, 0, 1): it writes varying 0's x and y only, and
+        // nothing of varying 1. Left the ones (v0.x, 1, 1, 1), right the zeros (0, v0.y, 0, 1).
+        "unwritten_attributes" => {
+            let vs = mx::vertex(&[mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 2), mx::exit()]);
+            let fs = |c: [u64; 4]| {
+                let mut code: Vec<u64> = c.iter().zip(0..).map(|(&a, r)| mx::ipa(r, a)).collect();
+                code.push(mx::exit());
+                mx::fragment(&code, &[(0, mx::IMAP_PERSPECTIVE), (1, mx::IMAP_PERSPECTIVE)], 0xF)
+            };
+            let (v0, v1) = (attr(0), attr(1));
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let present = e.program(&vs, &fs([v0, v0 + 12, v1 + 12, v0 + 12]));
+            let zeros = e.program(&vs, &fs([v0 + 8, v0 + 4, v1 + 8, v1 + 12]));
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.2, 0.2, 0.2, 0.0]);
+            e.draw(present, &quad(-0.9, -0.9, -0.1, 0.9, 0.0, [0.5, 0.25, 0.75, 0.0]));
+            e.draw(zeros, &quad(0.1, -0.9, 0.9, 0.9, 0.0, [0.5, 0.25, 0.75, 0.0]));
+            e.end();
+            (t, vec![])
+        }
+        // Depth / stencil textures the CPU filled: sampled, then tested against as the depth target. Per texel a rising
+        // depth and a checkerboard of stencil 1; the test passes where the depth is above a half and the stencil, if the
+        // format has one, is 1.
+        "depth_stencil_data" => {
+            let sample = e.program(&passthrough_vs(), &texture_fs());
+            let flat = e.program(&passthrough_vs(), &varying_fs());
+            let mut first = 0;
+            for fmt in [DEPTH24_STENCIL8, DEPTH32F_STENCIL8, DEPTH24, DEPTH32F, DEPTH16] {
+                let ds = e.texture(8, 8, fmt, 0);
+                let texels: Vec<u8> = (0..64u32)
+                    .flat_map(|i| {
+                        let stencil = (i % 8 + i / 8) % 2;
+                        let float = (i as f32 / 63.0).to_le_bytes();
+                        match fmt {
+                            DEPTH16 => ((i << 10 | i << 4 | i >> 2) as u16).to_le_bytes().to_vec(),
+                            DEPTH32F => float.to_vec(),
+                            DEPTH32F_STENCIL8 => [float, stencil.to_le_bytes()].concat(),
+                            _ => ((i << 18 | i << 12 | i << 6 | i) << 8 | stencil).to_le_bytes().to_vec(),
+                        }
+                    })
+                    .collect();
+                e.fill(ds, &texels);
+                let handle = e.sampled(ds);
+                let shown = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+                let tested = e.texture(8, 8, RGBA8, TEXTURE_COMPRESSIBLE);
+                if first == 0 {
+                    first = shown;
+                }
+                e.begin();
+                e.targets(&[shown], 0);
+                e.viewport(0, 0, size, size);
+                e.default_state();
+                e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(sample, &uv_quad(-0.75, -0.75, 0.75, 0.75));
+                e.targets(&[tested], ds);
+                e.viewport(0, 0, 8, 8);
+                e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+                let s = e.alloc(0x40) as *mut state::DepthStencilState;
+                state::hle_nvnDepthStencilStateSetDefaults(s);
+                state::hle_nvnDepthStencilStateSetDepthTestEnable(s, 1);
+                state::hle_nvnDepthStencilStateSetDepthWriteEnable(s, 0);
+                state::hle_nvnDepthStencilStateSetDepthFunc(s, DEPTH_LESS);
+                state::hle_nvnDepthStencilStateSetStencilTestEnable(s, matches!(fmt, DEPTH24_STENCIL8 | DEPTH32F_STENCIL8) as u32);
+                state::hle_nvnDepthStencilStateSetStencilFunc(s, 3, STENCIL_EQUAL);
+                cmd::hle_nvnCommandBufferBindDepthStencilState(e.cmd, s as *const u64);
+                cmd::hle_typed_cb_SetStencilRef(e.cmd, 3, 1);
+                cmd::hle_typed_cb_SetStencilValueMask(e.cmd, 3, 0xFF);
+                e.draw(flat, &quad(-1.0, -1.0, 1.0, 1.0, 0.0, [1.0, 0.5, 0.0, 1.0]));
+                e.end();
+            }
+            (first, vec![])
+        }
+        // Stencil sampled as the texture asks and as a view asks; then a view that asks for a stencil texture's depth.
+        "stencil_sampling" => {
+            let fs = mx::fragment(
+                &[mx::ipa(4, attr(0)), mx::ipa(5, attr(0) + 4), mx::texs_2d(0, 2, 4, 5, 8), mx::u2f(0, 0), mx::movf(1, 0.5), mx::movf(2, 0.0), mx::movf(3, 1.0), mx::exit()],
+                &[(0, mx::IMAP_PERSPECTIVE)],
+                0xF,
+            );
+            let stencil = e.program(&passthrough_vs(), &fs);
+            let depth = e.program(&passthrough_vs(), &texture_fs());
+            let rt = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[rt], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            for (fmt, y) in [(DEPTH24_STENCIL8, -0.9), (DEPTH32F_STENCIL8, 0.1)] {
+                for (texture_mode, view_mode, x) in [(1, None, -0.9), (0, Some(1), -0.3), (1, Some(0), 0.3)] {
+                    let ds = e.texture_mode(8, 8, fmt, 0, 1, texture_mode);
+                    let texels: Vec<u8> = (0..64u32)
+                        .flat_map(|i| {
+                            let s = (i % 8 + i / 8) % 2;
+                            match fmt {
+                                DEPTH32F_STENCIL8 => [(i as f32 / 63.0).to_le_bytes(), s.to_le_bytes()].concat(),
+                                _ => ((i << 18 | i << 12 | i << 6 | i) << 8 | s).to_le_bytes().to_vec(),
+                            }
+                        })
+                        .collect();
+                    e.fill(ds, &texels);
+                    let handle = e.sampled_as(ds, view_mode);
+                    cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                    let program = if view_mode == Some(0) { depth } else { stencil };
+                    e.draw(program, &uv_quad(x, y, x + 0.5, y + 0.75));
+                }
+            }
+            e.end();
+            (rt, vec![])
         }
         _ => return Err(format!("no scenario {name} (scenarios: {})", NAMES.join(", "))),
     })
