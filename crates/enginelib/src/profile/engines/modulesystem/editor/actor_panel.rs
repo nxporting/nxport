@@ -418,6 +418,18 @@ fn components(ui: &Ui, actor: u64) -> Option<u64> {
     use super::component_view::Value;
     use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     super::model_panel::section(ui, actor);
+    let names = super::component_view::names(actor);
+    if !names.is_empty() {
+        ui.separator();
+        if let Some(_open) = ui.tree_node(format!("Components ({})###components", names.len())) {
+            for (slot, name) in &names {
+                ui.text(name);
+                if ui.is_item_hovered() {
+                    ui.tooltip_text(format!("slot {slot}"));
+                }
+            }
+        }
+    }
     for view in super::component_view::views(actor) {
         ui.separator();
         ui.text(view.component);

@@ -6,9 +6,9 @@
 // the game's threads (game_thread), as a module's update at the end of the frame's calc.
 
 use std::ffi::{c_char, CStr};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
-use crate::guest::memory::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{read_u32, read_u64, readable, readable_exec};
 use crate::profile::given::{in_main, Given};
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
@@ -95,10 +95,39 @@ impl Module {
     pub unsafe fn color(&self) -> Option<u32> {
         self.method(MODULES_AT.get()?.color).map(|f| crate::guest::call(f, &[self.0]) as u32)
     }
+
+    fn flags(&self) -> Option<&AtomicU32> {
+        let at = self.0 + MODULES_AT.get()?.flags;
+        // SAFETY: the module's own flags, which the game too changes atomically.
+        readable(at, 4).then(|| unsafe { &*(at as *const AtomicU32) })
+    }
+
+    /// The flag that has it draw its debug view in the world, where its class still has one.
+    fn draws_bit(&self) -> Option<u32> {
+        let class = self.class()?;
+        MODULES_AT.get()?.draws.iter().find(|d| d.0 == class).map(|d| 1 << d.1)
+    }
+
+    /// Whether it draws its debug view (None: it has none).
+    pub fn draws(&self) -> Option<bool> {
+        Some(self.flags()?.load(Ordering::Relaxed) & self.draws_bit()? != 0)
+    }
+
+    /// Has it draw its debug view, or no more.
+    pub fn set_draws(&self, on: bool) {
+        if let (Some(flags), Some(bit)) = (self.flags(), self.draws_bit()) {
+            if on {
+                flags.fetch_or(bit, Ordering::Relaxed);
+            } else {
+                flags.fetch_and(!bit, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 /// Where a version keeps the ModuleSystem's modules: the static it is in (main + offset), its count and array of them;
-/// and the methods of a module's class (byte offsets in its method table).
+/// the methods of a module's class (byte offsets in its method table); a module's flags, and the classes that still have
+/// a debug view, each with the bit that shows it.
 pub struct ModulesAt {
     pub instance: usize,
     pub count: u64,
@@ -107,6 +136,8 @@ pub struct ModulesAt {
     pub shown_name: u64,
     pub meta: u64,
     pub color: u64,
+    pub flags: u64,
+    pub draws: &'static [(usize, u32)],
 }
 
 pub static MODULES_AT: Given<ModulesAt> = Given::new();

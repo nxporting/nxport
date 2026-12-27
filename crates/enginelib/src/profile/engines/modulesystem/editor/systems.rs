@@ -10,7 +10,7 @@ use super::browse;
 use crate::profile::engines::modulesystem::engine::module::module_system::{Module, ModuleSystem};
 use crate::profile::given::Given;
 
-/// English names of systems whose own are not, by class (main + the place of its method table).
+/// English names of systems and components whose own are not, by class (main + the place of its method table).
 pub static ENGLISH: Given<&'static [(usize, &'static str)]> = Given::new();
 
 /// The width of the list, until it is dragged.
@@ -66,10 +66,15 @@ fn read_all() {
     READING.store(false, Ordering::Release);
 }
 
+/// The English name of the class `class`, where its own is not.
+pub fn english(class: usize) -> Option<&'static str> {
+    ENGLISH.get()?.iter().find(|e| e.0 == class).map(|e| e.1)
+}
+
 impl System {
     /// Its name as listed: as the tools show it, with an English one beside where that is not.
     fn label(&self) -> String {
-        let english = ENGLISH.get().and_then(|e| e.iter().find(|e| e.0 == self.class)).map(|e| e.1);
+        let english = english(self.class);
         let own = if self.shown.is_empty() { &self.name } else { &self.shown };
         let beside = english.or((self.name != *own && !self.name.is_empty()).then_some(self.name.as_str()));
         match (own.is_empty(), beside) {
@@ -139,6 +144,16 @@ impl Panel {
                     ui.text_disabled(what);
                     ui.same_line_with_pos(90.0);
                     ui.text(value);
+                }
+            }
+            let module = Module(s.module);
+            if let Some(mut on) = module.draws() {
+                ui.separator();
+                if ui.checkbox("Draw debug view", &mut on) {
+                    module.set_draws(on);
+                }
+                if ui.is_item_hovered() {
+                    ui.tooltip_text("The game's own debug drawing of this system, in the world.");
                 }
             }
         });
