@@ -164,6 +164,8 @@ pub(crate) fn mouse_look_deflection(vx: f32, vy: f32, speed: f32, max: f32) -> (
 }
 
 /// Turns the mouse movement since the last read into the right stick. Called as the game reads its controller.
+/// Movement beyond what a fully deflected stick turns by in the time since the last read (movement delivered in a
+/// burst, or reads far apart at a low frame rate) stays pending for the next reads, so every pixel turns the camera.
 pub(crate) fn update_mouse_look() {
     if !mouse_look_on() {
         return;
@@ -175,8 +177,14 @@ pub(crate) fn update_mouse_look() {
         let dt = m.last.map_or(0.016, |l| now.duration_since(l).as_secs_f32()).clamp(0.001, 0.1);
         m.last = Some(now);
         let moved = m.pending;
-        m.pending = (0.0, 0.0);
-        let v = (moved.0 / dt, moved.1 / dt);
+        let mut v = (moved.0 / dt, moved.1 / dt);
+        // The speed of a full deflection, px/s.
+        let full = MOUSE_LOOK_FULL / speed.max(1e-3);
+        let len = (v.0 * v.0 + v.1 * v.1).sqrt();
+        if len > full {
+            v = (v.0 * full / len, v.1 * full / len);
+        }
+        m.pending = (moved.0 - v.0 * dt, moved.1 - v.1 * dt);
         // 10 ms: enough to even out reads at uneven times, little lag (30 ms is felt as camera latency).
         let a = 1.0 - (-dt / 0.01).exp();
         m.smooth.0 += (v.0 - m.smooth.0) * a;
