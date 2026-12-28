@@ -683,10 +683,18 @@ path), so the morning starts from a single status.
   what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
 - **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
   3700 frames report one rule only (API and synchronisation checks), the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
+- **Vulkan windows tested hidden, win-worker 2026-12-27** (throwaway test: SDL windows that are never shown, the real swapchain code, validation on):
+  editor windows open, resize from both sides, close by their button and open again, every frame presented. Found and fixed, 2361f7f4: after a
+  resize or a vsync / low-latency switch the new swapchain signalled semaphores the old one's presents could still wait on (the game window too;
+  window.rs also runs on MoltenVK). Seen and left: with VK_LAYER_KHRONOS_validation (SDK 1.4.363) vkCreateSwapchainKHR at the first resize never
+  returned in about 1 of 10 runs; without the layer 250 of 250 runs passed.
 - **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
-  for each present. Merged with main, tests pass on Windows. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
+  for each present. Merged with main, tests pass on Windows, the hidden test above passes with it. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
   should show whole refreshes, also after the window was covered, minimized and resized.
-- windows-viewports is on main (e5f5d62f) but has not run in a real window on Windows yet.
+- **Editor windows outside the game window, run in a real window on Windows 2026-12-27.** The editor opens and draws. Panels stayed inside the
+  game window: the overlay's context was made by whichever overlay came first (the shader progress bar by default), without viewports, and
+  kept. Vulkan makes a new one when the workspace opens now. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
+  (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7 should turn viewports off there too.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
