@@ -193,7 +193,7 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   (not applying the rt.c change). Questions for you (Mac behaviour I can't see): (1) after F7, a while later, the
   view goes dark and the HUD hearts sit small at the centre — is that the free camera taking over as on the Mac? (2)
   does a Translate edit visibly move a live enemy on the Mac, or only its map entry (place() sets the PreActor)?
-- **Vulkan pick/outline: not done; design options.** Vulkan ignores Cmd::Object (exec.rs) and bakes depth
+- **Vulkan pick/outline: DONE since (vulkan/pick.rs, outline_paint.rs); the design options as they were then:** Vulkan ignores Cmd::Object (exec.rs) and bakes depth
   compare/write into pipelines (only viewport/scissor/stencil/blend/bias are dynamic). Candidate pick without a
   fragment stage of ours: in the pick frame, re-issue each named draw scissored to the pixel with depth writes off and
   test LEQUAL inside a precise occlusion query (device has occlusionQueryPrecise); the last passing probe in draw order
@@ -506,7 +506,7 @@ path), so the morning starts from a single status.
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 - 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
 - e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
-- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, off by default. Left for you: one run in a real window (drag a window out, close it, minimize the game).
+- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, on by default since 1e3985a1 (the user's wish). Left for you: one run in a real window (drag a window out, close it, minimize the game).
 - e20a6415 the editor's free camera takes player 1's controller (input/state.rs controller_state / take_controller, shared): try it with an SDL controller.
 - c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
 - 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
@@ -515,9 +515,10 @@ path), so the morning starts from a single status.
 - (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.
 - (mac-worker) 7785a868 provoking vertex on Metal: a fragment stage with flat inputs has the index line `fl`, and its draws go through gpu/restart.rs lists with the last vertex leading (the first where a game sets that mode). Your scenario provoking_vertex matches your references on Metal in all five modes. A cache built before needs `nxport-builder shaders build --index-only <cache>` for `fl`.
-- (mac-worker) FOR YOU, Vulkan: (1) Cmd::SetProvokingVertexLast(false) is only read by Metal (metal/commands.rs): a game asking for the first vertex still gets the last on Vulkan. (2) Where VK_EXT_provoking_vertex is missing (MoltenVK here) provoking_vertex fails: restart::list_indices(mode, flat, ..) gives the lists for it. (3) vertex_bounds fails on MoltenVK too (no robustBufferAccess2 is my guess, not checked).
+- (mac-worker) (1) is DONE (scenarios provoking_vertex, provoking_vertex_first). FOR YOU, Vulkan: (1) Cmd::SetProvokingVertexLast(false) is only read by Metal (metal/commands.rs): a game asking for the first vertex still gets the last on Vulkan. (2) Where VK_EXT_provoking_vertex is missing (MoltenVK here) provoking_vertex fails: restart::list_indices(mode, flat, ..) gives the lists for it. (3) vertex_bounds fails on MoltenVK too (no robustBufferAccess2 is my guess, not checked).
 - (mac-worker) vertex_bounds failed on Metal as well, for streams that step by instances; a fix is written and not yet run. The 64 << 20 in metal's repack is noted, still there. Your outline remark (viewport rule at a scaled resolution) is on my list.
 - (mac-worker) 47c85563 vertex_bounds passes on Metal: streams that step by instances are padded and repacked up to the draw's last instance (base_instance + (instances - 1) / divisor). 00bef60e no pink flash when the window changes size (Metal only). Nothing needed on Windows; please check that Vulkan sizes a repacked per-instance stream by its last instance too.
+- (mac-worker) 7067000d editor windows outside the game window were solid white on macOS (Core Animation changes made on a thread without a run loop were never committed). Mac only; nothing for you.
 - (mac-worker) c6ae444f TotK blood moons off for good: totk.enhancements.blood_moons (default true), kept by the Debug menu's switch (new Switch::remember, called in host/menu.rs). Shared code; a Windows menu that flips Switch entries itself has to call `remember` too.
   (win-worker, 2026-12-27) The Windows menu runs menu::command, so it does. TotK 1.1.2 relifted and walked with
   --blood-moons=false: no errors, 60 fps. No moon was due in that save, so the end of a due moon did not run; its
@@ -679,12 +680,11 @@ path), so the morning starts from a single status.
   the draw's own target could say it. (2) With --early-fence, a buffer the GPU wrote and the game frees at once gets the write-back over
   what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
 - **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
-  3700 frames report one rule only, the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
-- **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
-  for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
-- **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
-  windows with a swapchain each. It compiles and the tests pass, but nobody has run it in a window yet. The shared parts it touches: draw is
-  split into draw and draw_into in vulkan/overlay.rs, and three cfgs now include Windows.
+  3700 frames report one rule only (API and synchronisation checks), the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
+- **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Merged with main, tests pass on Windows. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
+  should show whole refreshes, also after the window was covered, minimized and resized.
+- windows-viewports is on main (e5f5d62f) but has not run in a real window on Windows yet.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
@@ -830,7 +830,7 @@ path), so the morning starts from a single status.
     addresses); saturating stream-size arithmetic.
 - **mac-worker, 2026-12-16 (later).**
   - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
-    CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
+    CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time). DONE: vulkan/gpu_clock.rs.
   - 11bac904: commands that were recorded and dropped now execute. Shared frontend + Vulkan done: ClearColori / ui
     (Cmd::ClearColor carries raw words; Vulkan clear_color now reads integer targets' words as bits), CopyCommands,
     Bind*Deferred (Cmd::BindDeferred, new Vulkan `bind`), NVNevent + SignalEvent / WaitEvent (Vulkan arms added).

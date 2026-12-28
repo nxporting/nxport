@@ -20,7 +20,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::{MTLCommandBuffer, MTLCommandQueue, MTLDevice, MTLPixelFormat};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
 use super::renderer::Renderer;
 use crate::host::workspace::viewports::{self as shared, Host, Monitor, Spec, Surface};
@@ -389,6 +389,8 @@ impl Host for MacHost {
         layer.setFramebufferOnly(true);
         layer.setOpaque(true);
         layer.setDrawableSize(NSSize::new((st.size[0] * st.scale) as f64, (st.size[1] * st.scale) as f64));
+        // This thread has no run loop to commit its changes to layers: uncommitted, the window stays white.
+        CATransaction::flush();
         let handle = Layer { layer: layer.clone(), waiting: Arc::new(AtomicI32::new(0)) };
         surface.set_native(Box::new(handle));
         let (surface, spec) = (surface.clone(), *spec);
@@ -577,6 +579,7 @@ pub fn draw(ctx: &dear_imgui_rs::Context, renderer: &Renderer, queue: &ProtocolO
         let size = layer.layer.drawableSize();
         if size.width != w || size.height != h {
             layer.layer.setDrawableSize(NSSize::new(w, h));
+            CATransaction::flush();
         }
         objc2::rc::autoreleasepool(|_| {
             let Some(drawable) = layer.layer.nextDrawable() else { return };

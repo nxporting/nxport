@@ -39,7 +39,7 @@ pub(super) struct Window {
     content: (u32, u32),
     /// Swapchains a resize replaced, with the presents left before their last frames are certainly done (each present
     /// first waits for the slot it reuses): destroyed then, so a resize never waits for the frames in flight.
-    retired: Vec<(vk::SwapchainKHR, usize)>,
+    retired: Vec<(vk::SwapchainKHR, Vec<vk::Semaphore>, usize)>,
     /// When the frames reach the screen, where the device can tell.
     times: Option<super::present_times::PresentTimes>,
 }
@@ -151,12 +151,12 @@ impl Window {
             .old_swapchain(self.swapchain);
         let new = s.swapchain.create_swapchain(&info, None).ok()?;
         if self.swapchain != vk::SwapchainKHR::null() {
-            // Its images may still be presented: destroyed once every slot has been reused.
-            self.retired.push((self.swapchain, SLOTS));
+            // Its images may still be presented, and those presents still wait on its semaphores: destroyed once every slot
+            // has been reused.
+            self.retired.push((self.swapchain, std::mem::take(&mut self.done), SLOTS));
         }
         self.swapchain = new;
         self.images = s.swapchain.get_swapchain_images(new).ok()?;
-        // Kept across swapchains (presents of the old one may still wait on theirs).
         while self.done.len() < self.images.len() {
             self.done.push(dev.device.create_semaphore(&vk::SemaphoreCreateInfo::default(), None).ok()?);
         }
@@ -214,16 +214,17 @@ impl Window {
         // when the copy into the image is done): MoltenVK's present completion would then run on the destroyed
         // swapchain's image (a crash). The device is waited for first:
         // presents of every earlier submit are then done. Rare: only after a resize or a VSync / low-latency change.
-        if self.retired.iter().any(|&(_, left)| left == 1) {
+        if self.retired.iter().any(|&(_, _, left)| left == 1) {
             let _ = dev.device.device_wait_idle();
         }
-        self.retired.retain_mut(|(chain, left)| {
+        self.retired.retain_mut(|(chain, done, left)| {
             *left -= 1;
             if *left == 0 {
                 if let Some(t) = &self.times {
                     t.forget(*chain);
                 }
                 s.swapchain.destroy_swapchain(*chain, None);
+                done.drain(..).for_each(|s| dev.device.destroy_semaphore(s, None));
             }
             *left > 0
         });
