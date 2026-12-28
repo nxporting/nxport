@@ -278,8 +278,6 @@ pub(crate) struct TexCache {
     pub(super) tex_sparse: HashMap<TexDesc, u64>,
     /// Texture views made for bindings (see translated::texture_for_binding).
     pub(super) view_cache: HashMap<(usize, usize, usize, [usize; 4], [isize; 4]), (Tex, u64)>,
-    /// Bytes hashed for change detection in the current frame (bounded per frame).
-    pub(super) tex_check_budget_used: usize,
     /// Storage identities (see `storage_id`) the GPU has rendered or cleared into: their content lives in Metal, so
     /// they are never refreshed from guest memory.
     pub(super) gpu_written: rustc_hash::FxHashSet<u64>,
@@ -342,7 +340,6 @@ impl Default for TexCache {
             tex_checked: HashMap::default(),
             tex_sparse: HashMap::default(),
             view_cache: HashMap::default(),
-            tex_check_budget_used: 0,
             gpu_written: Default::default(),
             gpu_write_seq: Default::default(),
             gpu_write_counter: 0,

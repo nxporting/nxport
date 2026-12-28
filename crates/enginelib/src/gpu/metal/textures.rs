@@ -430,7 +430,7 @@ impl Gfx {
 
     /// Sampled textures whose memory the CPU can write may change without any NVN call (the game's glyph cache writes
     /// rasterized glyphs straight into its font atlas). Once per frame, re-hash such a texture and re-upload it when
-    /// its guest bytes changed. Limited to uncompressed textures the GPU never rendered into, within a per-frame budget.
+    /// its guest bytes changed. Textures the GPU rendered into are left out.
     pub(super) unsafe fn refresh_cpu_written(&self, tc: &mut TexCache, nvn_tex: usize) {
         self.refresh_cpu_written_with(tc, nvn_tex, None)
     }
@@ -442,7 +442,6 @@ impl Gfx {
         nvn_tex: usize,
         known: Option<NvnTexture>,
     ) {
-        const BUDGET: usize = 64 << 20;
         // A view of another texture's storage shares that root's Metal texture: refresh the root.
         let (nvn_tex, known) = match tc.alias_of.get(&nvn_tex) {
             Some(&(root, _)) => (root, None),
@@ -542,17 +541,6 @@ impl Gfx {
             tc.tex_checked.insert(key, frame);
             return;
         }
-        if sparse_track {
-            // Before sampling: writes during the sample change the token.
-            match crate::guest::dirty_track::protect(snap.storage as usize, len) {
-                Some(g) => {
-                    tc.tex_track_gen.insert(key, g);
-                }
-                None => {
-                    tc.tex_track_gen.remove(&key);
-                }
-            }
-        }
         let sparse = compressed.then(|| sparse_bytes_hash(&snap, &layout));
         if let Some(sp) = sparse {
             // An unchanged sample decides only for pages write tracking cannot watch: where it can, a page was written
@@ -595,17 +583,13 @@ impl Gfx {
             why("held render target");
             return;
         }
-        if tc.tex_check_budget_used + len > BUDGET {
-            why("over budget");
-            return; // try again next frame
-        }
-        tc.tex_check_budget_used += len;
         tc.tex_checked.insert(key, frame);
         if let Some(sp) = sparse {
             tc.tex_sparse.insert(key, sp);
         }
-        if tracked {
-            // Before hashing: writes during the hash change the generation.
+        if tracked || sparse_track {
+            // Before hashing: writes during the hash change the generation. Not before a return above: the writes that
+            // brought us here would count as seen.
             match crate::guest::dirty_track::protect(snap.storage as usize, len) {
                 Some(g) => {
                     tc.tex_track_gen.insert(key, g);
