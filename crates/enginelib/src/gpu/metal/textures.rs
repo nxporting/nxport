@@ -256,6 +256,10 @@ impl Gfx {
         // NVN_TEXTURE_FLAGS_IMAGE_BIT: the texture may be bound as a storage image (shader writes).
         if t.flags & 0x4 != 0 && !is_compressed {
             usage |= MTLTextureUsage::ShaderWrite;
+            // Image atomics (compute stages with texture atomics) need the usage on the texture and its views.
+            if atomic_format(pf) && texture_atomics_supported() {
+                usage |= MTLTextureUsage::ShaderAtomic;
+            }
         }
         // Small render targets may be written by compute versions of their passes.
         if translated::tiny_compute_on()

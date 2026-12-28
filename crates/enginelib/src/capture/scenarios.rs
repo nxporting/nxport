@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "image_atomics"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -39,6 +39,10 @@ const TARGET_2D: i32 = 1;
 const TARGET_2D_MULTISAMPLE: i32 = crate::nvn::layout::NVN_TARGET_2D_MULTISAMPLE;
 const TEXTURE_COMPRESSIBLE: i32 = 0x8;
 const STAGE_FRAGMENT: i32 = 1;
+const STAGE_COMPUTE: i32 = 5;
+const STAGE_BITS_COMPUTE: i32 = 0x20;
+/// Order primitives and fragments, invalidate textures.
+const BARRIER_ALL: i32 = 0x13;
 const STAGES_VERTEX_FRAGMENT: i32 = 0x3;
 const STAGES_VERTEX_GEOMETRY_FRAGMENT: i32 = 0x7;
 const BLEND_ONE: i32 = 2;
@@ -233,6 +237,25 @@ impl Env {
         nvn::hle_nvnProgramInitialize(p as *mut nvn::NvnProgram, self.device);
         assert!(nvn::hle_nvnProgramSetShaders(p as *mut nvn::NvnProgram, shaders.len() as i32, stages) != 0, "program");
         p
+    }
+
+    /// A compute program of one shader and its control section.
+    unsafe fn compute_program(&mut self, code: &[u8], control: &[u8]) -> usize {
+        let stages = self.alloc(0x40) as *mut u64;
+        *stages = self.data(code, 0x100) as u64;
+        *stages.add(1) = self.data(control, 0x100) as u64;
+        let p = self.alloc(0x100);
+        nvn::hle_nvnProgramInitialize(p as *mut nvn::NvnProgram, self.device);
+        assert!(nvn::hle_nvnProgramSetShaders(p as *mut nvn::NvnProgram, 1, stages) != 0, "program");
+        p
+    }
+
+    /// A texture registered as a storage image: its handle.
+    unsafe fn image(&mut self, tex: usize) -> u64 {
+        let id = self.next_texture_id;
+        self.next_texture_id += 1;
+        nvn::hle_nvnTexturePoolRegisterImage(self.texture_pool as *const nvn::NvnTexturePool, id, tex as *const nvn::NvnTexture, std::ptr::null());
+        state::hle_nvnDeviceGetImageHandle(self.device as *const u8, id)
     }
 
     fn begin(&mut self) {
@@ -1181,6 +1204,98 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             }
             e.end();
             (rt, vec![])
+        }
+        // Image atomics from compute: every operation on a row of an R32 integer image, then the old values and the final
+        // values written to two pictures (red = value / 32) that a draw shows side by side. Rows, top to bottom: add of one
+        // texel by all eight threads (old values unordered, not shown), add 3, min 7, max 7, increment, decrement, and 6,
+        // or 16, xor 5, exchange 20, compare-exchange (comparator 6, new value 30). Texel x of every row starts at x + 4.
+        "image_atomics" => {
+            const R32I: i32 = 12;
+            const IMAGE: i32 = 0x4;
+            let rows: [(u64, u32, bool, bool); 11] = [
+                (mx::ATOM_ADD, 1, true, false),
+                (mx::ATOM_ADD, 3, false, false),
+                (mx::ATOM_MIN, 7, false, false),
+                (mx::ATOM_MAX, 7, false, false),
+                (mx::ATOM_INC, 0, false, false),
+                (mx::ATOM_DEC, 0, false, false),
+                (mx::ATOM_AND, 6, false, false),
+                (mx::ATOM_OR, 16, false, false),
+                (mx::ATOM_XOR, 5, false, false),
+                (mx::ATOM_EXCH, 20, false, false),
+                (0, 30, false, true),
+            ];
+            let n = rows.len() as i32;
+            let counters = e.texture(8, n, R32I, IMAGE);
+            let texels: Vec<u8> = (0..8 * n as u32).flat_map(|i| (i % 8 + 4).to_le_bytes()).collect();
+            e.fill(counters, &texels);
+            let olds = e.texture(8, n, RGBA8, IMAGE);
+            let finals = e.texture(8, n, RGBA8, IMAGE);
+            let (c, o, f) = (e.image(counters), e.image(olds), e.image(finals));
+            let (c_handle, o_handle) = (mx::IMAGE_HANDLE, mx::IMAGE_HANDLE + 2);
+            // R0, R1: the texel; R3: the old value; R4..R7: its picture texel (value / 32, 0, 0, 1).
+            let store = |tail: u64| [mx::u2f(4, tail), mx::fmul32i(4, 4, 1.0 / 32.0), mx::movf(5, 0.0), mx::movf(6, 0.0), mx::movf(7, 1.0)];
+            let programs: Vec<usize> = rows
+                .iter()
+                .enumerate()
+                .map(|(row, &(op, operand, contended, cas))| {
+                    let mut code = vec![if contended { mx::mov32i(0, 0) } else { mx::s2r(0, mx::SR_TID_X) }, mx::mov32i(1, row as u32)];
+                    if cas {
+                        code.extend([mx::mov32i(2, 6), mx::mov32i(3, operand), mx::suatom_cas_2d(3, 0, 2, c_handle)]);
+                    } else {
+                        code.extend([mx::mov32i(2, operand), mx::suatom_2d(op, 3, 0, 2, c_handle)]);
+                    }
+                    if !contended {
+                        code.extend(store(3));
+                        code.push(mx::sust_2d(4, 0, 0xF, o_handle));
+                    }
+                    code.push(mx::exit());
+                    e.compute_program(&mx::compute(&code), &mx::compute_control([8, 1, 1]))
+                })
+                .collect();
+            // The final values: every texel read through an atomic add of zero.
+            let read = {
+                let code = [
+                    mx::s2r(0, mx::SR_TID_X),
+                    mx::s2r(1, mx::SR_TID_Y),
+                    mx::mov32i(2, 0),
+                    mx::suatom_2d(mx::ATOM_ADD, 3, 0, 2, c_handle),
+                    store(3)[0],
+                    store(3)[1],
+                    store(3)[2],
+                    store(3)[3],
+                    store(3)[4],
+                    mx::sust_2d(4, 0, 0xF, o_handle),
+                    mx::exit(),
+                ];
+                e.compute_program(&mx::compute(&code), &mx::compute_control([8, n as u32, 1]))
+            };
+            let shown = e.sampled(olds);
+            let final_shown = e.sampled(finals);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 0, c);
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 1, o);
+            for &program in &programs {
+                cmd::hle_nvnCommandBufferBindProgram(e.cmd, program, STAGE_BITS_COMPUTE);
+                cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            }
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 1, f);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, read, STAGE_BITS_COMPUTE);
+            cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, shown);
+            e.draw(p, &uv_quad(-0.95, -0.95, -0.05, 0.95));
+            cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, final_shown);
+            e.draw(p, &uv_quad(0.05, -0.95, 0.95, 0.95));
+            e.end();
+            (t, vec![])
         }
         _ => return Err(format!("no scenario {name} (scenarios: {})", NAMES.join(", "))),
     })

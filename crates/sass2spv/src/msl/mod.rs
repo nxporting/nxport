@@ -59,6 +59,8 @@ pub struct Ctx<'a> {
     pub struct_names: Vec<(String, String)>,
     pub buffer_structs: HashMap<(bool, i32), String>,
     pub image_access: HashMap<SetBindingPair, (bool, bool)>,
+    /// Images with texture atomics: declared read_write.
+    pub image_atomics: BTreeSet<SetBindingPair>,
     pub func: usize,
     pub locals: HashMap<AstId, String>,
     pub current_block: AstId,
@@ -447,6 +449,7 @@ pub fn generate(
         struct_names: Vec::new(),
         buffer_structs: HashMap::new(),
         image_access: HashMap::new(),
+        image_atomics: BTreeSet::new(),
         func: 0,
         locals: HashMap::new(),
         current_block: info.functions.first().map_or(AstId(0), |f| f.main_block),
@@ -600,6 +603,9 @@ fn scan(c: &mut Ctx) -> R<()> {
                     }
                     if base != I::IMAGE_LOAD {
                         e.1 = true;
+                    }
+                    if base == I::IMAGE_ATOMIC {
+                        c.image_atomics.insert(t.texture_set_and_binding());
                     }
                 }
             }
@@ -1006,7 +1012,7 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
             (false, true) => "write",
             _ => "read",
         };
-        if access == "read_write" {
+        if access == "read_write" && !c.image_atomics.contains(&key) {
             unsupported!("read-write images");
         }
         let ct = type_name(t.format.component_type())?;
