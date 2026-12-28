@@ -27,6 +27,19 @@ pub fn set_players(pads: &[[f32; crate::host::input::PAD_ELEM_COUNT]]) {
     }
 }
 
+/// Lets go of everything the controllers hold, until the next set_players: for when they cannot be read for a while. They
+/// stay connected.
+#[cfg(windows)]
+pub fn release_pads() {
+    let mut changed = false;
+    for slot in PLAYER_PADS.iter().flatten() {
+        changed |= slot.swap(0, Ordering::Relaxed) != 0;
+    }
+    if changed {
+        update_npad();
+    }
+}
+
 /// The elements a controller's buttons labeled A, B, X and Y feed (by label: the button labeled A feeds the element
 /// bound to the Switch's A, East by default), or by position on `physical` controllers with the swaps on.
 pub fn face_elems(physical: bool) -> [PadElem; 4] {

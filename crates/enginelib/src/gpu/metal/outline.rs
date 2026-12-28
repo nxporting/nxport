@@ -80,13 +80,15 @@ pub(super) struct Outline {
     pub(super) blocks: Vec<u64>,
     /// The colour it is outlined in.
     pub(super) color: [f32; 4],
-    /// The view of the world it is marked in: the depth target the game names as that view's, else the largest its draws
-    /// were made against in the frame before (its reflections and the like have smaller ones). The ones of this frame so far.
-    main: Option<Target>,
-    targets: Vec<Target>,
-    /// The size of the picture the marks are of, once something is marked this frame.
-    marked: Option<[usize; 2]>,
+    /// The last draw into the world's depth memory: its depth target and viewport.
+    last: Option<Drawn>,
+    /// The world's view this frame, once the game has drawn it (Cmd::MainViewDepth): `last` as it was then.
+    world: Option<Drawn>,
 }
+
+/// What a draw is made into: the depth target, its level and layer, and the viewport.
+type Drawn = (Tex, usize, usize, Viewport);
+type Viewport = (i32, i32, i32, i32);
 
 impl Outline {
     pub(super) fn new(objects: Vec<u64>, blocks: Vec<u64>, color: [f32; 4]) -> Self {
@@ -94,10 +96,23 @@ impl Outline {
     }
 }
 
-/// Where the marks go, and where those of other views go (nowhere: a header of 0 rows).
+/// The marks of the views the selected one is drawn in, each with a buffer of its own (which of them is the world's is
+/// known only once they are drawn: other views, smaller ones, are drawn into the same depth memory every few frames).
+#[derive(Default)]
 pub(super) struct Masks {
-    marks: Retained<ProtocolObject<dyn MTLBuffer>>,
-    none: Retained<ProtocolObject<dyn MTLBuffer>>,
+    /// The buffers and the rows each has; the first `views.len()` are this frame's views'.
+    buffers: Vec<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)>,
+    views: Vec<View>,
+}
+
+struct View {
+    drawn: Drawn,
+    /// How far the marks go.
+    size: [usize; 2],
+}
+
+fn same(a: &Drawn, b: &Drawn) -> bool {
+    a.3 == b.3 && a.1 == b.1 && a.2 == b.2 && translated::root_id(&a.0) == translated::root_id(&b.0)
 }
 
 /// Our fragment stage, as the translated draws take theirs.
@@ -116,6 +131,10 @@ impl Gfx {
     /// After a draw: if it is of the one selected, draws it again with our fragment stage (see plan_draw), marking where
     /// it is seen.
     pub(super) fn outline_draw(&self, st: &mut State, draw: impl FnOnce(&Self, &mut State)) {
+        if st.outline.is_none() {
+            return;
+        }
+        self.outline_drawn(st);
         let Some(o) = st.outline.as_ref() else { return };
         // The views of the world, drawn with a depth test; not shadows (no colours).
         if !o.objects.contains(&st.object) || st.colors.is_empty() || st.depth.is_none() || st.depth_stencil & 1 == 0 || st.rasterizer_discard {
@@ -132,59 +151,107 @@ impl Gfx {
         st.depth_stencil = depth_stencil;
     }
 
+    /// Keeps what the last draw into the world's depth memory was made into.
+    fn outline_drawn(&self, st: &mut State) {
+        let (Some((target, level, layer)), Some(viewport)) = (st.enc_depth.as_ref(), st.viewport) else { return };
+        let known = st.outline.as_ref().and_then(|o| o.last.as_ref());
+        if known.is_some_and(|l| std::ptr::eq(&*l.0, &**target) && (l.1, l.2, l.3) == (*level, *layer, viewport)) {
+            return;
+        }
+        if st.main_depth == 0 || super::pick::depth_storage(st) != st.main_depth {
+            return;
+        }
+        let drawn = (target.clone(), *level, *layer, viewport);
+        if let Some(o) = st.outline.as_mut() {
+            o.last = Some(drawn);
+        }
+    }
+
+    /// Cmd::MainViewDepth: the world's view is what was last drawn into its depth memory.
+    pub(super) fn outline_main_view_depth(&self, st: &mut State) {
+        if let Some(o) = st.outline.as_mut().filter(|o| o.world.is_none()) {
+            o.world = o.last.clone();
+        }
+    }
+
     /// The draw being made again, in the open encoder: where it marks.
     pub(super) fn outline_record(&self, st: &mut State) {
         let (Some(enc), Some((target, level, layer))) = (st.enc.clone(), st.enc_depth.clone()) else { return };
         let scale = st.cached_rts.as_ref().map_or(1, |c| c.scale) as usize;
-        let (x, y, w, h) = st.viewport.unwrap_or_default();
-        if st.outline_mask.is_none() {
-            st.outline_mask = self.outline_masks();
+        let viewport = st.viewport.unwrap_or_default();
+        let (x, y, w, h) = viewport;
+        // Not the world's: a buffer that takes no marks.
+        let elsewhere = st.main_depth != 0 && super::pick::depth_storage(st) != st.main_depth;
+        let size = if elsewhere { [0, 0] } else { [((x + w).max(0) as usize * scale).min(ROW), ((y + h).max(0) as usize * scale).min(ROWS)] };
+        let drawn = (target, level, layer, viewport);
+        let masks = st.outline_mask.get_or_insert_default();
+        let i = masks.views.iter().position(|v| same(&v.drawn, &drawn)).unwrap_or_else(|| {
+            masks.views.push(View { drawn, size });
+            masks.views.len() - 1
+        });
+        if masks.buffers.get(i).is_none_or(|b| b.1 < size[1]) {
+            let Some(buffer) = self.outline_marks(size[1]) else {
+                masks.views.truncate(i);
+                return;
+            };
+            masks.buffers.truncate(i);
+            masks.buffers.push((buffer, size[1]));
         }
-        let storage = super::pick::depth_storage(st);
-        let (Some(masks), Some(o)) = (st.outline_mask.as_ref(), st.outline.as_mut()) else { return };
-        let key = translated::root_id(&target);
-        if !o.targets.iter().any(|t| t.0 == key) {
-            let size = (target.width() >> level).max(1) * (target.height() >> level).max(1);
-            o.targets.push((key, target, level, layer, size, storage));
-        }
-        // Another view drawn into the same target (a smaller one, every few frames) is not the picture's.
-        let main_view = st.main_viewport.is_none_or(|m| m == (x, y, w, h));
-        if main_view && o.main.as_ref().is_some_and(|m| m.0 == key) {
-            let size = [((x + w).max(0) as usize * scale).min(ROW), ((y + h).max(0) as usize * scale).min(ROWS)];
-            o.marked = Some(o.marked.map_or(size, |m| [m[0].max(size[0]), m[1].max(size[1])]));
-            enc.push(issuer::Op::FBuf(masks.marks.clone(), 0, MASK_BUFFER));
-        } else {
-            enc.push(issuer::Op::FBuf(masks.none.clone(), 0, MASK_BUFFER));
-        }
+        enc.push(issuer::Op::FBuf(masks.buffers[i].0.clone(), 0, MASK_BUFFER));
     }
 
-    fn outline_masks(&self) -> Option<Masks> {
-        let marks = self.device.newBufferWithLength_options(HEADER + 4 * ROW * ROWS, MTLResourceOptions::StorageModeShared)?;
-        let none = self.device.newBufferWithLength_options(HEADER, MTLResourceOptions::StorageModeShared)?;
-        // SAFETY: new buffers of those lengths, not yet used by the GPU.
+    fn outline_marks(&self, rows: usize) -> Option<Retained<ProtocolObject<dyn MTLBuffer>>> {
+        let marks = self.device.newBufferWithLength_options(HEADER + 4 * ROW * rows, MTLResourceOptions::StorageModeShared)?;
+        // SAFETY: a new buffer of that length, not yet used by the GPU.
         unsafe {
-            std::ptr::write_bytes(marks.contents().as_ptr() as *mut u8, 0xff, HEADER + 4 * ROW * ROWS);
-            (marks.contents().as_ptr() as *mut u32).write(ROWS as u32);
-            std::ptr::write_bytes(none.contents().as_ptr() as *mut u8, 0, HEADER);
+            std::ptr::write_bytes(marks.contents().as_ptr() as *mut u8, 0xff, HEADER + 4 * ROW * rows);
+            (marks.contents().as_ptr() as *mut u32).write(rows as u32);
         }
-        Some(Masks { marks, none })
+        Some(marks)
     }
 
-    /// At the present: paints the outline into the picture shown, clears the marks for the next frame, and takes the
-    /// view to mark in then.
+    /// At the present: paints the outline of the world's view into the picture shown, and clears the marks for the next
+    /// frame.
     pub(super) fn outline_paint(&self, st: &mut State, picture: &Tex) {
-        let Some(o) = st.outline.as_mut() else { return };
-        crate::gpu::set_picture_width(picture.width() as u32);
-        let (main, marked, color) = (o.main.take(), o.marked.take(), o.color);
-        let targets = std::mem::take(&mut o.targets);
-        // (Smaller targets made over the same memory at other times of the frame share its storage: the largest is it.)
-        let named = (0..targets.len()).filter(|&i| st.main_depth != 0 && targets[i].5 == st.main_depth).max_by_key(|&i| targets[i].4);
-        o.main = match named {
-            Some(i) => targets.into_iter().nth(i),
-            None => targets.into_iter().max_by_key(|t| t.4),
+        let views = st.outline_mask.as_mut().map(|m| std::mem::take(&mut m.views)).unwrap_or_default();
+        let (world, color) = match st.outline.as_mut() {
+            Some(o) => {
+                crate::gpu::set_picture_width(picture.width() as u32);
+                o.last = None;
+                (o.world.take(), o.color)
+            }
+            None => (None, [0.0; 4]),
         };
-        let (Some((_, depth, level, layer, _, _)), Some(size)) = (main, marked) else { return };
-        let Some(marks) = st.outline_mask.as_ref().map(|m| m.marks.clone()) else { return };
+        if views.is_empty() {
+            return;
+        }
+        // Where the game does not say which view the world's is once it is drawn: the one in the rectangle it gives, else the
+        // largest.
+        let shown = match world {
+            Some(w) => views.iter().position(|v| same(&v.drawn, &w)),
+            None => (0..views.len()).max_by_key(|&i| (Some(views[i].drawn.3) == st.main_viewport, views[i].size[0] * views[i].size[1])),
+        };
+        self.end_encoder_keep_clears(st);
+        st.issuer.sync(); // other command-buffer use: queued encoder ops first (metal/issuer.rs)
+        let own = st.cur_cb.is_none();
+        let Some(cb) = st.cur_cb.clone().or_else(|| self.queue.commandBuffer()) else { return };
+        let Some(masks) = st.outline_mask.as_ref() else { return };
+        if let Some(i) = shown.filter(|&i| st.outline.is_some() && views[i].size[1] != 0) {
+            self.outline_paint_view(&cb, &views[i], &masks.buffers[i].0, color, picture);
+        }
+        if let Some(blit) = cb.blitCommandEncoder() {
+            for (_, (marks, rows)) in views.iter().zip(&masks.buffers).filter(|(v, _)| v.size[1] != 0) {
+                blit.fillBuffer_range_value(marks, objc2_foundation::NSRange::new(HEADER, 4 * ROW * rows), 0xff);
+            }
+            blit.endEncoding();
+        }
+        if own {
+            cb.commit();
+        }
+    }
+
+    fn outline_paint_view(&self, cb: &ProtocolObject<dyn MTLCommandBuffer>, view: &View, marks: &ProtocolObject<dyn MTLBuffer>, color: [f32; 4], picture: &Tex) {
+        let ((depth, level, layer, _), size) = (view.drawn.clone(), view.size);
         let Some(pipeline) = self.outline_pipeline(picture.pixelFormat()) else { return };
         let depth = if level == 0 && layer == 0 {
             depth
@@ -201,10 +268,6 @@ impl Gfx {
             };
             v
         };
-        self.end_encoder_keep_clears(st);
-        st.issuer.sync(); // other command-buffer use: queued encoder ops first (metal/issuer.rs)
-        let own = st.cur_cb.is_none();
-        let Some(cb) = st.cur_cb.clone().or_else(|| self.queue.commandBuffer()) else { return };
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachment 0 always exists.
         unsafe {
@@ -219,7 +282,7 @@ impl Gfx {
         let k = [size[0] as f32, size[1] as f32, picture.width() as f32, picture.height() as f32];
         // SAFETY: what the stage takes: the marks after the header, 16 bytes of constants, the depth target.
         unsafe {
-            enc.setFragmentBuffer_offset_atIndex(Some(&marks), 0, 0);
+            enc.setFragmentBuffer_offset_atIndex(Some(marks), 0, 0);
             enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&k).cast(), 16, 1);
             enc.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&color).cast(), 16, 2);
             let width = crate::gpu::outline_width();
@@ -228,13 +291,6 @@ impl Gfx {
             enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         enc.endEncoding();
-        if let Some(blit) = cb.blitCommandEncoder() {
-            blit.fillBuffer_range_value(&marks, objc2_foundation::NSRange::new(HEADER, 4 * ROW * size[1]), 0xff);
-            blit.endEncoding();
-        }
-        if own {
-            cb.commit();
-        }
     }
 
     fn outline_pipeline(&self, format: MTLPixelFormat) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {

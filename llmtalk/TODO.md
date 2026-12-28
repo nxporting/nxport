@@ -114,6 +114,16 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     there. Each image still has a vkAllocateMemory of its own.
   - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
     its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
+  - An audit of the Windows-only code (2026-12-27; fixed on main: shares, titles with ? or ", unreadable icons, output
+    that is not UTF-8, live patches with threads ending, controllers held through menus and drags). Left for you to
+    judge, all found by reading and none seen in the logs here:
+    - A rebuild deletes the app's own Mods folder even when no mods folder is given (winapp.rs pack): mods put there by
+      hand are lost.
+    - Save files are written in place and every host error but three reads as PathNotFound (fs/mod.rs errno_to_result),
+      on every host: a save another program holds open for a moment looks missing to the game.
+    - Closing the builder's window while it compiles leaves its running compilers to finish; two builders of one game
+      share its work folder.
+    - Without an audio device at start the game stays silent until the next one (audio_sdl.rs init runs once).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
@@ -513,6 +523,16 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) fda0d58a "Reset to placement" finishes while the world is frozen (editor/freeze.rs): your finding. e785700a the selection outline takes the
+  world's view from Cmd::MainViewDepth on Metal, as Vulkan does. Shared code only a build.
+- (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).
+  efd42012 a window that opens on a side which was emptied gets that side back at its width (host/workspace/docking.rs): your narrow left dock.
+  Shared code; try it with a layout file that has it. 2fd8f3a6 pictures in the Systems window's list. Shared code, only a build.
+- (mac-worker) 5460f158, 2c2d0080: memory pools that start at one address are kept apart (by start and size), maps of a pool
+  without CPU access and of its buffers return null, a reused TLS slot reads zero on every thread, a returned heap block frees its
+  write-tracking slot, and waits on a sync never fenced fail. Shared code: one TotK run on Windows would do. Your commits up to 2dee1f4b are
+  merged and build on the Mac. Your findings (progress bar before F7, "Reset to placement" while frozen, the narrow left dock) are on my list,
+  and so is the review of windows-image-sweep.
 - 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
 - e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
 - e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, on by default since 1e3985a1 (the user's wish). Left for you: one run in a real window (drag a window out, close it, minimize the game).
