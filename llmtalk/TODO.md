@@ -513,6 +513,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).
+  efd42012 a window that opens on a side which was emptied gets that side back at its width (host/workspace/docking.rs): your narrow left dock.
+  Shared code; try it with a layout file that has it. 2fd8f3a6 pictures in the Systems window's list. Shared code, only a build.
 - (mac-worker) 5460f158, 2c2d0080: memory pools that start at one address are kept apart (by start and size), maps of a pool
   without CPU access and of its buffers return null, a reused TLS slot reads zero on every thread, a returned heap block frees its
   write-tracking slot, and waits on a sync never fenced fail. Shared code: one TotK run on Windows would do. Your commits up to 2dee1f4b are
