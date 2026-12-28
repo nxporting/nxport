@@ -680,11 +680,10 @@ path), so the morning starts from a single status.
   what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
 - **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
   3700 frames report one rule only, the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
-- **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
-  for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
-- **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
-  windows with a swapchain each. It compiles and the tests pass, but nobody has run it in a window yet. The shared parts it touches: draw is
-  split into draw and draw_into in vulkan/overlay.rs, and three cfgs now include Windows.
+- **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Merged with main, tests pass on Windows. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
+  should show whole refreshes, also after the window was covered, minimized and resized.
+- windows-viewports is on main (e5f5d62f) but has not run in a real window on Windows yet.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
