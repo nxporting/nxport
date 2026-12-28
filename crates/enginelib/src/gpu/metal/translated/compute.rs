@@ -249,10 +249,9 @@ impl Gfx {
             }
         }
         write_lod_biases(&mut c0, &biases);
-        // Heap stages read the driver cbuf at binding 17 (sass2spv: a parameter of its own when the stage binds it elsewhere).
-        if (cached.cbuf_limits && !cached.cbuffers.iter().any(|&(_, slot)| slot == 0))
-            || (cached.texture_heap && !cached.cbuffers.iter().any(|&(b, _)| b == 17))
-        {
+        // The buffer sizes, LOD biases and heap addresses are read at binding 17, also where the kernel has the game's
+        // cbuf 0 at another binding.
+        if (cached.cbuf_limits || cached.texture_heap) && !cached.cbuffers.iter().any(|&(b, _)| b == 17) {
             if let Some((buf, off)) = put_c0(st, &c0) {
                 st.issuer.push(super::issuer::Op::CBuf(buf, off, 17));
             }
