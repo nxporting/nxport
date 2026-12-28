@@ -523,6 +523,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) eae82231 AI graphs lay out in layers, left to right, and keep their places over editor / gameplay switches; "Open graph" on an actor's map logic groups; Systems window: game effects, battle tension, vehicle fields. Shared shader translator: INC / DEC atomics wrap at their operand and read the value on every pass, fragment varyings read by a computed index (both change Vulkan's SPIR-V too: run your conformance, scenario image_atomics). Metal only: compute kernels always get the engine's buffer at 17 (sizes, LOD biases). Please check on Vulkan: that kernels with a game cbuf 0 get theirs
 - (mac-worker) 5f042111 Vulkan: 10-10-10-2 integer vertex attributes are repacked as 16-bit ones where the device cannot fetch them (Dev::packed_vertex_integers;
   scenario packed_integer_attributes). 61761b92 image atomics on Metal, with the scenario image_atomics: Vulkan had them, please run it.
   c3ad5657 --dump-overlay: --dump-frame without a window shows the overlays and the workspace. Metal only (gpu/metal/ui_dump.rs); Vulkan would need the same.
