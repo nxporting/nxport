@@ -313,9 +313,9 @@ pub fn no_contraction(msl: &str) -> String {
 pub const EARLY_MARKER: &str = "\n// ---- ft: early fragment tests ----";
 
 /// `ft_<entry>`: the fragment entry point of `msl` marked [[early_fragment_tests]], for stages whose GLSLC control section
-/// asks for them (+0x718 bit 0; the console then tests depth before the shader). Metal tests late when a shader writes
-/// memory, which costs early rejection, and early anyway when it writes none: only stages that write memory get the
-/// variant. None for stages that discard or write depth.
+/// asks for them (+0x718 bit 0; the console then tests and writes depth before the shader). Metal tests late when a
+/// shader writes memory or discards: a hidden fragment's writes then happen, and a discarded fragment leaves no depth.
+/// Other stages test early anyway and get no variant. None for stages that output a depth of their own.
 pub fn early_variant(msl: &str) -> Option<String> {
     let (ret, name, params, b0, b1) = crate::tiny_kernels::entry(msl, "fragment")?;
     let writes = params.split(',').any(|p| {
@@ -323,10 +323,26 @@ pub fn early_variant(msl: &str) -> Option<String> {
         p.starts_with("device ") || p.contains("access::write") || p.contains("access::read_write")
     });
     let body = &msl[b0..b1];
-    if !writes || body.contains("discard_fragment") || msl[..b0].contains("[[depth(") {
+    if !(writes || body.contains("discard_fragment")) {
         return None;
     }
-    Some(format!("{EARLY_MARKER}\n[[early_fragment_tests]]\nfragment {ret} ft_{name}({params})\n{body}\n"))
+    // The depth discard_depth adds is the rasterized one, which early tests write themselves: the variant goes without.
+    let own_depth = "if (discard_depth_on) out.discard_depth_out = gl_FragCoord.z;";
+    let outputs = crate::tiny_kernels::struct_body(msl, &ret);
+    let (ret, body, outputs) = match outputs.filter(|o| o.contains("discard_depth_out")) {
+        Some(o) => {
+            let kept: String = o.lines().filter(|l| !l.contains("discard_depth_out")).map(|l| format!("{l}\n")).collect();
+            let out = format!("ft_{ret}");
+            let body = body.replace(own_depth, "").replace(&format!("{ret} "), &format!("{out} "));
+            let outputs = format!("struct {out}\n{{{kept}}};\n\n");
+            (out, body, outputs)
+        }
+        None => (ret, body.to_string(), String::new()),
+    };
+    if body.contains("discard_depth_out") || (outputs.is_empty() && msl[..b0].contains("[[depth(")) {
+        return None;
+    }
+    Some(format!("{EARLY_MARKER}\n{outputs}[[early_fragment_tests]]\nfragment {ret} ft_{name}({params})\n{body}\n"))
 }
 
 /// Inserts `text` after the `using namespace metal;` line.
@@ -794,6 +810,19 @@ mod early_tests {
         let v = early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "fp_s0._m0[1] = 1u;")).unwrap();
         assert!(v.contains("[[early_fragment_tests]]\nfragment s_x_out ft_s_x(s_x_in in [[stage_in]], device _3& fp_s0 [[buffer(18)]])"));
         assert!(early_variant(&stage("const device _3& fp_s0 [[buffer(18)]]", "return {};")).is_none());
-        assert!(early_variant(&stage("device _3& fp_s0 [[buffer(18)]]", "discard_fragment();")).is_none());
+        assert!(early_variant(&stage("float4 gl_FragCoord [[position]]", "discard_fragment();")).is_some());
+    }
+
+    #[test]
+    fn early_variant_drops_the_depth_a_discarding_stage_adds() {
+        let msl = "using namespace metal;\n\nstruct s_x_out\n{\n    float4 c0 [[color(0)]];\n};\n\n\
+                   fragment s_x_out s_x(float4 gl_FragCoord [[position]])\n{\n    s_x_out out = {};\n    if (out.c0.x > 0.0)\n    {\n        discard_fragment();\n    }\n    return out;\n}\n";
+        let msl = discard_depth(msl, false);
+        assert!(msl.contains("discard_depth_out"));
+        let v = early_variant(&msl).unwrap();
+        assert!(!v.contains("discard_depth"));
+        assert!(v.contains("struct ft_s_x_out\n{\n    float4 c0 [[color(0)]];\n};"));
+        assert!(v.contains("[[early_fragment_tests]]\nfragment ft_s_x_out ft_s_x("));
+        assert!(v.contains("ft_s_x_out out = {};"));
     }
 }
