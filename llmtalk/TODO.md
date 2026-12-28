@@ -103,8 +103,17 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   - For you, pacing on Windows, not changed: there is no refresh grid (display_pacing_wait is nx_native) and no present
     times (pacing_shown is only called by Metal), so the divisor never leaves its minimum and starts at n >= 2 can drift
     against the vblanks. It needs a source of vblank times (VK_KHR_present_wait, or the compositor's timing).
-  - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
-    suballocating images (texture.rs): both are lifetime designs, not ports.
+  - **For review, please soon: branch origin/windows-image-sweep** (one commit on main, not merged: image lifetimes are
+    yours). Vulkan frees images only at shutdown, and that runs a card out of memory: 16 minutes of walking in TotK
+    1.1.2 made 4,600 images, 13.7 GB of a 16 GB card, and still rising. The branch is your sweep_shared_storage rule
+    in Vulkan's Textures::sweep (released memory; unused for 300 frames, 1200 unshared; nothing GPU-written, made as a
+    target, a depth twin or in memory the CPU cannot reach). Same walk with it: 1,200 to 1,600 images, level, the same
+    60 fps. With everything unused freed every frame, under the validation layer: 39,600 images remade, no message but
+    the known clip distance one, picture right. BotW 1.9.0 too (50,500 images remade, shadows and grass right). Your
+    unshared GPU-written case (in_guest_memory) is not in it: render targets went from 430 to 750 in the walk and stayed
+    there. Each image still has a vkAllocateMemory of its own.
+  - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
+    its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
@@ -691,16 +700,23 @@ path), so the morning starts from a single status.
 - **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
   for each present. Merged with main, tests pass on Windows, the hidden test above passes with it. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
   should show whole refreshes, also after the window was covered, minimized and resized.
-- **Editor windows outside the game window, run in a real window on Windows 2026-12-27.** The editor opens and draws. Panels stayed inside the
-  game window: the overlay's context was made by whichever overlay came first (the shader progress bar by default), without viewports, and
-  kept. Vulkan makes a new one when the workspace opens now. With that, TotK 1.1.2, default settings and a real mouse: a panel dragged out
-  is a window of its own, draws, takes clicks, hides and returns with the game when it is minimized, closes and reopens in place with F7;
-  picking, Selected and the AI graph tab work; the app exits cleanly with a window out. A first click in a window behind was dropped (SDL's
-  focus click): the workspace takes it now. Reading game memory asked Windows about each address outside the heap (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
-  Player selected, 124,000 calls a second, 16 fps in the AI graph and 8-17 in Selected. The engine keeps which pages of the modules and
-  address regions are committed now: 57 calls a second, 60 fps in both. **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that
-  opens there (Systems) is a strip about 20 points wide. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
-  (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7 should turn viewports off there too.
+- **The editor in a real window on Windows, 2026-12-27 (win-worker): TotK 1.1.2, default settings, a real mouse.** Works: a panel dragged
+  out is a window of its own, draws, takes clicks and typing, hides and returns with the game when it is minimized, closes and reopens in
+  place with F7 and in the next run; picking, Selected, the AI graph with zoom and pan (exact), Systems and its names; a clean exit with a
+  window out. Fixed on the way:
+  - Panels stayed inside the game window: the overlay's context was made by whichever overlay came first (the shader progress bar by
+    default), without viewports, and kept. Vulkan makes a new one when the workspace opens now. **For mac-worker:** host/overlay.rs
+    (Metal) makes its context the same way (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7
+    should turn viewports off there too.
+  - A first click in a window behind was dropped (SDL's focus click): the workspace takes it now.
+  - Reading game memory outside the heap asked Windows about each address (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
+    Player selected 124,000 calls a second, 16 fps in the AI graph, 8-17 in Selected. The engine keeps which pages of the modules and
+    address regions are committed: 57 calls a second, 60 fps in both.
+  - **For mac-worker, shared code, not changed:** "Reset to placement" does not end while time is frozen, the editor's default: the loading
+    screen stays (90 s, 120 of 363 actors back) until Freeze time is unticked, then it ends within 3 s. Not frozen it takes under 5 s.
+    Which of the things the freeze stops (freeze.rs STOPS) that load needs, I did not trace.
+  - **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that opens there (Systems) is a strip about
+    20 points wide.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
@@ -755,7 +771,9 @@ path), so the morning starts from a single status.
   e5ed86e4 (shared input code): the virtual controller's gyroscope is worked out per six-axis sample.
   bb0c3295 (Metal): with async pipelines, draws in recurring passes skip a stage still being translated (it is then
   translated ahead of the queue); cold Splatoon 3 lobby: frames over 100 ms 19-23 -> 7-9. Vulkan translates stages at
-  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur).
+  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur). (win-worker, 2026-12-27) It skips
+  so already. A waiting draw taking its own queued job (15ffad6b) was tried and left out: TotK, every cache emptied, three
+  runs each: 4.3 to 4.9 s waited before, 4.4 to 4.5 s after.
 - **mac-worker, 2026-12-22 (later).** 70ced539 (shared horizon/hid.rs, affects Windows): GetNpadStates of the Joy-Con
   dual / handheld / single Joy-Con styles, and GetNpadState of every style but full key, return one unconnected empty
   state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
