@@ -432,6 +432,30 @@ pub enum ModelItem {
     LineWidth(f32),
 }
 
+impl Cmd {
+    /// Adds the snapshot generations of the texture objects this names.
+    pub(crate) fn texture_gens(&self, out: &mut Vec<u32>) {
+        let mut add = |gen: u32| {
+            if gen != 0 {
+                out.push(gen);
+            }
+        };
+        match self {
+            Cmd::SetRenderTargets { colors, depth } => colors.iter().chain(depth.as_deref()).for_each(|r| add(r.gen)),
+            Cmd::CopyBufferToTexture { dst: t, .. } | Cmd::CopyTextureToBuffer { src: t, .. } => add(t.gen),
+            Cmd::CopyTextureToTexture(p) => [p.src.gen, p.dst.gen].into_iter().for_each(add),
+            Cmd::Downsample(p) => [p.src.gen, p.dst.gen].into_iter().for_each(add),
+            Cmd::ClearTexture(p) => add(p.dst.gen),
+            Cmd::ModelDraw(m) => m.items.iter().for_each(|i| {
+                if let ModelItem::Targets { colors, depth } = i {
+                    colors.iter().chain(depth.as_ref()).for_each(|r| add(r.gen));
+                }
+            }),
+            _ => {}
+        }
+    }
+}
+
 impl ModelItem {
     /// A binding or draw as the command it stands for (None for units and render states).
     pub fn cmd(&self) -> Option<Cmd> {
@@ -1968,14 +1992,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferCopyCommands(cmd: usize, n: c_int, 
     crate::horizon::call_log::record_hle_call("nvnCommandBufferCopyCommands");
     for i in 0..n.max(0) as usize {
         let h = std::ptr::read_unaligned(handles.add(i));
-        let Some(list) = crate::nvn::api::command_list(h, true) else {
+        let Some(list) = crate::nvn::api::command_list(h) else {
             static WARNED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
             let mut w = WARNED.lock().unwrap();
             if !w.contains(&h) {
                 w.push(h);
                 println!(
-                    "[!] NVN: nvnCommandBufferCopyCommands: command set {h:#x} is unknown ({}); nothing copied",
-                    crate::nvn::api::evicted_list_class(h)
+                    "[!] NVN: nvnCommandBufferCopyCommands: command set {h:#x} is {}; nothing copied",
+                    crate::nvn::api::missing_list(h)
                 );
             }
             continue;

@@ -507,6 +507,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
     record_pool(base, (*pool).size, POOL_FINI, lr);
     println!("[+] NVN: MemoryPool finalized: memory={:#x} size={}", base, (*pool).size);
     guest_memory_released(base, (*pool).size);
+    super::command_buffer::command_memory_ended(pool as usize);
     forget_pool(pool as usize);
     // A virtual pool's mappings go with it: its address range may be handed out again.
     if !VIRTUAL_MAPS_EMPTY.load(std::sync::atomic::Ordering::Acquire) {

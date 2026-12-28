@@ -18,15 +18,14 @@ impl Gfx {
             .submit_lists
             .get(&handle)
             .cloned()
-            .or_else(|| crate::nvn::api::command_list(handle, depth > 0))
+            .or_else(|| crate::nvn::api::command_list(handle))
         else {
             // Its state changes and draws would silently vanish: always worth knowing.
             static MISSING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = MISSING.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if n <= 40 || n.is_power_of_two() {
-                println!("[!] Gfx: command list handle {:#x} is not recorded ({}, class at eviction: {}, {}); its commands are lost ({} so far)", handle,
-                    if crate::nvn::api::command_handle_issued(handle) { "evicted" } else { "never issued by EndRecording" },
-                    crate::nvn::api::evicted_list_class(handle), if depth > 0 { "called" } else { "submitted" }, n);
+                println!("[!] Gfx: command list handle {handle:#x} ({}) is {}; its commands are lost ({n} so far)",
+                    if depth > 0 { "called" } else { "submitted" }, crate::nvn::api::missing_list(handle));
             }
             return;
         };
