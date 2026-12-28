@@ -163,6 +163,8 @@ pub fn run_main_thread() -> ! {
         if title_at.elapsed() >= Duration::from_millis(500) {
             title_at = Instant::now();
             host.update_title(&base_title);
+            // The window can also leave full screen without being asked to (a display that goes away).
+            crate::host::live::set_full_screen(host.window.fullscreen_state() != FullscreenType::Off);
             // The display's refresh rate, for the frame-rate limits vsync makes unreachable (the window may have moved).
             if let Ok(mode) = host.window.get_display().and_then(|d| d.get_mode()) {
                 crate::host::live::set_refresh_rate(mode.refresh_rate);
@@ -369,7 +371,10 @@ impl Host {
         match self.window.set_fullscreen(!full) {
             // Adaptive presentation (variable refresh) applies in full screen (live::present_mode).
             Ok(()) => crate::host::live::set_full_screen(!full),
-            Err(e) => println!("[!] Display: full screen: {e}"),
+            Err(e) => {
+                println!("[!] Display: full screen: {e}");
+                menu::show(hwnd(), !full);
+            }
         }
         // SDL's restored size does not allow for the menu bar coming back.
         if full {
