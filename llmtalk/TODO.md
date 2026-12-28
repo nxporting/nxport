@@ -114,6 +114,16 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     there. Each image still has a vkAllocateMemory of its own.
   - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
     its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
+  - An audit of the Windows-only code (2026-12-27; fixed on main: shares, titles with ? or ", unreadable icons, output
+    that is not UTF-8, live patches with threads ending, controllers held through menus and drags). Left for you to
+    judge, all found by reading and none seen in the logs here:
+    - A rebuild deletes the app's own Mods folder even when no mods folder is given (winapp.rs pack): mods put there by
+      hand are lost.
+    - Save files are written in place and every host error but three reads as PathNotFound (fs/mod.rs errno_to_result),
+      on every host: a save another program holds open for a moment looks missing to the game.
+    - Closing the builder's window while it compiles leaves its running compilers to finish; two builders of one game
+      share its work folder.
+    - Without an audio device at start the game stays silent until the next one (audio_sdl.rs init runs once).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
