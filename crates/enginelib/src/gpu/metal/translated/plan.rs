@@ -705,7 +705,7 @@ impl Gfx {
         self.depth_feedback(st, depth_tex.as_ref().map(|(t, _)| t), &mut resolved);
 
         // Tiny passes as compute: no render pass for this draw.
-        let tiny = if gs.is_none() { self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved) } else { None };
+        let tiny = if gs.is_none() && draw_border_masks(&resolved, vs, fs) == [0, 0] && (st.color_state >> 8) & 0x1F == 3 { self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved) } else { None };
         if let Some(tp) = tiny {
             pkt.fill(
                 st,

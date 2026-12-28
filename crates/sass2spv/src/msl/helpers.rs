@@ -22,6 +22,7 @@ pub enum Helper {
     SubgroupShuffleUp,
     SubgroupShuffleDown,
     DepthCast,
+    Border,
 }
 
 pub const UNSAFE_ARRAY: &str = "template<typename T, size_t Num>
@@ -391,5 +392,90 @@ pub fn text(h: Helper) -> String {
         Helper::SubgroupShuffleUp => subgroup_shuffle_variant("spvSubgroupShuffleUp", "simd_shuffle_up", "delta"),
         Helper::SubgroupShuffleDown => subgroup_shuffle_variant("spvSubgroupShuffleDown", "simd_shuffle_down", "delta"),
         Helper::DepthCast => DEPTH_CAST.into(),
+        Helper::Border => BORDER.into(),
     }
 }
+
+/// Sampler border colors the driver cbuf carries (accessor::BORDER_OFFSET): the sampler is made with a zero border where
+/// a border wrap mode is set, and the share of the filter's footprint outside the texture takes the color instead.
+/// `nx_border` has a bit set for each binding slot whose sampler needs it (a function constant: stages and pipelines
+/// without such samplers compile this away).
+const BORDER: &str = "constant uint nx_border_fc [[function_constant(80)]];
+constant uint nx_border = is_function_constant_defined(nx_border_fc) ? nx_border_fc : 0u;
+
+static inline float spvBorderAxis(float x, float n, bool linear, bool border)
+{
+    if (!border)
+    {
+        return 1.0;
+    }
+    float p = x * n;
+    if (!linear)
+    {
+        return (p >= 0.0 && p < n) ? 1.0 : 0.0;
+    }
+    p -= 0.5;
+    float i = floor(p);
+    float f = p - i;
+    return ((i >= 0.0 && i < n) ? (1.0 - f) : 0.0) + ((i + 1.0 >= 0.0 && i + 1.0 < n) ? f : 0.0);
+}
+
+template <typename T>
+static inline float spvBorderLevel(T tex, float l, uint mode, thread bool& linear, thread uint& l0, thread uint& l1)
+{
+    uint mip = (mode >> 5) & 3u;
+    float lv = max(l, 0.0);
+    uint last = max(tex.get_num_mip_levels(), 1u) - 1u;
+    linear = (l > 0.0) ? ((mode & 8u) != 0u) : ((mode & 16u) != 0u);
+    l0 = (mip == 0u) ? 0u : min(uint(mip == 1u ? rint(lv) : floor(lv)), last);
+    l1 = (mip == 2u) ? min(l0 + 1u, last) : l0;
+    return (mip == 2u) ? fract(lv) : 0.0;
+}
+
+template <typename T>
+static inline float spvBorderCover(T tex, float2 uv, float l, uint mode)
+{
+    bool linear;
+    uint l0;
+    uint l1;
+    float w = spvBorderLevel(tex, l, mode, linear, l0, l1);
+    float c0 = spvBorderAxis(uv.x, float(tex.get_width(l0)), linear, (mode & 1u) != 0u) * spvBorderAxis(uv.y, float(tex.get_height(l0)), linear, (mode & 2u) != 0u);
+    float c1 = spvBorderAxis(uv.x, float(tex.get_width(l1)), linear, (mode & 1u) != 0u) * spvBorderAxis(uv.y, float(tex.get_height(l1)), linear, (mode & 2u) != 0u);
+    return mix(c0, c1, w);
+}
+
+template <typename T>
+static inline float spvBorderCover(T tex, float3 uv, float l, uint mode)
+{
+    bool linear;
+    uint l0;
+    uint l1;
+    float w = spvBorderLevel(tex, l, mode, linear, l0, l1);
+    float c0 = spvBorderAxis(uv.x, float(tex.get_width(l0)), linear, (mode & 1u) != 0u) * spvBorderAxis(uv.y, float(tex.get_height(l0)), linear, (mode & 2u) != 0u) * spvBorderAxis(uv.z, float(tex.get_depth(l0)), linear, (mode & 4u) != 0u);
+    float c1 = spvBorderAxis(uv.x, float(tex.get_width(l1)), linear, (mode & 1u) != 0u) * spvBorderAxis(uv.y, float(tex.get_height(l1)), linear, (mode & 2u) != 0u) * spvBorderAxis(uv.z, float(tex.get_depth(l1)), linear, (mode & 4u) != 0u);
+    return mix(c0, c1, w);
+}
+
+template <typename T>
+static inline float spvBorderGradLod(T tex, float2 dx, float2 dy)
+{
+    float2 s = float2(tex.get_width(), tex.get_height());
+    return log2(max(length(dx * s), length(dy * s)));
+}
+
+template <typename T>
+static inline float spvBorderGradLod(T tex, float3 dx, float3 dy)
+{
+    float3 s = float3(tex.get_width(), tex.get_height(), tex.get_depth());
+    return log2(max(length(dx * s), length(dy * s)));
+}
+
+static inline float4 spvBorderColor(constant uint* d, uint slot)
+{
+    return as_type<float4>(uint4(d[slot * 8u], d[slot * 8u + 1u], d[slot * 8u + 2u], d[slot * 8u + 3u]));
+}
+
+static inline uint spvBorderMode(constant uint* d, uint slot)
+{
+    return d[slot * 8u + 4u];
+}";

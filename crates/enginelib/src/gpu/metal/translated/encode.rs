@@ -59,6 +59,9 @@ impl Gfx {
         memo_key.push(use_ab as u64);
         // The memo holds the pipeline, which is built for the targets' sample count.
         memo_key.push(p.nvn_targets.2 as u64);
+        // The pipeline also depends on which samplers' borders the stages emulate.
+        let borders = p.resolved_tex.as_ref().map_or([0, 0], |r| draw_border_masks(r, vs, fs));
+        memo_key.extend(borders.map(|m| m as u64));
         // Consecutive draws mostly repeat the previous draw's inputs: compare with those before hashing.
         let last_hit = env
             .cx
@@ -176,6 +179,7 @@ impl Gfx {
                     &streams_eff,
                     p.nvn_targets.2,
                     p.alpha_ref,
+                    borders,
                 );
                 if use_ab {
                     key.push(AB_KEY);
@@ -212,6 +216,7 @@ impl Gfx {
                         blend_color: p.blend_color,
                         batched: false,
                         args: use_ab,
+                        borders,
                     };
                     let mut r = async_pipeline(key.as_slice(), job);
                     // Still compiling: skipped only where the pass's targets are drawn every frame (the next frame draws
@@ -229,7 +234,7 @@ impl Gfx {
                             env.sh
                                 .translated_pipelines
                                 .insert(key.to_vec(), pipe.clone());
-                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                             register_batchable(
                                 &pipe,
                                 &key,
@@ -290,6 +295,7 @@ impl Gfx {
                             p.blend_color,
                             false,
                             use_ab,
+                            borders,
                         );
                         super::HITCH_PIPE_NS.fetch_add(
                             t0.elapsed().as_nanos() as u64,
@@ -309,7 +315,7 @@ impl Gfx {
                         };
                     };
                     env.sh.translated_pipelines.insert(key.to_vec(), pl.clone());
-                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                     register_batchable(
                         &pl,
                         &key,
@@ -1087,7 +1093,7 @@ impl Gfx {
                     let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                     let sampler = r
                         .3
-                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                         .or_else(|| self.default_sampler(&mut *env.sh));
                     // Tiny kernels take the sampler as a parameter at the texture's binding (index line `tks`).
                     if let (Some(r), Some(s)) = (env.cx.ec.rec.as_mut(), sampler.as_ref()) {
@@ -1151,6 +1157,7 @@ impl Gfx {
                 }
             }
             let lod_bias = stage_lod_biases(resolved_tex, nvn_stage);
+            let borders = stage_borders(resolved_tex, nvn_stage);
             // Driver cbuf: draw parameters at the offsets Ryujinx documents for NVN titles, the storage buffer descriptors
             // of this stage, the constant buffer sizes and the samplers' LOD biases.
             let fill = |c0: &mut [u8]| {
@@ -1166,6 +1173,7 @@ impl Gfx {
                         .copy_from_slice(&l.to_le_bytes());
                 }
                 write_lod_biases(c0, &lod_bias);
+                write_borders(c0, &borders);
                 if let Some(hc) = &heap_cb {
                     for (h, a) in hc.addresses.iter().enumerate() {
                         let o = super::tex_heap::ADDRESSES + h * 8;
@@ -1184,6 +1192,7 @@ impl Gfx {
                 sb_descs: sb_descs.clone(),
                 limits,
                 lod_bias,
+                borders: borders.clone(),
                 heap: heap_cb.clone(),
             };
             let driver_cb =
@@ -1194,7 +1203,7 @@ impl Gfx {
                             return Some(x.clone());
                         }
                     }
-                    let x = env.cx.arena.alloc_with(&self.device, 0x1000, fill)?;
+                    let x = env.cx.arena.alloc_with(&self.device, DRIVER_CBUF_SIZE, fill)?;
                     env.cx.driver_cb_memo[si] = Some((dkey.clone(), x.clone()));
                     Some(x)
                 };
@@ -1498,7 +1507,7 @@ impl Gfx {
                 }
                 let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                 let sampler = sampler_id
-                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                     .or_else(|| self.default_sampler(&mut *env.sh));
                 if is_vs {
                     if let Some(i) = texture_slot(tb.binding as usize) {

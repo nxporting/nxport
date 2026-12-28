@@ -461,7 +461,7 @@ pub(crate) struct SharedCaches {
     /// through argument buffers are a limited device resource, and pool slots repeat descriptors).
     pub(super) sampler_states: Vec<(crate::nvn::api::SamplerDesc, Retained<ProtocolObject<dyn MTLSamplerState>>)>,
     pub(super) samplers: HashMap<
-        (i32, bool),
+        (i32, bool, bool),
         (
             crate::nvn::api::SamplerDesc,
             Retained<ProtocolObject<dyn MTLSamplerState>>,

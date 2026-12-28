@@ -5,17 +5,19 @@ use super::*;
 
 impl Gfx {
     /// `plain`: the draw keeps the game's anisotropy (a texture with one mip level, or a blended draw; see
-    /// gpu::sampler_anisotropy).
+    /// gpu::sampler_anisotropy). `emulated`: the stage that samples it has the border emulation, so an emulated border
+    /// color is left to the shader (the sampler's border is transparent black); else Metal's nearest fixed color.
     pub(crate) fn sampler_state(
         &self,
         sh: &mut SharedCaches,
         id: i32,
         plain: bool,
+        emulated: bool,
     ) -> Option<Retained<ProtocolObject<dyn MTLSamplerState>>> {
         // Per-thread memo by sampler id while no sampler was registered since (nvn::api::samplers_gen): the pool lookup
         // takes a global lock per texture binding. --no-sampler-memo / --replay-ab-sampler (side B): off.
         thread_local! {
-            static MEMO: std::cell::RefCell<((u64, u32), HashMap<(i32, bool), Retained<ProtocolObject<dyn MTLSamplerState>>>)> =
+            static MEMO: std::cell::RefCell<((u64, u32), HashMap<(i32, bool, bool), Retained<ProtocolObject<dyn MTLSamplerState>>>)> =
                 std::cell::RefCell::new(((0, 0), HashMap::default()));
         }
         let gen = (crate::nvn::api::samplers_gen(), crate::gpu::anisotropy());
@@ -23,7 +25,7 @@ impl Gfx {
             if let Some(s) = MEMO.with(|m| {
                 let m = m.borrow();
                 if m.0 == gen {
-                    m.1.get(&(id, plain)).cloned()
+                    m.1.get(&(id, plain, emulated)).cloned()
                 } else {
                     None
                 }
@@ -31,7 +33,7 @@ impl Gfx {
                 return Some(s);
             }
         }
-        let r = self.sampler_state_slow(sh, id, plain);
+        let r = self.sampler_state_slow(sh, id, plain, emulated);
         if let Some(x) = &r {
             MEMO.with(|m| {
                 let mut m = m.borrow_mut();
@@ -39,7 +41,7 @@ impl Gfx {
                     m.1.clear();
                     m.0 = gen;
                 }
-                m.1.insert((id, plain), x.clone());
+                m.1.insert((id, plain, emulated), x.clone());
             });
         }
         r
@@ -50,17 +52,19 @@ impl Gfx {
         sh: &mut SharedCaches,
         id: i32,
         plain: bool,
+        emulated: bool,
     ) -> Option<Retained<ProtocolObject<dyn MTLSamplerState>>> {
         let desc = crate::nvn::api::lookup_pool_sampler(id)?;
-        let desc = crate::nvn::api::SamplerDesc { max_anisotropy: crate::gpu::sampler_anisotropy(&desc, plain), ..desc };
-        if let Some((d, s)) = sh.samplers.get(&(id, plain)) {
+        let border_color = if emulated && border_emulated(&desc) { [0.0; 4] } else { desc.border_color };
+        let desc = crate::nvn::api::SamplerDesc { max_anisotropy: crate::gpu::sampler_anisotropy(&desc, plain), border_color, ..desc };
+        if let Some((d, s)) = sh.samplers.get(&(id, plain, emulated)) {
             if *d == desc {
                 return Some(s.clone());
             }
         }
         if let Some((_, s)) = sh.sampler_states.iter().find(|(d, _)| *d == desc) {
             let s = s.clone();
-            sh.samplers.insert((id, plain), (desc, s.clone()));
+            sh.samplers.insert((id, plain, emulated), (desc, s.clone()));
             return Some(s);
         }
         let sd = MTLSamplerDescriptor::new();
@@ -106,7 +110,7 @@ impl Gfx {
         });
         sd.setSupportArgumentBuffers(true); // samplers 16+ are passed by handle (see bind_extra_samplers)
         let s = self.device.newSamplerStateWithDescriptor(&sd)?;
-        sh.samplers.insert((id, plain), (desc, s.clone()));
+        sh.samplers.insert((id, plain, emulated), (desc, s.clone()));
         sh.sampler_states.push((desc, s.clone()));
         Some(s)
     }
@@ -228,5 +232,41 @@ pub(super) fn sampler_lod_bias(id: i32) -> f32 {
             m.0 = gen;
         }
         *m.1.entry(id).or_insert_with(|| crate::nvn::api::lookup_pool_sampler(id).map_or(0.0, |d| d.lod_bias))
+    })
+}
+
+/// Metal's border colors are transparent black, opaque black and opaque white. A border wrap mode with another color is
+/// emulated in the shader (sass2spv Helper::Border) over a transparent black sampler border; comparison samplers keep the
+/// nearest fixed color.
+pub(super) fn border_emulated(d: &crate::nvn::api::SamplerDesc) -> bool {
+    const FIXED: [[f32; 4]; 3] = [[0.0; 4], [0.0, 0.0, 0.0, 1.0], [1.0; 4]];
+    d.compare_mode == 0 && [d.wrap_s, d.wrap_t, d.wrap_r].contains(&5) && !FIXED.contains(&d.border_color)
+}
+
+/// What the shader needs of an emulated border: the color and the mode word (sass2spv accessor::BORDER_OFFSET).
+pub(super) fn sampler_border(id: i32) -> Option<[u32; 5]> {
+    thread_local! {
+        static MEMO: std::cell::RefCell<(u64, HashMap<i32, Option<[u32; 5]>>)> = std::cell::RefCell::new((0, HashMap::default()));
+    }
+    let gen = crate::nvn::api::samplers_gen();
+    MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != gen || m.1.len() > 1 << 14 {
+            m.1.clear();
+            m.0 = gen;
+        }
+        *m.1.entry(id).or_insert_with(|| {
+            let d = crate::nvn::api::lookup_pool_sampler(id).filter(border_emulated)?;
+            let axes = (d.wrap_s == 5) as u32 | ((d.wrap_t == 5) as u32) << 1 | ((d.wrap_r == 5) as u32) << 2;
+            let min_linear = matches!(d.min_filter, 1 | 3 | 5) as u32;
+            let mip = match d.min_filter {
+                2 | 3 => 1,
+                4 | 5 => 2,
+                _ => 0,
+            };
+            let mode = axes | min_linear << 3 | ((d.mag_filter != 0) as u32) << 4 | mip << 5;
+            let c = d.border_color;
+            Some([c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits(), mode])
+        })
     })
 }
