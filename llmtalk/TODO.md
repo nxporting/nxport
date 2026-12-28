@@ -506,7 +506,7 @@ path), so the morning starts from a single status.
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
 - 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
 - e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
-- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, off by default. Left for you: one run in a real window (drag a window out, close it, minimize the game).
+- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, on by default since 1e3985a1 (the user's wish). Left for you: one run in a real window (drag a window out, close it, minimize the game).
 - e20a6415 the editor's free camera takes player 1's controller (input/state.rs controller_state / take_controller, shared): try it with an SDL controller.
 - c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
 - 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
