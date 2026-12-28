@@ -106,6 +106,11 @@ pub fn exit() -> u64 {
     (0xE30 << 52) | PT | 0xF
 }
 
+/// Discards the fragment.
+pub fn kil() -> u64 {
+    (0xE33 << 52) | PT | 0xF
+}
+
 /// Fragment input interpolation (header imap) per component: 2 bits each.
 pub const IMAP_PERSPECTIVE: u8 = 0b10_10_10_10;
 /// Flat: the provoking vertex's value.

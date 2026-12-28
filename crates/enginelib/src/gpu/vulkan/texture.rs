@@ -1748,8 +1748,8 @@ impl Textures {
         };
         let (base_level, base_layer) = (base_level + at.0, base_layer + at.1);
         // A view's swizzle replaces the texture's.
-        let swizzle = match view {
-            Some(v) if v.swizzle != [0; 4] => v.swizzle,
+        let swizzle = match view.and_then(|v| v.swizzle()) {
+            Some(s) => s,
             _ if t.swizzle != [0; 4] => t.swizzle,
             _ => [2, 3, 4, 5],
         };

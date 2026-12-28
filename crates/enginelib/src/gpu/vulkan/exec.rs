@@ -1426,6 +1426,8 @@ impl Ctx {
         // most draws, mostly the same as before.
         let st = &self.st;
         let changed = match c {
+            // The alpha test is off without colour targets.
+            Cmd::SetRenderTargets { colors, .. } => st.colors.is_empty() != colors.is_empty(),
             Cmd::SetDepthClamp(e) => st.depth_clamp != *e,
             Cmd::SetProvokingVertexLast(last) => st.first_provokes == *last,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
@@ -1665,9 +1667,9 @@ impl Ctx {
                 write_report(*addr, *value as u64, crate::platform::clock::now_ns())
             }
             Cmd::ReportCounter { counter, addr } => {
-                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) reports the time (the CPU's now; the GPU's, once the
-                // work before it is done, replaces it when the submit completed: gpu_clock.rs), TIMESTAMP_TOP (0x10) zero (games
-                // reset the markers of conditional rendering with it). ZCULL_STATS (0xF) has no timestamp.
+                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) and TIMESTAMP_TOP (0x10) count nothing (games
+                // reset the markers of conditional rendering with the zero). TIMESTAMP's time is the CPU's now, which the GPU's,
+                // once the work before it is done, replaces when the submit completed (gpu_clock.rs). ZCULL_STATS (0xF) has no timestamp.
                 if *counter == 1 {
                     self.occlusion_report(*addr);
                 } else {
@@ -1675,7 +1677,7 @@ impl Ctx {
                     self.ubo_epoch += 1;
                     let a = report_overwriting(self.ubo_epoch, *addr);
                     self.ubo_wrote(a, 16);
-                    write_report(*addr, if *counter == 0 { now } else { 0 }, if *counter == 0xF { 0 } else { now });
+                    write_report(*addr, 0, if *counter == 0xF { 0 } else { now });
                     if *counter == 0 && a != 0 {
                         let q = self.marks.report(a, now);
                         self.mark(vk::PipelineStageFlags::BOTTOM_OF_PIPE, q);

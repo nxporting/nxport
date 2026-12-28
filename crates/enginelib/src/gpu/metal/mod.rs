@@ -282,12 +282,9 @@ fn write_counter(counter: i32, addr: u64, value: Option<u64>) {
     }
     // Same clock as nvnDeviceGetTimestampInNanoseconds (nvn/api/device.rs): the host clock in nanoseconds.
     let now = crate::platform::clock::now_ns();
-    // TIMESTAMP (0) reports the time as the counter; TIMESTAMP_TOP (0x10) writes zero there (games use it to reset
-    // markers for SetRenderEnableConditional); ZCULL_STATS (0xF) is four 32-bit words and no timestamp.
-    let counter_value = value.unwrap_or(match counter {
-        0 => now,
-        _ => 0,
-    });
+    // TIMESTAMP (0) and TIMESTAMP_TOP (0x10) count nothing (games reset markers for SetRenderEnableConditional with the
+    // zero); ZCULL_STATS (0xF) is four 32-bit words and no timestamp.
+    let counter_value = value.unwrap_or(0);
     static LOG_TS: OnceLock<bool> = OnceLock::new();
     if *LOG_TS.get_or_init(|| crate::settings::get().log.log_timestamps)
         && value.is_none()

@@ -63,6 +63,10 @@ impl AttribState {
     pub fn get(&self, i: usize) -> Option<&u32> {
         self.as_slice().get(i)
     }
+    /// Attribute `i`'s bits where it is enabled: it was given, and its stream is one of the `streams` given.
+    pub fn enabled(&self, i: usize, streams: usize) -> Option<u32> {
+        self.get(i).copied().filter(|&b| crate::nvn::state::vertex_attrib_decode(b).0 < streams)
+    }
 }
 
 impl std::fmt::Debug for AttribState {
@@ -615,7 +619,7 @@ unsafe fn view_format_target(view: *const u8) -> (u16, u8) {
     if view.is_null() {
         (0, 0)
     } else {
-        (*(view.add(8) as *const u16), *view.add(10))
+        (*(view.add(8) as *const u16), (*(view as *const crate::nvn::api::NvnTextureView)).target().unwrap_or(0))
     }
 }
 
@@ -2239,6 +2243,41 @@ pub unsafe extern "C" fn hle_typed_cb_SetCopyRowStride(cmd: usize, stride: isize
 pub unsafe extern "C" fn hle_typed_cb_SetCopyImageStride(cmd: usize, stride: isize) {
     set_copy_stride(cmd, None, Some(stride));
 }
+
+/// A copy between buffer and texture memory in the pieces that mirror it (NVNcopyFlags MIRROR_Y 0x8, MIRROR_Z 0x10): each
+/// piece's offset in the buffer and its region, for texels of `texel` bytes and strides as set (0: tight); and the strides
+/// all pieces have.
+fn mirrored_copy(flags: c_int, r: Region, texel: usize, row: isize, image: isize) -> (Vec<(u64, Region)>, isize, isize) {
+    let row = if row > 0 { row } else { r.w as isize * texel as isize };
+    let image = if image > 0 { image } else { row * r.h as isize };
+    let mut pieces = Vec::new();
+    for i in 0..r.d {
+        let z = r.z + if flags & 0x10 != 0 { r.d - 1 - i } else { i };
+        let at = i as u64 * image as u64;
+        if flags & 0x8 == 0 {
+            pieces.push((at, Region { z, d: 1, ..r }));
+        } else {
+            pieces.extend((0..r.h).map(|j| (at + j as u64 * row as u64, Region { y: r.y + r.h - 1 - j, h: 1, z, d: 1, ..r })));
+        }
+    }
+    (pieces, row, image)
+}
+
+/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored.
+unsafe fn mirrored(flags: c_int, tex: usize, r: Region, (row, image): (isize, isize)) -> Option<(Vec<(u64, Region)>, isize, isize)> {
+    if flags & 0x4 != 0 {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            println!("[!] NVN: a buffer to texture copy mirrored in x is copied unmirrored");
+        }
+    }
+    if flags & 0x18 == 0 {
+        return None;
+    }
+    let format = crate::nvn::api::texture_snapshot(tex)?.1.format;
+    Some(mirrored_copy(flags, r, crate::nvn::layout::format_info(format)?.bytes as usize, row, image))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_CopyBufferToTexture(
     cmd: usize,
@@ -2246,9 +2285,19 @@ pub unsafe extern "C" fn hle_typed_cb_CopyBufferToTexture(
     dst: usize,
     dst_view: *const u8,
     dst_region: *const i32,
-    _flags: c_int,
+    flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, dst, region(dst_region), (row_stride, image_stride)) {
+        for (at, region) in pieces {
+            rec!(
+                "nvnCommandBufferCopyBufferToTexture",
+                cmd,
+                Cmd::CopyBufferToTexture { src: src + at, dst: Box::new(tex_ref(dst, dst_view)), region: Box::new(region), row_stride, image_stride }
+            );
+        }
+        return;
+    }
     static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *LOG.get_or_init(|| crate::settings::get().log.log_movie) {
         println!(
@@ -2278,9 +2327,19 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToBuffer(
     src_view: *const u8,
     src_region: *const i32,
     dst: u64,
-    _flags: c_int,
+    flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, src, region(src_region), (row_stride, image_stride)) {
+        for (at, region) in pieces {
+            rec!(
+                "nvnCommandBufferCopyTextureToBuffer",
+                cmd,
+                Cmd::CopyTextureToBuffer { src: Box::new(tex_ref(src, src_view)), region: Box::new(region), dst: dst + at, row_stride, image_stride }
+            );
+        }
+        return;
+    }
     rec!(
         "nvnCommandBufferCopyTextureToBuffer",
         cmd,
@@ -2455,3 +2514,20 @@ const _: () = assert!(
     std::mem::size_of::<Cmd>() <= 48,
     "Cmd grew: keep large payloads out of line"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirrored_copies_run_the_other_way() {
+        let r = Region { x: 1, y: 2, z: 3, w: 4, h: 2, d: 2 };
+        let places = |flags, row, image| {
+            let (p, row, image) = mirrored_copy(flags, r, 4, row, image);
+            (p.iter().map(|(at, r)| (*at, r.y, r.h, r.z)).collect::<Vec<_>>(), row, image)
+        };
+        assert_eq!(places(0x10, 0, 0), (vec![(0, 2, 2, 4), (32, 2, 2, 3)], 16, 32));
+        assert_eq!(places(0x8, 0, 0), (vec![(0, 3, 1, 3), (16, 2, 1, 3), (32, 3, 1, 4), (48, 2, 1, 4)], 16, 32));
+        assert_eq!(places(0x18, 64, 256), (vec![(0, 3, 1, 4), (64, 2, 1, 4), (256, 3, 1, 3), (320, 2, 1, 3)], 64, 256));
+    }
+}

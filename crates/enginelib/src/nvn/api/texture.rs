@@ -73,11 +73,11 @@ pub(crate) fn builder_layout_params(b: &NvnTextureBuilder) -> crate::nvn::layout
         target: b.target,
         width: b.width,
         height: b.height,
-        depth: b.depth,
+        depth: b.depth.max(1),
         levels: b.levels,
         format: b.format,
         flags: b.flags,
-        samples: b.samples,
+        samples: b.samples.max(1),
         stride: b.stride,
     }
 }
@@ -130,9 +130,8 @@ pub unsafe extern "C" fn hle_nvnTextureBuilderSetDefaults(b: *mut NvnTextureBuil
         let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
         (*b).device = device;
+        (*b).target = 1; // 2D
         (*b).levels = 1;
-        (*b).depth = 1;
-        (*b).samples = 1;
         (*b).swizzle = [2, 3, 4, 5];
         (*b).defaulted = 1;
     }
@@ -1170,10 +1169,27 @@ pub struct NvnTextureView {
     pub min_layer: u16,
     pub num_layers: u16,
     pub format: u16,
-    pub target: u8,
+    /// 0 when the view names none, else GIVEN | the NVNtextureTarget.
+    target: u8,
     /// 0 when the view names none, else 1 + the NVNtextureDepthStencilMode.
     pub depth_stencil_mode: u8,
-    pub swizzle: [u8; 4],
+    /// Zeros when the view names none, else GIVEN | each NVNtextureSwizzle.
+    swizzle: [u8; 4],
+}
+
+/// Marks a view's target and swizzles the game gave: their values may be zero.
+const GIVEN: u8 = 0x80;
+
+impl NvnTextureView {
+    /// The swizzles the view gives, which replace the texture's.
+    pub fn swizzle(&self) -> Option<[u8; 4]> {
+        (self.swizzle != [0; 4]).then(|| self.swizzle.map(|s| s & !GIVEN))
+    }
+
+    /// The target the view gives.
+    pub fn target(&self) -> Option<u8> {
+        (self.target != 0).then_some(self.target & !GIVEN)
+    }
 }
 
 #[no_mangle]
@@ -1182,7 +1198,6 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetDefaults(view: *mut NvnTextureView
     record_hle_call("hle_nvnTextureViewSetDefaults");
     if !view.is_null() {
         std::ptr::write_bytes(view, 0, 1);
-        (*view).swizzle = [2, 3, 4, 5];
     }
 }
 
@@ -1234,7 +1249,7 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetSwizzle(
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetSwizzle");
     if !view.is_null() {
-        (*view).swizzle = [r as u8, g as u8, b as u8, a as u8];
+        (*view).swizzle = [r, g, b, a].map(|s| s as u8 | GIVEN);
     }
 }
 
@@ -1255,13 +1270,12 @@ pub unsafe extern "C" fn hle_nvnTextureViewSetTarget(view: *mut NvnTextureView, 
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewSetTarget");
     if !view.is_null() {
-        (*view).target = target as u8;
+        (*view).target = target as u8 | GIVEN;
     }
 }
 
-// The texture view getters return whether the view specifies the attribute and write its value (the default when it
-// does not) through their pointers. The view's 16 bytes leave no room to record which attributes were set, so target
-// and swizzle count as specified when they differ from the defaults.
+// The texture view getters return whether the view specifies the attribute and write its value (zero when it does not)
+// through their pointers.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnTextureViewGetLevels(
     view: *const NvnTextureView,
@@ -1319,15 +1333,13 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetSwizzle(
 ) -> bool {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetSwizzle");
-    // SetDefaults stores the identity swizzle (R, G, B, A); a view never given defaults holds ZERO.
-    const IDENTITY: [u8; 4] = [2, 3, 4, 5];
-    let sw = view.as_ref().map_or([0; 4], |v| v.swizzle);
-    for (p, v) in [r, g, b, a].into_iter().zip(sw) {
+    let given = view.as_ref().and_then(|v| v.swizzle());
+    for (p, v) in [r, g, b, a].into_iter().zip(given.unwrap_or([0; 4])) {
         if !p.is_null() {
             *p = v as i32;
         }
     }
-    sw != IDENTITY && sw != [0; 4]
+    given.is_some()
 }
 
 #[no_mangle]
@@ -1345,11 +1357,11 @@ pub unsafe extern "C" fn hle_nvnTextureViewGetDepthStencilMode(view: *const NvnT
 pub unsafe extern "C" fn hle_nvnTextureViewGetTarget(view: *const NvnTextureView, target: *mut i32) -> bool {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnTextureViewGetTarget");
-    let t = view.as_ref().map_or(0, |v| v.target as i32); // 0: TARGET_1D
+    let given = view.as_ref().and_then(|v| v.target());
     if !target.is_null() {
-        *target = t;
+        *target = given.unwrap_or(0) as i32; // 0: TARGET_1D
     }
-    t != 0
+    given.is_some()
 }
 
 #[no_mangle]

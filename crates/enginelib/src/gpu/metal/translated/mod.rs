@@ -568,7 +568,7 @@ impl DrawPacket {
         self.attr_bits.clear();
         self.vertex_buffers = [None; MAX_STREAMS];
         for &l in &vs.attrs {
-            let bits = st.vertex_attribs.get(l as usize).copied();
+            let bits = st.vertex_attribs.enabled(l as usize, st.vertex_streams.len());
             if let Some(b) = bits {
                 let s = decode_attr(b).stream;
                 if s < MAX_STREAMS && self.vertex_buffers[s].is_none() {
@@ -615,6 +615,9 @@ impl DrawPacket {
         }
         self.blend_states = st.blend_states;
         self.color_state = st.color_state;
+        if crate::nvn::state::alpha_test(st.color_state, st.colors.len()).is_none() {
+            self.color_state = self.color_state & !(0xF << 13) | (crate::nvn::state::ALPHA_FUNC_ALWAYS as u32) << 13;
+        }
         self.channel_mask = st.channel_mask;
         self.point_size = st.point_size;
         self.alpha_ref = st.alpha_ref;

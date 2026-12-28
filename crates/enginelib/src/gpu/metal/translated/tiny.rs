@@ -357,7 +357,7 @@ impl Gfx {
         }
         // Vertex streams 0 and 1 only (kernel buffers 25 / 26; the index buffer takes 26), no instance divisors.
         for &loc in &vs.attrs {
-            let Some(&bits) = st.vertex_attribs.get(loc as usize) else {
+            let Some(bits) = st.vertex_attribs.enabled(loc as usize, st.vertex_streams.len()) else {
                 continue;
             };
             let a = decode_attr(bits);

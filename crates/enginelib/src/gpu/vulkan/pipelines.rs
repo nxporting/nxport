@@ -232,7 +232,8 @@ pub unsafe fn create(
     if !missing.is_empty() {
         vb.push(vk::VertexInputBindingDescription::default().binding(ZERO_STREAM).stride(0).input_rate(vk::VertexInputRate::VERTEX));
         for l in missing {
-            va.push(vk::VertexInputAttributeDescription::default().location(l).binding(ZERO_STREAM).format(vk::Format::R32G32B32A32_SFLOAT).offset(0));
+            // One component: the fetch gives the others 0, 0, 1.
+            va.push(vk::VertexInputAttributeDescription::default().location(l).binding(ZERO_STREAM).format(vk::Format::R32_SFLOAT).offset(0));
         }
     }
     let vi = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&vb).vertex_attribute_descriptions(&va);

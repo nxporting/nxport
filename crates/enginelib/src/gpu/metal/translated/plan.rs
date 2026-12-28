@@ -672,7 +672,7 @@ impl Gfx {
         }
         // A draw with an alpha test runs a variant of its fragment stage made with the test (alpha_test.rs).
         if let (Some(f), Some(fc)) = (fs, fs_code) {
-            if f.colors.contains(&0) && (1..=7).contains(&((st.color_state >> 13) & 0xF)) {
+            if f.colors.contains(&0) && crate::nvn::state::alpha_test(st.color_state, st.colors.len()).is_some() {
                 if let Some(v) = super::alpha_test::variant(f, (fc.data, fc.control)) {
                     fs = Some(v);
                 }
