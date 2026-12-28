@@ -222,7 +222,7 @@ fn title_options() -> Vec<Entry> {
         title.extend([
             item("Variable Frame Rate", id::REAL_TIME),
             item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT),
-            item("Exact Mouse Aim (Experimental)", id::EXACT_MOUSE_AIM),
+            item("Exact Mouse Aim", id::EXACT_MOUSE_AIM),
         ]);
     } else if crate::profile::active().kind == crate::profile::GameKind::BotW {
         title.push(item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT));

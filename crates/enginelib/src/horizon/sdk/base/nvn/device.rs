@@ -18,6 +18,7 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnDeviceRegisterFastClearDepth", func!(crate::nvn::api::hle_nvnDeviceRegisterFastClearDepth(_, _))),
     Entry("nvnDeviceGetTimestampInNanoseconds", func!(crate::nvn::api::hle_nvnDeviceGetTimestampInNanoseconds(_, _))),
     Entry("nvnDeviceSetWindowOriginMode", func!(crate::nvn::api::hle_nvnDeviceSetWindowOriginMode(_, _))),
+    Entry("nvnDeviceFinalizeCommandHandle", func!(crate::nvn::api::hle_nvnDeviceFinalizeCommandHandle(_, _))),
     Entry("nvnDeviceSetDepthMode", func!(crate::nvn::api::hle_nvnDeviceSetDepthMode(_, _))),
     Entry("nvnDeviceSetDebugLabel", func!(crate::nvn::api::hle_nvn_noop_setter(_, _, _))),
     Entry("nvnDeviceGetDepthMode", func!(crate::nvn::api::hle_nvnDeviceGetDepthMode(_))),
