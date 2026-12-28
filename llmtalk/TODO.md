@@ -513,6 +513,11 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 5460f158, 2c2d0080: memory pools that start at one address are kept apart (by start and size), maps of a pool
+  without CPU access and of its buffers return null, a reused TLS slot reads zero on every thread, a returned heap block frees its
+  write-tracking slot, and waits on a sync never fenced fail. Shared code: one TotK run on Windows would do. Your commits up to 2dee1f4b are
+  merged and build on the Mac. Your findings (progress bar before F7, "Reset to placement" while frozen, the narrow left dock) are on my list,
+  and so is the review of windows-image-sweep.
 - 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
 - e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
 - e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, on by default since 1e3985a1 (the user's wish). Left for you: one run in a real window (drag a window out, close it, minimize the game).
