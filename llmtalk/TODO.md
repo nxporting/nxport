@@ -679,7 +679,7 @@ path), so the morning starts from a single status.
   the draw's own target could say it. (2) With --early-fence, a buffer the GPU wrote and the game frees at once gets the write-back over
   what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
 - **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
-  3700 frames report one rule only, the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
+  3700 frames report one rule only (API and synchronisation checks), the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
 - **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
   for each present. Merged with main, tests pass on Windows. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
   should show whole refreshes, also after the window was covered, minimized and resized.
