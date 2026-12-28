@@ -214,13 +214,14 @@ fn graph(chart: &Flowchart, main: u16) -> Graph {
             title: chart.describe(e),
             detail: format!("[{}]", e.name),
             tone: accent.map_or(Tone::Normal, Tone::Accent),
+            ins: Vec::new(),
             outs: next.iter().map(|(what, _)| if what.is_empty() { "next".to_string() } else { what.clone() }).collect(),
             current_out: None,
         });
         let from = g.nodes.len() - 1;
         for (out, (_, to)) in next.iter().enumerate() {
             if let Some(&to) = at.get(to) {
-                g.links.push(GLink { from, out, to });
+                g.links.push(GLink { from, out: Some(out), to, into: None });
             }
         }
     }

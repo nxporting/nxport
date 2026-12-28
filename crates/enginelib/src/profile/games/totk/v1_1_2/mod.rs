@@ -333,9 +333,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entry_name: 0x8,
         entry_body: 0x14,
         file_strings: 0x24,
-        body_plug_count: 0x94,
-        body_plug_base: 0x95,
-        body_plugs: 0xa4,
+        file_parameters: 0x34,
+        body_parameters: 0x30,
+        body_links: 0x90,
+        body_link_offsets: 0xa4,
         object_body_slot: 0x98,
         object_state: 0x18,
         // Set after a node's enter callbacks (main+0x746370), cleared with bits 0 and 3 when it is left (main+0x7e659c).
