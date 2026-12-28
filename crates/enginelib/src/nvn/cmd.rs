@@ -2279,9 +2279,10 @@ pub unsafe extern "C" fn hle_typed_cb_SetCopyImageStride(cmd: usize, stride: isi
     set_copy_stride(cmd, None, Some(stride));
 }
 
-/// A copy between buffer and texture memory in the pieces that mirror it (NVNcopyFlags MIRROR_Y 0x8, MIRROR_Z 0x10): each
-/// piece's offset in the buffer and its region, for texels of `texel` bytes and strides as set (0: tight); and the strides
-/// all pieces have.
+/// A copy between buffer and texture memory in the pieces that mirror it (NVNcopyFlags MIRROR_X 0x4, MIRROR_Y 0x8, MIRROR_Z
+/// 0x10): each piece's offset in the buffer and its region, for texels of `texel` bytes and strides as set (0: tight); and
+/// the strides all pieces have. A mirrored row is a piece of one row, a mirrored column one of a single texel's width: its
+/// rows keep the buffer's row stride.
 fn mirrored_copy(flags: c_int, r: Region, texel: usize, row: isize, image: isize) -> (Vec<(u64, Region)>, isize, isize) {
     let row = if row > 0 { row } else { r.w as isize * texel as isize };
     let image = if image > 0 { image } else { row * r.h as isize };
@@ -2289,24 +2290,31 @@ fn mirrored_copy(flags: c_int, r: Region, texel: usize, row: isize, image: isize
     for i in 0..r.d {
         let z = r.z + if flags & 0x10 != 0 { r.d - 1 - i } else { i };
         let at = i as u64 * image as u64;
-        if flags & 0x8 == 0 {
-            pieces.push((at, Region { z, d: 1, ..r }));
-        } else {
-            pieces.extend((0..r.h).map(|j| (at + j as u64 * row as u64, Region { y: r.y + r.h - 1 - j, h: 1, z, d: 1, ..r })));
+        let rows: Vec<(u64, i32, i32)> =
+            if flags & 0x8 == 0 { vec![(0, r.y, r.h)] } else { (0..r.h).map(|j| (j as u64 * row as u64, r.y + r.h - 1 - j, 1)).collect() };
+        let columns: Vec<(u64, i32, i32)> =
+            if flags & 0x4 == 0 { vec![(0, r.x, r.w)] } else { (0..r.w).map(|k| (k as u64 * texel as u64, r.x + r.w - 1 - k, 1)).collect() };
+        for &(row_at, y, h) in &rows {
+            for &(column_at, x, w) in &columns {
+                pieces.push((at + row_at + column_at, Region { x, y, z, w, h, d: 1, ..r }));
+            }
         }
     }
     (pieces, row, image)
 }
 
-/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored.
-unsafe fn mirrored(flags: c_int, tex: usize, r: Region, (row, image): (isize, isize)) -> Option<(Vec<(u64, Region)>, isize, isize)> {
-    if flags & 0x4 != 0 {
+/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored. Only a copy into a texture mirrors in x (the
+/// header: MIRROR_X is for texture to texture copies and buffer to texture copies on the 2D engine).
+unsafe fn mirrored(flags: c_int, tex: usize, r: Region, (row, image): (isize, isize), into_texture: bool) -> Option<(Vec<(u64, Region)>, isize, isize)> {
+    let mut flags = flags;
+    if !into_texture && flags & 0x4 != 0 {
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            println!("[!] NVN: a buffer to texture copy mirrored in x is copied unmirrored");
+            println!("[!] NVN: a texture to buffer copy mirrored in x is not supported: copied unmirrored");
         }
+        flags &= !0x4;
     }
-    if flags & 0x18 == 0 {
+    if flags & 0x1c == 0 {
         return None;
     }
     let format = crate::nvn::api::texture_snapshot(tex)?.1.format;
@@ -2323,7 +2331,7 @@ pub unsafe extern "C" fn hle_typed_cb_CopyBufferToTexture(
     flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
-    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, dst, region(dst_region), (row_stride, image_stride)) {
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, dst, region(dst_region), (row_stride, image_stride), true) {
         for (at, region) in pieces {
             rec!(
                 "nvnCommandBufferCopyBufferToTexture",
@@ -2365,7 +2373,7 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToBuffer(
     flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
-    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, src, region(src_region), (row_stride, image_stride)) {
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, src, region(src_region), (row_stride, image_stride), false) {
         for (at, region) in pieces {
             rec!(
                 "nvnCommandBufferCopyTextureToBuffer",
@@ -2564,5 +2572,11 @@ mod tests {
         assert_eq!(places(0x10, 0, 0), (vec![(0, 2, 2, 4), (32, 2, 2, 3)], 16, 32));
         assert_eq!(places(0x8, 0, 0), (vec![(0, 3, 1, 3), (16, 2, 1, 3), (32, 3, 1, 4), (48, 2, 1, 4)], 16, 32));
         assert_eq!(places(0x18, 64, 256), (vec![(0, 3, 1, 4), (64, 2, 1, 4), (256, 3, 1, 3), (320, 2, 1, 3)], 64, 256));
+        let columns = |flags| {
+            let (p, _, _) = mirrored_copy(flags, r, 4, 0, 0);
+            p.iter().map(|(at, r)| (*at, r.x, r.w, r.y, r.h)).collect::<Vec<_>>()
+        };
+        assert_eq!(columns(0x4)[..4], [(0, 4, 1, 2, 2), (4, 3, 1, 2, 2), (8, 2, 1, 2, 2), (12, 1, 1, 2, 2)]);
+        assert_eq!(columns(0xc)[..5], [(0, 4, 1, 3, 1), (4, 3, 1, 3, 1), (8, 2, 1, 3, 1), (12, 1, 1, 3, 1), (16, 4, 1, 2, 1)]);
     }
 }

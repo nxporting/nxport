@@ -437,6 +437,13 @@ impl Gfx {
                 // The copy engine converts formats, scales (nearest, or averaged with LINEAR_FILTER) and mirrors: a blit
                 // only copies texels as they are.
                 let scaled = sg.size.width != dg.size.width || sg.size.height != dg.size.height;
+                // Formats that differ only in sRGB-ness hold one encoding: an unscaled copy moves the bits, which the
+                // source seen as the destination's format does (a view Metal makes without PixelFormatView usage).
+                if !scaled && p.flags & 0x1c == 0 && super::srgb_pair(stex.pixelFormat(), dtex.pixelFormat()) {
+                    if let Some(view) = stex.newTextureViewWithPixelFormat(dtex.pixelFormat()) {
+                        stex = view;
+                    }
+                }
                 if stex.pixelFormat() != dtex.pixelFormat() || scaled || p.flags & 0x1c != 0 {
                     self.copy_by_draw(st, cb, &stex, &sg, &dtex, &dg, p.flags);
                     return;

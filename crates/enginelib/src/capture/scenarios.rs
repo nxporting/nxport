@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -1676,6 +1676,64 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
                 cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
                 e.draw(p, &quad_uv(x, y, x + 0.6, y + 0.85, a, b));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Buffer to texture copies mirrored in x, y and both: each a quadrant of one texture, from the same 8x8 texels.
+        "copy_mirror" => {
+            let texels: Vec<u8> = (0..64u32)
+                .flat_map(|i| [(i % 8 * 32) as u8, (i / 8 * 32) as u8, if (i % 8 + i / 8) % 3 == 0 { 255 } else { 0 }, 255])
+                .collect();
+            let buffer = e.data(&texels, 0x100);
+            let dst = e.texture(16, 16, RGBA8, 0);
+            let handle = e.sampled(dst);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            for (i, flags) in [0x0, 0x4, 0x8, 0xC].into_iter().enumerate() {
+                let region = [(i % 2 * 8) as i32, (i / 2 * 8) as i32, 0, 8, 8, 1];
+                cmd::hle_typed_cb_CopyBufferToTexture(e.cmd, buffer as u64, dst, std::ptr::null(), region.as_ptr(), flags);
+            }
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+            e.draw(p, &uv_quad(-0.9, -0.9, 0.9, 0.9));
+            e.end();
+            (t, vec![])
+        }
+        // Texture to texture copies between formats: one source in other color encodings and channel counts, scaled and
+        // mirrored into a float format, and a float format back.
+        "copy_formats" => {
+            const RG8: i32 = 13;
+            let src = e.texture(8, 8, RGBA8, 0);
+            let texels: Vec<u8> = (0..64u32)
+                .flat_map(|i| [(i % 8 * 32) as u8, (i / 8 * 32) as u8, if (i % 8 + i / 8) % 3 == 0 { 255 } else { 64 }, 255])
+                .collect();
+            e.fill(src, &texels);
+            // (format, size, flags, copy from the previous destination)
+            let cases = [(RGBA8_SRGB, 8, 0, false), (RGBA16F, 8, 0, false), (RGB10A2, 8, 0, false), (RG8, 8, 0, false), (RGBA16F, 16, 0x5, false), (RGBA8, 8, 0, true)];
+            let dsts: Vec<usize> = cases.iter().map(|&(f, n, _, _)| e.texture(n, n, f, 0)).collect();
+            let handles: Vec<u64> = dsts.iter().map(|&d| e.sampled(d)).collect();
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            for (i, &(_, n, flags, chained)) in cases.iter().enumerate() {
+                let from = if chained { dsts[1] } else { src };
+                let (sn, region) = (if chained { 8 } else { 8 }, [0, 0, 0, n, n, 1]);
+                let sregion = [0, 0, 0, sn, sn, 1];
+                cmd::hle_typed_cb_CopyTextureToTexture(e.cmd, from, std::ptr::null(), sregion.as_ptr(), dsts[i], std::ptr::null(), region.as_ptr(), flags);
+            }
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            for (i, &handle) in handles.iter().enumerate() {
+                let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &uv_quad(x, y, x + 0.6, y + 0.85));
             }
             e.end();
             (t, vec![])
