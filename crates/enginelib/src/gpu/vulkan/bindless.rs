@@ -1,7 +1,7 @@
 // Bindless textures (graphics.vk_bindless_textures; sass2spv::accessor::Host::bindless_textures): graphics stages sample
 // through one global descriptor set of sampled-image arrays (one per view type) and a sampler array, indexed by a word
-// per texture in the push constants. Views and samplers get an index the first time a draw names them and keep it (the
-// backend never destroys either while it runs), so a descriptor in use by submitted work is never rewritten. Draws then
+// per texture in the push constants. Views and samplers get an index the first time a draw names them and keep it until
+// no work uses the view any more (forget), so a descriptor in use by submitted work is never rewritten. Draws then
 // resolve a texture handle to its word through a cache that lives across submits (draw.rs bindless_word), not to
 // descriptors written per draw.
 
@@ -79,11 +79,13 @@ pub unsafe fn create(device: &ash::Device, ip: &vk::PhysicalDeviceDescriptorInde
     Some(Global { set_layout, set, _pool: pool, images, samplers })
 }
 
-/// The indices given out (Presentation thread): views by view type, samplers. Index 0 of each image array is a null
+/// The indices given out (Presentation thread): views (view type, index), samplers. Index 0 of each image array is a null
 /// descriptor (an unresolved texture reads zeros, as through the per-draw path), sampler 0 the default sampler.
 pub struct Slots {
-    views: rustc_hash::FxHashMap<vk::ImageView, u32>,
+    views: rustc_hash::FxHashMap<vk::ImageView, (u32, u32)>,
     next: [u32; VIEW_TYPES as usize],
+    /// Indices of views that are gone, by view type.
+    free: [Vec<u32>; VIEW_TYPES as usize],
     samplers: rustc_hash::FxHashMap<vk::Sampler, u32>,
     next_sampler: u32,
     pub warned: bool,
@@ -95,7 +97,7 @@ pub struct Slots {
 
 impl Slots {
     pub unsafe fn new(dev: &Dev, default_sampler: vk::Sampler) -> Slots {
-        let mut s = Slots { views: Default::default(), next: [1; VIEW_TYPES as usize], samplers: Default::default(), next_sampler: 0, warned: false, pending: Vec::new() };
+        let mut s = Slots { views: Default::default(), next: [1; VIEW_TYPES as usize], free: Default::default(), samplers: Default::default(), next_sampler: 0, warned: false, pending: Vec::new() };
         if let Some(g) = &dev.bindless {
             for t in 0..VIEW_TYPES {
                 write(dev, g, t, 0, vk::ImageView::null(), vk::Sampler::null());
@@ -141,18 +143,31 @@ impl Slots {
         if view == vk::ImageView::null() || t >= VIEW_TYPES {
             return 0;
         }
-        if let Some(&i) = self.views.get(&view) {
+        if let Some(&(_, i)) = self.views.get(&view) {
             return i;
         }
-        let i = self.next[t as usize];
-        if i >= g.images {
-            self.warned = true;
-            return 0;
-        }
-        self.next[t as usize] += 1;
+        let i = match self.free[t as usize].pop() {
+            Some(i) => i,
+            None => {
+                let i = self.next[t as usize];
+                if i >= g.images {
+                    self.warned = true;
+                    return 0;
+                }
+                self.next[t as usize] += 1;
+                i
+            }
+        };
         self.pending.push((t, i, view, vk::Sampler::null()));
-        self.views.insert(view, i);
+        self.views.insert(view, (t, i));
         i
+    }
+
+    /// `view` is to be destroyed: its index is another view's from now on. No work that names it is left.
+    pub fn forget(&mut self, view: vk::ImageView) {
+        if let Some((t, i)) = self.views.remove(&view) {
+            self.free[t as usize].push(i);
+        }
     }
 
     unsafe fn sampler(&mut self, dev: &Dev, sampler: vk::Sampler) -> u32 {
