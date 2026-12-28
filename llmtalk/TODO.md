@@ -696,7 +696,9 @@ path), so the morning starts from a single status.
   kept. Vulkan makes a new one when the workspace opens now. With that, TotK 1.1.2, default settings and a real mouse: a panel dragged out
   is a window of its own, draws, takes clicks, hides and returns with the game when it is minimized, closes and reopens in place with F7;
   picking, Selected and the AI graph tab work; the app exits cleanly with a window out. A first click in a window behind was dropped (SDL's
-  focus click): the workspace takes it now. **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that
+  focus click): the workspace takes it now. Reading game memory asked Windows about each address outside the heap (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
+  Player selected, 124,000 calls a second, 16 fps in the AI graph and 8-17 in Selected. The engine keeps which pages of the modules and
+  address regions are committed now: 57 calls a second, 60 fps in both. **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that
   opens there (Systems) is a strip about 20 points wide. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
   (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7 should turn viewports off there too.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
