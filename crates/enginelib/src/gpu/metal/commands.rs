@@ -11,9 +11,6 @@ impl Gfx {
         handle: u64,
         depth: u32,
     ) {
-        if depth > 8 {
-            return;
-        }
         let Some(list) = st
             .submit_lists
             .get(&handle)
@@ -466,6 +463,18 @@ impl Gfx {
                 Cmd::SetViewport { x, y, w, h } => set_viewport(st, *x, *y, *w, *h),
                 Cmd::SetScissor { x, y, w, h } => {
                     st.scissor = Some((*x, *y, *w, *h));
+                }
+                c @ (Cmd::SetViewports { .. } | Cmd::SetScissors { .. } | Cmd::SetDepthRanges { .. }) => {
+                    match crate::nvn::viewports::apply(&mut st.viewports, c) {
+                        Some(Cmd::SetViewport { x, y, w, h }) => {
+                            let kept = st.viewports.take();
+                            set_viewport(st, x, y, w, h);
+                            st.viewports = kept;
+                        }
+                        Some(Cmd::SetScissor { x, y, w, h }) => st.scissor = Some((x, y, w, h)),
+                        Some(Cmd::SetDepthRange { near, far }) => st.depth_range = (near, far),
+                        _ => {}
+                    }
                 }
                 // Bindings and sampler states are memoized by handle: a pool change invalidates them.
                 Cmd::SetTexturePool(pool) => {
@@ -1166,6 +1175,10 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     if stages & 0x20 != 0 {
         st.compute_program = Some(program);
     }
+    // No program and no stages: nothing changes. (A program bound with no stages named still brings all it has.)
+    if program == 0 && stages == 0 {
+        return;
+    }
     if stages & 0x1F != 0 || stages == 0 {
         st.program = Some(program);
     }
@@ -1176,6 +1189,9 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     }
     if stages & 0x2 != 0 || stages == 0 {
         st.fragment_program = Some(program);
+    }
+    if stages & 0x4 != 0 || stages == 0 {
+        st.geometry_program = Some(program);
     }
 }
 
@@ -1232,6 +1248,7 @@ pub(crate) unsafe fn apply_textures_deferred(st: &mut State, stage: i32, first: 
 
 pub(crate) fn set_viewport(st: &mut State, x: i32, y: i32, w: i32, h: i32) {
     st.viewport = Some((x, y, w, h));
+    crate::nvn::viewports::whole(&mut st.viewports);
     // The main 3D passes (3+ colour targets: the G-buffer) show the game's render resolution (its dynamic resolution
     // scales the viewport): reported with the fps line.
     if st.colors.len() >= 3 && w > 0 && h > 0 {

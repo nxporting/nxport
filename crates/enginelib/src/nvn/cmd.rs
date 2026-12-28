@@ -88,6 +88,7 @@ pub struct MultiDraw {
     pub caller: u32,
 }
 
+/// (Saved frame captures number these by their order: new ones go at the end.)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     /// The object drawn from here on (the engine's own; 0: none).
@@ -358,6 +359,20 @@ pub enum Cmd {
     },
     /// nvnCommandBufferMultiDraw{Arrays,Elements}IndirectCount.
     MultiDrawIndirectCount(Box<MultiDraw>),
+    /// Viewports, scissors and depth ranges `first`.. (viewports.rs), where SetViewport / SetScissor / SetDepthRange do
+    /// not say it: more than viewport 0, or one not in whole pixels.
+    SetViewports {
+        first: u8,
+        rects: Vec<[f32; 4]>,
+    },
+    SetScissors {
+        first: u8,
+        rects: Vec<[i32; 4]>,
+    },
+    SetDepthRanges {
+        first: u8,
+        ranges: Vec<[f32; 2]>,
+    },
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
@@ -952,6 +967,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewport(
         Cmd::SetViewport { x, y, w, h }
     );
 }
+/// The elements `first`.. of an array of the 16 viewports' state.
+unsafe fn elements<T: Copy, const N: usize>(first: c_int, count: c_int, at: *const T) -> Option<Vec<[T; N]>> {
+    let given = (0..16).contains(&first) && count >= 1 && first + count <= 16 && !at.is_null();
+    given.then(|| std::slice::from_raw_parts(at as *const [T; N], count as usize).to_vec())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetViewports(
     cmd: usize,
@@ -960,18 +981,18 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewports(
     ranges: *const f32,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !ranges.is_null() {
-        let x = (*ranges).round() as i32;
-        let y = (*ranges.add(1)).round() as i32;
-        let w = (*ranges.add(2)).round() as i32;
-        let h = (*ranges.add(3)).round() as i32;
-        LAST_VIEWPORT.with(|l| l.set((cmd, [x, y, w, h])));
-        rec!(
-            "nvnCommandBufferSetViewports",
-            cmd,
-            Cmd::SetViewport { x, y, w, h }
-        );
+    let Some(rects) = elements::<_, 4>(first, count, ranges) else { return };
+    let whole = |v: &[f32; 4]| v.iter().all(|f| f.fract() == 0.0);
+    if first == 0 {
+        LAST_VIEWPORT.with(|l| l.set((cmd, rects[0].map(|f| f.round() as i32))));
+        if let [r @ [x, y, w, h]] = *rects {
+            if whole(&r) {
+                rec!("nvnCommandBufferSetViewports", cmd, Cmd::SetViewport { x: x as i32, y: y as i32, w: w as i32, h: h as i32 });
+                return;
+            }
+        }
     }
+    rec!("nvnCommandBufferSetViewports", cmd, Cmd::SetViewports { first: first as u8, rects });
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetScissor(
@@ -996,16 +1017,10 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetScissors(
     rects: *const c_int,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !rects.is_null() {
-        let x = *rects;
-        let y = *rects.add(1);
-        let w = *rects.add(2);
-        let h = *rects.add(3);
-        rec!(
-            "nvnCommandBufferSetScissors",
-            cmd,
-            Cmd::SetScissor { x, y, w, h }
-        );
+    let Some(rects) = elements::<_, 4>(first, count, rects) else { return };
+    match *rects {
+        [[x, y, w, h]] if first == 0 => rec!("nvnCommandBufferSetScissors", cmd, Cmd::SetScissor { x, y, w, h }),
+        _ => rec!("nvnCommandBufferSetScissors", cmd, Cmd::SetScissors { first: first as u8, rects }),
     }
 }
 #[no_mangle]
@@ -1075,14 +1090,10 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthRanges(
     ranges: *const f32,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !ranges.is_null() {
-        let near = *ranges;
-        let far = *ranges.add(1);
-        rec!(
-            "nvnCommandBufferSetDepthRanges",
-            cmd,
-            Cmd::SetDepthRange { near, far }
-        );
+    let Some(ranges) = elements::<_, 2>(first, count, ranges) else { return };
+    match *ranges {
+        [[near, far]] if first == 0 => rec!("nvnCommandBufferSetDepthRanges", cmd, Cmd::SetDepthRange { near, far }),
+        _ => rec!("nvnCommandBufferSetDepthRanges", cmd, Cmd::SetDepthRanges { first: first as u8, ranges }),
     }
 }
 #[no_mangle]

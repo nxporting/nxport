@@ -66,7 +66,20 @@ impl Gfx {
             }
         }
         let (tex, sampler_id, _) = self.bound_texture_handle(&mut st.cx.bind_memo, &mut &mut st.tc, Some(handle), &tb);
-        let Some(tex) = tex else { return };
+        let Some(mut tex) = tex else { return };
+        // The texture's own first level, whichever its view begins with.
+        if let Some((addr, Some(mut v))) = crate::nvn::api::lookup_pool_texture((handle & 0xFFFFF) as i32) {
+            if v.min_level > 0 {
+                (v.min_level, v.num_levels) = (0, 1);
+                let snap = crate::nvn::api::texture_snapshot(addr).map(|(_, t)| t);
+                let stencil = snap.is_some_and(|s| crate::nvn::api::samples_stencil(&s, Some(&v)));
+                let whole = self.texture(&mut st.tc, addr);
+                if let (Some(whole), Some(s)) = (whole, snap) {
+                    let first = super::binding::texture_for_binding(&mut st.tc.view_cache, &whole, Some(&v), MTLTextureType::Type2D, s.swizzle, s.format, stencil);
+                    tex = first.unwrap_or(tex);
+                }
+            }
+        }
         let sampler = {
             let shm = st.sh.clone();
             let mut g = shm.lock().unwrap();

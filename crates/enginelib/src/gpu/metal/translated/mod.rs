@@ -433,6 +433,7 @@ pub(super) struct DrawPacket {
     pub(super) viewport: Option<(i32, i32, i32, i32)>,
     pub(super) scissor: Option<(i32, i32, i32, i32)>,
     pub(super) depth_range: (f32, f32),
+    pub(super) viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     pub(super) depth_clamp: bool,
     pub(super) polygon_offset: (f32, f32, f32),
     pub(super) polygon: u32,
@@ -502,6 +503,7 @@ impl Default for DrawPacket {
             viewport: None,
             scissor: None,
             depth_range: (0.0, 1.0),
+            viewports: None,
             depth_clamp: false,
             polygon_offset: (0.0, 0.0, 0.0),
             polygon: 0,
@@ -627,6 +629,7 @@ impl DrawPacket {
         self.viewport = st.viewport;
         self.scissor = st.scissor;
         self.depth_range = st.depth_range;
+        self.viewports.clone_from(&st.viewports);
         self.depth_clamp = st.depth_clamp;
         self.polygon_offset = st.polygon_offset;
         self.polygon = st.polygon;
