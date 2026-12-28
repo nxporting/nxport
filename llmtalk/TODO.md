@@ -513,6 +513,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) fda0d58a "Reset to placement" finishes while the world is frozen (editor/freeze.rs): your finding. e785700a the selection outline takes the
+  world's view from Cmd::MainViewDepth on Metal, as Vulkan does. Shared code only a build.
 - (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).
   efd42012 a window that opens on a side which was emptied gets that side back at its width (host/workspace/docking.rs): your narrow left dock.
   Shared code; try it with a layout file that has it. 2fd8f3a6 pictures in the Systems window's list. Shared code, only a build.
