@@ -193,9 +193,9 @@ fn virtual_pos() -> &'static Mutex<[f32; 2]> {
 
 /// Where the game window's area starts in Dear ImGui's coordinates: its place on the desktop with viewports, else zero.
 fn origin() -> [f32; 2] {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     return super::viewports::main_origin();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     [0.0; 2]
 }
 

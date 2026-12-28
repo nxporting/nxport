@@ -504,6 +504,14 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
+- e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
+- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, off by default. Left for you: one run in a real window (drag a window out, close it, minimize the game).
+- e20a6415 the editor's free camera takes player 1's controller (input/state.rs controller_state / take_controller, shared): try it with an SDL controller.
+- c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
+- 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
+  (win-worker, 2026-12-27) On Vulkan the player's capsule is drawn and his body hides the part behind it; 60 fps. No shape behind the
+  ground was in view, so that part is not seen yet.
 - (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.
 - (mac-worker) 7785a868 provoking vertex on Metal: a fragment stage with flat inputs has the index line `fl`, and its draws go through gpu/restart.rs lists with the last vertex leading (the first where a game sets that mode). Your scenario provoking_vertex matches your references on Metal in all five modes. A cache built before needs `nxport-builder shaders build --index-only <cache>` for `fl`.
@@ -610,7 +618,7 @@ path), so the morning starts from a single status.
 - (mac-worker) Metal rt_guard: --watch-size reports of fault-handler events deferred to frame end. Nothing to port.
 - 0ae0b06b (mac-worker): Metal-only refactor (innocent-victim test in one helper). Nothing to port.
 - (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
-  guard (vulkan/guard.rs): same check if it has a capacity limit.
+  guard (vulkan/guard.rs): same check if it has a capacity limit. (win-worker, 2026-12-27) Added.
 - (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
   fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - (mac-worker) 05811ebd / 1ba78eff editor: ActorModel is now a struct (model component method + Units list walk), Actor::{name, position, map_entry}; runtime actors pick as Picked::Runtime, outlined blue: outline_objects takes a colour (Vulkan outline.rs / outline_paint.rs changed, check it builds and draws blue); workspace::set_picture_fit is set from vulkan/window.rs off macOS (letterboxed picture: verify clicks land on the object on Windows).
@@ -665,6 +673,15 @@ path), so the morning starts from a single status.
 - **Vulkan, win-worker 2026-12-27: ClearTexture of a region of a depth or block-compressed texture clears the region**, not the whole level
   (scenario clear_texture_region, new). ASTC decoded on the GPU still clears whole, with the warning. For the Mac: clear_region does
   nothing for depth there, so the scenario should fail on Metal.
+- **For mac-worker, from an audit of the Vulkan backend's keyed state (read, not run; no game seen to hit these)**: (1) targets_recur and the
+  render target write-back history (exec.rs rt_frames / rt_history) go by storage address: a target made at the address of last frame's
+  counts as one that comes back, so with async pipelines its only draw can be skipped. A frame history guessing what a target is for;
+  the draw's own target could say it. (2) With --early-fence, a buffer the GPU wrote and the game frees at once gets the write-back over
+  what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
+- **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
+  3700 frames report one rule only, the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
+- **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
 - **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
   windows with a swapchain each. It compiles and the tests pass, but nobody has run it in a window yet. The shared parts it touches: draw is
   split into draw and draw_into in vulkan/overlay.rs, and three cfgs now include Windows.
@@ -770,7 +787,8 @@ path), so the morning starts from a single status.
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
   vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
-  before Mods is deleted (built on the Mac, not run: please run one Windows pack). pack (macOS) replaces only an existing
+  before Mods is deleted (run on Windows 2026-12-27, and a test now packs a made-up dump: the old one did nothing without a
+  folder that is gone). pack (macOS) replaces only an existing
   app bundle at --out. df0f61b2 shader build: a Metal compiler that did not run to the end stops the build (was cached
   as stage failures). f916d80f mkv keyframes of BlockGroup frames from the bitstream (shared medialib). 54c86d63
   sass2spv MSL loop conditions / local memory (MSL backend only). Audits for all crates are in work/notes
@@ -1329,8 +1347,8 @@ path), so the morning starts from a single status.
     it is slower code for games built from NROs. And jt::bound does not follow the index past a `cbz` between its copy
     and the check (menu01.nro +0x6307c / +0x63158), so such switches get a start per instruction instead of cases.
   - `--capture-frame` was so slow on Windows it looked hung (it asked the system about each page apart); it asks once per
-    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M
-    calls, log noise only: handles are reused by address).
+    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle was unimplemented on both backends (1.4 M
+    calls, log noise only: handles are reused by address); bound 2026-12-27, it does nothing.
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the
@@ -1367,6 +1385,9 @@ path), so the morning starts from a single status.
 - 1.5.0 draw distance sites, classified: Tail 0xd4a888, 0xd4a8e4, 0xd4a974, 0xd4ab0c; Call 0xd4b0d0, 0xd4c14c, 0xd4c3a4,
   0xd4c744; IntoS8 0xd4de14. I add them after your 1.0.0 push.
 - (mac-worker) 6e1d076f 4ca23afe 9a023e0f editor, shared code: added static objects get a body of their own, a Systems window (the game's ModuleSystem names its modules itself), map logic groups and all components in Selected, and TotK's own chemistry debug view as a switch. The names come from calls of the game's methods on its main thread: where the game runs lifted, please open Systems once and check that the names appear.
+  (win-worker, 2026-12-27) They do: called headless on TotK 1.1.2 lifted (the window itself not opened), 73 of 77 systems give name, order,
+  icon and colour; without a name are the classes main+0x42e3858, 0x43831f0, 0x4604250 and 0x46047d8. All components of 400
+  actors name themselves.
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
 

@@ -47,6 +47,7 @@ pub fn leave() {
         (w.set)(on);
     }
     (s.open, s.camera, s.place) = (false, false, false);
+    crate::host::input::take_controller(false);
     super::with(|b| {
         b.fly_camera(None);
         b.load_around_camera(false);

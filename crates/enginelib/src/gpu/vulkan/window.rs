@@ -363,5 +363,8 @@ impl Window {
             Err(vk::Result::ERROR_DEVICE_LOST) => super::device::report_lost("presenting to the window"),
             _ => {}
         }
+        // The workspace's windows outside this one, once this frame is submitted.
+        #[cfg(windows)]
+        super::overlay::present_extras(dev);
     }
 }

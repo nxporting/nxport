@@ -677,7 +677,13 @@ pub(super) fn protect(fence: u64) {
             }
         }
     }
-    ranges.truncate(SLOTS);
+    if ranges.len() > SLOTS {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            println!("[!] write guard: {} ranges in one frame, {SLOTS} guarded; the rest stay unguarded (once)", ranges.len());
+        }
+        ranges.truncate(SLOTS);
+    }
     if trap_on() {
         let pending: Vec<(usize, usize, u64)> = {
             let mut x = EXACT.lock().unwrap();
