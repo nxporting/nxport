@@ -170,11 +170,30 @@ struct Builder {
 }
 
 pub fn data_dir() -> PathBuf {
-    // Tests: a directory per test thread.
     #[cfg(test)]
-    return std::env::temp_dir().join(format!("nxport-builder-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+    return TEST_DIR.with(|d| d.0.clone());
     #[cfg(not(test))]
     nxport_enginelib::config::support_dir().unwrap_or_default()
+}
+
+/// Tests: a directory per test thread, empty at first (an earlier process may have had the same id) and gone with it.
+#[cfg(test)]
+struct TestDir(PathBuf);
+
+#[cfg(test)]
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_DIR: TestDir = {
+        let dir = TestDir(std::env::temp_dir().join(format!("nxport-builder-test-{}-{:?}", std::process::id(), std::thread::current().id())));
+        let _ = std::fs::remove_dir_all(&dir.0);
+        dir
+    };
 }
 
 fn default_out_dir(target: Target) -> String {
