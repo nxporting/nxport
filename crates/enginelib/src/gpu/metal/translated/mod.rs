@@ -679,7 +679,7 @@ impl DrawPacket {
         self.stencil = st.stencil;
         self.multisample = st.multisample;
         // Alpha to coverage of a multisampled pass: bit 31 of the colour state, which the pipeline is made from.
-        if self.nvn_targets.2 > 1 && st.multisample & 3 == 3 {
+        if self.nvn_targets.2 > 1 && st.multisample & 2 != 0 {
             self.color_state |= 1 << 31;
         }
         self.sample_mask = st.sample_mask;

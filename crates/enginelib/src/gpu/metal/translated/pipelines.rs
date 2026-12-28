@@ -340,7 +340,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
     if e.tiny {
         queue_tiny(vs, fs, &l.attr_descs, e.depth_gl, point_size, &color_pfs);
     }
-    let a2c = e.nvn.as_ref().is_some_and(|n| n.samples > 1 && n.multisample & 3 == 3);
+    let a2c = e.nvn.as_ref().is_some_and(|n| n.samples > 1 && n.multisample & 2 != 0);
     let color_state = e.color_state | (a2c as u32) << 31;
     let key = pipeline_key(
         point_size,

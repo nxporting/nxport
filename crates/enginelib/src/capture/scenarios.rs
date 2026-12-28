@@ -1128,6 +1128,14 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             state::hle_nvnMultisampleStateSetSamples(off, 4);
             cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, off as *const u64);
             e.draw(p, &quad(0.1, -0.5, 0.9, 0.5, 0.0, [1.0, 0.0, 0.0, 0.5]));
+            // Alpha to coverage without the multisample enable bit: the mask is made all the same.
+            let unlit = e.alloc(0x40) as *mut state::MultisampleState;
+            state::hle_nvnMultisampleStateSetDefaults(unlit);
+            state::hle_nvnMultisampleStateSetSamples(unlit, 4);
+            state::hle_nvnMultisampleStateSetMultisampleEnable(unlit, 0);
+            state::hle_nvnMultisampleStateSetAlphaToCoverageEnable(unlit, 1);
+            cmd::hle_nvnCommandBufferBindMultisampleState(e.cmd, unlit as *const u64);
+            e.draw(p, &quad(-0.9, 0.6, -0.1, 0.95, 0.0, [1.0, 0.0, 0.0, 0.5]));
             cmd::hle_typed_cb_Downsample(e.cmd, ms, t);
             e.end();
             (t, vec![])
