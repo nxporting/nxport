@@ -207,6 +207,98 @@ mod heap {
     }
 }
 
+/// Which pages of the guest's own reservations (its modules, its address regions) are committed: commit, decommit and
+/// release keep it. VirtualQuery says so too, but it takes longer the longer the region it is asked about, up to 0.2 ms
+/// for the tens of megabytes a game maps.
+mod committed {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    const PAGE: usize = 0x1000;
+
+    /// A reservation, and a bit per page of it: set while the page is committed.
+    struct Range {
+        base: AtomicUsize,
+        len: AtomicUsize,
+        bits: AtomicUsize,
+    }
+
+    static RANGES: [Range; 2] = [const { Range { base: AtomicUsize::new(0), len: AtomicUsize::new(0), bits: AtomicUsize::new(0) } }; 2];
+
+    impl Range {
+        /// The first page of [addr, end) and the one after its last, if the range holds all of it.
+        fn pages(&self, addr: usize, end: usize) -> Option<(usize, usize)> {
+            let len = self.len.load(Ordering::Acquire);
+            let base = self.base.load(Ordering::Acquire);
+            (len != 0 && addr >= base && addr < end && end <= base + len).then(|| ((addr - base) / PAGE, (end - base).div_ceil(PAGE)))
+        }
+
+        fn word(&self, w: usize) -> &AtomicU64 {
+            unsafe { &*((self.bits.load(Ordering::Acquire) as *const AtomicU64).add(w)) }
+        }
+    }
+
+    /// The bits of pages [first, last) in word `w`.
+    fn mask(w: usize, first: usize, last: usize) -> u64 {
+        let (lo, hi) = (first.max(w * 64) - w * 64, last.min(w * 64 + 64) - w * 64);
+        (u64::MAX >> (64 - (hi - lo))) << lo
+    }
+
+    /// Keeps the bits of the reservation [base, base + len) from now on; nothing of it is committed yet. Where there is
+    /// no room for them its pages are asked for as any others.
+    pub unsafe fn keep(base: usize, len: usize) {
+        let Some(r) = RANGES.iter().find(|r| r.len.load(Ordering::Acquire) == 0) else { return };
+        let Ok(bits) = alloc(len.div_ceil(PAGE * 64) * 8, Prot::ReadWrite) else { return };
+        r.bits.store(bits as usize, Ordering::Release);
+        r.base.store(base, Ordering::Release);
+        r.len.store(len, Ordering::Release);
+    }
+
+    /// Pages [addr, addr + size) are committed now, or no longer.
+    pub fn set(addr: usize, size: usize, on: bool) {
+        for r in &RANGES {
+            if let Some((first, last)) = r.pages(addr, addr + size) {
+                for w in first / 64..last.div_ceil(64) {
+                    if on {
+                        r.word(w).fetch_or(mask(w, first, last), Ordering::AcqRel);
+                    } else {
+                        r.word(w).fetch_and(!mask(w, first, last), Ordering::AcqRel);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where the committed pages from `addr` on end, `end` at most: `addr` itself if its page is not committed. None for
+    /// an address in no reservation kept here.
+    pub fn run_end(addr: usize, end: usize) -> Option<usize> {
+        RANGES.iter().find_map(|r| {
+            let (base, len) = (r.base.load(Ordering::Acquire), r.len.load(Ordering::Acquire));
+            let (first, last) = r.pages(addr, end.min(base + len))?;
+            for w in first / 64..last.div_ceil(64) {
+                let missing = !r.word(w).load(Ordering::Acquire) & mask(w, first, last);
+                if missing != 0 {
+                    return Some((base + (w * 64 + missing.trailing_zeros() as usize) * PAGE).max(addr));
+                }
+            }
+            Some(end.min(base + len))
+        })
+    }
+
+    /// The reservation at `base` goes. The bits stay allocated: a reader may be at them.
+    pub fn forget(base: usize) {
+        for r in &RANGES {
+            if r.len.load(Ordering::Acquire) != 0 && r.base.load(Ordering::Acquire) == base {
+                r.len.store(0, Ordering::Release);
+            }
+        }
+    }
+}
+
+pub unsafe fn keep_committed(base: usize, len: usize) {
+    committed::keep(base, len)
+}
+
 pub unsafe fn alloc_on_demand(size: usize) -> io::Result<*mut u8> {
     match heap::adopt(size)? {
         Some(p) => Ok(p as *mut u8),
@@ -222,12 +314,14 @@ pub unsafe fn commit(addr: usize, size: usize, prot: Prot) -> io::Result<()> {
     if VirtualAlloc(addr as *mut c_void, size, MEM_COMMIT, flags(prot)).is_null() {
         Err(io::Error::last_os_error())
     } else {
+        committed::set(addr, size, true);
         Ok(())
     }
 }
 
 pub unsafe fn decommit(addr: usize, size: usize) {
     const MEM_DECOMMIT: u32 = 0x4000;
+    committed::set(addr, size, false);
     VirtualFree(addr as *mut c_void, size, MEM_DECOMMIT);
 }
 
@@ -237,6 +331,7 @@ pub unsafe fn discard(addr: usize, size: usize) {
 }
 
 pub unsafe fn release(addr: usize, _size: usize) {
+    committed::forget(addr);
     VirtualFree(addr as *mut c_void, 0, MEM_RELEASE);
 }
 
@@ -492,18 +587,22 @@ pub fn readable_len(addr: usize, max: usize) -> usize {
     // In the guest heap a read always succeeds: an uncommitted chunk commits at it, a page write tracking holds is
     // read-only, one the report guard holds opens for it (report_guard_lifted::fault, host reads included). Answered
     // without VirtualQuery, whose cost grows with the length of the region it is asked about (the heap's committed run
-    // is long).
-    if heap::end(addr).is_some_and(|heap_end| end <= heap_end) {
-        return max;
-    }
+    // is long). A committed page of the guest's reservations is as the heap's.
     let mut at = addr;
     while at < end {
-        let mut info: MemoryBasicInformation = unsafe { std::mem::zeroed() };
-        let n = unsafe { VirtualQuery(at as *const c_void, &mut info, std::mem::size_of::<MemoryBasicInformation>()) };
-        if let (true, Some(heap_end)) = (n != 0 && info.state != MEM_COMMIT, heap::end(at)) {
-            at = (info.base_address as usize + info.region_size).min(heap_end); // a read commits it
+        if let Some(heap_end) = heap::end(at) {
+            at = heap_end;
             continue;
         }
+        if let Some(run_end) = committed::run_end(at, end) {
+            if run_end == at {
+                break;
+            }
+            at = run_end;
+            continue;
+        }
+        let mut info: MemoryBasicInformation = unsafe { std::mem::zeroed() };
+        let n = unsafe { VirtualQuery(at as *const c_void, &mut info, std::mem::size_of::<MemoryBasicInformation>()) };
         if n == 0 || info.state != MEM_COMMIT || info.protect == 0 || info.protect & (PAGE_NOACCESS | PAGE_GUARD) != 0 {
             break;
         }
@@ -664,6 +763,38 @@ pub fn on_access_fault(handler: FaultHandler) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn committed_pages_of_a_kept_reservation() {
+        use super::{commit, committed, decommit, keep_committed, readable_len, release, reserve, At, Prot};
+        const P: usize = 0x1000;
+        unsafe {
+            let base = reserve(At::Anywhere, 200 * P).unwrap();
+            keep_committed(base, 200 * P);
+            // Each answer as VirtualQuery gives it for the same pages.
+            let len = |from: usize, max: usize| {
+                let n = readable_len(base + from, max);
+                assert_eq!(committed::run_end(base + from, base + from.saturating_add(max).min(200 * P)), Some(base + from + n));
+                n
+            };
+            assert_eq!(len(0, 8), 0);
+            commit(base + 60 * P, 70 * P, Prot::ReadWrite).unwrap();
+            assert_eq!(len(60 * P, 70 * P), 70 * P);
+            assert_eq!(len(60 * P - 1, 8), 0);
+            assert_eq!(len(60 * P + 5, 200 * P), 70 * P - 5);
+            assert_eq!(len(130 * P - 8, 16), 8);
+            decommit(base + 64 * P, P);
+            assert_eq!(len(64 * P, 1), 0);
+            assert_eq!(len(60 * P, 10 * P), 4 * P);
+            assert_eq!(len(65 * P, 65 * P), 65 * P);
+            commit(base + 130 * P, 70 * P, Prot::ReadWrite).unwrap();
+            assert_eq!(len(199 * P, P), P);
+            assert_eq!(super::readable_len(base + 65 * P, 135 * P), 135 * P);
+            release(base, 200 * P);
+            assert_eq!(committed::run_end(base + 60 * P, base + 61 * P), None);
+            assert_eq!(readable_len(base + 60 * P, 8), 0);
+        }
+    }
+
     #[test]
     fn nothing_past_the_top_of_the_address_space() {
         for addr in [usize::MAX, usize::MAX - 8] {

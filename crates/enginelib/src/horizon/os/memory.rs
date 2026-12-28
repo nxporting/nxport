@@ -91,6 +91,10 @@ pub(crate) fn region_arena() -> &'static StdMutex<RegionArena> {
         });
         let mut free = std::collections::BTreeMap::new();
         let (base, size) = if let Some((raw, size)) = reserved {
+            #[cfg(windows)]
+            unsafe {
+                crate::platform::os::keep_committed(raw, size + REGION_ALIGN)
+            };
             let base = (raw + REGION_ALIGN - 1) & !(REGION_ALIGN - 1);
             free.insert(base, size);
             println!(
