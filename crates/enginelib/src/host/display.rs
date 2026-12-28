@@ -498,7 +498,13 @@ pub fn follow_window_shape(layer: &CAMetalLayer) -> bool {
             }
         }
     }
-    WINDOW_ASPECT.store(a.to_bits(), Ordering::Relaxed);
+    window_shape(a)
+}
+
+/// The window's shape, of the picture made for one in a run without (metal/ui_dump.rs) too. Returns whether the shape
+/// changed.
+pub fn window_shape(aspect: f64) -> bool {
+    WINDOW_ASPECT.store(aspect.to_bits(), Ordering::Relaxed);
     screen_shape()
 }
 
