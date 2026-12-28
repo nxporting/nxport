@@ -7,3 +7,4 @@ pub(crate) mod coverage;
 pub(crate) mod frame_map;
 pub mod layout;
 pub mod state;
+pub mod viewports;

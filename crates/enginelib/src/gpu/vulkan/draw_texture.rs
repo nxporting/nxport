@@ -111,6 +111,14 @@ impl Ctx {
             return;
         }
         let (view, sampler) = self.texture_binding(Some(handle), vk::ImageViewType::TYPE_2D, false, true, None);
+        // The texture's own first level, whichever its view begins with.
+        let first = crate::nvn::api::lookup_pool_texture((handle & 0xFFFFF) as i32).and_then(|(obj, v)| {
+            let mut v = v.filter(|v| v.min_level > 0)?;
+            (v.min_level, v.num_levels) = (0, 1);
+            let (_, t) = crate::nvn::api::texture_snapshot(obj)?;
+            self.tex.sampled_view(&self.dev, &t, Some(&v), vk::ImageViewType::TYPE_2D)
+        });
+        let view = if view == vk::ImageView::null() { view } else { first.unwrap_or(view) };
         // A feedback copy ended the pass: it resumes (loading what was rendered).
         if view == vk::ImageView::null() || !self.begin_pass() {
             return;

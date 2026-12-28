@@ -421,21 +421,21 @@ impl Gfx {
 
         let (tw, th) = p.target_size;
         let k = p.target_scale as f64;
+        let exact = crate::nvn::viewports::exact(&p.viewports);
         let (vx, vy, vw, vh) = p
             .viewport
-            .map(|(x, y, w, h)| (x as f64 * k, y as f64 * k, w as f64 * k, h as f64 * k))
+            .map(|(x, y, w, h)| exact.map_or((x as f64, y as f64, w as f64, h as f64), |v| (v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64)))
+            .map(|(x, y, w, h)| (x * k, y * k, w * k, h * k))
             .unwrap_or((0.0, 0.0, tw, th));
-        env.cx.ec.viewport(
-            &enc,
-            MTLViewport {
-                originX: vx,
-                originY: vy,
-                width: vw,
-                height: vh,
-                znear: p.depth_range.0 as f64,
-                zfar: p.depth_range.1 as f64,
-            },
-        );
+        let first_viewport = MTLViewport {
+            originX: vx,
+            originY: vy,
+            width: vw,
+            height: vh,
+            znear: p.depth_range.0 as f64,
+            zfar: p.depth_range.1 as f64,
+        };
+        env.cx.ec.viewport(&enc, first_viewport);
         {
             let (mw, mh) = (tw as usize, th as usize);
             let k = p.target_scale as i32;
@@ -460,16 +460,36 @@ impl Gfx {
             let (x0, y0) = (sx.max(0) as i64, sy.max(0) as i64);
             let x1 = (sx as i64 + sw.max(0) as i64).min(mw as i64);
             let y1 = (sy as i64 + sh.max(0) as i64).min(mh as i64);
-            if x1 <= x0 || y1 <= y0 {
+            if let Some(v) = crate::nvn::viewports::several(&p.viewports) {
+                let mut all = Box::new(([first_viewport; 16], [MTLScissorRect { x: 0, y: 0, width: 1, height: 1 }; 16]));
+                for i in 0..16 {
+                    let s = if i == 0 { [sx, sy, sw, sh] } else { v.scissors[i].map(|n| n.saturating_mul(k)) };
+                    let (x0, y0) = (s[0].max(0) as i64, s[1].max(0) as i64);
+                    let x1 = (s[0] as i64 + s[2].max(0) as i64).min(mw as i64);
+                    let y1 = (s[1] as i64 + s[3].max(0) as i64).min(mh as i64);
+                    if i > 0 {
+                        let [x, y, w, h] = v.rects[i].map(|f| f as f64 * k as f64);
+                        all.0[i] = MTLViewport { originX: x, originY: y, width: w, height: h, znear: v.depth[i][0] as f64, zfar: v.depth[i][1] as f64 };
+                    }
+                    if x1 > x0 && y1 > y0 {
+                        all.1[i] = MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize };
+                    } else {
+                        // Metal takes no empty scissor: a viewport beside the target shows nothing.
+                        all.0[i] = MTLViewport { originX: -2.0, originY: -2.0, width: 1.0, height: 1.0, znear: 0.0, zfar: 1.0 };
+                    }
+                }
+                env.cx.ec.viewports(&enc, all);
+            } else if x1 <= x0 || y1 <= y0 {
                 if super::tracing_frame() {
                     println!("[ftrace] draw has an empty scissor: nothing drawn");
                 }
                 return true;
+            } else {
+                env.cx.ec.scissor(
+                    &enc,
+                    MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize },
+                );
             }
-            env.cx.ec.scissor(
-                &enc,
-                MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize },
-            );
         }
 
         // Polygon state: cull[0..2) NVNface, front face[2] (CW=0, CCW=1), mode[3..5) (POINT, LINE, FILL). Culling and

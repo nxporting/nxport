@@ -369,6 +369,9 @@ impl Gfx {
                 decline!("attribute {} in stream {} (divisor {})", loc, a.stream, div);
             }
         }
+        if crate::nvn::viewports::exact(&st.viewports).is_some() {
+            decline!("viewport not in whole pixels");
+        }
         // Rectangle: viewport and scissor within the targets.
         let vp = st.viewport.unwrap_or((0, 0, w as i32, h as i32));
         let sc = st.scissor.unwrap_or((0, 0, w as i32, h as i32));

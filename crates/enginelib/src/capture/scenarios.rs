@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -425,6 +425,12 @@ fn passthrough_vs() -> Vec<u8> {
     mx::vertex(&[mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::exit()])
 }
 
+/// passthrough_vs that names viewport `index`.
+fn viewport_vs(index: u32) -> Vec<u8> {
+    const VIEWPORT_INDEX: u64 = 0x68;
+    mx::vertex(&[mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::mov32i(8, index), mx::ast(VIEWPORT_INDEX, 8, 1), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::exit()])
+}
+
 /// Geometry shader: the triangle's vertices and a fourth, (0.9, -0.9), as one strip, then a white triangle of its own.
 fn added_triangles_gs() -> Vec<u8> {
     let mut code = Vec::new();
@@ -731,6 +737,36 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.end();
             (t, vec![])
         }
+        // Viewports, scissors and depth ranges by gl_ViewportIndex, the first viewport not in whole pixels: one full quad
+        // per viewport. The second is cut by its scissor, the third never set (nothing shows), and the fourth's depth
+        // range puts it behind the fifth's quad, drawn before it over the same area.
+        "viewports" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let d = e.texture(size, size, DEPTH32F, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], d);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.25, 1.0]);
+            cmd::hle_nvnCommandBufferClearDepthStencil(e.cmd, 1.0, 1, 0, 0);
+            e.depth_state(true, DEPTH_LESS);
+            let rects = [[2.25f32, 2.25, 26.5, 26.5], [34.0, 2.0, 28.0, 28.0]];
+            cmd::hle_nvnCommandBufferSetViewports(e.cmd, 0, 2, rects.as_ptr() as *const f32);
+            let rects = [[2.0f32, 34.0, 60.0, 28.0], [20.0, 40.0, 24.0, 16.0]];
+            cmd::hle_nvnCommandBufferSetViewports(e.cmd, 3, 2, rects.as_ptr() as *const f32);
+            let scissors = [[0, 0, size, size], [40, 0, 12, size]];
+            cmd::hle_nvnCommandBufferSetScissors(e.cmd, 0, 2, scissors.as_ptr() as *const i32);
+            let scissors = [[0, 0, size, size]; 2];
+            cmd::hle_nvnCommandBufferSetScissors(e.cmd, 3, 2, scissors.as_ptr() as *const i32);
+            let ranges = [[0.5f32, 1.0], [0.0, 0.5]];
+            cmd::hle_nvnCommandBufferSetDepthRanges(e.cmd, 3, 2, ranges.as_ptr() as *const f32);
+            for (i, c) in [(0, [1.0, 0.0, 0.0, 1.0]), (1, [0.0, 1.0, 0.0, 1.0]), (2, [1.0; 4]), (4, [1.0, 1.0, 0.0, 1.0]), (3, [0.0, 1.0, 1.0, 1.0])] {
+                let p = e.program(&viewport_vs(i), &varying_fs());
+                e.draw(p, &quad(-1.0, -1.0, 1.0, 1.0, 0.0, c));
+            }
+            e.end();
+            (t, vec![])
+        }
         // One triangle with a color per vertex: rasterization and interpolation.
         "triangle" => {
             let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
@@ -875,6 +911,44 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.blend(BLEND_SRC_ALPHA, BLEND_ONE_MINUS_SRC_ALPHA);
             cmd::hle_nvnCommandBufferSetScissor(e.cmd, 0, 0, size, 48);
             cmd::hle_typed_cb_DrawTexture(e.cmd, handle, [16.0f32, 16.0, 48.0, 60.0].as_ptr(), [0.0f32, 0.0, 8.0, 8.0].as_ptr());
+            e.end();
+            (t, vec![])
+        }
+        // nvnCommandBufferDrawTexture through a view of level 1 (left as zeros): it draws the texture's level 0 all the
+        // same.
+        "draw_texture_view" => {
+            let src = e.texture_with(8, 8, RGBA8, 0, 1, |b| nvn::hle_nvnTextureBuilderSetLevels(b, 2));
+            let texels: Vec<u8> = (0..64u32).flat_map(|i| [(i % 8 * 32) as u8, (i / 8 * 32) as u8, 255, 255]).collect();
+            e.fill(src, &texels);
+            let view = e.view(|v| nvn::hle_nvnTextureViewSetLevels(v, 1, 1));
+            let handle = e.sampled_view(src, view, 7, [0.0; 4]);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.25, 0.0, 1.0]);
+            cmd::hle_typed_cb_DrawTexture(e.cmd, handle, [8.0f32, 8.0, 56.0, 56.0].as_ptr(), [0.0f32, 0.0, 8.0, 8.0].as_ptr());
+            e.end();
+            (t, vec![])
+        }
+        // nvnCommandBufferBindProgram of no program: with no stages named nothing changes (the middle square is drawn),
+        // with the fragment stage named that stage is off (the right one is not).
+        "disabled_stage" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.25, 1.0]);
+            e.draw(p, &quad(-0.9, -0.5, -0.4, 0.5, 0.0, [1.0, 0.0, 0.0, 1.0]));
+            for (x, stages) in [(-0.25, 0), (0.4, 0x2)] {
+                cmd::hle_nvnCommandBufferBindProgram(e.cmd, 0, stages);
+                let v = quad(x, -0.5, x + 0.5, 0.5, 0.0, [0.0, 1.0, 0.0, 1.0]);
+                e.vertices(&v);
+                cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, v.len() as i32);
+            }
             e.end();
             (t, vec![])
         }

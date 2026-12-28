@@ -73,6 +73,7 @@ struct Nvn {
     colors: Vec<RtRef>,
     depth: Option<RtRef>,
     viewport: (i32, i32, i32, i32),
+    viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     scissor: Option<(i32, i32, i32, i32)>,
     depth_range: (f32, f32),
     blend: [u64; 8],
@@ -484,6 +485,14 @@ impl Ranges {
             return false;
         }
         self.0.range(..b).next_back().is_some_and(|(_, &e)| e > a)
+    }
+}
+
+/// The graphics stages a program bind changes. A program bound with no stages named still brings all it has.
+fn bound_stages(program: usize, stages: i32) -> i32 {
+    match stages {
+        0 if program != 0 => 0x1F,
+        _ => stages & 0x1F,
     }
 }
 
@@ -1432,7 +1441,7 @@ impl Ctx {
             Cmd::SetProvokingVertexLast(last) => st.first_provokes == *last,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
             Cmd::BindProgram { program, stages } => {
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 st.stage_programs.iter().enumerate().any(|(i, p)| graphics & (1 << i) != 0 && p != program)
             }
             Cmd::BindVertexAttribState(a) => st.attribs != **a,
@@ -1456,6 +1465,9 @@ impl Ctx {
             Cmd::SetViewport { .. }
                 | Cmd::SetScissor { .. }
                 | Cmd::SetDepthRange { .. }
+                | Cmd::SetViewports { .. }
+                | Cmd::SetScissors { .. }
+                | Cmd::SetDepthRanges { .. }
                 | Cmd::SetStencilValue { .. }
                 | Cmd::SetBlendColor(_)
                 | Cmd::SetPolygonOffset { .. }
@@ -1483,7 +1495,20 @@ impl Ctx {
             Cmd::ClearDepthStencil { depth, depth_mask, stencil, stencil_mask } => {
                 self.clear_depth(*depth, *depth_mask, *stencil, *stencil_mask)
             }
-            Cmd::SetViewport { x, y, w, h } => self.st.viewport = (*x, *y, *w, *h),
+            Cmd::SetViewport { x, y, w, h } => {
+                self.st.viewport = (*x, *y, *w, *h);
+                crate::nvn::viewports::whole(&mut self.st.viewports);
+            }
+            Cmd::SetViewports { .. } | Cmd::SetScissors { .. } | Cmd::SetDepthRanges { .. } => {
+                match crate::nvn::viewports::apply(&mut self.st.viewports, c) {
+                    Some(Cmd::SetViewport { x, y, w, h }) => self.st.viewport = (x, y, w, h),
+                    Some(Cmd::SetScissor { x, y, w, h }) => self.st.scissor = Some((x, y, w, h)),
+                    Some(Cmd::SetDepthRange { near, far }) => self.st.depth_range = (near, far),
+                    _ => {}
+                }
+                // A pipeline has one viewport or all.
+                self.pipe_gen += 1;
+            }
             Cmd::SetScissor { x, y, w, h } => self.st.scissor = Some((*x, *y, *w, *h)),
             Cmd::SetDepthRange { near, far } => self.st.depth_range = (*near, *far),
             Cmd::SetStencilValue { kind, faces, value } => {
@@ -1511,7 +1536,7 @@ impl Ctx {
                 if stages & 0x20 != 0 {
                     self.st.compute_program = *program;
                 }
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 if graphics != 0 {
                     self.st.program = *program;
                     for (i, p) in self.st.stage_programs.iter_mut().enumerate() {

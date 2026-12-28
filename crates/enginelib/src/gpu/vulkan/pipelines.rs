@@ -45,6 +45,8 @@ pub struct Desc {
     pub logic_op: u32,
     /// nvnCommandBufferSetDepthBounds enabled, where the device has the test (the bounds are dynamic).
     pub depth_bounds: bool,
+    /// 16 viewports and scissors, where the game set more than the first and the device has them.
+    pub several_viewports: bool,
 }
 
 /// The parts of the blend state, blend enables, channel mask and depth-stencil state a pipeline for these targets
@@ -239,7 +241,8 @@ pub unsafe fn create(
     let vi = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&vb).vertex_attribute_descriptions(&va);
     let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::from_raw(d.topology)).primitive_restart_enable(d.restart);
     let mut dcc = vk::PipelineViewportDepthClipControlCreateInfoEXT::default().negative_one_to_one(true);
-    let mut vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+    let viewports = if d.several_viewports { 16 } else { 1 };
+    let mut vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(viewports).scissor_count(viewports);
     if d.gl_depth && dev.depth_clip_control {
         vp = vp.push_next(&mut dcc);
     }

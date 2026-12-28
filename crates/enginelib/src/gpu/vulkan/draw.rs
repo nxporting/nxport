@@ -521,7 +521,7 @@ impl Ctx {
             let h = hash(&(
                 (st.stage_programs, st.attribs, &st.streams, st.blend),
                 (st.color_state, st.channel_mask, st.depth_stencil, st.polygon, st.multisample, st.depth_clamp, st.prim_restart, st.first_provokes),
-                (st.sample_mask, st.depth_bounds.is_some(), st.colors.is_empty()),
+                (st.sample_mask, st.depth_bounds.is_some(), st.colors.is_empty(), crate::nvn::viewports::several(&st.viewports).is_some()),
             ));
             self.memo_hashes.0 = self.pipe_gen;
             self.memo_hashes.1 = h;
@@ -803,6 +803,7 @@ impl Ctx {
             sample_mask: u32::MAX,
             logic_op: 3,
             depth_bounds: false,
+            several_viewports: self.several_viewports(),
         };
         let key = hash(&desc);
         let pipe = match self.pipelines.get(&key) {
@@ -1103,6 +1104,7 @@ impl Ctx {
             sample_mask: self.st.sample_mask,
             logic_op: if self.dev.logic_op { (self.st.color_state >> 8) & 0x1F } else { 3 },
             depth_bounds: self.dev.depth_bounds && self.st.depth_bounds.is_some(),
+            several_viewports: self.several_viewports(),
         };
         let made = pipelines::take(hash(&desc)).filter(|&(_, l)| l == layout);
         let pipe = match made {
@@ -2104,8 +2106,8 @@ impl Ctx {
         if crate::nvn::state::alpha_test(self.st.color_state, self.st.colors.len()).is_some() {
             return;
         }
-        // Nor are the sample mask and depth bounds.
-        if self.st.sample_mask != u32::MAX || (self.dev.depth_bounds && self.st.depth_bounds.is_some()) {
+        // Nor are the sample mask, depth bounds and a count of viewports.
+        if desc.several_viewports || self.st.sample_mask != u32::MAX || (self.dev.depth_bounds && self.st.depth_bounds.is_some()) {
             return;
         }
         let (attribs, streams) = (&self.st.attribs, self.st.streams.len());
@@ -2429,6 +2431,11 @@ impl Ctx {
         }
     }
 
+    /// Whether pipelines have all 16 viewports: a stage writing gl_ViewportIndex picks one.
+    fn several_viewports(&self) -> bool {
+        self.dev.multi_viewport && crate::nvn::viewports::several(&self.st.viewports).is_some()
+    }
+
     unsafe fn dynamic_state(&mut self) {
         let Some(p) = &self.pass else { return };
         // No command setting it since the previous draw of this pass.
@@ -2444,18 +2451,35 @@ impl Ctx {
         }
         let (near, far) = self.st.depth_range;
         // Window y = 0 is memory row 0 in both NVN origin modes; upper-left flips NDC y (Vulkan's points down).
-        let vp = if crate::nvn::api::window_origin_mode() == 1 {
-            vk::Viewport { x: x as f32, y: (y + h) as f32, width: w as f32, height: -(h as f32), min_depth: near, max_depth: far }
-        } else {
-            vk::Viewport { x: x as f32, y: y as f32, width: w as f32, height: h as f32, min_depth: near, max_depth: far }
+        let upper_left = crate::nvn::api::window_origin_mode() == 1;
+        let viewport = |[x, y, w, h]: [f32; 4], [near, far]: [f32; 2]| {
+            let (y, h) = if upper_left { (y + h, -h) } else { (y, h) };
+            vk::Viewport { x, y, width: w, height: h, min_depth: near, max_depth: far }
         };
-        let (sx, sy, sw, sh) = self.st.scissor.unwrap_or((0, 0, pw as i32, ph as i32));
-        let (x0, y0) = (sx.clamp(0, pw as i32), sy.clamp(0, ph as i32));
-        let (x1, y1) = ((sx + sw).clamp(0, pw as i32), (sy + sh).clamp(0, ph as i32));
-        let sc = vk::Rect2D {
-            offset: vk::Offset2D { x: x0, y: y0 },
-            extent: vk::Extent2D { width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },
+        let rect = crate::nvn::viewports::exact(&self.st.viewports).filter(|r| r[2] > 0.0 && r[3] > 0.0);
+        let vp = viewport(rect.unwrap_or([x as f32, y as f32, w as f32, h as f32]), [near, far]);
+        let scissor = |(sx, sy, sw, sh): (i32, i32, i32, i32)| {
+            let (x0, y0) = (sx.clamp(0, pw as i32), sy.clamp(0, ph as i32));
+            let (x1, y1) = (sx.saturating_add(sw).clamp(0, pw as i32), sy.saturating_add(sh).clamp(0, ph as i32));
+            vk::Rect2D {
+                offset: vk::Offset2D { x: x0, y: y0 },
+                extent: vk::Extent2D { width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 },
+            }
         };
+        let sc = scissor(self.st.scissor.unwrap_or((0, 0, pw as i32, ph as i32)));
+        let several = crate::nvn::viewports::several(&self.st.viewports).filter(|_| self.dev.multi_viewport).map(|v| {
+            let (mut vps, mut scs) = ([vp; 16], [sc; 16]);
+            for i in 1..16 {
+                scs[i] = scissor(v.scissors[i].into());
+                // A viewport never set has no size, which Vulkan does not take: nothing shows through it.
+                if v.rects[i][2] > 0.0 && v.rects[i][3] > 0.0 {
+                    vps[i] = viewport(v.rects[i], v.depth[i]);
+                } else {
+                    scs[i].extent = vk::Extent2D { width: 0, height: 0 };
+                }
+            }
+            Box::new((vps, scs))
+        });
         // The viewport and scissor in effect, which a pick's repeated draw puts back (pick.rs).
         self.cur_viewport = vp;
         self.cur_scissor = sc;
@@ -2481,6 +2505,14 @@ impl Ctx {
                 hs.write_u32(f.to_bits());
             }
             hs.write_u32(self.st.line_width.to_bits());
+            for (v, s) in several.iter().flat_map(|a| a.0.iter().zip(&a.1)) {
+                for f in [v.x, v.y, v.width, v.height, v.min_depth, v.max_depth] {
+                    hs.write_u32(f.to_bits());
+                }
+                for n in [s.offset.x as u32, s.offset.y as u32, s.extent.width, s.extent.height] {
+                    hs.write_u32(n);
+                }
+            }
             if let Some((lo, hi)) = self.st.depth_bounds {
                 hs.write_u32(lo.to_bits());
                 hs.write_u32(hi.to_bits());
@@ -2502,8 +2534,16 @@ impl Ctx {
         let bounds = self.st.depth_bounds.filter(|_| self.dev.depth_bounds);
         self.rec.cmd(move |d, cb| {
             let d = &d.device;
-            d.cmd_set_viewport(cb, 0, &[vp]);
-            d.cmd_set_scissor(cb, 0, &[sc]);
+            match &several {
+                Some(a) => {
+                    d.cmd_set_viewport(cb, 0, &a.0);
+                    d.cmd_set_scissor(cb, 0, &a.1);
+                }
+                None => {
+                    d.cmd_set_viewport(cb, 0, &[vp]);
+                    d.cmd_set_scissor(cb, 0, &[sc]);
+                }
+            }
             for (face, i) in [(vk::StencilFaceFlags::FRONT, 0), (vk::StencilFaceFlags::BACK, 1)] {
                 d.cmd_set_stencil_reference(cb, face, r[i]);
                 d.cmd_set_stencil_compare_mask(cb, face, vm[i]);

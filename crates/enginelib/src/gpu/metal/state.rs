@@ -28,10 +28,11 @@ pub(crate) struct State {
     pub(crate) color_dups: Vec<Option<usize>>,
     pub(crate) depth: Option<RtRef>,
     pub(crate) program: Option<usize>,
-    /// Program providing the vertex / fragment stage. NVN's BindProgram binds only the stages in its mask, so a game
+    /// Program providing the vertex / fragment / geometry stage. NVN's BindProgram binds only the stages in its mask, so a game
     /// may bind a fragment-only program while keeping the previously-bound vertex program (Smash does this).
     pub(crate) vertex_program: Option<usize>,
     pub(crate) fragment_program: Option<usize>,
+    pub(crate) geometry_program: Option<usize>,
     /// Bound compute program (NVN binds graphics and compute programs independently).
     pub(crate) compute_program: Option<usize>,
     pub(crate) compute_pipelines: HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -99,6 +100,7 @@ pub(crate) struct State {
     pub(crate) depth_stencil: u64,
     pub(crate) polygon: u32,
     pub(crate) depth_range: (f32, f32),
+    pub(crate) viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     /// Stencil reference, read (value) mask and write mask, [front, back] (defaults: ref 0, masks 0xff).
     pub(crate) stencil: [[u8; 2]; 3],
     /// Depth bounds test (enable, min, max): fragments whose stored depth is outside the range are discarded.
@@ -592,6 +594,7 @@ impl Default for State {
             program: None,
             vertex_program: None,
             fragment_program: None,
+            geometry_program: None,
             compute_program: None,
             compute_pipelines: HashMap::default(),
             viewport: None,
@@ -632,6 +635,7 @@ impl Default for State {
             depth_stencil: (1 << 1) | (2 << 2),
             polygon: (1 << 2) | (2 << 3),
             depth_range: (0.0, 1.0),
+            viewports: None,
             depth_bounds: None,
             stencil: [[0, 0], [0xff, 0xff], [0xff, 0xff]],
             depth_clamp: false,
