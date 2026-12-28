@@ -103,91 +103,9 @@ impl LogicContext {
 
     /// Node `index`, from the file and, where made, its object.
     pub fn node(&self, index: usize) -> Option<Node> {
-        let at = AT.get()?;
         let (_, file, table) = self.file()?;
-        let objects = read_u64(self.0 + at.node_objects)?;
-        let object = read_u64(objects + index as u64 * 8).filter(|&p| p != 0);
-        let entry = table + index as u64 * at.entry_size;
-        let pool = file + u64::from(read_u32(file + at.file_strings)?);
-        let name = read_u32(entry + at.entry_name).and_then(|o| read_cstr(pool + u64::from(o), 128)).unwrap_or_default();
-        // A made node's own accessor gives its body (as the driver asks it, main+0x9af684); a node not made yet has only the
-        // table's entry.
-        let body = match object {
-            Some(o) => {
-                let slot = read_u64(read_u64(o)? + at.object_body_slot)?;
-                // SAFETY: the node's own virtual, called between frames on the game's thread.
-                unsafe { crate::guest::call(slot as usize, &[o]) }
-            }
-            None => file + u64::from(read_u32(entry + at.entry_body)?),
-        };
-        let mut plugs = Vec::new();
-        let mut values = Vec::new();
-        let mut parameters = None;
-        for kind in 0..LINK_KINDS {
-            let counts = body + at.body_links + kind * 2;
-            let (count, base) = (u64::from(read_u8(counts)?), u64::from(read_u8(counts + 1)?));
-            for k in 0..count {
-                let link = file + u64::from(read_u32(body + at.body_link_offsets + (base + k) * 4)?);
-                let target = read_u32(link)? as u16 as i16;
-                let to = (target >= 0 && target != 0x7fff).then_some(target as u16);
-                let name = || read_u32(link + 4).and_then(|o| read_cstr(pool + u64::from(o), 128)).unwrap_or_default();
-                match (kind, to) {
-                    (LINK_CHILD, to) => plugs.push(Plug { name: name(), to }),
-                    (LINK_UPDATE, to) => plugs.push(Plug { name: "update".to_string(), to }),
-                    (_, Some(node)) => {
-                        let name = name();
-                        if parameters.is_none() {
-                            parameters = Some(self.parameters(file, pool, body)?);
-                        }
-                        let (inputs, outputs) = parameters.as_ref()?;
-                        // A name both an input and an output have: the input, if its value comes from there (or from several nodes).
-                        let given = inputs.iter().find(|i| i.0 == name);
-                        let input = given.is_some_and(|i| !outputs.contains(&name) || i.1 == target || i.1 < -1);
-                        values.push(ValueLink { name, input, node });
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut node = Node {
-            index: index as u16,
-            object: object.unwrap_or(0),
-            kind: read_u32(entry)? as u16,
-            name,
-            created: object.is_some(),
-            state: 0,
-            running: false,
-            current_plug: None,
-            plugs,
-            values,
-        };
-        node.refresh();
-        Some(node)
-    }
-
-    /// The inputs of the node whose body is at `body` (names, and the node each one's value comes from: -1 none, below that
-    /// several) and the names of its outputs, from the file's parameter tables (an input and an output table per type).
-    #[allow(clippy::type_complexity)]
-    fn parameters(&self, file: u64, pool: u64, body: u64) -> Option<(Vec<(String, i16)>, Vec<String>)> {
-        let at = AT.get()?;
-        let tables = file + u64::from(read_u32(file + at.file_parameters)?);
-        // The top bits of a name's offset are flags.
-        let name = |entry: u64| read_u32(entry).and_then(|o| read_cstr(pool + u64::from(o & 0x3fff_ffff), 128)).unwrap_or_default();
-        let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
-        for kind in 0..VALUE_TYPES {
-            let own = body + at.body_parameters + kind * 16;
-            let class = if kind == VALUE_CLASS { 4 } else { 0 };
-            let input_table = file + u64::from(read_u32(tables + kind * 8)?);
-            for k in 0..u64::from(read_u32(own + 4)?) {
-                let entry = input_table + (u64::from(read_u32(own)?) + k) * (16 + class);
-                inputs.push((name(entry), read_u32(entry + class + 4)? as u16 as i16));
-            }
-            let output_table = file + u64::from(read_u32(tables + kind * 8 + 4)?);
-            for k in 0..u64::from(read_u32(own + 12)?) {
-                outputs.push(name(output_table + (u64::from(read_u32(own + 8)?) + k) * (4 + class)));
-            }
-        }
-        Some((inputs, outputs))
+        let objects = read_u64(self.0 + AT.get()?.node_objects)?;
+        node_of(file, table, index, read_u64(objects + index as u64 * 8).filter(|&p| p != 0))
     }
 
     /// All its nodes.
@@ -211,6 +129,117 @@ impl LogicContext {
             }
         }
     }
+}
+
+/// A logic file on its own, which no actor runs.
+pub struct LogicFile(Vec<u8>);
+
+impl LogicFile {
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// Its nodes, none made.
+    pub fn nodes(&self) -> Vec<Node> {
+        let Some(at) = AT.get().filter(|_| self.0.starts_with(MAGIC)) else { return Vec::new() };
+        let file = self.0.as_ptr() as u64;
+        let word = |o: u64| read_u32(file + o).filter(|_| o + 4 <= self.0.len() as u64).map(u64::from);
+        let (Some(commands), Some(count)) = (word(at.file_commands), word(at.file_nodes)) else { return Vec::new() };
+        let table = at.file_header + commands * at.command_size;
+        if table + count * at.entry_size > self.0.len() as u64 {
+            return Vec::new();
+        }
+        (0..count as usize).filter_map(|i| node_of(file, file + table, i, None)).collect()
+    }
+}
+
+/// How a logic file starts.
+const MAGIC: &[u8] = b"AIB ";
+
+/// Node `index` of the file at `file` whose node table is at `table`, and its object, where made.
+fn node_of(file: u64, table: u64, index: usize, object: Option<u64>) -> Option<Node> {
+    let at = AT.get()?;
+    let entry = table + index as u64 * at.entry_size;
+    let pool = file + u64::from(read_u32(file + at.file_strings)?);
+    let name = read_u32(entry + at.entry_name).and_then(|o| read_cstr(pool + u64::from(o), 128)).unwrap_or_default();
+    // A made node's own accessor gives its body (as the driver asks it, TotK 1.1.2 main+0x9af684); a node not made yet has only the
+    // table's entry.
+    let body = match object {
+        Some(o) => {
+            let slot = read_u64(read_u64(o)? + at.object_body_slot)?;
+            // SAFETY: the node's own virtual, called between frames on the game's thread.
+            unsafe { crate::guest::call(slot as usize, &[o]) }
+        }
+        None => file + u64::from(read_u32(entry + at.entry_body)?),
+    };
+    let mut plugs = Vec::new();
+    let mut values = Vec::new();
+    let mut parameters = None;
+    for kind in 0..LINK_KINDS {
+        let counts = body + at.body_links + kind * 2;
+        let (count, base) = (u64::from(read_u8(counts)?), u64::from(read_u8(counts + 1)?));
+        for k in 0..count {
+            let link = file + u64::from(read_u32(body + at.body_link_offsets + (base + k) * 4)?);
+            let target = read_u32(link)? as u16 as i16;
+            let to = (target >= 0 && target != 0x7fff).then_some(target as u16);
+            let name = || read_u32(link + 4).and_then(|o| read_cstr(pool + u64::from(o), 128)).unwrap_or_default();
+            match (kind, to) {
+                (LINK_CHILD, to) => plugs.push(Plug { name: name(), to }),
+                (LINK_UPDATE, to) => plugs.push(Plug { name: "update".to_string(), to }),
+                (_, Some(node)) => {
+                    let name = name();
+                    if parameters.is_none() {
+                        parameters = Some(node_parameters(file, pool, body)?);
+                    }
+                    let (inputs, outputs) = parameters.as_ref()?;
+                    // A name both an input and an output have: the input, if its value comes from there (or from several nodes).
+                    let given = inputs.iter().find(|i| i.0 == name);
+                    let input = given.is_some_and(|i| !outputs.contains(&name) || i.1 == target || i.1 < -1);
+                    values.push(ValueLink { name, input, node });
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut node = Node {
+        index: index as u16,
+        object: object.unwrap_or(0),
+        kind: read_u32(entry)? as u16,
+        name,
+        created: object.is_some(),
+        state: 0,
+        running: false,
+        current_plug: None,
+        plugs,
+        values,
+    };
+    node.refresh();
+    Some(node)
+}
+
+/// The inputs of the node whose body is at `body` (names, and the node each one's value comes from: -1 none, below that
+/// several) and the names of its outputs, from the file's parameter tables (an input and an output table per type).
+#[allow(clippy::type_complexity)]
+fn node_parameters(file: u64, pool: u64, body: u64) -> Option<(Vec<(String, i16)>, Vec<String>)> {
+    let at = AT.get()?;
+    let tables = file + u64::from(read_u32(file + at.file_parameters)?);
+    // The top bits of a name's offset are flags.
+    let name = |entry: u64| read_u32(entry).and_then(|o| read_cstr(pool + u64::from(o & 0x3fff_ffff), 128)).unwrap_or_default();
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    for kind in 0..VALUE_TYPES {
+        let own = body + at.body_parameters + kind * 16;
+        let class = if kind == VALUE_CLASS { 4 } else { 0 };
+        let input_table = file + u64::from(read_u32(tables + kind * 8)?);
+        for k in 0..u64::from(read_u32(own + 4)?) {
+            let entry = input_table + (u64::from(read_u32(own)?) + k) * (16 + class);
+            inputs.push((name(entry), read_u32(entry + class + 4)? as u16 as i16));
+        }
+        let output_table = file + u64::from(read_u32(tables + kind * 8 + 4)?);
+        for k in 0..u64::from(read_u32(own + 12)?) {
+            outputs.push(name(output_table + (u64::from(read_u32(own + 8)?) + k) * (4 + class)));
+        }
+    }
+    Some((inputs, outputs))
 }
 
 impl Node {
@@ -247,6 +276,12 @@ pub struct At {
     pub entry_name: u64,
     pub entry_body: u64,
     pub file_strings: u64,
+    /// A file's own header: its size, and where it has the counts of commands and nodes; the commands, then the node table,
+    /// follow it.
+    pub file_header: u64,
+    pub file_commands: u64,
+    pub file_nodes: u64,
+    pub command_size: u64,
     /// The offset of the file's parameter tables.
     pub file_parameters: u64,
     /// In a node's body: its parameters (base and count of its inputs, then outputs, for each type), its links (count and

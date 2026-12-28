@@ -2,6 +2,7 @@
 // node with its plugs, whether the driver has made it, its state word, and the nodes it is running marked. Read between frames, as the driver left them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -9,7 +10,7 @@ use dear_imgui_rs::Ui;
 
 use super::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, LogicContext, Node, Plug};
+use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, LogicContext, LogicFile, Node, Plug};
 
 /// The actor whose graph is read, and whether the window asked for it since the last read.
 static WATCHED: AtomicU64 = AtomicU64::new(0);
@@ -31,6 +32,62 @@ struct Snapshot {
 }
 
 static SNAPSHOT: Mutex<Option<Snapshot>> = Mutex::new(None);
+
+/// A logic file opened to look at, in place of the selected actor's graph until another is selected.
+struct Opened {
+    path: String,
+    /// None until read; empty where it could not be.
+    nodes: Option<Vec<Node>>,
+    /// The actor that was selected.
+    over: Option<u64>,
+}
+
+static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
+static SELECTED: AtomicU64 = AtomicU64::new(0);
+
+/// Opens the logic file a map file names by `path` in the window.
+pub fn open(path: &str) {
+    let file = super::links::graph_file(path);
+    let over = Some(SELECTED.load(Ordering::Relaxed)).filter(|&a| a != 0);
+    *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over });
+    crate::host::workspace::show(super::ui::AI_GRAPH);
+    crate::profile::game_thread::post_between_frames(move || {
+        let nodes = super::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
+        if let Some(o) = OPENED.lock().unwrap().as_mut().filter(|o| o.path == file) {
+            o.nodes = Some(nodes);
+        }
+    });
+}
+
+/// Draws the opened file, if one is.
+fn draw_opened(ui: &Ui, actor: Option<u64>) -> bool {
+    let mut opened = OPENED.lock().unwrap();
+    let Some(o) = opened.as_ref().filter(|o| o.over == actor) else {
+        *opened = None;
+        return false;
+    };
+    ui.text(o.path.rsplit('/').next().unwrap_or(&o.path));
+    ui.same_line();
+    if ui.small_button("Close") {
+        *opened = None;
+        return false;
+    }
+    match o.nodes.as_deref() {
+        None => ui.text_disabled("Reading."),
+        Some([]) => ui.text_disabled("This logic file could not be read."),
+        Some(nodes) => {
+            ui.text_disabled(format!("{} nodes. The file, not what runs.", nodes.len()));
+            if node_graph::available(CANVAS) {
+                let mut key = std::hash::DefaultHasher::new();
+                o.path.hash(&mut key);
+                node_graph::show(ui, CANVAS, key.finish(), &graph(nodes, false));
+            } else {
+                list(ui, nodes);
+            }
+        }
+    }
+    true
+}
 
 /// Between two frames, while the window is open: the watched actor's nodes.
 fn refresh() {
@@ -55,6 +112,10 @@ fn refresh() {
 }
 
 pub fn draw(ui: &Ui, actor: Option<u64>) {
+    SELECTED.store(actor.unwrap_or(0), Ordering::Relaxed);
+    if draw_opened(ui, actor) {
+        return;
+    }
     let Some(actor) = actor else {
         ui.text_disabled("Select an actor (World, or click it in the game).");
         return;
@@ -80,10 +141,7 @@ pub fn draw(ui: &Ui, actor: Option<u64>) {
     if as_text {
         for (i, nodes) in s.files.iter().enumerate() {
             heading(ui, i, nodes);
-            let mut shown = BTreeSet::new();
-            for root in roots(nodes) {
-                line(ui, nodes, root, 0, &mut shown);
-            }
+            list(ui, nodes);
         }
         return;
     }
@@ -98,7 +156,7 @@ pub fn draw(ui: &Ui, actor: Option<u64>) {
     }
     let Some(nodes) = s.files.get(file) else { return };
     heading(ui, file, nodes);
-    node_graph::show(ui, CANVAS, actor.rotate_left(8) ^ file as u64, &graph(nodes));
+    node_graph::show(ui, CANVAS, actor.rotate_left(8) ^ file as u64, &graph(nodes, true));
 }
 
 fn heading(ui: &Ui, i: usize, nodes: &[Node]) {
@@ -135,8 +193,9 @@ fn plug_label(k: usize, p: &Plug) -> String {
     if p.name.is_empty() { k.to_string() } else { p.name.clone() }
 }
 
-/// A file's nodes as a graph: a node per node with the inputs that are linked on its left and its plugs on its right.
-fn graph(nodes: &[Node]) -> Graph {
+/// A file's nodes as a graph: a node per node with the inputs that are linked on its left and its plugs on its right, and what
+/// each is doing where the file is one that runs (`live`).
+fn graph(nodes: &[Node], live: bool) -> Graph {
     let position: BTreeMap<u16, usize> = nodes.iter().enumerate().map(|(at, n)| (n.index, at)).collect();
     let mut g = Graph::default();
     let mut given: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -158,8 +217,8 @@ fn graph(nodes: &[Node]) -> Graph {
         }
         g.nodes.push(GNode {
             title: title(n),
-            detail: if n.created { format!("state {:#x}", n.state) } else { "not made".to_string() },
-            tone: if n.running { Tone::Active } else if n.created { Tone::Normal } else { Tone::Dim },
+            detail: if !live { String::new() } else if n.created { format!("state {:#x}", n.state) } else { "not made".to_string() },
+            tone: if n.running { Tone::Active } else if n.created || !live { Tone::Normal } else { Tone::Dim },
             ins,
             outs: n.plugs.iter().enumerate().map(|(k, p)| plug_label(k, p)).collect(),
             current_out: n.current_plug.map(usize::from),
@@ -183,6 +242,14 @@ fn roots(nodes: &[Node]) -> Vec<usize> {
         led_to.extend(n.plugs.iter().filter_map(|p| p.to).map(usize::from));
     }
     nodes.iter().filter(|n| !led_to.contains(&usize::from(n.index))).map(|n| usize::from(n.index)).collect()
+}
+
+/// The nodes as lines, each under the one whose plug leads to it.
+fn list(ui: &Ui, nodes: &[Node]) {
+    let mut shown = BTreeSet::new();
+    for root in roots(nodes) {
+        line(ui, nodes, root, 0, &mut shown);
+    }
 }
 
 /// A node's line, indented by its depth, and those of its children.
