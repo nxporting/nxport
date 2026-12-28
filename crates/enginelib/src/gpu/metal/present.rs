@@ -559,6 +559,7 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         tex_mem_report(g, pn);
         tex_backing_frame(g, pn);
         frame_history(g, pn, &src);
+        let shown = super::ui_dump::draw(g, &src);
         // --dump-frame=N or N,M,... writes the presented frame as /tmp/nxport_frame_N.ppm (nxport-builder ppm2png converts);
         // with --exit-on-dump the process exits after the last listed frame.
         let dump_frames: &[u64] = &crate::settings::get().dump.dump_frame;
@@ -580,7 +581,11 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
                 cb.commit();
                 cb.waitUntilCompleted();
             }
-            dump_ppm(&src, &format!("/tmp/nxport_frame_{}.ppm", pn));
+            let path = format!("/tmp/nxport_frame_{pn}.ppm");
+            match &shown {
+                Some(t) => write_ppm(t, &path, false),
+                None => dump_ppm(&src, &path),
+            }
             // --dump-mem=0xADDR:LEN[,..]: print guest memory as f32 once the frame's GPU work has completed.
             for &crate::settings::MemRange { addr, len } in &crate::settings::get().dump.dump_mem {
                 {
