@@ -399,6 +399,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             copied: [(0xa0, 4), (0xb0, 16), (0xc0, 16), (0x10c, 2), (0xf8, 8)],
             static_compound: 0x108,
             own_bodies: None,
+            flag_only_drawn: None,
         });
         // The scene file loader's delegate that fills a PreActor in from its entry (vtable main+0x575cdf0, its method
         // main+0x3d01298; entry: Translate +0, Rotate +0xc, Scale +0x18, Hash +0x38).

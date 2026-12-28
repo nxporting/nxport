@@ -36,6 +36,7 @@ pub mod pack_catalog;
 pub mod physics_draw;
 mod physics_params;
 pub mod picking;
+pub mod saved_additions;
 pub mod sculpt;
 pub mod session;
 pub mod systems;

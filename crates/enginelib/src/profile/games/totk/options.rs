@@ -19,9 +19,9 @@ crate::settings::group! {
         /// can recycle object instances while the frame being built still draws with them (a cliff flashing in front of
         /// Hateno for one frame when gliding toward it)
         placement_after_present: bool = true,
-        /// Experimental: with mouse look on, the mouse turns the camera and the bow's aim by exact angles (into the game's
-        /// own camera code) instead of moving the right stick. Can be switched while the game runs
-        exact_mouse_aim: bool = false,
+        /// With mouse look on, the mouse turns the camera and the bow's aim by exact angles (into the game's own camera
+        /// code), the same at every frame rate, instead of moving the right stick. Can be switched while the game runs
+        exact_mouse_aim: bool = true,
         /// Blood moons: the game's midnight ones and the ones it starts when it runs short of room (off: none start and
         /// the sky never turns red; hooked on 1.1.2 only, 1.0.0 always has them). Can be switched while the game runs
         blood_moons: bool = true,

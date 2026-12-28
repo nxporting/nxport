@@ -245,7 +245,7 @@ pub fn set_stick_tilt(on: bool) {
     crate::config::remember(|p| p.input.stick_tilt = Some(on));
 }
 
-/// TotK, experimental (totk.enhancements.exact_mouse_aim): mouse look turns the camera by exact angles, not the stick.
+/// TotK (totk.enhancements.exact_mouse_aim): mouse look turns the camera by exact angles, not the stick.
 pub fn exact_mouse_aim() -> bool {
     LIVE.exact_mouse_aim.load(Relaxed)
 }
