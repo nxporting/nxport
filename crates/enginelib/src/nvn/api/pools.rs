@@ -400,6 +400,31 @@ pub struct SamplerDesc {
     pub border_color: [f32; 4],
 }
 
+/// `d` as a rectangle texture is sampled: coordinates in texels, no mip filtering, wrap modes that repeat or mirror clamp
+/// to the edge (a mirror clamp to the border stays a border clamp), one filter for minification and magnification (the
+/// minifying one), no anisotropy, no depth comparison. Both host APIs demand exactly these of a sampler with unnormalized
+/// coordinates.
+pub fn rectangle_sampler(d: &SamplerDesc) -> SamplerDesc {
+    const CLAMP_TO_BORDER: i32 = 5;
+    const CLAMP_TO_EDGE: i32 = 7;
+    let wrap = |w: i32| if matches!(w, 4 | CLAMP_TO_BORDER) { CLAMP_TO_BORDER } else { CLAMP_TO_EDGE };
+    // Minification filters: 0 nearest, 1 linear, 2 / 4 nearest with a nearest / linear mip filter, 3 / 5 linear with one.
+    let filter = (d.min_filter & 1).min(1);
+    SamplerDesc {
+        min_filter: filter,
+        mag_filter: filter,
+        wrap_s: wrap(d.wrap_s),
+        wrap_t: wrap(d.wrap_t),
+        wrap_r: wrap(d.wrap_r),
+        compare_mode: 0,
+        max_anisotropy: 1.0,
+        lod_min: 0.0,
+        lod_max: 0.0,
+        lod_bias: 0.0,
+        ..*d
+    }
+}
+
 pub(crate) static POOL_SAMPLERS: std::sync::OnceLock<
     std::sync::Mutex<rustc_hash::FxHashMap<i32, SamplerDesc>>,
 > = std::sync::OnceLock::new();

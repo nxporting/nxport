@@ -121,7 +121,7 @@ struct ViewKey {
 #[derive(Default)]
 pub struct Textures {
     pub images: FxHashMap<Desc, Image>,
-    samplers: Vec<(SamplerDesc, vk::Sampler)>,
+    samplers: Vec<(SamplerDesc, bool, vk::Sampler)>,
     /// How many of them have a custom border color (at most Dev::custom_borders).
     custom_borders: u32,
     pub warned: std::collections::HashSet<String>,
@@ -1856,11 +1856,13 @@ impl Textures {
         Self::view(dev, img, declared, fmt, base_level, levels, base_layer, layers, swizzle, Some(aspect))
     }
 
-    /// `plain`: the draw keeps the game's anisotropy (gpu::sampler_anisotropy).
-    pub unsafe fn sampler(&mut self, dev: &Dev, d: &SamplerDesc, plain: bool) -> Option<vk::Sampler> {
+    /// `plain`: the draw keeps the game's anisotropy (gpu::sampler_anisotropy). `rect`: the texture is a rectangle
+    /// texture, sampled with unnormalized coordinates (nvn::api::rectangle_sampler).
+    pub unsafe fn sampler(&mut self, dev: &Dev, d: &SamplerDesc, plain: bool, rect: bool) -> Option<vk::Sampler> {
         // The anisotropy it draws with (the game's, or the setting's), in the cache's key.
-        let d = &SamplerDesc { max_anisotropy: crate::gpu::sampler_anisotropy(d, plain), ..*d };
-        if let Some((_, s)) = self.samplers.iter().find(|(k, _)| k == d) {
+        let d = SamplerDesc { max_anisotropy: crate::gpu::sampler_anisotropy(d, plain), ..*d };
+        let d = &if rect { crate::nvn::api::rectangle_sampler(&d) } else { d };
+        if let Some((_, _, s)) = self.samplers.iter().find(|(k, r, _)| k == d && *r == rect) {
             return Some(*s);
         }
         let (min, mip) = match d.min_filter {
@@ -1920,12 +1922,13 @@ impl Textures {
             .max_anisotropy(aniso)
             .compare_enable(d.compare_mode != 0)
             .compare_op(compare(d.compare_func))
-            .border_color(border);
+            .border_color(border)
+            .unnormalized_coordinates(rect);
         let mut color = vk::SamplerCustomBorderColorCreateInfoEXT::default().custom_border_color(vk::ClearColorValue { float32: d.border_color });
         let info = if custom { info.push_next(&mut color) } else { info };
         let s = dev.device.create_sampler(&info, None).ok()?;
         self.custom_borders += custom as u32;
-        self.samplers.push((*d, s));
+        self.samplers.push((*d, rect, s));
         Some(s)
     }
 

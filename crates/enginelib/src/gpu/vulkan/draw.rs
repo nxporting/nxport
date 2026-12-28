@@ -1727,11 +1727,13 @@ impl Ctx {
         let (tex_id, sampler_id) = ((h & 0xFFFFF) as i32, ((h >> 20) & 0xFFF) as i32);
         let mut image = vk::Image::null();
         let mut one_level = false;
+        let mut rect = false;
         let mut feedback = false;
         let mut twin = false;
         let view = crate::nvn::api::lookup_pool_texture(tex_id).and_then(|(obj, view)| {
             let (_, mut t) = crate::nvn::api::texture_snapshot(obj)?;
             one_level = t.levels <= 1;
+            rect = t.target == crate::nvn::layout::NVN_TARGET_RECTANGLE;
             // Depth comparison of a colour texture: its memory read as depth (layout::depth_twin), which is what the
             // console compares; a depth texture over the same memory is that image.
             let mut colour = None;
@@ -1763,7 +1765,7 @@ impl Ctx {
             self.tex.sampled_view(&self.dev, &t, view.as_ref(), declared)
         });
         // Textures with one mip level and blended draws keep the game's anisotropy (gpu::sampler_anisotropy).
-        let sampler = crate::nvn::api::lookup_pool_sampler(sampler_id).and_then(|d| self.tex.sampler(&self.dev, &d, blended || one_level));
+        let sampler = crate::nvn::api::lookup_pool_sampler(sampler_id).and_then(|d| self.tex.sampler(&self.dev, &d, blended || one_level, rect));
         let r = (view.unwrap_or(vk::ImageView::null()), sampler.unwrap_or(self.default_sampler));
         // A depth twin is checked at each binding: its colour image may be drawn again between two draws.
         if !feedback && !twin {
@@ -1859,8 +1861,10 @@ impl Ctx {
         let mut image = vk::Image::null();
         let mut place = None;
         let mut fb_view = None;
+        let mut rect = false;
         let view = crate::nvn::api::lookup_pool_texture(tex_id).and_then(|(obj, view)| {
             let (_, t) = crate::nvn::api::texture_snapshot(obj)?;
+            rect = t.target == crate::nvn::layout::NVN_TARGET_RECTANGLE;
             let own = super::texture::Desc::of(&t);
             place = Some((own, self.tex.locate_desc(&own)));
             image = self.tex.get(&self.dev, &t)?.0.image;
@@ -1870,7 +1874,7 @@ impl Ctx {
             self.tex.sampled_view(&self.dev, &t, view.as_ref(), declared)
         });
         // The game's anisotropy: a pool slot's word serves every draw, blended or not (gpu::sampler_anisotropy).
-        let sampler = crate::nvn::api::lookup_pool_sampler(sampler_id).and_then(|d| self.tex.sampler(&self.dev, &d, true)).unwrap_or(self.default_sampler);
+        let sampler = crate::nvn::api::lookup_pool_sampler(sampler_id).and_then(|d| self.tex.sampler(&self.dev, &d, true, rect)).unwrap_or(self.default_sampler);
         let mut slots = match self.bl.take() {
             Some(s) => s,
             None => crate::gpu::vulkan::bindless::Slots::new(&self.dev, self.default_sampler),

@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -37,6 +37,7 @@ const TRIANGLES: i32 = 4;
 const LINES: i32 = 1;
 const LINE_STRIP: i32 = 3;
 const TARGET_2D: i32 = 1;
+const TARGET_RECTANGLE: i32 = crate::nvn::layout::NVN_TARGET_RECTANGLE;
 const TARGET_2D_MULTISAMPLE: i32 = crate::nvn::layout::NVN_TARGET_2D_MULTISAMPLE;
 const TEXTURE_COMPRESSIBLE: i32 = 0x8;
 const STAGE_FRAGMENT: i32 = 1;
@@ -1641,6 +1642,41 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             e.draw(p, &uv_quad(-0.95, -0.95, -0.05, 0.95));
             cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, final_shown);
             e.draw(p, &uv_quad(0.05, -0.95, 0.95, 0.95));
+            e.end();
+            (t, vec![])
+        }
+        // A rectangle texture is read with coordinates in texels, one level, and wrap modes that clamp: nearest and linear
+        // filtering, repeat and mirrored repeat (clamp), a mip filter (none), the border.
+        "rectangle" => {
+            let src = e.texture_with(8, 8, RGBA8, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_RECTANGLE));
+            let texels: Vec<u8> = (0..64u32)
+                .flat_map(|i| [(i % 8 * 32) as u8, (i / 8 * 32) as u8, if (i % 8 + i / 8) % 2 == 0 { 255 } else { 0 }, 255])
+                .collect();
+            e.fill(src, &texels);
+            // One of the three border colors every API has (MoltenVK has no others).
+            let border = [0.0, 0.0, 0.0, 1.0];
+            // (wrap, filters, texel range)
+            let cases = [
+                ([0, 0, 0], (0, 0), (0.0, 8.0)),
+                ([7, 7, 7], (1, 1), (-2.0, 10.0)),
+                ([1, 1, 1], (0, 0), (-2.0, 10.0)),
+                ([6, 6, 6], (0, 0), (-2.0, 10.0)),
+                ([7, 7, 7], (5, 1), (0.0, 8.0)),
+                ([5, 5, 5], (0, 0), (-2.0, 10.0)),
+            ];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            for (i, &(wrap, filters, (a, b))) in cases.iter().enumerate() {
+                let handle = e.sampled_filtered(src, wrap, border, filters);
+                let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &quad_uv(x, y, x + 0.6, y + 0.85, a, b));
+            }
             e.end();
             (t, vec![])
         }

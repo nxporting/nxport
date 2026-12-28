@@ -1096,7 +1096,7 @@ impl Gfx {
                     let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                     let sampler = r
                         .3
-                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
+                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code, super::is_rectangle(&tex)))
                         .or_else(|| self.default_sampler(&mut *env.sh));
                     // Tiny kernels take the sampler as a parameter at the texture's binding (index line `tks`).
                     if let (Some(r), Some(s)) = (env.cx.ec.rec.as_mut(), sampler.as_ref()) {
@@ -1510,7 +1510,7 @@ impl Gfx {
                 }
                 let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                 let sampler = sampler_id
-                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
+                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code, super::is_rectangle(&tex)))
                     .or_else(|| self.default_sampler(&mut *env.sh));
                 if is_vs {
                     if let Some(i) = texture_slot(tb.binding as usize) {

@@ -287,6 +287,7 @@ impl Gfx {
             ));
         }
         let tex = self.device.newTextureWithDescriptor(&desc)?;
+        set_rectangle(&tex, t.target == crate::nvn::layout::NVN_TARGET_RECTANGLE);
         if crate::gpu::scale::factor() > 1 {
             set_tex_scale(&tex, scale as u32);
             if let Some(old) = tc.demoted.remove(&(t.storage as usize)) {
@@ -1637,6 +1638,30 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
     }
     tc.desc_used.retain(|k, _| tc.tex_by_desc.contains_key(k));
     tc.bound_at.retain(|_, &mut f| f + UNSHARED_AGE >= frame);
+}
+
+/// Metal textures made for rectangle textures, by storage id.
+static RECT_TEXTURES: std::sync::Mutex<Option<rustc_hash::FxHashSet<u64>>> = std::sync::Mutex::new(None);
+static RECT_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Records whether a new texture is a rectangle texture (an earlier texture's entry at the same address goes).
+fn set_rectangle(t: &Tex, rect: bool) {
+    if !rect && RECT_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let mut m = RECT_TEXTURES.lock().unwrap();
+    let m = m.get_or_insert_with(Default::default);
+    if rect {
+        m.insert(storage_id(t));
+    } else {
+        m.remove(&storage_id(t));
+    }
+    RECT_COUNT.store(m.len(), Ordering::Relaxed);
+}
+
+/// Whether a Metal texture (or a view of it) stands for a rectangle texture: its samplers take unnormalized coordinates.
+pub(crate) fn is_rectangle(t: &Tex) -> bool {
+    RECT_COUNT.load(Ordering::Relaxed) != 0 && RECT_TEXTURES.lock().unwrap().as_ref().is_some_and(|m| m.contains(&storage_id(t)))
 }
 
 /// Identity of a texture's storage: a view's parent, else the texture itself.

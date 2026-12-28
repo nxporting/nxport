@@ -7,12 +7,14 @@ impl Gfx {
     /// `plain`: the draw keeps the game's anisotropy (a texture with one mip level, or a blended draw; see
     /// gpu::sampler_anisotropy). `emulated`: the stage that samples it has the border emulation, so an emulated border
     /// color is left to the shader (the sampler's border is transparent black); else Metal's nearest fixed color.
+    /// `rect`: the texture is a rectangle texture (unnormalized coordinates, see nvn::api::rectangle_sampler).
     pub(crate) fn sampler_state(
         &self,
         sh: &mut SharedCaches,
         id: i32,
         plain: bool,
         emulated: bool,
+        rect: bool,
     ) -> Option<Retained<ProtocolObject<dyn MTLSamplerState>>> {
         // Per-thread memo by sampler id while no sampler was registered since (nvn::api::samplers_gen): the pool lookup
         // takes a global lock per texture binding. --no-sampler-memo / --replay-ab-sampler (side B): off.
@@ -21,11 +23,13 @@ impl Gfx {
                 std::cell::RefCell::new(((0, 0), HashMap::default()));
         }
         let gen = (crate::nvn::api::samplers_gen(), crate::gpu::anisotropy());
+        // Rectangle samplers are cached under the complement of their id.
+        let key_id = if rect { !id } else { id };
         {
             if let Some(s) = MEMO.with(|m| {
                 let m = m.borrow();
                 if m.0 == gen {
-                    m.1.get(&(id, plain, emulated)).cloned()
+                    m.1.get(&(key_id, plain, emulated)).cloned()
                 } else {
                     None
                 }
@@ -33,7 +37,7 @@ impl Gfx {
                 return Some(s);
             }
         }
-        let r = self.sampler_state_slow(sh, id, plain, emulated);
+        let r = self.sampler_state_slow(sh, id, plain, emulated, rect);
         if let Some(x) = &r {
             MEMO.with(|m| {
                 let mut m = m.borrow_mut();
@@ -41,7 +45,7 @@ impl Gfx {
                     m.1.clear();
                     m.0 = gen;
                 }
-                m.1.insert((id, plain, emulated), x.clone());
+                m.1.insert((key_id, plain, emulated), x.clone());
             });
         }
         r
@@ -53,21 +57,28 @@ impl Gfx {
         id: i32,
         plain: bool,
         emulated: bool,
+        rect: bool,
     ) -> Option<Retained<ProtocolObject<dyn MTLSamplerState>>> {
+        let key_id = if rect { !id } else { id };
         let desc = crate::nvn::api::lookup_pool_sampler(id)?;
         let border_color = if emulated && border_emulated(&desc) { [0.0; 4] } else { desc.border_color };
         let desc = crate::nvn::api::SamplerDesc { max_anisotropy: crate::gpu::sampler_anisotropy(&desc, plain), border_color, ..desc };
-        if let Some((d, s)) = sh.samplers.get(&(id, plain, emulated)) {
+        let desc = if rect { crate::nvn::api::rectangle_sampler(&desc) } else { desc };
+        if let Some((d, s)) = sh.samplers.get(&(key_id, plain, emulated)) {
             if *d == desc {
                 return Some(s.clone());
             }
         }
-        if let Some((_, s)) = sh.sampler_states.iter().find(|(d, _)| *d == desc) {
-            let s = s.clone();
-            sh.samplers.insert((id, plain, emulated), (desc, s.clone()));
-            return Some(s);
+        // A rectangle sampler is another object than a normal one of the same descriptor: they are not shared.
+        if !rect {
+            if let Some((_, s)) = sh.sampler_states.iter().find(|(d, _)| *d == desc) {
+                let s = s.clone();
+                sh.samplers.insert((key_id, plain, emulated), (desc, s.clone()));
+                return Some(s);
+            }
         }
         let sd = MTLSamplerDescriptor::new();
+        sd.setNormalizedCoordinates(!rect);
         let (min_linear, mip) = match desc.min_filter {
             0 => (false, MTLSamplerMipFilter::NotMipmapped),
             1 => (true, MTLSamplerMipFilter::NotMipmapped),
@@ -110,8 +121,10 @@ impl Gfx {
         });
         sd.setSupportArgumentBuffers(true); // samplers 16+ are passed by handle (see bind_extra_samplers)
         let s = self.device.newSamplerStateWithDescriptor(&sd)?;
-        sh.samplers.insert((id, plain, emulated), (desc, s.clone()));
-        sh.sampler_states.push((desc, s.clone()));
+        sh.samplers.insert((key_id, plain, emulated), (desc, s.clone()));
+        if !rect {
+            sh.sampler_states.push((desc, s.clone()));
+        }
         Some(s)
     }
 
