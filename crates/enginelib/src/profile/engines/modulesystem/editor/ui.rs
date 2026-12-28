@@ -1440,7 +1440,11 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     // Each scene's environment: switch it to one of its env sets, as the game does.
     for (scene, label, sets, choice, _) in &mut st.env_scenes {
         let names: Vec<&str> = sets.iter().map(|(_, n)| n.as_str()).collect();
-        ui.combo_simple_string(format!("{label} environment##env{scene}"), choice, &names);
+        let label = format!("{label} environment");
+        let style = ui.clone_style();
+        let beside = ui.calc_text_size(&label)[0] + ui.calc_text_size("Apply")[0] + 2.0 * style.frame_padding()[0] + style.item_inner_spacing()[0] + style.item_spacing()[0];
+        ui.set_next_item_width(-beside);
+        ui.combo_simple_string(format!("{label}##env{scene}"), choice, &names);
         ui.same_line();
         if ui.button(format!("Apply##env{scene}")) {
             if let Some(&(index, _)) = sets.get(*choice) {
