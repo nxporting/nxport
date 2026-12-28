@@ -179,7 +179,8 @@ pub(crate) fn guest_memory_released(addr: usize, size: usize) {
     bump_pools_gen();
 }
 
-/// Released ranges for the texture cache (metal::sweep_shared_storage), separate from the buffer cache's list.
+/// Released ranges for the texture caches (metal::sweep_shared_storage, vulkan Textures::sweep), separate from the buffer
+/// cache's list.
 pub(crate) static TEX_RELEASED: StdMutex<Vec<(usize, usize)>> = StdMutex::new(Vec::new());
 
 /// Ranges released since the texture cache last looked.
