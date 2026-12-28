@@ -34,6 +34,8 @@ pub struct Field {
     pub name: usize,
     pub at: u64,
     pub kind: Kind,
+    /// The byte (in the object) that tells the game the object has its own value, not its parent's; set when a value is changed.
+    pub set: Option<u64>,
 }
 
 /// A list of records the object keeps, each with a name string (a pointer at `label`) and its own numbers; `live` are
@@ -47,10 +49,30 @@ pub struct Table {
     pub live: &'static [(&'static str, u64)],
 }
 
+/// Where a system's object is: the pointer reached by following `steps` (the pointer at each offset from the one before),
+/// from the system's module or from the static at main + `global`.
+pub enum Object {
+    Module(&'static [u64]),
+    Static { global: usize, steps: &'static [u64] },
+}
+
+impl Object {
+    fn find(&self, module: u64) -> Option<u64> {
+        let (mut at, steps) = match self {
+            Object::Module(steps) => (module, *steps),
+            Object::Static { global, steps } => (read_u64(in_main(*global))?, *steps),
+        };
+        for step in steps {
+            at = read_u64(at.checked_add(*step)?)?;
+        }
+        Some(at).filter(|&o| o != 0)
+    }
+}
+
 /// A system's own settings: numbers its object (at `object` in the module) took from its parameter file and goes by.
 pub struct Settings {
     pub class: usize,
-    pub object: u64,
+    pub object: Object,
     pub fields: &'static [Field],
     pub tables: &'static [Table],
 }
@@ -65,8 +87,12 @@ fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
         Kind::F32 => {
             if let Some(mut v) = read_f32(at) {
                 if ui.drag_float(&label, &mut v) && v.is_finite() {
+                    let set = field.set.map(|f| base + f);
                     crate::profile::game_thread::post(move || {
                         write_f32(at, v);
+                        if let Some(set) = set {
+                            write_u8(set, 1);
+                        }
                     });
                 }
             }
@@ -97,7 +123,7 @@ fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
 /// The settings of the system `s`, to change while the game runs.
 fn settings(ui: &Ui, s: &System) {
     let Some(of) = SETTINGS.get().and_then(|all| all.iter().find(|x| x.class == s.class)) else { return };
-    let Some(object) = read_u64(s.module + of.object).filter(|&o| o != 0) else { return };
+    let Some(object) = of.object.find(s.module) else { return };
     ui.separator();
     ui.text_disabled("Settings (until the game is closed)");
     for field in of.fields {
