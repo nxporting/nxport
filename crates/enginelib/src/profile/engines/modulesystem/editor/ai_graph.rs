@@ -38,18 +38,16 @@ struct Opened {
     path: String,
     /// None until read; empty where it could not be.
     nodes: Option<Vec<Node>>,
-    /// The actor that was selected.
-    over: Option<u64>,
+    /// The actor selected when the window first showed it, if one was. None until then.
+    over: Option<Option<u64>>,
 }
 
 static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
-static SELECTED: AtomicU64 = AtomicU64::new(0);
 
 /// Opens the logic file a map file names by `path` in the window.
 pub fn open(path: &str) {
     let file = super::links::graph_file(path);
-    let over = Some(SELECTED.load(Ordering::Relaxed)).filter(|&a| a != 0);
-    *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over });
+    *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over: None });
     crate::host::workspace::show(super::ui::AI_GRAPH);
     crate::profile::game_thread::post_between_frames(move || {
         let nodes = super::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
@@ -62,7 +60,7 @@ pub fn open(path: &str) {
 /// Draws the opened file, if one is.
 fn draw_opened(ui: &Ui, actor: Option<u64>) -> bool {
     let mut opened = OPENED.lock().unwrap();
-    let Some(o) = opened.as_ref().filter(|o| o.over == actor) else {
+    let Some(o) = opened.as_mut().and_then(|o| (*o.over.get_or_insert(actor) == actor).then_some(o)) else {
         *opened = None;
         return false;
     };
@@ -112,7 +110,6 @@ fn refresh() {
 }
 
 pub fn draw(ui: &Ui, actor: Option<u64>) {
-    SELECTED.store(actor.unwrap_or(0), Ordering::Relaxed);
     if draw_opened(ui, actor) {
         return;
     }
