@@ -364,6 +364,9 @@ impl Gfx {
             if vertex_format(a.format).is_none() {
                 continue; // read as the default attribute
             }
+            if packed_integers(a.format).is_some() {
+                decline!("attribute {} of packed integers", loc);
+            }
             let div = st.vertex_streams.get(a.stream).map_or(0, |b| b >> 32);
             if a.stream > 1 || (indexed && a.stream != 0) || div != 0 {
                 decline!("attribute {} in stream {} (divisor {})", loc, a.stream, div);

@@ -643,8 +643,9 @@ impl Gfx {
                     // Repacked streams are cached by source range and layout (mostly static meshes). An entry covers the whole stream, so every draw from it
                     // shares one copy, and is validated by a hash of the source bytes once per frame. A changed
                     // stream gets a new buffer: one the GPU may still read is never rewritten.
-                    let layout_sig = copies.iter().fold(ns as u64, |h, &(a, b, c)| {
-                        (h ^ ((a as u64) << 32 | (b as u64) << 16 | c as u64))
+                    let layout_sig = copies.iter().fold(ns as u64, |h, c| {
+                        let unpack = c.unpack.map_or(0, |signed| 1 + signed as u64);
+                        (h ^ (unpack << 60 | (c.from as u64) << 32 | (c.to as u64) << 16 | c.len as u64))
                             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                     });
                     let key = (addr as u64, size, stride, layout_sig);
@@ -700,7 +701,7 @@ impl Gfx {
                             // Fixed-size unaligned moves: a memcpy call per attribute per vertex would dominate this loop.
                             let base = addr as usize as *const u8;
                             let o = out.as_mut_ptr();
-                            for &(src, dst, len) in copies {
+                            for &RepackCopy { from: src, to: dst, len, unpack } in copies {
                                 let mut from = src;
                                 let mut to = dst;
                                 for _ in 0..cap {
@@ -709,6 +710,8 @@ impl Gfx {
                                     }
                                     let (s, d) = (base.add(from), o.add(to));
                                     match len {
+                                        _ if unpack.is_some() => (d as *mut u64)
+                                            .write_unaligned(unpack_integers((s as *const u32).read_unaligned(), unpack == Some(true))),
                                         4 => (d as *mut u32)
                                             .write_unaligned((s as *const u32).read_unaligned()),
                                         8 => (d as *mut u64)

@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -1398,6 +1398,41 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                     state::hle_nvnVertexAttribStateSetFormat(one as *mut _, RGBA32F, 0);
                     cmd::hle_nvnCommandBufferBindVertexAttribState(e.cmd, 1, one as *const u32);
                 }
+                cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, 6);
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Integers of 10, 10, 10 and 2 bits a vertex attribute reads as floats: unsigned (1, 0, 1, 3) left, a magenta quad,
+        // signed (1, -1, 0, 1) right, a red one.
+        "packed_integer_attributes" => {
+            const RGB10A2_UI2F: i32 = 107;
+            const RGB10A2_I2F: i32 = 108;
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.2, 0.2, 0.2, 0.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, p, STAGES_VERTEX_FRAGMENT);
+            for (x, format, n) in [(-0.9, RGB10A2_UI2F, 1u32 | 1 << 20 | 3 << 30), (0.1, RGB10A2_I2F, 1 | 1023 << 10 | 1 << 30)] {
+                let v = quad(x, -0.9, x + 0.8, 0.9, 0.0, [0.0; 4]);
+                let bytes: Vec<u8> = v.iter().flat_map(|v| [v[0].to_bits(), v[1].to_bits(), v[2].to_bits(), v[3].to_bits(), n]).flat_map(u32::to_le_bytes).collect();
+                let addr = e.data(&bytes, 0x100);
+                let attribs = e.alloc(0x40) as *mut state::VertexAttribState;
+                for (i, format, at) in [(0, RGBA32F, 0), (1, format, 16)] {
+                    let a = attribs.add(i);
+                    state::hle_nvnVertexAttribStateSetDefaults(a);
+                    state::hle_nvnVertexAttribStateSetFormat(a, format, at);
+                    state::hle_nvnVertexAttribStateSetStreamIndex(a, 0);
+                }
+                cmd::hle_nvnCommandBufferBindVertexAttribState(e.cmd, 2, attribs as *const u32);
+                let stream = e.alloc(0x40) as *mut state::VertexStreamState;
+                state::hle_nvnVertexStreamStateSetDefaults(stream);
+                state::hle_nvnVertexStreamStateSetStride(stream, 20);
+                cmd::hle_nvnCommandBufferBindVertexStreamState(e.cmd, 1, stream as *const u64);
+                cmd::hle_nvnCommandBufferBindVertexBuffer(e.cmd, 0, addr as u64, bytes.len());
                 cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, 6);
             }
             e.end();
