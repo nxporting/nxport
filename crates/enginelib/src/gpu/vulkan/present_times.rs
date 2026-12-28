@@ -77,8 +77,21 @@ fn run(wait: &ash::khr::present_wait::Device, shared: &Shared) {
             }
         };
         // SAFETY: the swapchain lives until `forget`, which waits for `waiting` to be cleared.
-        let shown = unsafe { wait.wait_for_present(chain, id, TIMEOUT_NS) }.is_ok().then(Instant::now);
-        state.lock().unwrap().waiting = None;
+        let wait_for = |ns: u64| unsafe { wait.wait_for_present(chain, id, ns) };
+        // A frame that was on the screen before the wait began got there at a time nobody saw.
+        let result = match wait_for(0) {
+            Err(vk::Result::TIMEOUT) => wait_for(TIMEOUT_NS),
+            _ => Err(vk::Result::NOT_READY),
+        };
+        let shown = result.is_ok().then(Instant::now);
+        {
+            let mut s = state.lock().unwrap();
+            s.waiting = None;
+            // Nothing is being shown: the frames queued meanwhile are not waited for one by one.
+            if result == Err(vk::Result::TIMEOUT) {
+                s.queue.clear();
+            }
+        }
         changed.notify_all();
         let gap = match (last, shown) {
             (Some((before, at)), Some(now)) if before + 1 == id => Some(now.duration_since(at).as_secs_f64()),
