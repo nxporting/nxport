@@ -11,7 +11,7 @@ use dear_imgui_rs::Ui;
 use super::browse;
 use crate::profile::engines::modulesystem::engine::module::module_system::{Module, ModuleSystem};
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
-use crate::guest::memory::{read_f32, read_u64, write_f32};
+use crate::guest::memory::{read_f32, read_u32, read_u64, read_u8, write_f32, write_u32, write_u8};
 use crate::profile::given::{in_main, Given};
 
 /// English names of systems and components whose own are not, by class (main + the place of its method table).
@@ -21,28 +21,133 @@ pub static ENGLISH: Given<&'static [(usize, &'static str)]> = Given::new();
 /// of the systems that something of their own stops.
 pub static STOPS: Given<&'static [(usize, &'static CStr)]> = Given::new();
 
-/// A system's own settings: numbers its object (at `object` in the module) took from its parameter file and goes by, each with
-/// the game's name for it (a string at main + `name`) and its place in the object.
+/// How a setting is stored.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    F32,
+    S32,
+    Bool,
+}
+
+/// One number of an object: the game's name for it (a string at main + `name`) and its place in the object.
+pub struct Field {
+    pub name: usize,
+    pub at: u64,
+    pub kind: Kind,
+    /// The byte (in the object) that tells the game the object has its own value, not its parent's; set when a value is changed.
+    pub set: Option<u64>,
+}
+
+/// A list of records the object keeps, each with a name string (a pointer at `label`) and its own numbers; `live` are
+/// numbers the game only counts there (shown, not changed), by our own label.
+pub struct Table {
+    /// Where the count (u32) is, and the record array (pointer, 8 further), in the object.
+    pub at: u64,
+    pub stride: u64,
+    pub label: u64,
+    pub fields: &'static [Field],
+    pub live: &'static [(&'static str, u64)],
+}
+
+/// Where a system's object is: the pointer reached by following `steps` (the pointer at each offset from the one before),
+/// from the system's module or from the static at main + `global`.
+pub enum Object {
+    Module(&'static [u64]),
+    Static { global: usize, steps: &'static [u64] },
+}
+
+impl Object {
+    fn find(&self, module: u64) -> Option<u64> {
+        let (mut at, steps) = match self {
+            Object::Module(steps) => (module, *steps),
+            Object::Static { global, steps } => (read_u64(in_main(*global))?, *steps),
+        };
+        for step in steps {
+            at = read_u64(at.checked_add(*step)?)?;
+        }
+        Some(at).filter(|&o| o != 0)
+    }
+}
+
+/// A system's own settings: numbers its object (at `object` in the module) took from its parameter file and goes by.
 pub struct Settings {
     pub class: usize,
-    pub object: u64,
-    pub fields: &'static [(usize, u64)],
+    pub object: Object,
+    pub fields: &'static [Field],
+    pub tables: &'static [Table],
 }
 
 pub static SETTINGS: Given<&'static [Settings]> = Given::new();
 
+fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
+    let Some(name) = crate::guest::memory::read_cstr(in_main(field.name), 64) else { return };
+    let at = base + field.at;
+    let label = format!("{name}##{id}");
+    match field.kind {
+        Kind::F32 => {
+            if let Some(mut v) = read_f32(at) {
+                if ui.drag_float(&label, &mut v) && v.is_finite() {
+                    let set = field.set.map(|f| base + f);
+                    crate::profile::game_thread::post(move || {
+                        write_f32(at, v);
+                        if let Some(set) = set {
+                            write_u8(set, 1);
+                        }
+                    });
+                }
+            }
+        }
+        Kind::S32 => {
+            if let Some(v) = read_u32(at) {
+                let mut v = v as i32;
+                if ui.drag_int(&label, &mut v) {
+                    crate::profile::game_thread::post(move || {
+                        write_u32(at, v as u32);
+                    });
+                }
+            }
+        }
+        Kind::Bool => {
+            if let Some(v) = read_u8(at) {
+                let mut on = v != 0;
+                if ui.checkbox(&label, &mut on) {
+                    crate::profile::game_thread::post(move || {
+                        write_u8(at, on as u8);
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// The settings of the system `s`, to change while the game runs.
 fn settings(ui: &Ui, s: &System) {
     let Some(of) = SETTINGS.get().and_then(|all| all.iter().find(|x| x.class == s.class)) else { return };
-    let Some(object) = read_u64(s.module + of.object).filter(|&o| o != 0) else { return };
+    let Some(object) = of.object.find(s.module) else { return };
     ui.separator();
     ui.text_disabled("Settings (until the game is closed)");
-    for &(name, at) in of.fields {
-        let (Some(name), Some(mut value)) = (crate::guest::memory::read_cstr(in_main(name), 64), read_f32(object + at)) else { continue };
-        if ui.drag_float(&name, &mut value) && value.is_finite() {
-            crate::profile::game_thread::post(move || {
-                write_f32(object + at, value);
-            });
+    for field in of.fields {
+        edit(ui, field, object, "f");
+    }
+    for (t, table) in of.tables.iter().enumerate() {
+        let (Some(count), Some(array)) = (read_u32(object + table.at), read_u64(object + table.at + 8)) else { continue };
+        if array == 0 {
+            continue;
+        }
+        for i in 0..count as u64 {
+            let record = array + i * table.stride;
+            let name = read_u64(record + table.label).and_then(|p| crate::guest::memory::read_cstr(p, 96)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Group {}", i + 1));
+            if ui.collapsing_header(format!("{name}##t{t}r{i}"), dear_imgui_rs::TreeNodeFlags::empty()) {
+                let id = format!("t{t}r{i}");
+                for field in table.fields {
+                    edit(ui, field, record, &id);
+                }
+                for &(label, at) in table.live {
+                    if let Some(v) = read_u32(record + at) {
+                        ui.text_disabled(format!("{label}: {v}"));
+                    }
+                }
+            }
         }
     }
 }
