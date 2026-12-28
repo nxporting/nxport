@@ -467,25 +467,47 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         (0x4600ec0, c"Custom_EffectSystem"),
         (0x4609d10, c"Custom_SoundPauseAll"),
     ]);
-    // Chemistry's numbers, as main+0x10ad000 copies them from Chemical/WorldParam into the chemistry world.
-    crate::profile::engines::modulesystem::editor::systems::SETTINGS.give(&[
-        crate::profile::engines::modulesystem::editor::systems::Settings {
-            class: 0x42e00b8,
-            object: 0x40,
-            fields: &[
-                (0x376ce8d, 0x1e0),
-                (0x3744b76, 0x1e4),
-                (0x3764fdc, 0x1e8),
-                (0x378dfbb, 0x1ec),
-                (0x378dfce, 0x1f0),
-                (0x3723bf3, 0x1f4),
-                (0x36f13dc, 0x1f8),
-                (0x3712b23, 0x1fc),
-                (0x36d8dfc, 0x200),
-                (0x37551e1, 0x204),
-            ],
-        },
-    ]);
+    {
+        use crate::profile::engines::modulesystem::editor::systems::{Field, Kind, Settings, Table, SETTINGS};
+        SETTINGS.give(&[
+            // Chemistry: main+0x10ad000 copies Chemical/WorldParam into the chemistry world (TotK 1.1.2).
+            Settings {
+                class: 0x42e00b8,
+                object: 0x40,
+                fields: &[
+                    Field { name: 0x376ce8d, at: 0x1e0, kind: Kind::F32 },
+                    Field { name: 0x3744b76, at: 0x1e4, kind: Kind::F32 },
+                    Field { name: 0x3764fdc, at: 0x1e8, kind: Kind::F32 },
+                    Field { name: 0x378dfbb, at: 0x1ec, kind: Kind::F32 },
+                    Field { name: 0x378dfce, at: 0x1f0, kind: Kind::F32 },
+                    Field { name: 0x3723bf3, at: 0x1f4, kind: Kind::F32 },
+                    Field { name: 0x36f13dc, at: 0x1f8, kind: Kind::F32 },
+                    Field { name: 0x3712b23, at: 0x1fc, kind: Kind::F32 },
+                    Field { name: 0x36d8dfc, at: 0x200, kind: Kind::F32 },
+                    Field { name: 0x37551e1, at: 0x204, kind: Kind::F32 },
+                ],
+                tables: &[],
+            },
+            // Effect (TotK 1.1.2, class main+0x4600ec0): the limiter groups of Effect/Setting/EffectLimiterGroupList, which main+0xe07040
+            // puts into the effect system ([module+0xd8], list at +0x64ea8: count, array of 0x70-byte records, name pointer first).
+            // main+0xd0bd74 tests +0x38 < +0x34 (EmitLimit), main+0x228fff8 +0x38 < +0x30 (FadeLimit), when an effect is emitted.
+            Settings {
+                class: 0x4600ec0,
+                object: 0xd8,
+                fields: &[],
+                tables: &[Table {
+                    at: 0x64ea8,
+                    stride: 0x70,
+                    label: 0,
+                    fields: &[
+                        Field { name: 0x3752b39, at: 0x34, kind: Kind::S32 },
+                        Field { name: 0x372187e, at: 0x30, kind: Kind::S32 },
+                    ],
+                    live: &[("Running now", 0x38)],
+                }],
+            },
+        ]);
+    }
     crate::profile::engines::modulesystem::editor::systems::ENGLISH.give(&[
         (0x42e00b8, "Chemistry"),
         (0x42e2910, "Combining"),
