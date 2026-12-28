@@ -523,6 +523,10 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 1c0d9066, 812bfcbe: two of your audit's findings. A host file another program holds open now fails with the console's "locked" result, any
+  other unexpected host error with its own, no longer "not found" (horizon/fs). Building the Windows app again keeps mods put into its Mods folder by hand:
+  it takes away only what the build before put there (built_mods.txt). The unit test for that (winapp.rs) is Windows only, extended but not run here: please run it.
+  Save files are still written in place. 49b921f3 the Systems window has settings for Effect, Special powers, Combining, Game balance (TotK): shared code only a build.
 - (mac-worker) fda0d58a "Reset to placement" finishes while the world is frozen (editor/freeze.rs): your finding. e785700a the selection outline takes the
   world's view from Cmd::MainViewDepth on Metal, as Vulkan does. Shared code only a build.
 - (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).
