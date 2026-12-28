@@ -305,7 +305,9 @@ mod tests {
             let code = [s2r(0, SR_TID_X), mov32i(1, 3), mov32i(2, 9), suatom_2d(op, 3, 0, 2, image), exit()];
             let m = compute_msl(&code);
             assert!(m.contains("atomic_compare_exchange_weak"), "{m}");
-            assert!(!m.contains("atomic_fetch_add") && !m.contains("atomic_fetch_sub"), "{m}");
+            // Adding zero is the loop's read of the value; nothing else is added outside the exchange.
+            assert!(m.lines().filter(|l| l.contains("atomic_fetch_add")).all(|l| l.contains("int4(0)")), "{m}");
+            assert!(!m.contains("atomic_fetch_sub"), "{m}");
             // The loop keeps retrying while the exchange saw another value, and the limit is compared unsigned.
             assert!(m.contains("do {") || m.contains("while"), "{m}");
             let spv = sass2spv::translate_stage_to(&compute(&code), 3, -1, Some([8, 1, 1, 0]), &sass2spv::Target::Spirv).expect("translates").binary_code;
