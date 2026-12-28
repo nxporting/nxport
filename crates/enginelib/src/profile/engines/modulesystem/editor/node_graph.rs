@@ -1,6 +1,6 @@
 // Node graphs in the editor's windows: boxes with inputs on the left and outputs on the right, links, pan and zoom (the node
 // editor of host/node_canvas). A window gives its graph as nodes and links; graph_layout places the nodes, and after that
-// they are where the user left them (view state only, nothing is saved).
+// they are where the user left them (kept while the game runs, not saved).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -155,8 +155,11 @@ pub fn show(ui: &Ui, slot: usize, key: u64, graph: &Graph) -> bool {
                 frame.flow(id, FlowDirection::Forward);
             }
         }
+        // A hidden canvas has no size, and nodes not drawn yet have none.
+        let on_screen = frame.screen_size()[0] > 0.0 && frame.node_size(NodeId::new(1))[0] > 0.0;
         match canvas.fit.get() {
             0 => {}
+            _ if !on_screen => {}
             left => {
                 if left == 1 {
                     frame.navigate_to_content(0.0);

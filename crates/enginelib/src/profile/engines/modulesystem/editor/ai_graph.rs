@@ -9,7 +9,7 @@ use dear_imgui_rs::Ui;
 
 use super::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, Node, Plug};
+use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, LogicContext, Node, Plug};
 
 /// The actor whose graph is read, and whether the window asked for it since the last read.
 static WATCHED: AtomicU64 = AtomicU64::new(0);
@@ -22,10 +22,11 @@ static FILE: AtomicUsize = AtomicUsize::new(0);
 /// The canvas slot of this window (host/node_canvas).
 const CANVAS: usize = 0;
 
-/// What was read: the actor, whether it has an observer, and each file's nodes.
+/// What was read: the actor, whether it has an observer, and each file's instance and nodes.
 struct Snapshot {
     actor: u64,
     observer: bool,
+    contexts: Vec<LogicContext>,
     files: Vec<Vec<Node>>,
 }
 
@@ -37,12 +38,20 @@ fn refresh() {
         return;
     }
     let actor = WATCHED.load(Ordering::Relaxed);
-    let read = ActorLogic::of_actor(actor).map(|logic| Snapshot {
-        actor,
-        observer: logic.observer().is_some(),
-        files: logic.contexts().iter().map(|c| c.nodes()).collect(),
-    });
-    *SNAPSHOT.lock().unwrap() = read;
+    let mut kept = SNAPSHOT.lock().unwrap();
+    let Some(logic) = ActorLogic::of_actor(actor) else {
+        *kept = None;
+        return;
+    };
+    let (observer, contexts) = (logic.observer().is_some(), logic.contexts());
+    // The files' part of a node stays as it was read; only what runs is read again.
+    match kept.as_mut().filter(|s| s.actor == actor && s.contexts == contexts) {
+        Some(s) => {
+            s.observer = observer;
+            contexts.iter().zip(&mut s.files).for_each(|(c, nodes)| c.refresh(nodes));
+        }
+        None => *kept = Some(Snapshot { actor, observer, files: contexts.iter().map(|c| c.nodes()).collect(), contexts }),
+    }
 }
 
 pub fn draw(ui: &Ui, actor: Option<u64>) {

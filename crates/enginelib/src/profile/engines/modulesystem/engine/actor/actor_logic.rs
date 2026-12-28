@@ -3,7 +3,7 @@
 // made so far); a node object has a state word the driver updates as it enters and leaves it. The binary does not name these
 // classes. Read only, as the driver reads them.
 
-use crate::guest::memory::{read_cstr, read_u32, read_u64, read_u8};
+use crate::guest::memory::{load, read_cstr, read_u32, read_u64, read_u8, readable};
 use crate::profile::given::Given;
 
 /// An actor's graph instance.
@@ -18,6 +18,8 @@ pub struct LogicContext(pub u64);
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {
     pub index: u16,
+    /// Its object (0 while not made).
+    object: u64,
     /// What the file says it is: 0 a class of the game's (named), else one of the driver's own.
     pub kind: u16,
     /// The node's name in the file.
@@ -120,7 +122,7 @@ impl LogicContext {
         };
         let mut plugs = Vec::new();
         let mut values = Vec::new();
-        let (inputs, outputs) = self.parameters(file, pool, body)?;
+        let mut parameters = None;
         for kind in 0..LINK_KINDS {
             let counts = body + at.body_links + kind * 2;
             let (count, base) = (u64::from(read_u8(counts)?), u64::from(read_u8(counts + 1)?));
@@ -134,6 +136,10 @@ impl LogicContext {
                     (LINK_UPDATE, to) => plugs.push(Plug { name: "update".to_string(), to }),
                     (_, Some(node)) => {
                         let name = name();
+                        if parameters.is_none() {
+                            parameters = Some(self.parameters(file, pool, body)?);
+                        }
+                        let (inputs, outputs) = parameters.as_ref()?;
                         // A name both an input and an output have: the input, if its value comes from there (or from several nodes).
                         let given = inputs.iter().find(|i| i.0 == name);
                         let input = given.is_some_and(|i| !outputs.contains(&name) || i.1 == target || i.1 < -1);
@@ -143,24 +149,20 @@ impl LogicContext {
                 }
             }
         }
-        let (state, current_plug) = match object {
-            Some(o) => {
-                let child = read_u8(o + at.object_plug)?;
-                (read_u32(o + at.object_state)?, (child != 0xff).then_some(child))
-            }
-            None => (0, None),
-        };
-        Some(Node {
+        let mut node = Node {
             index: index as u16,
+            object: object.unwrap_or(0),
             kind: read_u32(entry)? as u16,
             name,
             created: object.is_some(),
-            state,
-            running: state & at.state_entered != 0,
-            current_plug,
+            state: 0,
+            running: false,
+            current_plug: None,
             plugs,
             values,
-        })
+        };
+        node.refresh();
+        Some(node)
     }
 
     /// The inputs of the node whose body is at `body` (names, and the node each one's value comes from: -1 none, below that
@@ -191,6 +193,34 @@ impl LogicContext {
     /// All its nodes.
     pub fn nodes(&self) -> Vec<Node> {
         (0..self.node_count()).filter_map(|i| self.node(i)).collect()
+    }
+
+    /// Brings `nodes`, read from this before, up to now: what the driver changes, and the nodes made or let go since.
+    pub fn refresh(&self, nodes: &mut [Node]) {
+        let Some(objects) = AT.get().and_then(|at| read_u64(self.0 + at.node_objects)) else { return };
+        if !readable(objects, self.node_count() as u64 * 8) {
+            return;
+        }
+        for n in nodes {
+            // SAFETY: the context's array of its nodes' objects, found readable.
+            let object: u64 = unsafe { load(objects + u64::from(n.index) * 8) };
+            if object == n.object {
+                n.refresh();
+            } else if let Some(now) = self.node(usize::from(n.index)) {
+                *n = now;
+            }
+        }
+    }
+}
+
+impl Node {
+    /// What the driver keeps in its object, as of now.
+    fn refresh(&mut self) {
+        let Some(at) = AT.get().filter(|_| self.object != 0) else { return };
+        // SAFETY: an object the context's array holds.
+        let (state, child): (u32, u8) = unsafe { (load(self.object + at.object_state), load(self.object + at.object_plug)) };
+        (self.state, self.running) = (state, state & at.state_entered != 0);
+        self.current_plug = (child != 0xff).then_some(child);
     }
 }
 
