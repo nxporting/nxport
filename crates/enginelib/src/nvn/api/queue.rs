@@ -426,10 +426,11 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, _sync: usize) -> u8 {
+pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, sync: *const NvnSync) -> u8 {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueWaitSync");
-    1 // a GPU-side wait: the backend runs submitted command buffers in order on one queue
+    // A GPU-side wait needs nothing: the backend runs submitted command buffers in order on one queue.
+    crate::nvn::api::sync::is_fenced(sync) as u8
 }
 
 #[no_mangle]
@@ -443,8 +444,7 @@ pub unsafe extern "C" fn hle_nvnQueueFenceSync(
     record_hle_call("hle_nvnQueueFenceSync");
     // Signaled once all work submitted so far (submits execute during nvnQueueSubmitCommands) has completed.
     if !sync.is_null() {
-        crate::nvn::api::sync::set_available_at(sync, std::time::Duration::ZERO);
-        (*sync).serial = crate::gpu::backend().submitted_serial();
+        crate::nvn::api::sync::fence(sync, crate::gpu::backend().submitted_serial());
     }
 }
 
