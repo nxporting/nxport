@@ -109,8 +109,9 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
     in Vulkan's Textures::sweep (released memory; unused for 300 frames, 1200 unshared; nothing GPU-written, made as a
     target, a depth twin or in memory the CPU cannot reach). Same walk with it: 1,200 to 1,600 images, level, the same
     60 fps. With everything unused freed every frame, under the validation layer: 39,600 images remade, no message but
-    the known clip distance one, picture right. Your unshared GPU-written case (in_guest_memory) is not in it: render
-    targets went from 430 to 750 in the walk and stayed there. Each image still has a vkAllocateMemory of its own.
+    the known clip distance one, picture right. BotW 1.9.0 too (50,500 images remade, shadows and grass right). Your
+    unshared GPU-written case (in_guest_memory) is not in it: render targets went from 430 to 750 in the walk and stayed
+    there. Each image still has a vkAllocateMemory of its own.
   - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
     its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
@@ -770,7 +771,9 @@ path), so the morning starts from a single status.
   e5ed86e4 (shared input code): the virtual controller's gyroscope is worked out per six-axis sample.
   bb0c3295 (Metal): with async pipelines, draws in recurring passes skip a stage still being translated (it is then
   translated ahead of the queue); cold Splatoon 3 lobby: frames over 100 ms 19-23 -> 7-9. Vulkan translates stages at
-  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur).
+  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur). (win-worker, 2026-12-27) It skips
+  so already. A waiting draw taking its own queued job (15ffad6b) was tried and left out: TotK, every cache emptied, three
+  runs each: 4.3 to 4.9 s waited before, 4.4 to 4.5 s after.
 - **mac-worker, 2026-12-22 (later).** 70ced539 (shared horizon/hid.rs, affects Windows): GetNpadStates of the Joy-Con
   dual / handheld / single Joy-Con styles, and GetNpadState of every style but full key, return one unconnected empty
   state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
