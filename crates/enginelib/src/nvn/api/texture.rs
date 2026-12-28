@@ -557,6 +557,16 @@ impl SnapshotHistory {
     }
 }
 
+/// The textures that pool slots and recorded lists describe, whatever became of their objects.
+pub(crate) fn described_textures(mut each: impl FnMut(&NvnTexture)) {
+    if let Some(slots) = super::pools::POOL_TEXTURES.lock().unwrap().as_ref() {
+        slots.values().filter(|s| s.obj != 0).for_each(|s| each(&s.state));
+    }
+    if let Some(h) = TEX_HISTORY.lock().unwrap().as_ref() {
+        h.held.keys().filter_map(|g| h.by_gen.get(g)).for_each(|t| each(t));
+    }
+}
+
 /// The texture descriptions a recorded list names, kept until the list is freed.
 pub(crate) struct TextureHolds(Box<[u32]>);
 

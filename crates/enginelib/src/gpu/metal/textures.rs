@@ -1225,7 +1225,8 @@ impl Gfx {
     }
 }
 /// Frees Metal textures for memory that has since been reused for other textures: entries of `tex_by_desc` whose storage
-/// address also backs another description, unused for SWEEP_AGE frames and not resolved by any live texture object.
+/// address also backs another description, unused for SWEEP_AGE frames and not resolved by any live texture object; output
+/// that is only in Metal stays while a pool slot or a recorded list describes it.
 /// Dynamic resolution can re-create render targets at the same storage in new sizes every few seconds; without this the
 /// old sizes stay allocated (memory on iOS). Not done at creation: a game may place several transient targets at one
 /// storage address within every frame, and evicting the others there would re-create dozens of textures per frame,
@@ -1559,6 +1560,8 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         .map(|(_, t)| storage_id(t))
         .collect();
 
+    // Descriptions pool slots and recorded lists still have: output of the GPU's under one is needed yet.
+    let mut described: Option<rustc_hash::FxHashSet<TexDesc>> = None;
     let mut freed: rustc_hash::FxHashSet<u64> = Default::default();
     for k in old {
         let (tex, _) = match tc.tex_by_desc.get(&k) {
@@ -1574,6 +1577,18 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         }
         // Output that stays only in Metal is given up with it (repooled_render still sees it).
         let given_up = tc.gpu_written.contains(&id) && !in_guest_memory(&k, tex);
+        if given_up {
+            let described = described.get_or_insert_with(|| {
+                let mut all = rustc_hash::FxHashSet::default();
+                crate::nvn::api::described_textures(|t| {
+                    all.insert(TexDesc::of(t));
+                });
+                all
+            });
+            if described.contains(&k) {
+                continue;
+            }
+        }
         if tc.tex_by_desc.remove(&k).is_none() {
             continue;
         }
