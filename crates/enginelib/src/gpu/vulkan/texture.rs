@@ -73,6 +73,8 @@ pub struct Image {
     /// GPU-written image: of the guest bytes when the GPU work completed), and the write-tracking token of those bytes
     /// (guest/dirty_track.rs; None: untracked, hash at every check).
     checked: u64,
+    /// The frame it was last checked in, so last used in if no GPU work writes it (sweep).
+    used: u64,
     hash: u64,
     token: Option<u64>,
     /// The write-tracking token of the whole pages inside its memory: a change there is the CPU's, as those hold nothing else.
@@ -125,6 +127,9 @@ pub struct Textures {
     pub warned: std::collections::HashSet<String>,
     /// Counts submits: textures are checked for CPU writes once per submit.
     pub serial: u64,
+    /// Frames presented when the submit began, and at the last sweep.
+    frame: u64,
+    swept: u64,
     /// Alias roots found (see `locate`), kept while no texture over their memory changes (`begin_submit`).
     roots: FxHashMap<Desc, (Desc, u32, u32)>,
     /// Depth images read from guest memory: colour textures sampled with depth comparison, as their depth twin
@@ -265,10 +270,25 @@ fn latest_write(start: usize, end: usize) -> u64 {
 pub static REBUILDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Image {
+    /// Its views.
+    pub fn views(&self) -> impl Iterator<Item = vk::ImageView> + '_ {
+        self.views.values().copied()
+    }
+
+    /// Destroys it. No work that uses it is left.
+    pub unsafe fn destroy(self, device: &ash::Device) {
+        for v in self.views.into_values() {
+            device.destroy_image_view(v, None);
+        }
+        device.destroy_image(self.image, None);
+        device.free_memory(self.memory, None);
+    }
+
     /// GPU work of the submit being recorded writes this image.
     pub fn mark_gpu_write(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
         self.gpu_written = true;
+        self.never_loaded = false;
         self.unflushed = true;
         self.gpu_seq = crate::nvn::api::next_order();
         self.content_seq = self.gpu_seq;
@@ -281,6 +301,7 @@ impl Textures {
     /// A submit starts recording.
     pub fn begin_submit(&mut self) {
         self.serial += 1;
+        self.frame = super::VULKAN.frames.load(std::sync::atomic::Ordering::Relaxed);
         SUBMIT.store(self.serial, std::sync::atomic::Ordering::Relaxed);
         // Alias roots stay valid while no texture over their memory was indexed or unindexed.
         let mut changes = std::mem::take(&mut self.root_changes);
@@ -305,6 +326,49 @@ impl Textures {
             });
         }
         self.root_changes = changes;
+    }
+
+    /// Takes out the images that only copy guest memory and are not needed: those over memory the game released, and those
+    /// no draw used for a while (the times are Metal's, sweep_shared_storage), sooner where other images share their
+    /// memory. One used again is made again from the same bytes. What GPU work wrote, or a render target was made for,
+    /// stays: guest memory may not have its contents; so does one over memory the CPU cannot reach (refresh takes that
+    /// memory's bytes once). For the start of a submit, which may name none of them; earlier ones may still use them.
+    pub fn sweep(&mut self) -> Vec<Image> {
+        const EVERY: u64 = 300;
+        const SHARED_AGE: u64 = 300;
+        const UNSHARED_AGE: u64 = 1200;
+        if self.frame < self.swept + EVERY {
+            return Vec::new();
+        }
+        self.swept = self.frame;
+        let mut released = crate::nvn::api::take_tex_released();
+        released.sort_unstable();
+        let in_released = |a: usize| {
+            let i = released.partition_point(|&(s, _)| s <= a);
+            i > 0 && a < released[i - 1].0 + released[i - 1].1
+        };
+        let mut at_storage: FxHashMap<usize, u32> = FxHashMap::default();
+        for d in self.images.keys() {
+            *at_storage.entry(d.storage).or_default() += 1;
+        }
+        let gone: Vec<Desc> = self
+            .images
+            .iter()
+            .filter(|(d, i)| {
+                // A depth twin's contents are its colour image's (Ctx::twin_from_colour).
+                let guest_copy = !i.gpu_written && !i.unflushed && !i.for_target && !i.never_loaded && i.cpu_writable.1;
+                let copy = guest_copy && !self.depth_twins.contains(d);
+                let age = if at_storage[&d.storage] > 1 { SHARED_AGE } else { UNSHARED_AGE };
+                copy && (in_released(d.storage) || i.used + age < self.frame)
+            })
+            .map(|(d, _)| *d)
+            .collect();
+        gone.iter()
+            .filter_map(|d| {
+                self.unindex_image(d);
+                self.images.remove(d)
+            })
+            .collect()
     }
 
     /// Where texture `t` lives: the description of the image holding it and the level / layer it starts at there.
@@ -447,12 +511,27 @@ impl Textures {
     /// guest memory lacks: it is uploaded again only when the CPU changed the guest bytes since that work completed (the
     /// game reused the memory for a texture it fills itself), and from then on follows guest memory again.
     unsafe fn refresh(&mut self, dev: &Dev, d: &Desc, first: bool) {
-        let serial = self.serial;
+        let (serial, frame) = (self.serial, self.frame);
         let Some(img) = self.images.get_mut(d) else { return };
-        if !first && (img.checked == serial || (img.gpu_written && !img.settled)) {
+        if img.checked == serial || (!first && img.gpu_written && !img.settled) {
+            // Checked and still not loaded: its memory was in no pool.
+            img.never_loaded |= first;
             return;
         }
         img.checked = serial;
+        img.used = frame;
+        // Memory no live pool covers any more (finalized after the texture was initialized) is not the texture's, and
+        // freed pages fault: loaded once a pool covers it.
+        if first && d.storage > 0x10000 && crate::nvn::api::containing_pool(d.storage, img.guest_len).is_none() {
+            img.never_loaded = true;
+            if self.warned.insert("unpooled".into()) {
+                println!(
+                    "[!] Gfx: texture {}x{} fmt {} at {:#x}+{:#x} lies outside every live memory pool: not uploaded",
+                    d.params.width, d.params.height, d.params.format, d.storage, img.guest_len
+                );
+            }
+            return;
+        }
         if first && img.for_target && self.repooled_zero(d) {
             // Its guest bytes are not its contents: they are the baseline later CPU writes are found against.
             if let Some(img) = self.images.get_mut(d) {
@@ -945,6 +1024,19 @@ impl Textures {
         }
     }
 
+    /// Undoes index_image.
+    fn unindex_image(&mut self, d: &Desc) {
+        let end = d.storage + (layout::compute_layout(&d.params).total as usize).max(1);
+        for c in d.storage >> CHUNK_SHIFT..=(end - 1) >> CHUNK_SHIFT {
+            if let Some(v) = self.by_chunk.get_mut(&c) {
+                v.retain(|(o, _)| o != d);
+                if v.is_empty() {
+                    self.by_chunk.remove(&c);
+                }
+            }
+        }
+    }
+
     /// Calls `f` once for each image whose bytes overlap [start, end), with the end of its bytes: from the first chunk
     /// where the image and the range meet.
     fn for_each_over(&self, start: usize, end: usize, mut f: impl FnMut(&Desc, usize) -> bool) {
@@ -1267,6 +1359,7 @@ impl Textures {
             gpu_written: false,
             views: FxHashMap::default(),
             checked: 0,
+            used: self.frame,
             hash: 0,
             token: None,
             settled: false,
@@ -1837,11 +1930,7 @@ impl Textures {
 
     pub unsafe fn destroy(&mut self, dev: &Dev) {
         for (_, img) in self.images.drain() {
-            for (_, v) in img.views {
-                dev.device.destroy_image_view(v, None);
-            }
-            dev.device.destroy_image(img.image, None);
-            dev.device.free_memory(img.memory, None);
+            img.destroy(&dev.device);
         }
         if let Some(a) = self.astc.take() {
             a.destroy(dev);
@@ -1937,6 +2026,82 @@ mod index_tests {
             want.sort_by_key(key);
             assert_eq!(got, want, "range {start:#x}..{end:#x}");
         }
+    }
+
+    /// Adds an image last used at frame `used` that only copies guest memory.
+    fn copy_at(t: &mut Textures, storage: usize, format: i32, used: u64) -> Desc {
+        let params = TextureParams { target: layout::NVN_TARGET_2D, width: 64, height: 64, depth: 1, levels: 1, format, flags: 0, samples: 1, stride: 0 };
+        let d = Desc { storage, params };
+        let img = Image {
+            image: vk::Image::null(),
+            memory: vk::DeviceMemory::null(),
+            format: vk::Format::R8G8B8A8_UNORM,
+            usage: vk::ImageUsageFlags::SAMPLED,
+            extent: vk::Extent3D { width: 64, height: 64, depth: 1 },
+            levels: 1,
+            layers: 1,
+            cube: false,
+            samples: vk::SampleCountFlags::TYPE_1,
+            gpu_written: false,
+            views: FxHashMap::default(),
+            checked: 0,
+            used,
+            hash: 0,
+            token: None,
+            interior_token: None,
+            settled: false,
+            unflushed: false,
+            gpu_seq: 0,
+            gpu_submit: 0,
+            guest_len: 64 * 64 * 4,
+            storage,
+            cpu_writable: (0, true),
+            never_loaded: false,
+            for_target: false,
+            content_seq: 0,
+            uploaded_seq: 0,
+            bands: Vec::new(),
+        };
+        t.images.insert(d, img);
+        t.index_image(&d);
+        d
+    }
+
+    /// A sweep takes out the guest copies that are unused or whose memory was released, with their index entries, and
+    /// nothing whose contents guest memory may not have.
+    #[test]
+    fn sweep_takes_only_copies_that_are_not_needed() {
+        const BASE: usize = 0x7_5000_0000;
+        let at = |i: usize| BASE + i * 0x10_0000;
+        let mut t = Textures { frame: 5000, ..Default::default() };
+        let mut gone = vec![copy_at(&mut t, at(0), 37, 3799), copy_at(&mut t, at(1), 37, 4699)];
+        let mut left = vec![copy_at(&mut t, at(1), 42, 4700), copy_at(&mut t, at(2), 37, 3800)];
+        // Released while in use.
+        gone.push(copy_at(&mut t, at(3), 37, 5000));
+        crate::nvn::api::TEX_RELEASED.lock().unwrap().push((at(3) - 0x1000, 0x2000));
+        let kept: [fn(&mut Image); 5] =
+            [|i| i.gpu_written = true, |i| i.unflushed = true, |i| i.for_target = true, |i| i.never_loaded = true, |i| i.cpu_writable.1 = false];
+        for (i, set) in kept.iter().enumerate() {
+            let d = copy_at(&mut t, at(4 + i), 37, 0);
+            set(t.images.get_mut(&d).unwrap());
+            left.push(d);
+        }
+        let twin = copy_at(&mut t, at(9), 37, 0);
+        t.depth_twins.insert(twin);
+        left.push(twin);
+
+        assert_eq!(t.sweep().len(), gone.len());
+        for d in &gone {
+            assert!(!t.images.contains_key(d) && !t.images_over(d.storage, d.storage + 1).contains(d), "{d:?}");
+        }
+        for d in &left {
+            assert!(t.images.contains_key(d) && t.images_over(d.storage, d.storage + 1).contains(d), "{d:?}");
+        }
+        // The next one is 300 frames later.
+        t.frame += 299;
+        assert!(t.sweep().is_empty());
+        t.frame += 1;
+        assert_eq!(t.sweep().len(), 1);
     }
 }
 

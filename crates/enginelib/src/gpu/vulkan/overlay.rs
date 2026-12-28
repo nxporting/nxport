@@ -479,7 +479,8 @@ fn wants_viewports(workspace: bool) -> bool {
     workspace && crate::settings::get().display.editor_viewports && crate::host::workspace::viewports::main_surface().is_some()
 }
 
-unsafe fn make(dev: &Dev, slots: usize, workspace: bool) -> Result<Overlay, String> {
+/// `gpu`: what an earlier context drew with, kept for this one.
+unsafe fn make(dev: &Dev, slots: usize, workspace: bool, gpu: Option<Gpu>) -> Result<Overlay, String> {
     let mut ctx = imgui::Context::create();
     // The workspace docks its windows (host/workspace/ui.rs): enabled before the first frame and kept for the context's
     // lifetime; inert for the other overlays.
@@ -513,7 +514,14 @@ unsafe fn make(dev: &Dev, slots: usize, workspace: bool) -> Result<Overlay, Stri
     flags.insert(BackendFlags::RENDERER_HAS_VTX_OFFSET);
     ctx.io_mut().set_backend_flags(flags);
     let consumer = ctx.create_synchronous_renderer_consumer().map_err(|e| e.to_string())?;
-    let gpu = Gpu::new(dev, slots)?;
+    let gpu = match gpu {
+        Some(mut gpu) => {
+            // They were the earlier context's; frames in flight may still draw with them.
+            gpu.textures.clear();
+            gpu
+        }
+        None => Gpu::new(dev, slots)?,
+    };
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     crate::host::node_canvas::register(&ctx);
     Ok(Overlay {
@@ -544,8 +552,19 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
     }
     STATE.with(|st| {
         let mut st = st.borrow_mut();
+        // Dear ImGui takes viewports before a context's first frame only: a context another overlay made gives way to one
+        // with them when the workspace opens.
+        #[cfg(windows)]
+        let earlier = if st.as_ref().is_some_and(|o| !o.viewports) && wants_viewports(workspace) {
+            crate::host::node_canvas::release();
+            st.take().map(|o| o.gpu)
+        } else {
+            None
+        };
+        #[cfg(not(windows))]
+        let earlier = None;
         if st.is_none() {
-            match make(dev, slots, workspace) {
+            match make(dev, slots, workspace, earlier) {
                 Ok(o) => *st = Some(o),
                 Err(e) => {
                     eprintln!("[!] Performance overlay: {e}");

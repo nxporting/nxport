@@ -238,8 +238,7 @@ pub fn build(os: Os, toolchains: &Path, compiling: &dyn Fn(&str)) -> Result<Path
         .map_err(|e| format!("cargo: {e}"))?;
     let mut err = String::new();
     {
-        use std::io::BufRead;
-        for line in std::io::BufReader::new(child.stderr.take().unwrap()).lines().map_while(Result::ok) {
+        for line in crate::lift::lines(child.stderr.take().unwrap()) {
             if let Some(name) = line.trim_start().strip_prefix("Compiling ").and_then(|r| r.split_whitespace().next()) {
                 compiling(name);
             }

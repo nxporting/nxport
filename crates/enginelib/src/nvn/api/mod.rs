@@ -187,12 +187,11 @@ pub fn debug_table_sizes() -> String {
 pub(crate) fn export_frontend() -> crate::capture::format::Frontend {
     use crate::capture::format::{pod_bytes, PoolTexture};
     use std::sync::atomic::Ordering::Relaxed;
-    let flags = MEMORY_POOL_FLAGS.lock().unwrap().clone();
     let pools = MEMORY_POOLS
         .lock()
         .unwrap()
         .iter()
-        .map(|(&b, &s)| (b as u64, s as u64, flags.get(&b).copied().unwrap_or(0)))
+        .map(|(&(b, std::cmp::Reverse(s)), p)| (b as u64, s as u64, p.flags))
         .collect();
     let virtual_maps = VIRTUAL_MAPS.lock().unwrap().iter().map(|&(v, s, p)| (v as u64, s as u64, p as u64)).collect();
     // Stand-in copies (resolve_texture_ref, lookup_pool_texture) are host objects of this process: a replay makes its own.
@@ -267,10 +266,8 @@ pub(crate) fn import_frontend(f: &crate::capture::format::Frontend) {
     use std::sync::atomic::Ordering::Relaxed;
     {
         let mut pools = MEMORY_POOLS.lock().unwrap();
-        let mut flags = MEMORY_POOL_FLAGS.lock().unwrap();
-        for &(b, s, fl) in &f.pools {
-            pools.insert(b as usize, s as usize);
-            flags.insert(b as usize, fl);
+        for &(b, s, flags) in &f.pools {
+            pools.insert((b as usize, std::cmp::Reverse(s as usize)), memory_pool::Pool { flags, order: 0 });
         }
     }
     *VIRTUAL_MAPS.lock().unwrap() = f.virtual_maps.iter().map(|&(v, s, p)| (v as usize, s as usize, p as usize)).collect();

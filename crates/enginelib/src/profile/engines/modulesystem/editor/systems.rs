@@ -278,7 +278,9 @@ impl Panel {
                 if !filter.is_empty() && !label.to_lowercase().contains(&filter) {
                     continue;
                 }
-                super::ui::swatch(ui, s.color.unwrap_or([0.75, 0.75, 0.75, 1.0]));
+                if !super::tool_icon::draw(ui, &s.icon) {
+                    super::ui::swatch(ui, s.color.unwrap_or([0.75, 0.75, 0.75, 1.0]));
+                }
                 if ui.selectable_config(format!("{label}##system{:x}", s.module)).selected(self.selected == Some(s.module)).build() {
                     self.selected = Some(s.module);
                 }

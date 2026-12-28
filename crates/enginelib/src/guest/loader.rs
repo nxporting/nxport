@@ -190,6 +190,10 @@ impl GuestMemorySpace {
                 return Err("Failed to allocate guest virtual memory space".into());
             }
         };
+        #[cfg(windows)]
+        unsafe {
+            crate::platform::os::keep_committed(slot, total_reserve)
+        };
         let ptr = slot + RTLD_SLOT_SIZE;
         // The whole range stays reserved; what is usable now is committed (fresh pages read as zero):
         //   rtld slot   reserved until the placeholder module is mapped into it (lib.rs)
