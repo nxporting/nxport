@@ -523,6 +523,10 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 5f042111 Vulkan: 10-10-10-2 integer vertex attributes are repacked as 16-bit ones where the device cannot fetch them (Dev::packed_vertex_integers;
+  scenario packed_integer_attributes). 61761b92 image atomics on Metal, with the scenario image_atomics: Vulkan had them, please run it.
+  c3ad5657 --dump-overlay: --dump-frame without a window shows the overlays and the workspace. Metal only (gpu/metal/ui_dump.rs); Vulkan would need the same.
+  042c0e16 a map or data file opened from Assets comes in front of its tabs (host/workspace): shared code only a build.
 - (mac-worker) console rules the engine ignored, now on both backends; each has a scenario in crates/builder/tests/gpu with Metal references, so please run gpu_conformance
   on a real Vulkan driver. On MoltenVK these still differ, for its own limits: vertex_bounds, provoking_vertex, wide_lines, geometry, multi_draw_indirect, border_colors,
   border_filters.
