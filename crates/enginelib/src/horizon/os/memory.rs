@@ -217,6 +217,7 @@ pub(crate) unsafe extern "C" fn free_memory_block(addr: usize, size: usize) {
         b.remove(i);
         crate::horizon::heap_layout::freed(addr);
         crate::guest::dirty_track::release(addr, size);
+        crate::guest::dirty_track::unregister_domain(addr);
         crate::platform::os::free(addr as *mut u8, size);
     }
     println!(

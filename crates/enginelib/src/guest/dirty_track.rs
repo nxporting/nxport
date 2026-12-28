@@ -51,6 +51,8 @@ fn busy_wait(f: &AtomicU8) -> bool {
 // *after* unprotecting, so any page left writable after a consumer's re-protect was unprotected by a handler whose
 // bump that consumer has not seen.
 struct Domain {
+    /// Odd while the slot is being changed; what was read of it holds if this is even and the same after (`read`).
+    version: AtomicU32,
     base: AtomicUsize,
     pages: AtomicUsize,
     gens: AtomicPtr<AtomicU32>,
@@ -59,12 +61,43 @@ struct Domain {
 
 #[allow(clippy::declare_interior_mutable_const)]
 const EMPTY: Domain = Domain {
+    version: AtomicU32::new(0),
     base: AtomicUsize::new(0),
     pages: AtomicUsize::new(0),
     gens: AtomicPtr::new(std::ptr::null_mut()),
     flags: AtomicPtr::new(std::ptr::null_mut()),
 };
 static DOMAIN_TABLE: [Domain; DOMAINS] = [EMPTY; DOMAINS];
+
+/// A domain as it is registered: its first address and its pages' generations and flags.
+type Pages = (usize, &'static [AtomicU32], &'static [AtomicU8]);
+
+impl Domain {
+    /// The slot's domain, if it holds one (signal-safe). The arrays are never unmapped, so a reader that holds them while
+    /// the domain goes away reads memory that is still there.
+    fn read(&self) -> Option<Pages> {
+        loop {
+            let v = self.version.load(Ordering::Acquire);
+            let pages = self.pages.load(Ordering::Acquire);
+            if v % 2 != 0 || pages == 0 {
+                return None;
+            }
+            let base = self.base.load(Ordering::Acquire);
+            let (g, f) = (self.gens.load(Ordering::Acquire), self.flags.load(Ordering::Acquire));
+            if self.version.load(Ordering::Acquire) == v {
+                // SAFETY: read together, so the arrays have `pages` entries.
+                return Some(unsafe { (base, std::slice::from_raw_parts(g, pages), std::slice::from_raw_parts(f, pages)) });
+            }
+        }
+    }
+
+    /// Takes the slot for a change, if it is free (`base` 0) or holds the domain at `base`.
+    fn take(&self, base: usize) -> bool {
+        let v = self.version.load(Ordering::Acquire);
+        let holds = |d: &Domain| if d.pages.load(Ordering::Acquire) == 0 { 0 } else { d.base.load(Ordering::Acquire) };
+        v % 2 == 0 && holds(self) == base && self.version.compare_exchange(v, v + 1, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+}
 static FAULTS: AtomicUsize = AtomicUsize::new(0);
 /// Pages ever protected (fast path for the per-bind GPU release).
 static ANY: AtomicUsize = AtomicUsize::new(0);
@@ -92,15 +125,14 @@ pub fn register_domain(base: usize, len: usize) {
         free(f, pages);
         return;
     };
-    // A slot is claimed by its base (threads register heap blocks at the same time: two taking one free slot mixed
-    // one domain's base with the other's pages and arrays, and page indices ran past the arrays); `pages`, stored
-    // last, publishes it to locate.
+    // Threads register heap blocks at the same time: `take` gives a slot to one of them.
     for d in DOMAIN_TABLE.iter() {
-        if d.base.compare_exchange(0, base, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        if d.take(0) {
             d.gens.store(g as *mut AtomicU32, Ordering::Release);
             d.flags.store(f as *mut AtomicU8, Ordering::Release);
             d.base.store(base, Ordering::Release);
             d.pages.store(pages, Ordering::Release);
+            d.version.fetch_add(1, Ordering::AcqRel);
             println!(
                 "[+] Dirty tracking: domain {:#x}..{:#x}",
                 base,
@@ -115,28 +147,30 @@ pub fn register_domain(base: usize, len: usize) {
     free(Some(f), pages);
 }
 
+/// The block at `base` is given back to the system (after `release`): its slot is free for another. Its arrays stay
+/// mapped for readers that still hold them (5 bytes for each 16 KiB page that was used).
+pub fn unregister_domain(base: usize) {
+    let base = base & !(PAGE - 1);
+    if let Some(d) = DOMAIN_TABLE.iter().find(|d| d.take(base)) {
+        d.pages.store(0, Ordering::Release);
+        d.version.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
 /// The domain arrays and first page index for [addr, addr+len), if wholly inside one domain.
 fn locate(
     addr: usize,
     len: usize,
 ) -> Option<(&'static [AtomicU32], &'static [AtomicU8], usize, usize)> {
-    for d in DOMAIN_TABLE.iter() {
-        let pages = d.pages.load(Ordering::Acquire);
-        if pages == 0 {
-            continue;
-        }
-        let base = d.base.load(Ordering::Acquire);
+    for (base, g, f) in DOMAIN_TABLE.iter().filter_map(Domain::read) {
+        let pages = g.len();
         if addr >= base && addr + len <= base + pages * PAGE {
             let first = (addr - base) / PAGE;
             let last = (addr + len.max(1) - 1 - base) / PAGE;
             if last >= pages {
                 return None;
             }
-            unsafe {
-                let g = std::slice::from_raw_parts(d.gens.load(Ordering::Acquire), pages);
-                let f = std::slice::from_raw_parts(d.flags.load(Ordering::Acquire), pages);
-                return Some((g, f, first, last));
-            }
+            return Some((g, f, first, last));
         }
     }
     None
@@ -148,21 +182,16 @@ fn for_each_overlap(
     len: usize,
     mut f: impl FnMut(&'static [AtomicU32], &'static [AtomicU8], usize, usize, usize),
 ) {
-    for d in DOMAIN_TABLE.iter() {
-        let pages = d.pages.load(Ordering::Acquire);
-        if pages == 0 || len == 0 {
-            continue;
-        }
-        let base = d.base.load(Ordering::Acquire);
+    if len == 0 {
+        return;
+    }
+    for (base, g, fl) in DOMAIN_TABLE.iter().filter_map(Domain::read) {
+        let pages = g.len();
         let (a, b) = (addr.max(base), (addr + len).min(base + pages * PAGE));
         if a >= b {
             continue;
         }
-        unsafe {
-            let g = std::slice::from_raw_parts(d.gens.load(Ordering::Acquire), pages);
-            let fl = std::slice::from_raw_parts(d.flags.load(Ordering::Acquire), pages);
-            f(g, fl, (a - base) / PAGE, (b - 1 - base) / PAGE, base);
-        }
+        f(g, fl, (a - base) / PAGE, (b - 1 - base) / PAGE, base);
     }
 }
 
@@ -565,5 +594,19 @@ mod tests {
         assert_ne!(generation(base, len), Some(token));
         assert_eq!(generation(at, n), None, "read after the write instead, the token would be None");
         unsafe { release(base, len) };
+        unregister_domain(base);
+        assert_eq!(generation(at, n), None, "given back");
+    }
+
+    #[test]
+    fn slots_are_given_back() {
+        // Addresses only: nothing here is protected.
+        for i in 0..3 * DOMAINS {
+            let base = 0x7000_0000_0000 + i * 0x100_0000;
+            register_domain(base, 4 * PAGE);
+            assert!(locate(base + PAGE, 1).is_some(), "block {i}");
+            unregister_domain(base);
+            assert!(locate(base + PAGE, 1).is_none());
+        }
     }
 }
