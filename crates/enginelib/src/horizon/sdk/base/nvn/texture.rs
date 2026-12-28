@@ -94,4 +94,10 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnTextureViewGetDepthStencilMode", func!(crate::nvn::api::hle_nvnTextureViewGetDepthStencilMode(_, _))),
     Entry("nvnTextureViewGetTarget", func!(crate::nvn::api::hle_nvnTextureViewGetTarget(_, _))),
     Entry("nvnTextureViewCompare", func!(crate::nvn::api::hle_nvnTextureViewCompare(_, _))),
+    Entry("nvnTextureBuilderGetPackagedTextureData", func!(crate::nvn::api::hle_nvnTextureBuilderGetPackagedTextureData(_))),
+    Entry("nvnTextureBuilderGetPackagedTextureLayout", func!(crate::nvn::api::hle_nvnTextureBuilderGetPackagedTextureLayout(_, _))),
+    Entry("nvnTextureBuilderGetRawStorageClass", func!(crate::nvn::api::hle_nvnTextureBuilderGetRawStorageClass(_))),
+    Entry("nvnTextureBuilderGetSparseTileLayout", func!(crate::nvn::api::hle_nvnTextureBuilderGetSparseTileLayout(_, _))),
+    Entry("nvnTextureBuilderSetGLTextureName", func!(crate::nvn::api::hle_nvnTextureBuilderSetGLTextureName(_, _))),
+    Entry("nvnTextureBuilderGetGLTextureName", func!(crate::nvn::api::hle_nvnTextureBuilderGetGLTextureName(_))),
 ];

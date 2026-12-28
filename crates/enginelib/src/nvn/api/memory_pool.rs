@@ -336,6 +336,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolBuilderSetDefaults(builder: *mut NvnMe
         let device = (*builder).device;
         std::ptr::write_bytes(builder, 0, 1);
         (*builder).device = device;
+        (*builder).flags = 0x21; // CPU_NO_ACCESS | GPU_CACHED
     }
 }
 

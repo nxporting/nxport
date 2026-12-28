@@ -252,13 +252,14 @@ pub fn vertex(fmt: u32) -> Option<(vk::Format, sass2spv::types::AttributeType)> 
     })
 }
 
-/// Whether an image of NVN format `image` can be viewed as NVN format `view`: same texel block (size and dimensions), as
-/// Vulkan's format compatibility classes require. A compressed texture's one-block-per-texel views are not.
 /// A sampling swizzle (0 zero, 1 one, 2..5 red..alpha) on NVN format `fmt`, as codes for the Vulkan format it is stored
-/// in: RGB5 and RGB5A1 keep red in the low bits, where A1R5G5B5 has blue; a format without alpha reads it as one.
+/// in: RGB5 and RGB5A1 keep red in the low bits, where A1R5G5B5 has blue; a format without alpha reads it as one. Depth
+/// and stencil formats hold (d, d, d, 1).
 pub fn sampling_swizzle(fmt: i32, swizzle: [u8; 4]) -> [u8; 4] {
-    let red_lowest = matches!(fmt, 58 | 59);
+    let (red_lowest, depth) = (matches!(fmt, 58 | 59), matches!(fmt, 49..=54));
     swizzle.map(|s| match s {
+        3 | 4 if depth => 2,
+        5 if depth => 1,
         2 if red_lowest => 4,
         4 if red_lowest => 2,
         5 if crate::nvn::layout::alpha_is_one(fmt) => 1,
@@ -266,6 +267,8 @@ pub fn sampling_swizzle(fmt: i32, swizzle: [u8; 4]) -> [u8; 4] {
     })
 }
 
+/// Whether an image of NVN format `image` can be viewed as NVN format `view`: same texel block (size and dimensions), as
+/// Vulkan's format compatibility classes require. A compressed texture's one-block-per-texel views are not.
 pub fn view_compatible(image: i32, view: i32) -> bool {
     match (crate::nvn::layout::format_info(image), crate::nvn::layout::format_info(view)) {
         (Some(a), Some(b)) => a.bytes == b.bytes && a.block_w == b.block_w && a.block_h == b.block_h,

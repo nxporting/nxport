@@ -546,6 +546,17 @@ impl Gfx {
         let target_scale = rts.scale;
         let nvn_targets = (rts.nvn_colors, rts.nvn_depth, rts.samples);
         let enc_key = &rts.enc_key;
+        // The sample mask: no sample of the target ever covered draws nothing; a partial mask of a multisampled target
+        // has no Metal state to carry it.
+        if st.sample_mask != u32::MAX {
+            let live = if rts.samples >= 32 { u32::MAX } else { (1u32 << rts.samples.max(1)) - 1 };
+            if st.sample_mask & live == 0 {
+                return Err(true);
+            }
+            if st.sample_mask & live != live {
+                warn_once("sample-mask".into(), "a sample mask that covers only some samples is not applied on Metal (no render state carries it)".into());
+            }
+        }
 
         if is_denied(&vs.entry) || fs.map_or(false, |f| is_denied(&f.entry)) {
             if super::tracing_frame() {
@@ -656,6 +667,14 @@ impl Gfx {
                         tile = true;
                         super::tile_feedback::STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
+                }
+            }
+        }
+        // A draw with an alpha test runs a variant of its fragment stage made with the test (alpha_test.rs).
+        if let (Some(f), Some(fc)) = (fs, fs_code) {
+            if f.colors.contains(&0) && crate::nvn::state::alpha_test(st.color_state, st.colors.len()).is_some() {
+                if let Some(v) = super::alpha_test::variant(f, (fc.data, fc.control)) {
+                    fs = Some(v);
                 }
             }
         }

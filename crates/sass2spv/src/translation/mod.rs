@@ -135,24 +135,29 @@ impl Decoded {
     }
 }
 
-/// Outputs the next stage reads must hold a value (EmitOutputsInitialization). A single stage has no next stage, so
-/// only the vertex stage's position and clip distances are initialised.
+/// Attribute components a stage does not write read as (0, 0, 0, 1) in the next stage (EmitOutputsInitialization). A
+/// single stage has no next stage, so every attribute the stage writes to is initialised.
 fn emit_outputs_initialization(c: &mut EmitterContext) {
-    match c.stage() {
-        ShaderStage::Compute | ShaderStage::Fragment => {}
-        ShaderStage::Vertex => {
-            for comp in 0..4 {
-                let (ci, v) = (c.const_i(comp), c.const_f(if comp == 3 { 1.0 } else { 0.0 }));
-                c.store_io(StorageKind::Output, IoVariable::Position, None, &[ci, v]);
-            }
-            if c.program.clip_distances_written != 0 {
-                for i in 0..8 {
-                    let (ci, v) = (c.const_i(i), c.const_f(0.0));
-                    c.store_io(StorageKind::Output, IoVariable::ClipDistance, None, &[ci, v]);
-                }
+    if c.stage() == ShaderStage::Vertex {
+        for comp in 0..4 {
+            let (ci, v) = (c.const_i(comp), c.const_f(if comp == 3 { 1.0 } else { 0.0 }));
+            c.store_io(StorageKind::Output, IoVariable::Position, None, &[ci, v]);
+        }
+        if c.program.clip_distances_written != 0 {
+            for i in 0..8 {
+                let (ci, v) = (c.const_i(i), c.const_f(0.0));
+                c.store_io(StorageKind::Output, IoVariable::ClipDistance, None, &[ci, v]);
             }
         }
-        _ => {}
+    }
+    if matches!(c.stage(), ShaderStage::Vertex | ShaderStage::TessellationEvaluation | ShaderStage::Geometry) {
+        let used = c.program.attribute_usage.used_output_attributes as u32;
+        for location in (0..32).filter(|l| used & (1 << l) != 0) {
+            for comp in 0..4 {
+                let (l, ci, v) = (c.const_i(location), c.const_i(comp), c.const_f(if comp == 3 { 1.0 } else { 0.0 }));
+                c.store_io(StorageKind::Output, IoVariable::UserDefined, None, &[l, ci, v]);
+            }
+        }
     }
 }
 

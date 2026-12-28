@@ -224,6 +224,10 @@ impl Gfx {
                         | Cmd::DrawArraysInstanced { .. }
                         | Cmd::DrawElements { .. }
                         | Cmd::DrawElementsInstanced { .. }
+                        | Cmd::DrawArraysIndirect { .. }
+                        | Cmd::DrawElementsIndirect { .. }
+                        | Cmd::MultiDrawIndirectCount(_)
+                        | Cmd::DispatchComputeIndirect { .. }
                 )
             {
                 if tracing_frame() {
@@ -259,6 +263,8 @@ impl Gfx {
                 }
                 Cmd::SetProvokingVertexLast(last) => st.provoking_last = *last,
                 Cmd::SetLineWidth(w) => st.line_width = *w,
+                Cmd::SetAlphaRef(r) => st.alpha_ref = *r,
+                Cmd::SetSampleMask(m) => st.sample_mask = *m,
                 Cmd::SetRenderEnableConditional { mode, counters } => self.render_enable_conditional(st, *mode, *counters),
                 Cmd::BindTexturesDeferred {
                     stage,
@@ -288,8 +294,23 @@ impl Gfx {
                 Cmd::DispatchCompute { x, y, z } => {
                     if translated::enabled() {
                         self.end_encoder(st);
-                        self.dispatch_compute(st, cb, *x, *y, *z);
+                        self.dispatch_compute(st, cb, *x, *y, *z, None);
                     }
+                }
+                Cmd::DispatchComputeIndirect { addr } => {
+                    if translated::enabled() {
+                        self.end_encoder(st);
+                        self.dispatch_compute(st, cb, 0, 0, 0, Some(*addr));
+                    }
+                }
+                Cmd::DrawArraysIndirect { mode, addr, caller } => {
+                    self.indirect_draw(st, cb, *caller, *mode, None, *addr, None);
+                }
+                Cmd::DrawElementsIndirect { mode, index_type, index_addr, addr, caller } => {
+                    self.indirect_draw(st, cb, *caller, *mode, Some((*index_type, *index_addr)), *addr, None);
+                }
+                Cmd::MultiDrawIndirectCount(m) => {
+                    self.indirect_draw(st, cb, m.caller, m.mode, m.index, m.addr, Some((m.count_addr, m.max, m.stride)));
                 }
                 Cmd::DrawArrays {
                     mode,
@@ -600,12 +621,13 @@ impl Gfx {
                 }
                 Cmd::SetDepthBounds { enable, min, max } => {
                     st.depth_bounds = enable.then_some((*min, *max));
-                    // Recorded but not applied yet (Metal has no depth bounds test); say so once if a game enables it.
+                    // Not applied: the test compares the depth already stored, which Metal has no state for and a fragment
+                    // shader cannot read from its own pass's depth attachment. Said once if a game enables it.
                     static WARNED: std::sync::atomic::AtomicBool =
                         std::sync::atomic::AtomicBool::new(false);
                     if *enable && !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                         println!(
-                            "[!] Gfx: depth bounds test enabled ({}..{}) but not emulated",
+                            "[!] Gfx: depth bounds test enabled ({}..{}) is not applied on Metal (no depth bounds state, and no read of the pass's own depth)",
                             min, max
                         );
                     }
@@ -712,7 +734,7 @@ impl Gfx {
                                 if translated::enabled() {
                                     self.end_encoder(st);
                                     let c = cur.clone();
-                                    self.dispatch_compute(st, &c, *x, *y, *z);
+                                    self.dispatch_compute(st, &c, *x, *y, *z, None);
                                 }
                             }
                             ModelItem::Clear { .. } | ModelItem::ClearDepth { .. } if !st.render_enabled => {
@@ -1047,6 +1069,27 @@ impl Gfx {
         // No translation: the draw is skipped (translated.rs warns once per program).
     }
 
+    /// An indirect draw: counted and timed like the direct ones.
+    unsafe fn indirect_draw(
+        &self,
+        st: &mut State,
+        cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        caller: u32,
+        mode: i32,
+        index: Option<(i32, u64)>,
+        args: u64,
+        count: Option<(u64, i32, i64)>,
+    ) {
+        st.cur_caller = caller;
+        st.stats.draws += 1;
+        if st.occl.counting {
+            st.occl.draws_seen += 1;
+        }
+        if translated::enabled() && (gfx_mode() >= GfxMode::Draws || gfx_mode() == GfxMode::Dry) {
+            self.draw_indirect(st, cb, mode, index, args, count);
+        }
+    }
+
     pub(super) unsafe fn draw_arrays(
         &self,
         st: &mut State,
@@ -1146,9 +1189,8 @@ fn note_unapplied_color_state(bits: u32) {
     let key = logic | alpha << 8;
     // No NVN alpha function is 0, so a zero field is a state built without SetDefaults. Logic op 0 is CLEAR, or the
     // same unset state: logged either way.
-    let alpha_set = alpha != 0 && alpha != crate::nvn::state::ALPHA_FUNC_ALWAYS as u32;
     let logic_set = logic != crate::nvn::state::LOGIC_OP_COPY as u32;
-    if !alpha_set && !logic_set {
+    if !logic_set {
         return;
     }
     let mut seen = SEEN.lock().unwrap();
@@ -1156,7 +1198,7 @@ fn note_unapplied_color_state(bits: u32) {
         return;
     }
     seen.push(key);
-    println!("[!] Gfx: colour state with alpha test {alpha} / logic op {logic:#x} bound: not applied on Metal yet");
+    println!("[!] Gfx: colour state with logic op {logic:#x} bound: not applied on Metal yet");
 }
 
 /// A uniform / storage buffer, image or texture bind (Cmd::BindUniformBuffer, BindStorageBuffer, BindImage,

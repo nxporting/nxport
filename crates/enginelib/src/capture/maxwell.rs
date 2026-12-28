@@ -60,6 +60,11 @@ pub fn texs_2d(rd: u64, rd2: u64, ra: u64, rb: u64, handle: u64) -> u64 {
     (0b1101100 << 57) | (1 << 53) | (4 << 50) | (handle << 36) | (rd2 << 28) | (rb << 20) | PT | (ra << 8) | rd
 }
 
+/// I2F.F32.U32 Rd, Rb.
+pub fn u2f(rd: u64, rb: u64) -> u64 {
+    (0b0101110010111 << 51) | (rb << 20) | PT | (2 << 10) | (2 << 8) | rd
+}
+
 /// Load / store sizes (LsSize): 32 and 64 bits.
 pub const B32: u64 = 4;
 pub const B64: u64 = 5;
@@ -99,6 +104,11 @@ pub const fn sb_desc(stage: u64, i: u64) -> u64 {
 /// EXIT.
 pub fn exit() -> u64 {
     (0xE30 << 52) | PT | 0xF
+}
+
+/// Discards the fragment.
+pub fn kil() -> u64 {
+    (0xE33 << 52) | PT | 0xF
 }
 
 /// Fragment input interpolation (header imap) per component: 2 bits each.

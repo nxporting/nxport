@@ -84,6 +84,7 @@ impl Gfx {
                 streams_used,
                 streams_eff,
                 p.nvn_targets.2,
+                p.alpha_ref,
             );
             k.push(0x574C); // "WL"
             k.to_vec()
@@ -143,6 +144,7 @@ impl Gfx {
             depth_gl,
             y_negate(),
             point_size,
+            p.alpha_ref,
             blends,
             p.color_state,
             p.channel_mask,

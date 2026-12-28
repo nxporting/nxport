@@ -23,6 +23,7 @@ mod states;
 mod binding;
 pub(crate) use binding::DepthCopy;
 mod compute;
+mod indirect;
 mod tiny;
 mod wide_line;
 mod geometry;
@@ -423,6 +424,8 @@ pub(super) struct DrawPacket {
     pub(super) color_state: u32,
     pub(super) channel_mask: u32,
     pub(super) point_size: f32,
+    pub(super) alpha_ref: f32,
+    pub(super) sample_mask: u32,
     /// Flat inputs from a primitive's last vertex (nvnCommandBufferSetProvokingVertexMode).
     pub(super) provoking_last: bool,
     pub(super) line_width: f32,
@@ -491,6 +494,8 @@ impl Default for DrawPacket {
             color_state: 0,
             channel_mask: 0,
             point_size: 1.0,
+            alpha_ref: 0.0,
+            sample_mask: u32::MAX,
             provoking_last: true,
             line_width: 1.0,
             blend_color: [0.0; 4],
@@ -563,7 +568,7 @@ impl DrawPacket {
         self.attr_bits.clear();
         self.vertex_buffers = [None; MAX_STREAMS];
         for &l in &vs.attrs {
-            let bits = st.vertex_attribs.get(l as usize).copied();
+            let bits = st.vertex_attribs.enabled(l as usize, st.vertex_streams.len());
             if let Some(b) = bits {
                 let s = decode_attr(b).stream;
                 if s < MAX_STREAMS && self.vertex_buffers[s].is_none() {
@@ -610,8 +615,12 @@ impl DrawPacket {
         }
         self.blend_states = st.blend_states;
         self.color_state = st.color_state;
+        if crate::nvn::state::alpha_test(st.color_state, st.colors.len()).is_none() {
+            self.color_state = self.color_state & !(0xF << 13) | (crate::nvn::state::ALPHA_FUNC_ALWAYS as u32) << 13;
+        }
         self.channel_mask = st.channel_mask;
         self.point_size = st.point_size;
+        self.alpha_ref = st.alpha_ref;
         self.provoking_last = st.provoking_last;
         self.line_width = st.line_width;
         self.blend_color = st.blend_color;
@@ -624,6 +633,11 @@ impl DrawPacket {
         self.depth_stencil = st.depth_stencil;
         self.stencil = st.stencil;
         self.multisample = st.multisample;
+        // Alpha to coverage of a multisampled pass: bit 31 of the colour state, which the pipeline is made from.
+        if self.nvn_targets.2 > 1 && st.multisample & 3 == 3 {
+            self.color_state |= 1 << 31;
+        }
+        self.sample_mask = st.sample_mask;
         self.prim_restart = st.prim_restart;
     }
 
@@ -702,6 +716,17 @@ pub(super) enum DrawKind {
         base_vertex: i32,
         base_instance: i32,
         instances: i32,
+    },
+    /// Parameters in GPU memory (indirect.rs): `draws` records of `stride` bytes at the buffer address (the Metal buffer's
+    /// pointer, see draw_indirect), indexed by the index buffer in `index_buf` (index_type -1: none).
+    Indirect {
+        index_type: i32,
+        index_buf: usize,
+        index_off: usize,
+        args_buf: usize,
+        args_off: usize,
+        draws: u32,
+        stride: u32,
     },
 }
 

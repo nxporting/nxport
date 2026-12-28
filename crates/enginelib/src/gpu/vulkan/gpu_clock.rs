@@ -189,21 +189,22 @@ pub(super) unsafe fn resolve(cal: &Calibration, clock: &mut GameClock, chunks: &
     }
 }
 
-/// Writes `ns` to both words of the report at host address `host` (16-byte aligned: NVN's counter alignment).
+/// Writes `ns` as the time of the report at host address `host` (16-byte aligned: NVN's counter alignment).
 unsafe fn replace(host: usize, provisional: u64, ns: u64) -> bool {
     host % 16 == 0
         && exchange(|| &*(crate::gpu::report_guard::engine_ptr(host) as *const [AtomicU64; 2]), provisional, ns, || super::guard::note_write(host, 16))
 }
 
-/// Writes `ns` to both words of a report if they still hold `provisional`: anything written there since (a later submit's
-/// report, the game) stays. Each word is exchanged, so a write that comes in between is kept too. `writing` runs before
-/// the write; `words` gives the report's place anew after it.
+/// Writes `ns` as a TIMESTAMP report's time if it still holds a zero count and the time `provisional`: anything written
+/// there since (a later submit's report, the game) stays, also what comes in between. `writing` runs before the write;
+/// `words` gives the report's place anew after it.
 fn exchange<'a>(words: impl Fn() -> &'a [AtomicU64; 2], provisional: u64, ns: u64, writing: impl FnOnce()) -> bool {
-    if words().iter().any(|w| w.load(Ordering::Acquire) != provisional) {
+    let [count, time] = words();
+    if count.load(Ordering::Acquire) != 0 || time.load(Ordering::Acquire) != provisional {
         return false;
     }
     writing();
-    words().iter().fold(true, |all, w| w.compare_exchange(provisional, ns, Ordering::AcqRel, Ordering::Acquire).is_ok() && all)
+    words()[1].compare_exchange(provisional, ns, Ordering::AcqRel, Ordering::Acquire).is_ok()
 }
 
 #[cfg(test)]
@@ -277,15 +278,15 @@ mod tests {
     fn a_report_written_again_keeps_the_newer_value() {
         let report = |a: u64, b: u64| [AtomicU64::new(a), AtomicU64::new(b)];
         let read = |r: &[AtomicU64; 2]| [r[0].load(Ordering::Relaxed), r[1].load(Ordering::Relaxed)];
-        let r = report(7, 7);
-        assert!(exchange(|| &r, 7, 50, || ()));
-        assert_eq!(read(&r), [50, 50]);
-        assert!(!exchange(|| &r, 7, 60, || ()));
-        assert_eq!(read(&r), [50, 50]);
         let r = report(0, 7);
-        assert!(!exchange(|| &r, 7, 60, || ()), "one word alike");
-        assert_eq!(read(&r), [0, 7]);
-        let r = report(7, 7);
+        assert!(exchange(|| &r, 7, 50, || ()));
+        assert_eq!(read(&r), [0, 50]);
+        assert!(!exchange(|| &r, 7, 60, || ()));
+        assert_eq!(read(&r), [0, 50]);
+        let r = report(3, 7);
+        assert!(!exchange(|| &r, 7, 60, || ()), "another counter's report");
+        assert_eq!(read(&r), [3, 7]);
+        let r = report(0, 7);
         let newer = || r.iter().for_each(|w| w.store(9, Ordering::Relaxed));
         assert!(!exchange(|| &r, 7, 60, newer), "written between the look and the write");
         assert_eq!(read(&r), [9, 9]);

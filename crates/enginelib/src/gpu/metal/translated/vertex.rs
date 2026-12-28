@@ -101,6 +101,8 @@ pub(crate) unsafe fn cached_max_vertex(
 /// Highest vertex index a draw fetches (base vertex included, restart indices excluded).
 pub(crate) unsafe fn exact_max_vertex(call: &DrawKind, restart: Option<u32>) -> Option<u64> {
     match *call {
+        // The range is in GPU memory: nothing to size by.
+        DrawKind::Indirect { .. } => None,
         DrawKind::Arrays { first, count, .. } => {
             Some((first.max(0) as u64 + count.max(1) as u64).saturating_sub(1))
         }
@@ -178,6 +180,7 @@ pub(crate) unsafe fn max_fetched_vertex(
 ) -> Option<u64> {
     let fits = |v: u64| (v + 1) * stride <= size;
     match *call {
+        DrawKind::Indirect { .. } => None,
         DrawKind::Arrays { first, count, .. } => {
             let last = (first.max(0) as u64 + count.max(1) as u64).saturating_sub(1);
             (!fits(last)).then_some(last)

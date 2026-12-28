@@ -391,7 +391,7 @@ impl Ctx {
                     let into = masked_clear::Into { colors: vec![], depth: fmt, samples };
                     for layer in range.base_array_layer..range.base_array_layer + range.layer_count {
                         let img = self.tex.images.get_mut(&d).unwrap();
-                        let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, fmt, g.level, 1, layer, 1, [2, 3, 4, 5], false) else { continue };
+                        let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, fmt, g.level, 1, layer, 1, [2, 3, 4, 5], None) else { continue };
                         self.rec.cmd(move |d, cb| {
                             let attach = vk::RenderingAttachmentInfo::default()
                                 .image_view(view)
@@ -459,7 +459,7 @@ impl Ctx {
                     }
                     for layer in first..first + count {
                         let img = self.tex.images.get_mut(&d).unwrap();
-                        let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, view_fmt, g.level, 1, layer, 1, [2, 3, 4, 5], false) else { continue };
+                        let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, view_fmt, g.level, 1, layer, 1, [2, 3, 4, 5], None) else { continue };
                         let area = vk::Rect2D { offset: vk::Offset2D { x: x as i32, y: y as i32 }, extent: vk::Extent2D { width: w, height: h } };
                         let load = if channels == 0xF { vk::AttachmentLoadOp::CLEAR } else { vk::AttachmentLoadOp::LOAD };
                         self.rec.cmd(move |d, cb| {
@@ -515,7 +515,7 @@ impl Ctx {
             return;
         }
         let view = |dev: &Dev, img: &mut texture::Image, level, layer| {
-            Textures::view(dev, img, vk::ImageViewType::TYPE_2D, sfmt, level, 1, layer, 1, [2, 3, 4, 5], false)
+            Textures::view(dev, img, vk::ImageViewType::TYPE_2D, sfmt, level, 1, layer, 1, [2, 3, 4, 5], None)
         };
         let Some(sv) = view(&self.dev, self.tex.images.get_mut(&sd).unwrap(), slevel, slayer) else { return };
         let dimg = self.tex.images.get_mut(&dd).unwrap();

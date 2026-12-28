@@ -156,7 +156,10 @@ impl RecordedCommandList {
                         Cmd::DrawArrays { .. }
                         | Cmd::DrawElements { .. }
                         | Cmd::DrawArraysInstanced { .. }
-                        | Cmd::DrawElementsInstanced { .. },
+                        | Cmd::DrawElementsInstanced { .. }
+                        | Cmd::DrawArraysIndirect { .. }
+                        | Cmd::DrawElementsIndirect { .. }
+                        | Cmd::MultiDrawIndirectCount(_),
                     ) => PassEvent::Draw,
                     Some(Cmd::ModelDraw(m)) => {
                         for item in &m.items {
@@ -171,7 +174,7 @@ impl RecordedCommandList {
                         continue;
                     }
                     Some(Cmd::ClearColor { .. } | Cmd::ClearDepthStencil { .. }) => PassEvent::Clear,
-                    Some(Cmd::DispatchCompute { .. }) => PassEvent::Break("compute"),
+                    Some(Cmd::DispatchCompute { .. } | Cmd::DispatchComputeIndirect { .. }) => PassEvent::Break("compute"),
                     Some(
                         Cmd::CopyBufferToTexture { .. }
                         | Cmd::CopyTextureToBuffer { .. }
@@ -850,6 +853,7 @@ pub(crate) unsafe fn record_generic(
     a5: u64,
 ) {
     record_hle_call(name);
+    super::unsupported::call(name, a1, a2, a3);
     crate::nvn::frame_map::note(name, cmd as usize);
     drawable_cmd_probe(name);
     if cmd.is_null() || (*cmd).ops == 0 {
