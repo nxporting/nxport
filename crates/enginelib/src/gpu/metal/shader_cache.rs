@@ -567,6 +567,8 @@ fn compile_msl_as(
     let device = super::device()?;
     let options = objc2_metal::MTLCompileOptions::new();
     options.setPreserveInvariance(true);
+    // Texture atomics (member functions of the texture) exist from Metal 3.1.
+    let version = version.or_else(|| src.contains(".atomic_").then_some(objc2_metal::MTLLanguageVersion::Version3_1));
     if let Some(v) = version {
         options.setLanguageVersion(v);
     }

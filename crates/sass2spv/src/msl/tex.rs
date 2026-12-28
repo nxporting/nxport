@@ -58,7 +58,7 @@ pub fn operation(c: &mut Ctx, o: &AstOperation) -> Res {
         }
         I::IMAGE_LOAD => image_load(c, o, tex),
         I::IMAGE_STORE => image_store(c, o, tex),
-        I::IMAGE_ATOMIC => unsupported!("image atomics"),
+        I::IMAGE_ATOMIC => image_atomic(c, o, tex),
         _ => unsupported!("texture operation {}", o.inst.name()),
     }
 }
@@ -543,4 +543,50 @@ fn image_store(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     }
     let tn = type_name(ct)?;
     Ok((A::INVALID, Some(format!("{name}.write({tn}4({}), {})", elems.join(", "), coords.join(", ")))))
+}
+
+/// Texture atomics (Metal 3.1): the member functions of a read_write texture of a 32-bit integer format, each returning
+/// the value the texel held before.
+fn image_atomic(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
+    let key = tex.texture_set_and_binding();
+    let def = c.image(key)?;
+    if def.array_length != 1 {
+        unsupported!("image arrays");
+    }
+    let name = def.name.clone();
+    c.note_image(key);
+    let mut srcs = Srcs { sources: &o.sources, index: 0 };
+    let coords = image_coords(c, &mut srcs, tex)?.join(", ");
+    let ct = tex.format.component_type();
+    if !matches!(ct, A::S32 | A::U32) {
+        unsupported!("image atomics on a non-integer image");
+    }
+    let tn = type_name(ct)?;
+    let op = TextureFlags(tex.flags.0 & TextureFlags::ATOMIC_MASK.0);
+    let value = srcs.next(c, ct)?;
+    let fetch = |f: &str, operand: &str| format!("{name}.{f}({coords}, {tn}4({operand})).x");
+    let e = match op {
+        TextureFlags::MINIMUM => fetch("atomic_fetch_min", &value),
+        TextureFlags::MAXIMUM => fetch("atomic_fetch_max", &value),
+        TextureFlags::INCREMENT => fetch("atomic_fetch_add", "1"),
+        TextureFlags::DECREMENT => fetch("atomic_fetch_sub", "1"),
+        TextureFlags::BITWISE_AND => fetch("atomic_fetch_and", &value),
+        TextureFlags::BITWISE_OR => fetch("atomic_fetch_or", &value),
+        TextureFlags::BITWISE_XOR => fetch("atomic_fetch_xor", &value),
+        TextureFlags::SWAP => fetch("atomic_exchange", &value),
+        TextureFlags::CAS => {
+            // The first source is the comparator, the second the new value; the old value is the result, a weak
+            // exchange retried while it fails spuriously.
+            let desired = srcs.next(c, ct)?;
+            let r = c.temp();
+            c.pre.push(format!("{tn}4 {r};"));
+            c.pre.push(format!(
+                "do {{ {r} = {tn}4({value}); }} while (!{name}.atomic_compare_exchange_weak({coords}, &{r}, {tn}4({desired})) && {r}.x == {value});"
+            ));
+            c.deps.insert(r.clone(), 0);
+            format!("{r}.x")
+        }
+        _ => fetch("atomic_fetch_add", &value),
+    };
+    Ok((ct, Some(e)))
 }

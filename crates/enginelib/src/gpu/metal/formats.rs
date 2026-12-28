@@ -279,6 +279,24 @@ pub(crate) fn log_view_format(from: MTLPixelFormat, to: MTLPixelFormat) {
 /// format (that one view is not made).
 pub(crate) static VIEW_FLAG_FORMATS: OnceLock<Mutex<std::collections::HashSet<usize>>> = OnceLock::new();
 
+/// Whether textures can be created with MTLTextureUsageShaderAtomic (macOS 14, iOS 17).
+pub(crate) fn texture_atomics_supported() -> bool {
+    static R: OnceLock<bool> = OnceLock::new();
+    *R.get_or_init(|| {
+        let major = if cfg!(target_os = "ios") { 17 } else { 14 };
+        objc2_foundation::NSProcessInfo::processInfo().isOperatingSystemAtLeastVersion(objc2_foundation::NSOperatingSystemVersion {
+            majorVersion: major,
+            minorVersion: 0,
+            patchVersion: 0,
+        })
+    })
+}
+
+/// Pixel formats Metal allows texture atomics on.
+pub(crate) fn atomic_format(pf: MTLPixelFormat) -> bool {
+    matches!(pf, MTLPixelFormat::R32Uint | MTLPixelFormat::R32Sint | MTLPixelFormat::RG32Uint)
+}
+
 pub(crate) fn wants_view_flag(pf: MTLPixelFormat) -> bool {
     VIEW_FLAG_FORMATS
             .get_or_init(Default::default)

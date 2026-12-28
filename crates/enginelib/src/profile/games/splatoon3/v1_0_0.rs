@@ -123,6 +123,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         path_of: crate::profile::engines::modulesystem::ares::param_registry::PathOf::Parts { name: 0x40, type_slot: 0x60 },
         content: 0x158,
         parent: 0x10,
+        fields: None,
     });
     crate::profile::engines::modulesystem::engine::module::module_system::install(
         base,

@@ -753,7 +753,7 @@ impl Ctx {
         // Vertex formats the device cannot fetch (their attributes would read garbage).
         let missing: Vec<u32> = (1..=120)
             .filter(|&f| {
-                format::vertex(f).is_some_and(|(vf, _)| unsafe {
+                crate::gpu::packed_vertex::packed_integers(f).is_none() && format::vertex(f).is_some_and(|(vf, _)| unsafe {
                     !dev.instance.get_physical_device_format_properties(dev.pdev, vf).buffer_features.contains(vk::FormatFeatureFlags::VERTEX_BUFFER)
                 })
             })

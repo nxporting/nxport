@@ -166,8 +166,9 @@ mod render_impl {
                     crate::host::ui::viewports::use_device(device);
                     crate::host::workspace::viewports::enable(&mut ctx);
                 }
-                // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name).
-                let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
+                // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name). A
+                // run without a window leaves it alone.
+                let layout = crate::config::support_dir().filter(|d| d.is_dir() && !crate::host::display::headless()).map(|d| d.join("editor_layout.ini"));
                 #[cfg(target_os = "macos")]
                 let layout = if viewports { layout.map(|f| crate::host::workspace::viewports::layout_file(&f)) } else { layout };
                 let _ = ctx.set_ini_filename(layout);

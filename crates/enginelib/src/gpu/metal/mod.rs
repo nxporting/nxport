@@ -30,6 +30,7 @@ pub(crate) use debug::*;
 mod replay;
 pub(crate) use replay::*;
 mod present;
+mod ui_dump;
 mod ui_present;
 pub mod display_link;
 pub use present::*;

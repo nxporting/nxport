@@ -9,6 +9,7 @@ pub mod metal;
 pub mod frame_breakdown;
 // The null backend: frame capture scenarios (which record commands without running them) and CPU-side measurements.
 pub mod null;
+pub mod packed_vertex;
 pub mod pipeline_list;
 #[cfg(nx_native)]
 pub mod report_guard;
