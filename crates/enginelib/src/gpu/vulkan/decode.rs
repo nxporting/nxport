@@ -247,7 +247,7 @@ unsafe fn walk_list(s: &Shared, w: &mut Walk, handle: u64, depth: u32) -> bool {
     let found = if w.resolve { w.own.get(&handle).or_else(|| (*w.lists).get(&handle)) } else { (*w.lists).get(&handle) };
     let list: *const RecordedCommandList = match found {
         Some(l) => Arc::as_ptr(l),
-        None => match crate::nvn::api::command_list(handle, depth > 0) {
+        None => match crate::nvn::api::command_list(handle) {
             Some(l) => {
                 let p = Arc::as_ptr(&l);
                 w.held.push(l);

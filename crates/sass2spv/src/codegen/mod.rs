@@ -624,8 +624,7 @@ fn generate_function(c: &mut CodeGenContext, func_index: usize) -> R<()> {
                         c.m.add_execution_mode(&spv_func, ExecutionMode::DEPTH_GREATER, &[]);
                     }
                 }
-                // Not with a depth output: the two exclude each other.
-                if d.early_z_force() && !c.info.io_definitions.contains(&io(StorageKind::Output, IoVariable::FragmentOutputDepth)) {
+                if d.early_z_force() {
                     c.m.add_execution_mode(&spv_func, ExecutionMode::EARLY_FRAGMENT_TESTS, &[]);
                 }
                 if c.info.helper_functions_mask.0 & crate::structured::HelperFunctionsMask::FSI != 0 && c.host.supports_fragment_shader_interlock {

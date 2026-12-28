@@ -7,20 +7,36 @@ use super::*;
 #[repr(C)]
 pub struct NvnSync {
     pub device: usize,
-    /// Serial of the last command buffer submitted before nvnQueueFenceSync (0: never fenced, signaled).
+    /// Serial of the last command buffer submitted before the fence (0: nothing to wait for).
     pub serial: u64,
-    pub _pad: [u8; 48],
+    /// A window's texture-available sync (nvnWindowAcquireTexture) signals at a time rather than at a submit: the host
+    /// clock's ns (0: none).
+    available_at: u64,
+    /// Whether the sync has ever been fenced: until then waits on it do nothing.
+    fenced: u32,
+    pub _pad: [u8; 36],
 }
 
-// A window's texture-available sync (nvnWindowAcquireTexture) signals at a time rather than at a submit: the host
-// clock's ns in the first word of the padding (0: none).
 fn available_at(sync: *mut NvnSync) -> *mut u64 {
-    unsafe { (&raw mut (*sync)._pad) as *mut u64 }
+    unsafe { &raw mut (*sync).available_at }
+}
+
+/// The sync signals once the work up to submit `serial` has completed.
+pub(crate) unsafe fn fence(sync: *mut NvnSync, serial: u64) {
+    (*sync).available_at = 0;
+    (*sync).serial = serial;
+    (*sync).fenced = 1;
+}
+
+/// Whether the sync has been fenced since it was initialized.
+pub(crate) unsafe fn is_fenced(sync: *const NvnSync) -> bool {
+    !sync.is_null() && (*sync).fenced != 0
 }
 
 /// The sync signals `after` from now (the window's texture becomes available then).
 pub(crate) unsafe fn set_available_at(sync: *mut NvnSync, after: std::time::Duration) {
     (*sync).serial = 0;
+    (*sync).fenced = 1;
     let at = if after.is_zero() { 0 } else { crate::platform::clock::now_ns() + after.as_nanos() as u64 };
     std::ptr::write_unaligned(available_at(sync), at);
     if at != 0 {
@@ -128,8 +144,11 @@ pub unsafe extern "C" fn hle_nvnSyncWait(sync: *const NvnSync, timeout_ns: u64) 
             None => {}
         }
     }
-    // NVN_SYNC_WAIT_RESULT: ALREADY_SIGNALED 0, CONDITION_SATISFIED 1, TIMEOUT_EXPIRED 2.
-    let serial = if sync.is_null() { 0 } else { (*sync).serial };
+    // NVN_SYNC_WAIT_RESULT: ALREADY_SIGNALED 0, CONDITION_SATISFIED 1, TIMEOUT_EXPIRED 2, FAILED 3.
+    if !is_fenced(sync) {
+        return 3;
+    }
+    let serial = (*sync).serial;
     let gpu = crate::gpu::backend();
     crate::capture::record::hold(serial);
     if serial == 0 || gpu.wait_fence(serial, 0) {
@@ -326,5 +345,27 @@ pub(crate) unsafe fn event_wait(addr: u64, mode: i32, value: u32) {
             return;
         }
         std::thread::sleep(std::time::Duration::from_micros(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sync_is_fenced_until_initialized_again() {
+        unsafe {
+            let mut s: NvnSync = std::mem::zeroed();
+            let p = &raw mut s;
+            hle_nvnSyncInitialize(p, 1);
+            assert!(!is_fenced(p));
+            fence(p, 0);
+            assert!(is_fenced(p));
+            hle_nvnSyncInitialize(p, 1);
+            assert!(!is_fenced(p));
+            set_available_at(p, std::time::Duration::from_secs(5));
+            fence(p, 7);
+            assert_eq!((s.serial, s.available_at), (7, 0));
+        }
     }
 }

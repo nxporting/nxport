@@ -133,6 +133,9 @@ pub struct GuestMemorySpace {
     trampoline_next: usize,
     /// The code blocks in the pool (make_code_block): address and bytes. Guest code, which a lift takes in with the game's.
     pub code_blocks: Vec<(usize, usize)>,
+    /// The pool's entries they take, at its end: a mod's own trampolines must not move the code a base library was lifted
+    /// from (nxport_builderlib::lift::lift_overlay).
+    code_block_entries: usize,
     /// shared_hle_trampoline's trampolines by function.
     trampolines: std::collections::HashMap<&'static str, usize>,
     trampoline_capacity: usize,
@@ -190,6 +193,10 @@ impl GuestMemorySpace {
                 return Err("Failed to allocate guest virtual memory space".into());
             }
         };
+        #[cfg(windows)]
+        unsafe {
+            crate::platform::os::keep_committed(slot, total_reserve)
+        };
         let ptr = slot + RTLD_SLOT_SIZE;
         // The whole range stays reserved; what is usable now is committed (fresh pages read as zero):
         //   rtld slot   reserved until the placeholder module is mapped into it (lib.rs)
@@ -238,6 +245,7 @@ impl GuestMemorySpace {
             trampoline_pool: ptr::null_mut(),
             trampoline_next: 0,
             code_blocks: Vec::new(),
+            code_block_entries: 0,
             trampolines: std::collections::HashMap::new(),
             trampoline_capacity: 0,
             guest_x9_value: 0,
@@ -694,7 +702,7 @@ impl GuestMemorySpace {
             rust_fn,
         );
         assert!(
-            self.trampoline_next < self.trampoline_capacity,
+            self.trampoline_next + self.code_block_entries < self.trampoline_capacity,
             "trampoline pool exhausted ({} entries)",
             self.trampoline_capacity
         );
@@ -726,15 +734,15 @@ impl GuestMemorySpace {
     pub fn make_code_block(&mut self, words: usize) -> *mut u32 {
         let entries = words.div_ceil(TRAMPOLINE_WORDS).max(1);
         assert!(
-            self.trampoline_next + entries <= self.trampoline_capacity,
+            self.trampoline_next + self.code_block_entries + entries <= self.trampoline_capacity,
             "trampoline pool exhausted ({} entries)",
             self.trampoline_capacity
         );
-        let base = unsafe { self.trampoline_pool.add(self.trampoline_next * TRAMPOLINE_WORDS) };
+        self.code_block_entries += entries;
+        let base = unsafe { self.trampoline_pool.add((self.trampoline_capacity - self.code_block_entries) * TRAMPOLINE_WORDS) };
         for w in 0..entries * TRAMPOLINE_WORDS {
             unsafe { ptr::write(base.add(w), 0xD420_0000u32) }; // brk #0
         }
-        self.trampoline_next += entries;
         self.code_blocks.push((base as usize, words * 4));
         base
     }
@@ -751,11 +759,11 @@ impl GuestMemorySpace {
                 self.trampoline_pool as usize,
                 pool_bytes,
             );
-            crate::platform::os::flush_icache(self.trampoline_pool as usize, self.trampoline_next * TRAMPOLINE_WORDS * 4);
+            crate::platform::os::flush_icache(self.trampoline_pool as usize, pool_bytes);
         }
         println!(
             "[+] Trampoline pool: {} entries ready at {:p}",
-            self.trampoline_next, self.trampoline_pool
+            self.trampoline_next + self.code_block_entries, self.trampoline_pool
         );
     }
 

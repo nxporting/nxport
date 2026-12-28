@@ -220,7 +220,11 @@ pub fn vertex(fmt: u32) -> Option<(vk::Format, sass2spv::types::AttributeType)> 
         47 | 119 => (F::R32G32B32A32_UINT, A::Uint),
         48 | 120 => (F::R32G32B32A32_SINT, A::Sint),
         61 => (F::A2B10G10R10_UNORM_PACK32, A::Float),
+        62 => (F::A2B10G10R10_UINT_PACK32, A::Uint),
         105 => (F::A2B10G10R10_SNORM_PACK32, A::Float),
+        106 => (F::A2B10G10R10_SINT_PACK32, A::Sint),
+        107 => (F::A2B10G10R10_UINT_PACK32, A::Uscaled),
+        108 => (F::A2B10G10R10_SINT_PACK32, A::Sscaled),
         63 => (F::B10G11R11_UFLOAT_PACK32, A::Float),
         64 => (F::E5B9G9R9_UFLOAT_PACK32, A::Float),
         // *_UI2F / *_I2F: integers the fetch converts to float; the shader converts them (scaled attribute types).

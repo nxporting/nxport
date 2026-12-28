@@ -823,10 +823,8 @@ pub(crate) unsafe fn texture_for_binding(
     } else {
         tex_swizzle
     };
-    if let Some(v) = view {
-        if v.swizzle != [0; 4] {
-            eff = v.swizzle;
-        }
+    if let Some(s) = view.and_then(|v| v.swizzle()) {
+        eff = s;
     }
     // The format the texture is read as: the view's, else the texture's.
     let fmt = view.map(|v| v.format as i32).filter(|&f| f != 0).unwrap_or(tex_format);

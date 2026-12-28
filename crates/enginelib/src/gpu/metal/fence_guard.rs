@@ -403,9 +403,11 @@ pub(super) unsafe fn before_host_write(addr: usize, len: usize) {
 
 /// Guest-main's frame fence `fence` returned early: release the previous ranges (their work completed: at most one
 /// frame overlaps) and protect what command buffers up to `fence` that are still running read.
-pub(super) fn protect(fence: u64) {
+/// False when that is more than the table holds: nothing is protected, and the fence must wait for the work.
+#[must_use]
+pub(super) fn protect(fence: u64) -> bool {
     if !enabled() {
-        return;
+        return true;
     }
     let t0 = std::time::Instant::now();
     let mut records = RECORDS.lock().unwrap();
@@ -438,7 +440,6 @@ pub(super) fn protect(fence: u64) {
         .collect();
     let mut writes: Vec<(usize, usize)> =
         records.iter().filter(|r| r.3).map(|r| (r.0, r.1)).collect();
-    records.retain(|r| r.3 || r.2 > fence);
     reads.sort_unstable();
     writes.sort_unstable();
     let mut merged: Vec<(usize, usize, u64)> = Vec::with_capacity(reads.len());
@@ -479,10 +480,11 @@ pub(super) fn protect(fence: u64) {
         OVERFLOW.fetch_add(1, Ordering::Relaxed);
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
-            println!("[!] write guard: {} ranges in one frame, {SLOTS} guarded; the rest stay unguarded (once)", ranges.len());
+            println!("[!] write guard: {} ranges in one frame, {SLOTS} fit; such frames wait for the GPU (once)", ranges.len());
         }
-        ranges.truncate(SLOTS); // the rest stays unguarded this frame
+        return false;
     }
+    records.retain(|r| r.3 || r.2 > fence);
     // 4. Publish the new table, then protect (a fault on a new range must find it).
     let next = gen + 1;
     let t = &TABLES[next & 1];
@@ -510,6 +512,7 @@ pub(super) fn protect(fence: u64) {
     PAGES.fetch_add(pages as u64, Ordering::Relaxed);
     PROTECT_US.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
     log_stats();
+    true
 }
 
 /// The fence waited fully: nothing of earlier frames runs any more; release whatever is still held.

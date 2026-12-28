@@ -109,7 +109,7 @@ pub unsafe extern "C" fn hle_nvnBufferInitialize(
         buf,
         NvnBuffer {
             address: ptr as u64,
-            map_ptr: ptr,
+            map_ptr: if pool.no_cpu_access() { 0 } else { ptr },
             size: (*builder).size,
             pool: (*builder).pool,
             offset: (*builder).offset,

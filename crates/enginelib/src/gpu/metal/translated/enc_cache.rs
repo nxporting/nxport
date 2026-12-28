@@ -126,6 +126,15 @@ impl EncCache {
             enc.push(Op::Viewport(v));
         }
     }
+    /// All 16 of both, set at every draw that has them: the next draw sets its own viewport and scissor again.
+    pub(in crate::gpu::metal) unsafe fn viewports(&mut self, enc: &Enc, v: Box<([MTLViewport; 16], [MTLScissorRect; 16])>) {
+        if self.rec.is_some() {
+            return;
+        }
+        let none = EncCache::default();
+        (self.viewport, self.scissor) = (none.viewport, none.scissor);
+        enc.push(Op::Viewports(v));
+    }
     pub(in crate::gpu::metal) unsafe fn scissor(&mut self, enc: &Enc, r: MTLScissorRect) {
         if self.rec.is_some() {
             return;

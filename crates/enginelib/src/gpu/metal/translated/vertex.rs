@@ -263,6 +263,11 @@ pub(crate) fn vertex_format(nvn: u32) -> Option<(MTLVertexFormat, i32)> {
         48 | 120 => (V::Int4, 2),
         61 => (V::UInt1010102Normalized, 0),
         105 => (V::Int1010102Normalized, 0),
+        // Metal has no integers of 10, 10, 10 and 2 bits: the repacked stream has them as 16-bit ones (packed_integers).
+        62 => (V::UShort4, 1),
+        106 => (V::Short4, 2),
+        107 => (V::UShort4, 0),
+        108 => (V::Short4, 0),
         63 => (V::FloatRG11B10, 0),
         64 => (V::FloatRGB9E5, 0),
         // *_UI2F / *_I2F: integer data converted to float by the fetch unit; Metal value-converts an integer
@@ -295,6 +300,35 @@ pub(crate) fn vertex_format(nvn: u32) -> Option<(MTLVertexFormat, i32)> {
     })
 }
 
+/// Whether an NVN format packs integers in 10, 10, 10 and 2 bits, and if so whether they are signed.
+pub(crate) fn packed_integers(nvn: u32) -> Option<bool> {
+    match nvn {
+        62 | 107 => Some(false),
+        106 | 108 => Some(true),
+        _ => None,
+    }
+}
+
+/// Such an attribute as four 16-bit integers.
+pub(crate) fn unpack_integers(v: u32, signed: bool) -> u64 {
+    // Each number's place from the top of the word, and its width.
+    [(22, 10), (12, 10), (2, 10), (0, 2)].iter().enumerate().fold(0, |all, (i, &(up, bits))| {
+        let top = v << up;
+        let n = if signed { (top as i32 >> (32 - bits)) as u16 } else { (top >> (32 - bits)) as u16 };
+        all | (n as u64) << (16 * i)
+    })
+}
+
+/// An attribute of a repacked stream: where it is in an element of the game's and of the copy, its length, and how a
+/// packed one is unpacked.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RepackCopy {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) len: usize,
+    pub(crate) unpack: Option<bool>,
+}
+
 pub(crate) struct VAttr {
     pub(crate) stream: usize,
     pub(crate) format: u32,
@@ -312,7 +346,7 @@ pub(crate) struct Layout {
     pub(crate) streams_used: [bool; MAX_STREAMS],
     pub(crate) needs_default_attr: bool,
     pub(crate) streams_eff: smallvec::SmallVec<[u64; 16]>,
-    pub(crate) repack: Vec<(usize, u64, Vec<(usize, usize, usize)>)>,
+    pub(crate) repack: Vec<(usize, u64, Vec<RepackCopy>)>,
 }
 
 /// The vertex layout for `vs` with NVN vertex attribute bits (per entry of vs.attrs) and stream bits.
@@ -321,12 +355,14 @@ pub(crate) fn derive_layout(vs: &CachedStage, attr_bits: &[Option<u32>], vertex_
         smallvec::SmallVec::new(); // loc, fmt, bufIdx, offset, kind
     let mut streams_used = [false; MAX_STREAMS];
     let mut needs_default_attr = false;
+    let mut packed: smallvec::SmallVec<[(u32, bool); 2]> = smallvec::SmallVec::new(); // loc, signed
     for (attr_i, &loc) in vs.attrs.iter().enumerate() {
         let bits = attr_bits.get(attr_i).copied().flatten();
         let va = bits.map(decode_attr);
         match va.as_ref().and_then(|a| vertex_format(a.format).map(|f| (a, f))) {
             Some((a, (fmt, kind))) if a.stream < MAX_STREAMS => {
                 streams_used[a.stream] = true;
+                packed.extend(packed_integers(a.format).map(|signed| (loc, signed)));
                 attr_descs.push((loc, fmt, VB_BASE - a.stream, a.offset as usize, kind));
             }
             other => {
@@ -344,19 +380,21 @@ pub(crate) fn derive_layout(vs: &CachedStage, attr_bits: &[Option<u32>], vertex_
     }
 
     // Metal needs 4-byte aligned vertex strides and attribute offsets; NVN does not (a 14-byte stride with attributes at
-    // offsets 6 and 10, for example), which Metal would misfetch. Such per-vertex streams are repacked on the CPU
-    // into an aligned layout (each attribute copied to its own aligned slot) for the vertices the draw fetches.
+    // offsets 6 and 10, for example), which Metal would misfetch. Such streams are repacked on the CPU into
+    // an aligned layout (each attribute copied to its own aligned slot) for the elements the draw fetches; so are those
+    // with packed integers.
     let mut streams_eff: smallvec::SmallVec<[u64; 16]> = vertex_streams.iter().copied().collect();
-    let mut repack: Vec<(usize, u64, Vec<(usize, usize, usize)>)> = Vec::new(); // (stream, new stride, [(src off, dst off, len)])
+    let mut repack: Vec<(usize, u64, Vec<RepackCopy>)> = Vec::new(); // (stream, new stride, attributes)
     for s in 0..MAX_STREAMS {
         if !streams_used[s] {
             continue;
         }
         let sbits = vertex_streams.get(s).copied().unwrap_or(0);
-        let (sstride, sdiv) = (sbits & 0xFFFF_FFFF, sbits >> 32);
+        let sstride = sbits & 0xFFFF_FFFF;
         let buf_idx = VB_BASE - s;
         let misaligned = sstride % 4 != 0 || attr_descs.iter().any(|a| a.2 == buf_idx && a.3 % 4 != 0);
-        if sstride == 0 || sdiv != 0 || !misaligned {
+        let unpacks = attr_descs.iter().any(|a| a.2 == buf_idx && packed.iter().any(|p| p.0 == a.0));
+        if !unpacks && (sstride == 0 || !misaligned) {
             continue;
         }
         let mut cursor = 0usize;
@@ -364,13 +402,14 @@ pub(crate) fn derive_layout(vs: &CachedStage, attr_bits: &[Option<u32>], vertex_
         for a in attr_descs.iter_mut().filter(|a| a.2 == buf_idx) {
             let len = vertex_format_size(a.1);
             let dst = (cursor + 3) & !3;
-            copies.push((a.3, dst, len));
+            let unpack = packed.iter().find(|p| p.0 == a.0).map(|p| p.1);
+            copies.push(RepackCopy { from: a.3, to: dst, len: if unpack.is_some() { 4 } else { len }, unpack });
             a.3 = dst;
             cursor = dst + len;
         }
         let new_stride = ((cursor + 3) & !3).max(4) as u64;
         if let Some(e) = streams_eff.get_mut(s) {
-            *e = new_stride;
+            *e = sbits & !0xFFFF_FFFF | new_stride;
         }
         repack.push((s, new_stride, copies));
     }
@@ -386,8 +425,21 @@ pub(crate) struct LayoutMemo {
     pub(crate) streams_used: [bool; MAX_STREAMS],
     pub(crate) needs_default_attr: bool,
     pub(crate) streams_eff: smallvec::SmallVec<[u64; 16]>,
-    pub(crate) repack: Vec<(usize, u64, Vec<(usize, usize, usize)>)>,
+    pub(crate) repack: Vec<(usize, u64, Vec<RepackCopy>)>,
     pub(crate) pipe: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+#[cfg(test)]
+mod packed_integer_tests {
+    use super::unpack_integers;
+
+    #[test]
+    fn ten_ten_ten_two() {
+        let v = 1 | 1023 << 10 | 512 << 20 | 2 << 30;
+        assert_eq!(unpack_integers(v, false), 1 | 1023 << 16 | 512 << 32 | 2 << 48);
+        let s = |x: i16| x as u16 as u64;
+        assert_eq!(unpack_integers(v, true), 1 | s(-1) << 16 | s(-512) << 32 | s(-2) << 48);
+    }
 }
 
 #[cfg(test)]

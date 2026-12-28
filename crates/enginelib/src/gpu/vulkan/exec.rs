@@ -73,6 +73,7 @@ struct Nvn {
     colors: Vec<RtRef>,
     depth: Option<RtRef>,
     viewport: (i32, i32, i32, i32),
+    viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     scissor: Option<(i32, i32, i32, i32)>,
     depth_range: (f32, f32),
     blend: [u64; 8],
@@ -362,7 +363,9 @@ pub struct Ctx {
     /// The command pool of the submit being recorded (one per submit in flight); retired pools' command buffers are freed
     /// on a helper thread (vk-pool-free), which then returns the pools for reuse.
     pool: vk::CommandPool,
-    pool_tx: std::sync::mpsc::Sender<(vk::CommandPool, Vec<vk::CommandBuffer>)>,
+    pool_tx: std::sync::mpsc::Sender<Freed>,
+    /// Images swept from the texture cache that submits in flight may still use.
+    swept_images: Vec<texture::Image>,
     free_pools: std::sync::Arc<std::sync::Mutex<Vec<vk::CommandPool>>>,
     /// Query and descriptor pools of retired submits, for reuse.
     free_occl: Vec<vk::QueryPool>,
@@ -484,6 +487,14 @@ impl Ranges {
             return false;
         }
         self.0.range(..b).next_back().is_some_and(|(_, &e)| e > a)
+    }
+}
+
+/// The graphics stages a program bind changes. A program bound with no stages named still brings all it has.
+fn bound_stages(program: usize, stages: i32) -> i32 {
+    match stages {
+        0 if program != 0 => 0x1F,
+        _ => stages & 0x1F,
     }
 }
 
@@ -653,6 +664,12 @@ struct EarlyReports {
     events: Vec<super::inflight::Occl>,
 }
 
+/// What the helper thread frees (vk-pool-free): the driver takes milliseconds over many.
+enum Freed {
+    Commands(vk::CommandPool, Vec<vk::CommandBuffer>),
+    Images(Vec<texture::Image>),
+}
+
 /// A submit the GPU may still be running, with what it uses: freed once its serial completed (inflight.rs).
 struct InFlight {
     serial: u64,
@@ -666,6 +683,7 @@ struct InFlight {
     occl_pool: vk::QueryPool,
     timestamps: vk::QueryPool,
     imports: Vec<(vk::Buffer, vk::DeviceMemory, usize, usize)>,
+    images: Vec<texture::Image>,
     /// Occlusion report addresses, written by the watcher.
     reports: Vec<u64>,
     /// Images whose guest bytes the watcher rewrote (render-target write-back).
@@ -702,14 +720,21 @@ impl Ctx {
         let timestamps = unsafe { new_timestamp_pool(&dev, timestamps_supported) };
         super::inflight::start(dev.device.clone(), dev.limits.timestamp_period, dev.gpu_clock);
         let free_pools: std::sync::Arc<std::sync::Mutex<Vec<vk::CommandPool>>> = Default::default();
-        let (pool_tx, pool_rx) = std::sync::mpsc::channel::<(vk::CommandPool, Vec<vk::CommandBuffer>)>();
+        let (pool_tx, pool_rx) = std::sync::mpsc::channel::<Freed>();
         {
             let device = dev.device.clone();
             let free = free_pools.clone();
             std::thread::Builder::new()
                 .name("vk-pool-free".into())
                 .spawn(move || {
-                    while let Ok((pool, cbs)) = pool_rx.recv() {
+                    while let Ok(freed) = pool_rx.recv() {
+                        let (pool, cbs) = match freed {
+                            Freed::Commands(pool, cbs) => (pool, cbs),
+                            Freed::Images(images) => {
+                                images.into_iter().for_each(|i| unsafe { i.destroy(&device) });
+                                continue;
+                            }
+                        };
                         // A count of 0 is invalid usage.
                         if !cbs.is_empty() {
                             unsafe { device.free_command_buffers(pool, &cbs) };
@@ -867,6 +892,7 @@ impl Ctx {
             inflight: Default::default(),
             pool: vk::CommandPool::null(),
             pool_tx,
+            swept_images: Vec::new(),
             free_pools,
             free_occl: Vec::new(),
             free_timestamps: Vec::new(),
@@ -957,6 +983,9 @@ impl Ctx {
         record::clear_overwritten();
         self.tex.begin_submit();
         self.bindless_submit();
+        let gone = self.tex.sweep();
+        self.forget_images(&gone);
+        self.swept_images.extend(gone);
         self.occl.pool = self.free_occl.pop().unwrap_or_else(|| Occlusion::new_pool(&self.dev));
         if self.timestamps_supported {
             self.timestamps = self.free_timestamps.pop().unwrap_or_else(|| new_timestamp_pool(&self.dev, true));
@@ -1108,6 +1137,7 @@ impl Ctx {
             occl_pool,
             timestamps,
             imports: std::mem::take(&mut self.imports.retired),
+            images: std::mem::take(&mut self.swept_images),
             reports,
             resettle: std::mem::take(&mut self.rt_resettle),
             staging: std::mem::take(&mut self.staging),
@@ -1188,8 +1218,14 @@ impl Ctx {
             let f = self.inflight.pop_front().unwrap();
             let d = &self.dev.device;
             // Freeing MoltenVK command buffers releases every recorded command: done on another thread.
-            let _ = self.pool_tx.send((f.pool, f.cbs));
-            let _ = self.pool_tx.send((f.rec_pool, f.rec_cbs));
+            let _ = self.pool_tx.send(Freed::Commands(f.pool, f.cbs));
+            let _ = self.pool_tx.send(Freed::Commands(f.rec_pool, f.rec_cbs));
+            if !f.images.is_empty() {
+                if let Some(slots) = &mut self.bl {
+                    f.images.iter().flat_map(|i| i.views()).for_each(|v| slots.forget(v));
+                }
+                let _ = self.pool_tx.send(Freed::Images(f.images));
+            }
             for p in f.desc_pools {
                 if d.reset_descriptor_pool(p, vk::DescriptorPoolResetFlags::empty()).is_ok() {
                     self.rec.give_pool(p);
@@ -1426,11 +1462,13 @@ impl Ctx {
         // most draws, mostly the same as before.
         let st = &self.st;
         let changed = match c {
+            // The alpha test is off without colour targets.
+            Cmd::SetRenderTargets { colors, .. } => st.colors.is_empty() != colors.is_empty(),
             Cmd::SetDepthClamp(e) => st.depth_clamp != *e,
             Cmd::SetProvokingVertexLast(last) => st.first_provokes == *last,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
             Cmd::BindProgram { program, stages } => {
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 st.stage_programs.iter().enumerate().any(|(i, p)| graphics & (1 << i) != 0 && p != program)
             }
             Cmd::BindVertexAttribState(a) => st.attribs != **a,
@@ -1454,6 +1492,9 @@ impl Ctx {
             Cmd::SetViewport { .. }
                 | Cmd::SetScissor { .. }
                 | Cmd::SetDepthRange { .. }
+                | Cmd::SetViewports { .. }
+                | Cmd::SetScissors { .. }
+                | Cmd::SetDepthRanges { .. }
                 | Cmd::SetStencilValue { .. }
                 | Cmd::SetBlendColor(_)
                 | Cmd::SetPolygonOffset { .. }
@@ -1481,7 +1522,20 @@ impl Ctx {
             Cmd::ClearDepthStencil { depth, depth_mask, stencil, stencil_mask } => {
                 self.clear_depth(*depth, *depth_mask, *stencil, *stencil_mask)
             }
-            Cmd::SetViewport { x, y, w, h } => self.st.viewport = (*x, *y, *w, *h),
+            Cmd::SetViewport { x, y, w, h } => {
+                self.st.viewport = (*x, *y, *w, *h);
+                crate::nvn::viewports::whole(&mut self.st.viewports);
+            }
+            Cmd::SetViewports { .. } | Cmd::SetScissors { .. } | Cmd::SetDepthRanges { .. } => {
+                match crate::nvn::viewports::apply(&mut self.st.viewports, c) {
+                    Some(Cmd::SetViewport { x, y, w, h }) => self.st.viewport = (x, y, w, h),
+                    Some(Cmd::SetScissor { x, y, w, h }) => self.st.scissor = Some((x, y, w, h)),
+                    Some(Cmd::SetDepthRange { near, far }) => self.st.depth_range = (near, far),
+                    _ => {}
+                }
+                // A pipeline has one viewport or all.
+                self.pipe_gen += 1;
+            }
             Cmd::SetScissor { x, y, w, h } => self.st.scissor = Some((*x, *y, *w, *h)),
             Cmd::SetDepthRange { near, far } => self.st.depth_range = (*near, *far),
             Cmd::SetStencilValue { kind, faces, value } => {
@@ -1509,7 +1563,7 @@ impl Ctx {
                 if stages & 0x20 != 0 {
                     self.st.compute_program = *program;
                 }
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 if graphics != 0 {
                     self.st.program = *program;
                     for (i, p) in self.st.stage_programs.iter_mut().enumerate() {
@@ -1665,9 +1719,9 @@ impl Ctx {
                 write_report(*addr, *value as u64, crate::platform::clock::now_ns())
             }
             Cmd::ReportCounter { counter, addr } => {
-                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) reports the time (the CPU's now; the GPU's, once the
-                // work before it is done, replaces it when the submit completed: gpu_clock.rs), TIMESTAMP_TOP (0x10) zero (games
-                // reset the markers of conditional rendering with it). ZCULL_STATS (0xF) has no timestamp.
+                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) and TIMESTAMP_TOP (0x10) count nothing (games
+                // reset the markers of conditional rendering with the zero). TIMESTAMP's time is the CPU's now, which the GPU's,
+                // once the work before it is done, replaces when the submit completed (gpu_clock.rs). ZCULL_STATS (0xF) has no timestamp.
                 if *counter == 1 {
                     self.occlusion_report(*addr);
                 } else {
@@ -1675,7 +1729,7 @@ impl Ctx {
                     self.ubo_epoch += 1;
                     let a = report_overwriting(self.ubo_epoch, *addr);
                     self.ubo_wrote(a, 16);
-                    write_report(*addr, if *counter == 0 { now } else { 0 }, if *counter == 0xF { 0 } else { now });
+                    write_report(*addr, 0, if *counter == 0xF { 0 } else { now });
                     if *counter == 0 && a != 0 {
                         let q = self.marks.report(a, now);
                         self.mark(vk::PipelineStageFlags::BOTTOM_OF_PIPE, q);

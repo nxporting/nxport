@@ -106,7 +106,6 @@ pub fn exit() -> u64 {
     (0xE30 << 52) | PT | 0xF
 }
 
-
 /// Special registers read by S2R.
 pub const SR_TID_X: u64 = 0x21;
 pub const SR_TID_Y: u64 = 0x22;
@@ -168,6 +167,11 @@ pub fn compute_control(local: [u32; 3]) -> Vec<u8> {
         put(0x748 + 4 * i, *l);
     }
     out
+}
+
+/// Discards the fragment.
+pub fn kil() -> u64 {
+    (0xE33 << 52) | PT | 0xF
 }
 
 /// Fragment input interpolation (header imap) per component: 2 bits each.

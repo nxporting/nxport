@@ -11,22 +11,18 @@ impl Gfx {
         handle: u64,
         depth: u32,
     ) {
-        if depth > 8 {
-            return;
-        }
         let Some(list) = st
             .submit_lists
             .get(&handle)
             .cloned()
-            .or_else(|| crate::nvn::api::command_list(handle, depth > 0))
+            .or_else(|| crate::nvn::api::command_list(handle))
         else {
             // Its state changes and draws would silently vanish: always worth knowing.
             static MISSING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             let n = MISSING.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if n <= 40 || n.is_power_of_two() {
-                println!("[!] Gfx: command list handle {:#x} is not recorded ({}, class at eviction: {}, {}); its commands are lost ({} so far)", handle,
-                    if crate::nvn::api::command_handle_issued(handle) { "evicted" } else { "never issued by EndRecording" },
-                    crate::nvn::api::evicted_list_class(handle), if depth > 0 { "called" } else { "submitted" }, n);
+                println!("[!] Gfx: command list handle {handle:#x} ({}) is {}; its commands are lost ({n} so far)",
+                    if depth > 0 { "called" } else { "submitted" }, crate::nvn::api::missing_list(handle));
             }
             return;
         };
@@ -459,7 +455,6 @@ impl Gfx {
                 }
                 Cmd::BindColorState(s) => {
                     st.color_state = *s;
-                    note_unapplied_color_state(*s);
                 }
                 Cmd::BindChannelMaskState(s) => {
                     st.channel_mask = *s;
@@ -467,6 +462,18 @@ impl Gfx {
                 Cmd::SetViewport { x, y, w, h } => set_viewport(st, *x, *y, *w, *h),
                 Cmd::SetScissor { x, y, w, h } => {
                     st.scissor = Some((*x, *y, *w, *h));
+                }
+                c @ (Cmd::SetViewports { .. } | Cmd::SetScissors { .. } | Cmd::SetDepthRanges { .. }) => {
+                    match crate::nvn::viewports::apply(&mut st.viewports, c) {
+                        Some(Cmd::SetViewport { x, y, w, h }) => {
+                            let kept = st.viewports.take();
+                            set_viewport(st, x, y, w, h);
+                            st.viewports = kept;
+                        }
+                        Some(Cmd::SetScissor { x, y, w, h }) => st.scissor = Some((x, y, w, h)),
+                        Some(Cmd::SetDepthRange { near, far }) => st.depth_range = (near, far),
+                        _ => {}
+                    }
                 }
                 // Bindings and sampler states are memoized by handle: a pool change invalidates them.
                 Cmd::SetTexturePool(pool) => {
@@ -639,7 +646,7 @@ impl Gfx {
                     st.depth_clamp = *on;
                 }
                 Cmd::Object(o) => st.object = *o,
-                Cmd::MainViewDepth => {}
+                Cmd::MainViewDepth => self.outline_main_view_depth(st),
                 Cmd::SetRasterizerDiscard(on) => {
                     st.rasterizer_discard = *on;
                 }
@@ -1167,6 +1174,10 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     if stages & 0x20 != 0 {
         st.compute_program = Some(program);
     }
+    // No program and no stages: nothing changes. (A program bound with no stages named still brings all it has.)
+    if program == 0 && stages == 0 {
+        return;
+    }
     if stages & 0x1F != 0 || stages == 0 {
         st.program = Some(program);
     }
@@ -1178,27 +1189,9 @@ pub(crate) fn apply_program(st: &mut State, program: usize, stages: i32) {
     if stages & 0x2 != 0 || stages == 0 {
         st.fragment_program = Some(program);
     }
-}
-
-/// NVNcolorState parts the Metal pipeline does not apply yet, logged once per value: an alpha test other than ALWAYS
-/// (bits 13..17; Ryujinx specializes fragment shaders by it) and a logic op other than COPY (bits 8..13; Metal has no
-/// logic ops).
-fn note_unapplied_color_state(bits: u32) {
-    static SEEN: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    let (logic, alpha) = ((bits >> 8) & 0x1F, (bits >> 13) & 0xF);
-    let key = logic | alpha << 8;
-    // No NVN alpha function is 0, so a zero field is a state built without SetDefaults. Logic op 0 is CLEAR, or the
-    // same unset state: logged either way.
-    let logic_set = logic != crate::nvn::state::LOGIC_OP_COPY as u32;
-    if !logic_set {
-        return;
+    if stages & 0x4 != 0 || stages == 0 {
+        st.geometry_program = Some(program);
     }
-    let mut seen = SEEN.lock().unwrap();
-    if seen.contains(&key) {
-        return;
-    }
-    seen.push(key);
-    println!("[!] Gfx: colour state with logic op {logic:#x} bound: not applied on Metal yet");
 }
 
 /// A uniform / storage buffer, image or texture bind (Cmd::BindUniformBuffer, BindStorageBuffer, BindImage,
@@ -1233,6 +1226,7 @@ pub(crate) unsafe fn apply_textures_deferred(st: &mut State, stage: i32, first: 
 
 pub(crate) fn set_viewport(st: &mut State, x: i32, y: i32, w: i32, h: i32) {
     st.viewport = Some((x, y, w, h));
+    crate::nvn::viewports::whole(&mut st.viewports);
     // The main 3D passes (3+ colour targets: the G-buffer) show the game's render resolution (its dynamic resolution
     // scales the viewport): reported with the fps line.
     if st.colors.len() >= 3 && w > 0 && h > 0 {

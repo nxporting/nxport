@@ -391,8 +391,7 @@ impl Backend for Vulkan {
             guard::release_all();
             return true;
         }
-        guard::protect(serial);
-        true
+        guard::protect(serial) || inflight::wait(serial, timeout_ns)
     }
 
     fn invalidate_mapped_range(&self, addr: usize, len: usize) {
@@ -760,8 +759,6 @@ impl Imports {
                     self.retired.push((b, m, st, size));
                 }
             }
-            // The texture cache's list, which this backend does not read (a texture's contents are compared).
-            crate::nvn::api::take_tex_released();
             self.failed.clear();
             self.gen = gen;
         }

@@ -54,6 +54,16 @@ const RATE: f32 = 0.001;
 /// for what is around.)
 const GOING_ELSEWHERE: [&CStr; 2] = [c"SceneTransition", c"SceneBeginning"];
 
+/// The pause type the game (Tears of the Kingdom) asks for while it puts the world back as placed. It makes the actors
+/// again behind a loading screen, which waits for what the editor's own pause stops: the editor's lets go meanwhile.
+const RESETS: &CStr = c"ResetGimmick";
+
+fn game_resets() -> bool {
+    static HASH: OnceLock<u32> = OnceLock::new();
+    let Some(hash) = HASH.get().copied().or_else(|| PauseMgr::hash(RESETS).map(|h| *HASH.get_or_init(|| h))) else { return false };
+    PauseMgr::instance().is_some_and(|m| m.is_asked(hash))
+}
+
 /// Whether the world stands still, and whether the editor wants it to.
 static FROZEN: AtomicBool = AtomicBool::new(false);
 static WANTED: AtomicBool = AtomicBool::new(false);
@@ -71,7 +81,8 @@ pub fn want(on: bool) -> bool {
 /// Has the world stand still as wanted, or go on. It stands still on, after the editor lets go, while what was loaded
 /// around the player is not back (he would stand over ground that is not there). On the game's main thread.
 pub fn apply() {
-    let on = WANTED.load(Ordering::Relaxed) || (frozen() && super::load_around::player_area_pending());
+    let wanted = WANTED.load(Ordering::Relaxed) || (frozen() && super::load_around::player_area_pending());
+    let on = wanted && !game_resets();
     if frozen() == on {
         return;
     }
@@ -134,9 +145,7 @@ static GO_ON: Mutex<BTreeMap<Actor, u64>> = Mutex::new(BTreeMap::new());
 
 /// Each frame: actors waiting to start and moved ones go on while the world stands still; the rest get their groups back.
 pub fn update() {
-    if frozen() && !WANTED.load(Ordering::Relaxed) {
-        apply();
-    }
+    apply();
     let mut taken_out = TAKEN_OUT.lock().unwrap();
     let frozen = frozen();
     taken_out.retain(|&actor, t| {

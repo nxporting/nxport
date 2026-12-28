@@ -244,6 +244,7 @@ fn plan(entries: Vec<Entry>) -> (Vec<Planned>, usize) {
             &l.streams_eff,
             e.nvn.as_ref().map_or(1, |n| n.samples),
             0.0,
+            [0, 0],
         );
         if !seen.insert((key.to_vec(), e.y_negate)) {
             continue;
@@ -289,6 +290,7 @@ fn descriptor(device: &Device, lib: &ShaderLibs, p: &Planned) -> Option<Retained
         e.nvn.as_ref().map_or(1, |n| n.samples),
         false,
         false,
+        [0, 0],
     )
 }
 
