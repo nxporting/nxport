@@ -91,6 +91,10 @@ pub(crate) fn region_arena() -> &'static StdMutex<RegionArena> {
         });
         let mut free = std::collections::BTreeMap::new();
         let (base, size) = if let Some((raw, size)) = reserved {
+            #[cfg(windows)]
+            unsafe {
+                crate::platform::os::keep_committed(raw, size + REGION_ALIGN)
+            };
             let base = (raw + REGION_ALIGN - 1) & !(REGION_ALIGN - 1);
             free.insert(base, size);
             println!(
@@ -217,6 +221,7 @@ pub(crate) unsafe extern "C" fn free_memory_block(addr: usize, size: usize) {
         b.remove(i);
         crate::horizon::heap_layout::freed(addr);
         crate::guest::dirty_track::release(addr, size);
+        crate::guest::dirty_track::unregister_domain(addr);
         crate::platform::os::free(addr as *mut u8, size);
     }
     println!(

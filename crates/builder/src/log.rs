@@ -7,7 +7,7 @@ pub static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[cfg(not(windows))]
 pub fn capture_output() {
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
 
     unsafe {
         let mut fds = [0; 2];
@@ -22,7 +22,7 @@ pub fn capture_output() {
         let reader = std::fs::File::from_raw_fd(fds[0]);
         let mut console = std::fs::File::from_raw_fd(console);
         std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            for line in nxport_builderlib::lift::lines(reader) {
                 let _ = writeln!(console, "{line}");
                 let mut log = LOG.lock().unwrap();
                 log.push(line);
@@ -38,7 +38,7 @@ pub fn capture_output() {
 #[cfg(windows)]
 pub fn capture_output() {
     use std::ffi::c_void;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
     use std::os::windows::io::FromRawHandle;
 
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
@@ -109,7 +109,7 @@ pub fn capture_output() {
         };
 
         std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            for line in nxport_builderlib::lift::lines(reader) {
                 if let Some(c) = console.as_mut() {
                     let _ = writeln!(c, "{line}");
                 }

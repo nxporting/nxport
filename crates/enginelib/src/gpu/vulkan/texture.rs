@@ -304,6 +304,7 @@ impl Image {
     pub fn mark_gpu_write(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
         self.gpu_written = true;
+        self.never_loaded = false;
         self.unflushed = true;
         self.gpu_seq = crate::nvn::api::next_order();
         self.content_seq = self.gpu_seq;
@@ -484,10 +485,24 @@ impl Textures {
     unsafe fn refresh(&mut self, dev: &Dev, d: &Desc, first: bool) {
         let serial = self.serial;
         let Some(img) = self.images.get_mut(d) else { return };
-        if !first && (img.checked == serial || (img.gpu_written && !img.settled)) {
+        if img.checked == serial || (!first && img.gpu_written && !img.settled) {
+            // Checked and still not loaded: its memory was in no pool.
+            img.never_loaded |= first;
             return;
         }
         img.checked = serial;
+        // Memory no live pool covers any more (finalized after the texture was initialized) is not the texture's, and
+        // freed pages fault: loaded once a pool covers it.
+        if first && d.storage > 0x10000 && crate::nvn::api::containing_pool(d.storage, img.guest_len).is_none() {
+            img.never_loaded = true;
+            if self.warned.insert("unpooled".into()) {
+                println!(
+                    "[!] Gfx: texture {}x{} fmt {} at {:#x}+{:#x} lies outside every live memory pool: not uploaded",
+                    d.params.width, d.params.height, d.params.format, d.storage, img.guest_len
+                );
+            }
+            return;
+        }
         if first && img.for_target && self.repooled_zero(d) {
             // Its guest bytes are not its contents: they are the baseline later CPU writes are found against.
             if let Some(img) = self.images.get_mut(d) {

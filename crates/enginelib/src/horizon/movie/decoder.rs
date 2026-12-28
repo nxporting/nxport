@@ -678,7 +678,7 @@ unsafe fn copy_to_client_texture(w: i32, h: i32, format: Format, data: &[u8], pt
         texture_write_texels(tex, std::ptr::null(), &region, rows.as_ptr(), true);
     }
     if (*b).nvn_sync != 0 {
-        (*((*b).nvn_sync as *mut NvnSync)).serial = 0;
+        crate::nvn::api::fence((*b).nvn_sync as *mut NvnSync, 0);
     }
     (*b).range_offset = 0;
     (*b).range_length = 0;

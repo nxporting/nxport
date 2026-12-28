@@ -31,6 +31,13 @@ pub struct NvnMemoryPool {
     pub owns_memory: u8, // 1 if we host-allocated `memory` ourselves (VIRTUAL pool) and must free it on Finalize
 }
 
+impl NvnMemoryPool {
+    /// NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS: maps of the pool and of its buffers return null.
+    pub(crate) fn no_cpu_access(&self) -> bool {
+        self.flags & 1 != 0
+    }
+}
+
 /// The pool object `pool` (non-null), read as the engine reads guest memory: through the guards' second mappings where
 /// its page is held (a game can keep pool objects on a page with a render target being written back).
 unsafe fn pool_object(pool: *const NvnMemoryPool) -> NvnMemoryPool {
@@ -42,19 +49,36 @@ unsafe fn pool_object(pool: *const NvnMemoryPool) -> NvnMemoryPool {
 
 // Live memory pools as (base, size) host ranges. GPU addresses are host pointers, so the Metal executor
 // resolves a buffer address to its pool and wraps the pool's pages as one zero-copy MTLBuffer.
-/// Registered pools by base -> size. Registration removes overlapping entries, so at most one contains an address.
-pub(crate) static MEMORY_POOLS: std::sync::Mutex<std::collections::BTreeMap<usize, usize>> =
+/// Pools may overlap and may start at one address: ordered by start, then the larger first, so that going backwards from
+/// an address meets the innermost first.
+pub(crate) type PoolKey = (usize, std::cmp::Reverse<usize>);
+
+/// A live pool: its flags (NVN_MEMORY_POOL_FLAGS: CPU_NO_ACCESS 0x1, CPU_UNCACHED 0x2, CPU_CACHED 0x4, ...) and when it
+/// was initialized, in next_order's order.
+#[derive(Clone, Copy)]
+pub(crate) struct Pool {
+    pub(crate) flags: i32,
+    pub(crate) order: u64,
+}
+
+pub(crate) static MEMORY_POOLS: std::sync::Mutex<std::collections::BTreeMap<PoolKey, Pool>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// NVNmemoryPool object -> base of its registration in MEMORY_POOLS.
-pub(crate) static POOL_OBJECTS: std::sync::Mutex<std::collections::BTreeMap<usize, usize>> =
+/// NVNmemoryPool object -> its registration in MEMORY_POOLS. Two objects may hold the same range.
+static POOL_OBJECTS: std::sync::Mutex<std::collections::BTreeMap<usize, PoolKey>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// NVN memory pool flags by pool base (NVN_MEMORY_POOL_FLAGS: CPU_NO_ACCESS 0x1, CPU_UNCACHED 0x2, CPU_CACHED 0x4, ...).
-pub(crate) static MEMORY_POOL_FLAGS: std::sync::Mutex<std::collections::BTreeMap<usize, i32>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Pool object `pool` holds no range any more: its registration goes unless another object has the same.
+fn forget_pool(pool: usize) {
+    let mut objects = POOL_OBJECTS.lock().unwrap();
+    if let Some(key) = objects.remove(&pool) {
+        if !objects.values().any(|k| *k == key) {
+            MEMORY_POOLS.lock().unwrap().remove(&key);
+        }
+    }
+}
 
-/// Bumped whenever MEMORY_POOLS, MEMORY_POOL_FLAGS or VIRTUAL_MAPS change; invalidates the per-thread lookup caches
+/// Bumped whenever MEMORY_POOLS or VIRTUAL_MAPS change; invalidates the per-thread lookup caches
 /// below (the executor resolves pools for every buffer and texture binding: a linear scan per lookup is too slow).
 pub(crate) static POOLS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -100,12 +124,8 @@ pub(crate) fn pool_info(addr: usize) -> Option<(usize, usize, bool)> {
     // Ordered by base: the closest pool starting at or below `addr` that still covers it. Pools can nest (Kirby makes
     // small shader pools inside the storage of a 1.4 GB pool that also holds vertex data), so the nearest one below
     // may end before `addr`.
-    let (base, size) = containing_pool(addr, 1)?;
-    let writable = MEMORY_POOL_FLAGS
-        .lock()
-        .unwrap()
-        .get(&base)
-        .map_or(false, |f| f & 0x6 != 0);
+    let ((base, size), pool) = innermost_pool(addr, 1)?;
+    let writable = pool.flags & 0x6 != 0;
     POOL_CACHE.with(|c| {
         let mut c = c.borrow_mut();
         if c.gen == gen {
@@ -120,8 +140,6 @@ pub(crate) fn pool_info(addr: usize) -> Option<(usize, usize, bool)> {
 /// One order for pool initializations and the backend's GPU writes (next_order): memory a pool was initialized over
 /// after a texture's last GPU write is not that texture's any more.
 static ORDER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static POOL_INIT_ORDER: std::sync::Mutex<std::collections::BTreeMap<usize, u64>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The next position in that order.
 pub fn next_order() -> u64 {
@@ -130,15 +148,12 @@ pub fn next_order() -> u64 {
 
 /// Whether the memory pool containing `addr` is COMPRESSIBLE (it may hold compressible textures).
 pub fn memory_pool_compressible(addr: usize) -> bool {
-    containing_pool(translate_virtual(addr), 1)
-        .and_then(|(base, _)| MEMORY_POOL_FLAGS.lock().unwrap().get(&base).copied())
-        .is_some_and(|f| f & 0x80 != 0)
+    innermost_pool(translate_virtual(addr), 1).is_some_and(|(_, p)| p.flags & 0x80 != 0)
 }
 
 /// When the live pool containing `addr` was initialized, in next_order's order.
 pub fn pool_init_order(addr: usize) -> Option<u64> {
-    let (base, _) = containing_pool(translate_virtual(addr), 1)?;
-    POOL_INIT_ORDER.lock().unwrap().get(&base).copied()
+    innermost_pool(translate_virtual(addr), 1).map(|(_, p)| p.order)
 }
 
 /// Whether the CPU can write the memory pool containing `addr` (so data the GPU reads from it may change under it).
@@ -279,8 +294,8 @@ pub fn pool_lifecycle_for_crash(addr: usize) -> Option<String> {
 /// signal handler -- if a thread holds the lock, it just reports nothing rather than deadlocking.
 pub fn classify_for_crash(addr: usize) -> Option<String> {
     let pools = MEMORY_POOLS.try_lock().ok()?;
-    let below = pools.range(..=addr).next_back().map(|(&b, &s)| (b, s));
-    let above = pools.range(addr + 1..).next().map(|(&b, _)| b);
+    let below = pools.range(..=(addr, std::cmp::Reverse(0))).next_back().map(|(k, _)| (k.0, k.1 .0));
+    let above = pools.range((addr + 1, std::cmp::Reverse(usize::MAX))..).next().map(|(k, _)| k.0);
     let virt = !VIRTUAL_MAPS_EMPTY.load(std::sync::atomic::Ordering::Acquire);
     Some(match below {
         Some((b, s)) if addr < b + s => format!("inside NVN pool {b:#x}+{s:#x} (off {:#x}){}", addr - b, if virt { "; virtual maps live" } else { "" }),
@@ -295,16 +310,20 @@ pub fn classify_for_crash(addr: usize) -> Option<String> {
     })
 }
 
-/// The innermost pool (by start) that covers all of `[addr, addr + len)`.
+/// The innermost pool (by start) that covers all of `[addr, addr + len)`: its start and size.
 pub fn containing_pool(addr: usize, len: usize) -> Option<(usize, usize)> {
+    innermost_pool(addr, len).map(|(range, _)| range)
+}
+
+fn innermost_pool(addr: usize, len: usize) -> Option<((usize, usize), Pool)> {
     MEMORY_POOLS
         .lock()
         .unwrap()
-        .range(..=addr)
+        .range(..=(addr, std::cmp::Reverse(0)))
         .rev()
         .take(4096)
-        .map(|(&b, &s)| (b, s))
-        .find(|&(b, s)| addr + len.max(1) <= b + s)
+        .map(|(&(b, std::cmp::Reverse(s)), &p)| ((b, s), p))
+        .find(|&((b, s), _)| addr + len.max(1) <= b + s)
 }
 
 #[no_mangle]
@@ -449,17 +468,10 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolInitialize(
         // Pools live until nvnMemoryPoolFinalize and may overlap: Kirby creates small shader pools inside the storage of
         // a live 1.4 GB pool that also holds vertex data (lookups take the innermost covering pool). Only a pool object
         // initialized again without Finalize replaces its own earlier registration.
-        let mut pools = MEMORY_POOLS.lock().unwrap();
-        if let Some(old) = POOL_OBJECTS.lock().unwrap().insert(pool as usize, memory) {
-            if old != memory {
-                pools.remove(&old);
-                MEMORY_POOL_FLAGS.lock().unwrap().remove(&old);
-            }
-        }
-        pools.insert(memory, size);
-        POOL_INIT_ORDER.lock().unwrap().insert(memory, next_order());
-        let mut flags = MEMORY_POOL_FLAGS.lock().unwrap();
-        flags.insert(memory, (*builder).flags as i32);
+        forget_pool(pool as usize);
+        let key = (memory, std::cmp::Reverse(size));
+        POOL_OBJECTS.lock().unwrap().insert(pool as usize, key);
+        MEMORY_POOLS.lock().unwrap().insert(key, Pool { flags: (*builder).flags as i32, order: next_order() });
         bump_pools_gen();
     }
     record_pool(memory, size, POOL_INIT, lr);
@@ -495,8 +507,7 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
     record_pool(base, (*pool).size, POOL_FINI, lr);
     println!("[+] NVN: MemoryPool finalized: memory={:#x} size={}", base, (*pool).size);
     guest_memory_released(base, (*pool).size);
-    POOL_OBJECTS.lock().unwrap().remove(&(pool as usize));
-    MEMORY_POOLS.lock().unwrap().remove(&base);
+    forget_pool(pool as usize);
     // A virtual pool's mappings go with it: its address range may be handed out again.
     if !VIRTUAL_MAPS_EMPTY.load(std::sync::atomic::Ordering::Acquire) {
         let end = base + (*pool).size;
@@ -518,14 +529,11 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolFinalize(pool: *mut NvnMemoryPool) {
 pub unsafe extern "C" fn hle_nvnMemoryPoolMap(pool: *const NvnMemoryPool) -> usize {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnMemoryPoolMap");
-    // Real NVN only allows mapping pools without CPU_NO_ACCESS; we're always
-    // host-memory-backed (no discrete VRAM to be inaccessible from), so just
-    // hand back the real pointer.
     if pool.is_null() {
-        0
-    } else {
-        pool_object(pool).memory
+        return 0;
     }
+    let pool = pool_object(pool);
+    if pool.no_cpu_access() { 0 } else { pool.memory }
 }
 
 #[no_mangle]
@@ -708,5 +716,35 @@ pub unsafe extern "C" fn hle_nvnMemoryPoolGetSize(pool: *const NvnMemoryPool) ->
         0
     } else {
         pool_object(pool).size
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pools starting at one address: each is found where it is the innermost that covers, and one's end leaves the
+    /// other's registration.
+    #[test]
+    fn pools_that_start_together() {
+        let at = 0x6123_0000_0000usize;
+        let register = |object: usize, size: usize, flags: i32| {
+            let key = (at, std::cmp::Reverse(size));
+            POOL_OBJECTS.lock().unwrap().insert(object, key);
+            MEMORY_POOLS.lock().unwrap().insert(key, Pool { flags, order: next_order() });
+            bump_pools_gen();
+        };
+        register(1, 0x10000, 2);
+        register(2, 0x1000, 1);
+        assert_eq!(containing_pool(at + 0x800, 1), Some((at, 0x1000)));
+        assert_eq!(containing_pool(at + 0x800, 0x1000), Some((at, 0x10000)));
+        assert!(!memory_pool_cpu_writable(at + 0x800) && memory_pool_cpu_writable(at + 0x2000));
+        register(3, 0x1000, 1);
+        forget_pool(2);
+        assert_eq!(containing_pool(at, 1), Some((at, 0x1000)));
+        forget_pool(3);
+        assert_eq!(containing_pool(at, 1), Some((at, 0x10000)));
+        forget_pool(1);
+        assert_eq!(containing_pool(at, 1), None);
     }
 }

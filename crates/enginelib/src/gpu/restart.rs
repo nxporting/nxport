@@ -183,12 +183,12 @@ pub fn emulated_indices(mode: i32, vertices: impl Iterator<Item = u32>, restart:
                 }
             }
             // TRIANGLE_STRIP_ADJACENCY: triangle j of the even vertices 2j, 2j + 2, 2j + 4, every other one wound the other
-            // way (GL's table for the mode).
+            // way (GL's table for the mode), each led by its vertex 2j, the provoking one under FIRST.
             13 => {
                 let n = s.len().saturating_sub(4) / 2;
                 for j in 0..n {
                     let (a, b, c) = (s[2 * j], s[2 * j + 2], s[2 * j + 4]);
-                    out.extend_from_slice(&if j % 2 == 0 { [a, b, c] } else { [b, a, c] });
+                    out.extend_from_slice(&if j % 2 == 0 { [a, b, c] } else { [a, c, b] });
                 }
             }
             _ => {}
@@ -415,7 +415,7 @@ mod emulated_tests {
         assert_eq!(e(11, 0..5, None), vec![1, 2, 2, 3]);
         assert_eq!(e(12, 0..12, None), vec![0, 2, 4, 6, 8, 10]);
         assert_eq!(e(13, 0..6, None), vec![0, 2, 4]);
-        assert_eq!(e(13, 0..10, None), vec![0, 2, 4, 4, 2, 6, 4, 6, 8]);
+        assert_eq!(e(13, 0..10, None), vec![0, 2, 4, 2, 6, 4, 4, 6, 8]);
     }
 }
 

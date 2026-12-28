@@ -358,8 +358,7 @@ static LIST_FENCES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<u64, Vec<
 static HAS_LIST_FENCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The lists `handles` (and the lists they call) were submitted as GPU work up to `serial`: the syncs they fence are
-/// signaled once it completed. Without this a sync fenced in a command buffer kept serial 0, which reads as signaled at
-/// once, so a CPU wait for it did not wait for the GPU.
+/// signaled once it completed.
 pub(crate) fn fence_list_syncs(handles: &[u64], serial: u64) {
     if !HAS_LIST_FENCES.load(std::sync::atomic::Ordering::Acquire) {
         return;
@@ -374,7 +373,7 @@ pub(crate) fn fence_list_syncs(handles: &[u64], serial: u64) {
         }
         if let Some(syncs) = fences.get(&h) {
             for &s in syncs {
-                unsafe { (*(s as *mut super::NvnSync)).serial = serial };
+                unsafe { super::sync::fence(s as *mut super::NvnSync, serial) };
             }
         }
         if let Some(e) = lists.get(&h) {

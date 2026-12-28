@@ -316,7 +316,7 @@ pub unsafe extern "C" fn hle_nvnDeviceRegisterFastClearDepth(_device: usize, _de
     1
 }
 
-/// A fast clear colour registration is accepted for formats of more than 16 bits per pixel (nvn.h); the registration
+/// A fast clear colour registration is accepted for formats of more than 16 bits per pixel; the registration
 /// itself is a bandwidth hint with no effect here.
 fn fast_clear_format(format: i32) -> u8 {
     crate::nvn::layout::format_info(format).is_some_and(|i| i.block_w == 1 && i.bytes > 2) as u8
