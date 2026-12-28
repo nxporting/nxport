@@ -151,7 +151,30 @@ pub(super) struct VAttr {
     format: i32,
     offset: u32,
     src_offset: u32,
+    /// Bytes in the stream the pipeline reads, and in the guest's.
     size: u32,
+    src_size: u32,
+    /// Integers of 10, 10, 10 and 2 bits the device cannot fetch, as 16-bit ones (signed or not) in the repacked stream.
+    unpack: Option<bool>,
+}
+
+impl VAttr {
+    /// Copies the attribute of the element at `s` in the guest's stream to `d` in the repacked one. Past the bound size reads
+    /// zero (NVN bounds-checks vertex fetches).
+    fn copy(&self, src: &[u8], s: usize, dst: &mut [u8], d: usize) {
+        let (s, d) = (s + self.src_offset as usize, d + self.offset as usize);
+        let Some(rest) = src.get(s..) else { return };
+        let len = (self.src_size as usize).min(rest.len());
+        match self.unpack {
+            Some(signed) => {
+                let mut word = [0u8; 4];
+                word[..len].copy_from_slice(&rest[..len]);
+                let wide = crate::gpu::packed_vertex::unpack_integers(u32::from_le_bytes(word), signed);
+                dst[d..d + 8].copy_from_slice(&wide.to_le_bytes());
+            }
+            None => dst[d..d + len].copy_from_slice(&rest[..len]),
+        }
+    }
 }
 
 /// A vertex stream as the pipeline reads it.
@@ -2097,14 +2120,21 @@ pub(in crate::gpu::vulkan) fn vertex_streams(dev: &Dev, attribs: impl Iterator<I
                     out.last_mut().unwrap()
                 }
             };
-            let size = format::vertex_size(f);
-            v.attrs.push(VAttr { location: i, format: f.as_raw(), offset: b >> 14, src_offset: b >> 14, size });
+            let src_size = format::vertex_size(f);
+            let unpack = crate::gpu::packed_vertex::packed_integers((b >> 5) & 0x1FF).filter(|&signed| !dev.packed_vertex_integers[signed as usize]);
+            let (f, size) = match unpack {
+                Some(false) => (vk::Format::R16G16B16A16_UINT, 8),
+                Some(true) => (vk::Format::R16G16B16A16_SINT, 8),
+                None => (f, src_size),
+            };
+            v.attrs.push(VAttr { location: i, format: f.as_raw(), offset: b >> 14, src_offset: b >> 14, size, src_size, unpack });
         }
         let align = dev.vertex_align.max(1);
         for v in out.iter_mut() {
             let misaligned = v.stride % align != 0 || v.attrs.iter().any(|a| a.offset % align != 0);
-            let beyond = !dev.beyond_stride && v.attrs.iter().any(|a| a.offset + a.size > v.stride);
-            if misaligned || beyond || v.divisor > 1 {
+            let beyond = !dev.beyond_stride && v.attrs.iter().any(|a| a.offset + a.src_size > v.stride);
+            let unpacks = v.attrs.iter().any(|a| a.unpack.is_some());
+            if misaligned || beyond || unpacks || v.divisor > 1 {
                 v.repack = true;
                 let mut off = 0;
                 for a in v.attrs.iter_mut() {
@@ -2282,11 +2312,7 @@ impl Ctx {
                         e
                     };
                     for at in &v.attrs {
-                        let s0 = from * v.src_stride as usize + at.src_offset as usize;
-                        let d0 = e * v.stride as usize + at.offset as usize;
-                        // Past the bound size reads zero (NVN bounds-checks vertex fetches).
-                        let len = (at.size as usize).min(src.len().saturating_sub(s0));
-                        data[d0..d0 + len].copy_from_slice(&src[s0..s0 + len]);
+                        at.copy(src, from * v.src_stride as usize, &mut data, e * v.stride as usize);
                     }
                 }
                 let b = self.arena.copy(&self.dev, &data);
@@ -2338,14 +2364,7 @@ impl Ctx {
         let src = std::slice::from_raw_parts(a as *const u8, size);
         for e in 0..elems {
             for at in &v.attrs {
-                let s0 = e * v.src_stride as usize + at.src_offset as usize;
-                let d0 = e * stride + at.offset as usize;
-                // Past the bound size reads zero (NVN bounds-checks vertex fetches).
-                if s0 >= src.len() {
-                    continue;
-                }
-                let len = (at.size as usize).min(src.len() - s0);
-                dst[d0..d0 + len].copy_from_slice(&src[s0..s0 + len]);
+                at.copy(src, e * v.src_stride as usize, dst, e * stride);
             }
         }
         crate::gpu::vulkan::note_copied(elems * stride);

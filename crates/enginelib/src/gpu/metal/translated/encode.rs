@@ -711,7 +711,7 @@ impl Gfx {
                                     let (s, d) = (base.add(from), o.add(to));
                                     match len {
                                         _ if unpack.is_some() => (d as *mut u64)
-                                            .write_unaligned(unpack_integers((s as *const u32).read_unaligned(), unpack == Some(true))),
+                                            .write_unaligned(crate::gpu::packed_vertex::unpack_integers((s as *const u32).read_unaligned(), unpack == Some(true))),
                                         4 => (d as *mut u32)
                                             .write_unaligned((s as *const u32).read_unaligned()),
                                         8 => (d as *mut u64)
