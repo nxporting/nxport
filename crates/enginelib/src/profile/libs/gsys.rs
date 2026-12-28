@@ -148,6 +148,8 @@ impl ModelSceneEnv {
 
 /// What a debug drawer draws with: the layer's draw context, camera (a sead::LookAtCamera) and projection.
 pub struct DebugDraw {
+    /// The step's agl::lyr::RenderInfo, which holds the others.
+    pub info: u64,
     pub ctx: u64,
     pub camera: u64,
     pub projection: u64,
@@ -264,7 +266,7 @@ pub unsafe extern "C" fn draw_debug(scene: u64, info: u64, view: u32) {
     let Some(bind) = read_u64(fb).and_then(|vt| read_u64(vt + l().render_buffer_bind)) else { return };
     crate::guest::call(bind as usize, &[fb, ctx]);
     crate::guest::call(in_main(a.viewport_apply) as usize, &[viewport, ctx, fb]);
-    let draw = DebugDraw { ctx, camera, projection };
+    let draw = DebugDraw { info, ctx, camera, projection };
     for d in wanted {
         (d.draw)(&draw);
     }

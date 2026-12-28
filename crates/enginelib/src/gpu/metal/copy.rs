@@ -115,6 +115,19 @@ pub(super) fn is_depth_stencil(pf: MTLPixelFormat) -> bool {
     )
 }
 
+/// The array slices a region of a texture covers (slice 0 for a texture without).
+fn array_layers(tex: &Tex, layer: u16, region: &Region) -> std::ops::Range<usize> {
+    let arrayed = matches!(
+        tex.textureType(),
+        MTLTextureType::Type1DArray | MTLTextureType::Type2DArray | MTLTextureType::TypeCube | MTLTextureType::TypeCubeArray
+    );
+    if !arrayed {
+        return 0..1;
+    }
+    let first = layer as usize + region.z.max(0) as usize;
+    first..first + region.d.max(1) as usize
+}
+
 impl Gfx {
     pub(super) unsafe fn exec_copy(
         &self,
@@ -475,13 +488,22 @@ impl Gfx {
                     && (region.h <= 0 || region.h as usize >= lh)
                     && region.x <= 0
                     && region.y <= 0;
-                let float_color =
-                    !is_depth_stencil(pf) && !matches!(tex.textureType(), MTLTextureType::Type3D);
+                let layers = array_layers(&tex, dst.layer, region);
                 if is_depth_stencil(pf) {
-                    warn_once("cleartex", format!("ClearTexture of a depth/stencil target ({:?}) is not supported", pf));
+                    let end = |at: i32, size: i32, all: usize| if size <= 0 { all } else { (at as i64 + size as i64).clamp(0, all as i64) as usize };
+                    let rect = (region.x.max(0) as usize, region.y.max(0) as usize, end(region.x, region.w, lw), end(region.y, region.h, lh));
+                    for slice in layers {
+                        self.clear_depth_region(st, cb, &tex, level, slice, rect, Some(f32::from_bits(color[0])), Some((color[1], 0xff)));
+                    }
                     return;
                 }
-                if !full || !float_color || (mask & 0xF) != 0xF && mask != 0 {
+                if let Some(info) = crate::nvn::layout::format_info(t.format).filter(|i| i.block_w > 1) {
+                    self.clear_blocks(st, cb, &tex, &info, layers, region, color, level, (lw, lh));
+                    return;
+                }
+                // (A render pass takes its clear color as floats: raw integers are drawn.)
+                let plain = !matches!(tex.textureType(), MTLTextureType::Type3D) && super::translated::pf_kind(pf) == 0 && layers.len() == 1;
+                if !full || !plain || (mask & 0xF) != 0xF && mask != 0 {
                     self.clear_region(st, cb, &tex, dst, region, color, mask, level, (lw, lh));
                     return;
                 }
@@ -699,6 +721,61 @@ impl super::Gfx {
         st.stats.copies += 1;
     }
 
+    /// ClearTexture of a block-compressed texture: the blocks the region touches, each the clear value's first bytes.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn clear_blocks(
+        &self,
+        st: &mut State,
+        cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        tex: &Tex,
+        info: &crate::nvn::layout::FormatInfo,
+        layers: std::ops::Range<usize>,
+        region: &Region,
+        color: &[u32; 4],
+        level: usize,
+        (lw, lh): (usize, usize),
+    ) {
+        use objc2_metal::MTLDevice;
+        let (bw, bh) = (info.block_w as usize, info.block_h as usize);
+        // The blocks, and the texels of them the level has.
+        let span = |at: i32, size: i32, all: usize, block: usize| {
+            let end = if size <= 0 { all } else { (at as i64 + size as i64).clamp(0, all as i64) as usize };
+            (at.max(0) as usize / block, end.div_ceil(block))
+        };
+        let ((x0, x1), (y0, y1)) = (span(region.x, region.w, lw, bw), span(region.y, region.h, lh, bh));
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let is_3d = tex.textureType() == MTLTextureType::Type3D;
+        let slices = if is_3d {
+            let (z, depth) = (region.z.max(0) as usize, (tex.depth() >> level).max(1));
+            z..if region.d <= 0 { depth } else { (z + region.d as usize).min(depth) }
+        } else {
+            layers
+        };
+        let block: Vec<u8> = color.iter().flat_map(|w| w.to_le_bytes()).take(info.bytes as usize).collect();
+        let row = (x1 - x0) * block.len();
+        let bytes = block.repeat((x1 - x0) * (y1 - y0));
+        let Some(buf) = self.device.newBufferWithBytes_length_options(
+            std::ptr::NonNull::new(bytes.as_ptr() as *mut libc::c_void).unwrap(),
+            bytes.len(),
+            objc2_metal::MTLResourceOptions::StorageModeShared,
+        ) else {
+            return;
+        };
+        let size = MTLSize { width: (x1 * bw).min(lw) - x0 * bw, height: (y1 * bh).min(lh) - y0 * bh, depth: 1 };
+        let tex = tex.clone();
+        st.issuer.push(super::issuer::Op::Blit { cb: cb.retain(), label: "clear compressed texture", f: Box::new(move |blit| {
+            for i in slices {
+                let (slice, z) = if is_3d { (0, i) } else { (i, 0) };
+                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &buf, 0, row, bytes.len(), size, &tex, slice, level, MTLOrigin { x: x0 * bw, y: y0 * bh, z },
+                );
+            }
+        }) });
+        self.note_encoder(st, "clear compressed texture");
+    }
+
     /// A clear of part of a level, some channels, or slices of a 3D texture (ClearTexture, scissored or channel-masked
     /// ClearColor): a triangle over the level, the region as scissor and the channel mask as write mask, per slice.
     #[allow(clippy::too_many_arguments)]
@@ -779,7 +856,7 @@ impl super::Gfx {
             let z1 = if region.d <= 0 { depth } else { (z0 + region.d as usize).min(depth) };
             (z0..z1).collect()
         } else {
-            vec![dst.layer as usize]
+            array_layers(tex, dst.layer, region).collect()
         };
         for slice in slices {
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();

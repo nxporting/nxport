@@ -21,14 +21,6 @@ pub unsafe extern "C" fn hle_nvnDeviceFinalize(_device: usize) {
     record_hle_call("hle_nvnDeviceFinalize");
 }
 
-// A command handle names a recorded list the engine keeps until the game finalizes the handle.
-#[no_mangle]
-pub unsafe extern "C" fn hle_nvnDeviceFinalizeCommandHandle(_device: usize, handle: u64) {
-    crate::nvn::coverage::enter();
-    super::command_buffer::finalize_command_list(handle);
-    record_hle_call("hle_nvnDeviceFinalizeCommandHandle");
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceGenerateDebugDomainId(_device: usize, _name: *const c_char) -> u32 {
     crate::nvn::coverage::enter();

@@ -155,8 +155,8 @@ unsafe extern "C" fn fill_in(this: u64, pre_actor: u64) {
     p.copy_entry_from(*from);
     p.write_placement(t.position, rotation_matrix(t.rotation), t.scale, *hash);
     p.make_own_bodies();
+    p.make_actor();
 }
-
 
 /// The game's vtable of the map loader's delegate (its method 0 is the one `load` stands in for), and a delegate whose only
 /// method does nothing.
@@ -372,8 +372,9 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
     }
     let base = crate::guest::loader::main_base();
     crate::guest::call(base + at.fill_in, &[delegate, pre_actor]);
-    if edit.is_some_and(|e| e.added) {
+    if edit.is_some_and(|e| e.added) || PreActor::leaves_out_bodies() && super::saved_additions::contains(hash) {
         PreActor(pre_actor).make_own_bodies();
+        PreActor(pre_actor).make_actor();
     }
     // One the editor adds (add_new: its last delegate is ours), not one the loader read: nothing more to do.
     let nothing = NOTHING.load(Ordering::Relaxed);

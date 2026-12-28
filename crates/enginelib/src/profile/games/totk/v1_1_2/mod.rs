@@ -430,6 +430,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
         static_compound: 0xa8,
         own_bodies: Some((0x9c, 1)),
+        // Set from the type at main+0xada014 and main+0xb79f70, refused at main+0x8ad594, cleared at main+0x77b9c0.
+        flag_only_drawn: Some(1 << 21),
     });
     crate::profile::engines::modulesystem::engine::module::module_system::MODULES_AT.give(
         crate::profile::engines::modulesystem::engine::module::module_system::ModulesAt {
@@ -440,11 +442,50 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             shown_name: 0xd0,
             meta: 0xd8,
             color: 0xf8,
+            draw: 0xa8,
             flags: 0x20,
             // Chemistry's drawing (main+0x11fd6f4, main+0x11fd820) tests bit 6; its 2D half does nothing in retail.
             draws: &[(0x42e00b8, 6)],
         },
     );
+    crate::profile::engines::modulesystem::engine::module::module_system::install_draws(
+        base,
+        mem_space,
+        0x2aef370,
+        crate::profile::engines::modulesystem::editor::debug_draw::is_world_layer,
+    );
+    // What the systems' own steps ask the pause about: Attention main+0xa57ed0, Perception main+0x191453c, Effect
+    // main+0xc232b8 and GameEffect main+0xb8722c, Sound main+0x9b1ad8 and GameSound main+0x125bdfc, GameBalance
+    // main+0xbc0934; the chemistry world's main+0xa3a7c0.
+    crate::profile::engines::modulesystem::editor::systems::STOPS.give(&[
+        (0x42e00b8, c"Custom_Chemical"),
+        (0x42e47f0, c"Custom_EffectSystem"),
+        (0x42efe98, c"Custom_AttentionSystem"),
+        (0x4353a58, c"Custom_GameBalance"),
+        (0x4384258, c"Custom_PerceptionCalc"),
+        (0x43c33c0, c"Custom_SoundPauseAll"),
+        (0x4600ec0, c"Custom_EffectSystem"),
+        (0x4609d10, c"Custom_SoundPauseAll"),
+    ]);
+    // Chemistry's numbers, as main+0x10ad000 copies them from Chemical/WorldParam into the chemistry world.
+    crate::profile::engines::modulesystem::editor::systems::SETTINGS.give(&[
+        crate::profile::engines::modulesystem::editor::systems::Settings {
+            class: 0x42e00b8,
+            object: 0x40,
+            fields: &[
+                (0x376ce8d, 0x1e0),
+                (0x3744b76, 0x1e4),
+                (0x3764fdc, 0x1e8),
+                (0x378dfbb, 0x1ec),
+                (0x378dfce, 0x1f0),
+                (0x3723bf3, 0x1f4),
+                (0x36f13dc, 0x1f8),
+                (0x3712b23, 0x1fc),
+                (0x36d8dfc, 0x200),
+                (0x37551e1, 0x204),
+            ],
+        },
+    ]);
     crate::profile::engines::modulesystem::editor::systems::ENGLISH.give(&[
         (0x42e00b8, "Chemistry"),
         (0x42e2910, "Combining"),
@@ -458,6 +499,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         (0x4387120, "Game reactions"),
         (0x43ed718, "World manager"),
         // Components.
+        (0x432bec8, "Fellable tree"),
+        (0x4334b78, "Voice"),
         (0x4321d90, "Actor position calculator"),
         (0x4321e88, "Actor rendering proxy client"),
         (0x4321fb0, "Affiliation"),

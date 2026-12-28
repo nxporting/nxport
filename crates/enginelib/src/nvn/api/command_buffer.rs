@@ -546,21 +546,6 @@ pub(crate) fn kill_overlapping_lists(m: &mut CommandMemory, pool: usize, start: 
     }
 }
 
-/// nvnDeviceFinalizeCommandHandle: the handle's list is released. Work already submitted keeps the lists it walked (they
-/// are shared), so only later lookups of the handle miss; the game finalizes a handle after its queue work ended.
-pub(crate) fn finalize_command_list(handle: u64) {
-    let removed = COMMAND_LISTS.write().unwrap().remove(&handle);
-    if let Some(e) = removed {
-        COMMAND_LIST_BYTES.fetch_sub(e.3, std::sync::atomic::Ordering::Relaxed);
-        free_later(e.0);
-    }
-    if HAS_LIST_FENCES.load(std::sync::atomic::Ordering::Acquire) {
-        let mut f = LIST_FENCES.lock().unwrap();
-        f.remove(&handle);
-        HAS_LIST_FENCES.store(!f.is_empty(), std::sync::atomic::Ordering::Release);
-    }
-}
-
 /// Handles by command memory location (pool, offset) of the command set (see EndRecording).
 pub(crate) static LOCATION_HANDLES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<(usize, i64), u64>>> =
     std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
@@ -756,6 +741,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
         drop(gone); // freed outside the lock
     }
     handle
+}
+
+/// The game will not run `handle` again. Nothing to do: a recorded list goes when its command memory is written over
+/// (kill_overlapping_lists), and the next list recorded there has the same handle.
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnDeviceFinalizeCommandHandle(_device: usize, _handle: u64) {
+    crate::nvn::coverage::enter();
+    record_hle_call("hle_nvnDeviceFinalizeCommandHandle");
 }
 
 #[no_mangle]
