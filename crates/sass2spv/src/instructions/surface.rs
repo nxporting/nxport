@@ -1,6 +1,7 @@
 // Image loads, stores, atomics and reductions (InstEmitSurface).
 
 use super::helper::*;
+use super::memory::wrapping_atomic;
 use super::texture::{next_reg, SAMPLE_1D_AS_2D};
 use crate::decoders::inst_decoders::*;
 use crate::decoders::register::REGISTER_ZERO_INDEX as RZ;
@@ -141,7 +142,8 @@ fn emit_suatom(
         sources.push(next_reg(c, &mut src_b));
     }
     sources.push(next_reg(c, &mut src_b));
-    let mut flags = if compare_and_swap { TextureFlags::CAS } else { atomic_op_flags(atomic_op) };
+    let wraps = !compare_and_swap && (atomic_op == SuatomOp::INC || atomic_op == SuatomOp::DEC);
+    let mut flags = if compare_and_swap || wraps { TextureFlags::CAS } else { atomic_op_flags(atomic_op) };
     if is_bindless {
         flags |= TextureFlags::BINDLESS;
     }
@@ -150,7 +152,11 @@ fn emit_suatom(
     } else {
         c.rm.texture_or_image_binding(&c.tc.gpu, I::IMAGE_ATOMIC, ty, format, flags, DEFAULT_CBUF_SLOT, imm, 1, false)
     };
-    let res = c.image_atomic(ty, format, flags, sb, &sources);
+    let res = if wraps {
+        wrapping_image_atomic(c, atomic_op == SuatomOp::DEC, ty, format, flags, sb, sources)
+    } else {
+        c.image_atomic(ty, format, flags, sb, &sources)
+    };
     c.copy_to(d, res);
 }
 
@@ -280,7 +286,9 @@ fn emit_sured(
         texture_format_atom(size)
     };
     sources.push(next_reg(c, &mut src_b));
-    let mut flags = atomic_op_flags(SuatomOp(atomic_op.0));
+    let op = SuatomOp(atomic_op.0);
+    let wraps = op == SuatomOp::INC || op == SuatomOp::DEC;
+    let mut flags = if wraps { TextureFlags::CAS } else { atomic_op_flags(op) };
     if is_bindless {
         flags |= TextureFlags::BINDLESS;
     }
@@ -289,7 +297,11 @@ fn emit_sured(
     } else {
         c.rm.texture_or_image_binding(&c.tc.gpu, I::IMAGE_ATOMIC, ty, format, flags, DEFAULT_CBUF_SLOT, imm, 1, false)
     };
-    c.image_atomic(ty, format, flags, sb, &sources);
+    if wraps {
+        wrapping_image_atomic(c, op == SuatomOp::DEC, ty, format, flags, sb, sources);
+    } else {
+        c.image_atomic(ty, format, flags, sb, &sources);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -355,6 +367,25 @@ fn emit_sust(
         c.rm.texture_or_image_binding(&c.tc.gpu, I::IMAGE_STORE, ty, format, flags, DEFAULT_CBUF_SLOT, handle, 1, false)
     };
     c.image_store(ty, format, flags, sb, &sources);
+}
+
+/// INC / DEC on an image: the limit is the last source; the update is a compare-and-swap loop.
+fn wrapping_image_atomic(
+    c: &mut Ctx,
+    decrement: bool,
+    ty: SamplerType,
+    format: TextureFormat,
+    flags: TextureFlags,
+    sb: SetBindingPair,
+    mut sources: Vec<OperandId>,
+) -> OperandId {
+    let limit = sources.pop().unwrap();
+    wrapping_atomic(c, decrement, limit, |c, old, new| {
+        let mut s = sources.clone();
+        s.push(old);
+        s.push(new);
+        c.image_atomic(ty, format, flags, sb, &s)
+    })
 }
 
 fn component_size_in_bytes_log2_atom(size: SuatomSize) -> i32 {
