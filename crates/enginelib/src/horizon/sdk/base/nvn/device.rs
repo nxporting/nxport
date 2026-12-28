@@ -26,7 +26,6 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnDeviceGetCurrentTimestampInNanoseconds", func!(crate::nvn::api::hle_nvnDeviceGetCurrentTimestampInNanoseconds(_))),
     Entry("nvnDeviceBuilderGetFlags", func!(crate::nvn::api::hle_nvnDeviceBuilderGetFlags(_))),
     Entry("nvnDeviceFinalize", func!(crate::nvn::api::hle_nvnDeviceFinalize(_))),
-    Entry("nvnDeviceFinalizeCommandHandle", func!(crate::nvn::api::hle_nvnDeviceFinalizeCommandHandle(_, _))),
     Entry("nvnDeviceGenerateDebugDomainId", func!(crate::nvn::api::hle_nvnDeviceGenerateDebugDomainId(_, _))),
     Entry("nvnDeviceInstallDebugCallback", func!(crate::nvn::api::hle_nvnDeviceInstallDebugCallback(_, _, _, _))),
     Entry("nvnDeviceIsExternalDebuggerAttached", func!(crate::nvn::api::hle_nvnDeviceIsExternalDebuggerAttached(_))),
