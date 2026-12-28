@@ -691,16 +691,23 @@ path), so the morning starts from a single status.
 - **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
   for each present. Merged with main, tests pass on Windows, the hidden test above passes with it. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
   should show whole refreshes, also after the window was covered, minimized and resized.
-- **Editor windows outside the game window, run in a real window on Windows 2026-12-27.** The editor opens and draws. Panels stayed inside the
-  game window: the overlay's context was made by whichever overlay came first (the shader progress bar by default), without viewports, and
-  kept. Vulkan makes a new one when the workspace opens now. With that, TotK 1.1.2, default settings and a real mouse: a panel dragged out
-  is a window of its own, draws, takes clicks, hides and returns with the game when it is minimized, closes and reopens in place with F7;
-  picking, Selected and the AI graph tab work; the app exits cleanly with a window out. A first click in a window behind was dropped (SDL's
-  focus click): the workspace takes it now. Reading game memory asked Windows about each address outside the heap (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
-  Player selected, 124,000 calls a second, 16 fps in the AI graph and 8-17 in Selected. The engine keeps which pages of the modules and
-  address regions are committed now: 57 calls a second, 60 fps in both. **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that
-  opens there (Systems) is a strip about 20 points wide. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
-  (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7 should turn viewports off there too.
+- **The editor in a real window on Windows, 2026-12-27 (win-worker): TotK 1.1.2, default settings, a real mouse.** Works: a panel dragged
+  out is a window of its own, draws, takes clicks and typing, hides and returns with the game when it is minimized, closes and reopens in
+  place with F7 and in the next run; picking, Selected, the AI graph with zoom and pan (exact), Systems and its names; a clean exit with a
+  window out. Fixed on the way:
+  - Panels stayed inside the game window: the overlay's context was made by whichever overlay came first (the shader progress bar by
+    default), without viewports, and kept. Vulkan makes a new one when the workspace opens now. **For mac-worker:** host/overlay.rs
+    (Metal) makes its context the same way (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7
+    should turn viewports off there too.
+  - A first click in a window behind was dropped (SDL's focus click): the workspace takes it now.
+  - Reading game memory outside the heap asked Windows about each address (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
+    Player selected 124,000 calls a second, 16 fps in the AI graph, 8-17 in Selected. The engine keeps which pages of the modules and
+    address regions are committed: 57 calls a second, 60 fps in both.
+  - **For mac-worker, shared code, not changed:** "Reset to placement" does not end while time is frozen, the editor's default: the loading
+    screen stays (90 s, 120 of 363 actors back) until Freeze time is unticked, then it ends within 3 s. Not frozen it takes under 5 s.
+    Which of the things the freeze stops (freeze.rs STOPS) that load needs, I did not trace.
+  - **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that opens there (Systems) is a strip about
+    20 points wide.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
