@@ -504,6 +504,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- e20a6415 the editor's free camera takes player 1's controller (input/state.rs controller_state / take_controller, shared): try it with an SDL controller.
+- c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
+- 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
 - (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.
 - (mac-worker) 7785a868 provoking vertex on Metal: a fragment stage with flat inputs has the index line `fl`, and its draws go through gpu/restart.rs lists with the last vertex leading (the first where a game sets that mode). Your scenario provoking_vertex matches your references on Metal in all five modes. A cache built before needs `nxport-builder shaders build --index-only <cache>` for `fl`.
@@ -642,6 +645,34 @@ path), so the morning starts from a single status.
   - (win-worker, 2026-12-27) At 61ebdd57 on an RTX 4080 all of these match their references: geometry, wide_lines, provoking_vertex,
     provoking_vertex_first, vertex_bounds, vertex_writes, and the rest but `formats` (known). Scenario captures made before 54437e4d
     crash gpu-replay (the renumbered commands): write them again. 367 tests pass.
+- **win-worker, 2026-12-27: Jamboree v0 plays a minigame to its end on Windows** (Domination: practice, the round, the podium, on to turn
+  two; --headless with live input). Then it hung at the second minigame, and the cause is shared code, so the Mac has it too:
+  - nn::ro::UnloadModule never called the module's DT_FINI. An NRO keeps its own __cxa_atexit list and _fini runs it; Jamboree's
+    modules unlink their rtti::Typeinfo objects from main's tree there. mgInst loaded a second time put the same object into the list
+    again, its next pointing to itself, and guest-main searched that list (main+0x4d5c0) for ever. Now unloading calls it, and
+    __nnmusl_fini_dso is bound (it reached the SDK's, which never saw our __nnmusl_init_dso).
+  - __nnmusl_init_dso of a module without thread-local data (every NRO of Jamboree) replaced main's TLS template with an empty one:
+    threads made later started without main's 16 bytes of .tdata. Not seen to break anything. An NRO with data of its own still
+    replaces main's: it needs a block per module (none seen yet).
+  - Windows only: a module loaded again found its old .bss, as VirtualAlloc leaves committed pages alone (mmap on the Mac gives
+    zeros). With the finaliser running, the round after a practice aborted at the second load of its module; the .bss is zeroed now.
+  - Played on with all of it: practice, round, board, and the second minigame's page, where it hung before. Every module of the way was
+    loaded a second time, the board's too; no errors. 372 tests pass, the macOS engine compiles.
+  - An audit of the other create/destroy pairs (read, not run) gave two more, fixed: the audio renderer's pacer signalled only the first
+    renderer's event, so a second OpenAudioRenderer waited for ever; a destroyed thread's core was reported for the next thread made in
+    its memory.
+  - Left for mac-worker, no game seen to hit them: (1) dirty_track has 8 domains and FreeMemoryBlock gives none back: the eighth
+    block a game allocates over its run is not tracked (the log says so). (2) MEMORY_POOLS is keyed by address alone: a pool at the start
+    of a larger one replaces its entry, and its Finalize removes it. (3) FreeTlsSlot leaves other threads' values for the slot's
+    next owner.
+- **Vulkan, win-worker 2026-12-27: ClearTexture of a region of a depth or block-compressed texture clears the region**, not the whole level
+  (scenario clear_texture_region, new). ASTC decoded on the GPU still clears whole, with the warning. For the Mac: clear_region does
+  nothing for depth there, so the scenario should fail on Metal.
+- **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
+- **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
+  windows with a swapchain each. It compiles and the tests pass, but nobody has run it in a window yet. The shared parts it touches: draw is
+  split into draw and draw_into in vulkan/overlay.rs, and three cfgs now include Windows.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
@@ -744,7 +775,8 @@ path), so the morning starts from a single status.
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
   vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
-  before Mods is deleted (built on the Mac, not run: please run one Windows pack). pack (macOS) replaces only an existing
+  before Mods is deleted (run on Windows 2026-12-27, and a test now packs a made-up dump: the old one did nothing without a
+  folder that is gone). pack (macOS) replaces only an existing
   app bundle at --out. df0f61b2 shader build: a Metal compiler that did not run to the end stops the build (was cached
   as stage failures). f916d80f mkv keyframes of BlockGroup frames from the bitstream (shared medialib). 54c86d63
   sass2spv MSL loop conditions / local memory (MSL backend only). Audits for all crates are in work/notes

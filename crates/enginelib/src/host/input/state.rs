@@ -250,6 +250,47 @@ pub fn before_npad_read() {
     update_mouse_look();
 }
 
+/// The buttons (NpadButtonSet bits) and sticks (left x, y, right x, y) of the inputs at `value`.
+fn fold(value: impl Fn(SwitchInput) -> f32) -> (u64, [f32; 4]) {
+    let mut buttons = 0u64;
+    for s in SWITCH_INPUTS {
+        if let Some(bit) = s.button_bit() {
+            if value(s) > 0.5 {
+                buttons |= 1 << bit;
+            }
+        }
+    }
+    use SwitchInput::*;
+    let stick = |up, down, left, right| {
+        let (mut x, mut y) = (value(right) - value(left), value(up) - value(down));
+        let m = (x * x + y * y).sqrt();
+        if m > 1.0 {
+            // Keyboard diagonals: keep the stick inside its circle.
+            x /= m;
+            y /= m;
+        }
+        [x, y]
+    };
+    let ([lx, ly], [rx, ry]) = (stick(LUp, LDown, LLeft, LRight), stick(RUp, RDown, RLeft, RRight));
+    (buttons, [lx, ly, rx, ry])
+}
+
+/// While the editor's free camera is steered with player 1's controller, the game does not get it (the keyboard it does).
+static CONTROLLER_TAKEN: AtomicBool = AtomicBool::new(false);
+
+pub fn take_controller(on: bool) {
+    if CONTROLLER_TAKEN.swap(on, Ordering::Relaxed) != on {
+        update_npad();
+    }
+}
+
+/// Player 1's controller through its bindings, without the keyboard: buttons (NpadButtonSet bits) and sticks (left x, y,
+/// right x, y).
+pub fn controller_state() -> (u64, [f32; 4]) {
+    let b = bindings();
+    fold(|s| b[s.index()].pad.map_or(0.0, |elem| player_pad_value(0, elem)))
+}
+
 /// Folds keyboard and controller state through the bindings into each player's Npad state.
 pub fn update_npad() {
     if SUSPENDED.load(Ordering::Relaxed) {
@@ -273,34 +314,15 @@ pub fn update_npad() {
             } else {
                 false
             };
-            let p = bd.pad.map_or(0.0, |elem| player_pad_value(player, elem));
+            let taken = player == 0 && CONTROLLER_TAKEN.load(Ordering::Relaxed);
+            let p = bd.pad.filter(|_| !taken).map_or(0.0, |elem| player_pad_value(player, elem));
             if k {
                 1.0
             } else {
                 p
             }
         };
-        let mut buttons = 0u64;
-        for s in SWITCH_INPUTS {
-            if let Some(bit) = s.button_bit() {
-                if value(s) > 0.5 {
-                    buttons |= 1 << bit;
-                }
-            }
-        }
-        use SwitchInput::*;
-        let stick = |up, down, left, right| {
-            let (mut x, mut y) = (value(right) - value(left), value(up) - value(down));
-            let m = (x * x + y * y).sqrt();
-            if m > 1.0 {
-                // Keyboard diagonals: keep the stick inside its circle.
-                x /= m;
-                y /= m;
-            }
-            (x, y)
-        };
-        let (lx, ly) = stick(LUp, LDown, LLeft, LRight);
-        let (mut rx, mut ry) = stick(RUp, RDown, RLeft, RRight);
+        let (mut buttons, [lx, ly, mut rx, mut ry]) = fold(value);
         if player == 0 && mouse_look_on() {
             rx += f32::from_bits(MOUSE_STICK[0].load(Ordering::Relaxed));
             ry += f32::from_bits(MOUSE_STICK[1].load(Ordering::Relaxed));

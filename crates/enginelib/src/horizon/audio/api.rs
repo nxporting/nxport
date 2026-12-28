@@ -243,9 +243,11 @@ static FRAME_GRID_START_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 static FRAME_PERIOD_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(5_000_000);
 
 /// The renderer's system event is signalled once per rendered frame (sample count / sample rate), on a grid that
-/// starts when the renderer starts.
+/// starts when the renderer starts. One thread paces every renderer the game opens; it signals the last one's event.
 pub(crate) fn nn_audio_start_frame_pacer(ev: std::sync::Arc<HleSystemEvent>) {
     use std::sync::atomic::Ordering;
+    static EVENT: std::sync::Mutex<Option<std::sync::Arc<HleSystemEvent>>> = std::sync::Mutex::new(None);
+    *EVENT.lock().unwrap() = Some(ev);
     static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -276,7 +278,10 @@ pub(crate) fn nn_audio_start_frame_pacer(ev: std::sync::Arc<HleSystemEvent>) {
                     frame = (now - grid) / period;
                 }
                 if FRAME_GRID_START_NS.load(Ordering::SeqCst) == grid {
-                    hle_system_event_signal(&ev);
+                    let ev = EVENT.lock().unwrap().clone();
+                    if let Some(ev) = ev {
+                        hle_system_event_signal(&ev);
+                    }
                 }
             }
         })

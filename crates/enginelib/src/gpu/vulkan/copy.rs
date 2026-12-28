@@ -366,8 +366,12 @@ impl Ctx {
                 // A region, or some channels, go through a view: a pass clears its render area alone.
                 let blocks = crate::nvn::layout::format_info(t.format).is_some_and(|i| i.block_w > 1);
                 let region = (!whole || channels != 0xF) && !blocks && !format::is_depth(fmt);
-                if !whole && !region {
-                    self.warn("depth and compressed texture clears of a region clear the whole level");
+                // A depth region is drawn; a block-compressed one is filled with the clear value as an encoded block. A
+                // compressed format the device decodes into another (ASTC) has no such block to fill.
+                let depth_region = !whole && format::is_depth(fmt);
+                let block_region = !whole && blocks && format::texture(t.format) == Some(fmt);
+                if !whole && !region && !depth_region && !block_region {
+                    self.warn("compressed texture clears of a region clear the whole level");
                 }
                 let range = vk::ImageSubresourceRange::default()
                     .aspect_mask(format::aspects(fmt))
@@ -375,7 +379,65 @@ impl Ctx {
                     .level_count(1.min(levels))
                     .base_array_layer(g.base_layer.min(layers - 1))
                     .layer_count(g.layers.min(layers - g.base_layer.min(layers - 1)));
-                if format::is_depth(fmt) {
+                if depth_region {
+                    let (x, y) = ((g.offset.x as u32).min(level_extent.0), (g.offset.y as u32).min(level_extent.1));
+                    let (w, h) = (g.extent.width.min(level_extent.0 - x), g.extent.height.min(level_extent.1 - y));
+                    if w == 0 || h == 0 {
+                        return;
+                    }
+                    let (depth, stencil) = (f32::from_bits(p.color[0]), p.color[1]);
+                    let has_stencil = format::aspects(fmt).contains(vk::ImageAspectFlags::STENCIL);
+                    let area = vk::Rect2D { offset: vk::Offset2D { x: x as i32, y: y as i32 }, extent: vk::Extent2D { width: w, height: h } };
+                    let into = masked_clear::Into { colors: vec![], depth: fmt, samples };
+                    for layer in range.base_array_layer..range.base_array_layer + range.layer_count {
+                        let img = self.tex.images.get_mut(&d).unwrap();
+                        let Some(view) = Textures::view(&self.dev, img, vk::ImageViewType::TYPE_2D, fmt, g.level, 1, layer, 1, [2, 3, 4, 5], None) else { continue };
+                        self.rec.cmd(move |d, cb| {
+                            let attach = vk::RenderingAttachmentInfo::default()
+                                .image_view(view)
+                                .image_layout(vk::ImageLayout::GENERAL)
+                                .load_op(vk::AttachmentLoadOp::LOAD)
+                                .store_op(vk::AttachmentStoreOp::STORE);
+                            let info = vk::RenderingInfo::default().render_area(area).layer_count(1).depth_attachment(&attach);
+                            if has_stencil {
+                                d.device.cmd_begin_rendering(cb, &info.stencil_attachment(&attach));
+                            } else {
+                                d.device.cmd_begin_rendering(cb, &info);
+                            }
+                        });
+                        self.masked_clear(&into, masked_clear::Part::DepthStencil { depth: true }, masked_clear::Value::DepthStencil(depth, stencil & 0xFF, 0xFF), area);
+                        self.rec.cmd(move |d, cb| d.device.cmd_end_rendering(cb));
+                    }
+                } else if block_region {
+                    // The region's blocks, each the clear value's first bytes; the edge blocks of a level that is not a whole
+                    // number of them are clipped by the level.
+                    let Some(info) = crate::nvn::layout::format_info(t.format) else { return };
+                    let (bw, bh) = (info.block_w, info.block_h);
+                    let x0 = (g.offset.x as u32 / bw * bw).min(level_extent.0);
+                    let y0 = (g.offset.y as u32 / bh * bh).min(level_extent.1);
+                    let x1 = ((g.offset.x as u32).saturating_add(g.extent.width).div_ceil(bw) * bw).min(level_extent.0.div_ceil(bw) * bw);
+                    let y1 = ((g.offset.y as u32).saturating_add(g.extent.height).div_ceil(bh) * bh).min(level_extent.1.div_ceil(bh) * bh);
+                    if x1 <= x0 || y1 <= y0 {
+                        return;
+                    }
+                    let (nx, ny) = ((x1 - x0) / bw, (y1 - y0) / bh);
+                    let slices = if extent.depth > 1 { g.extent.depth.min((extent.depth >> g.level).max(1)) } else { range.layer_count };
+                    let block: Vec<u8> = p.color.iter().flat_map(|w| w.to_le_bytes()).take(info.bytes as usize).collect();
+                    let len = (nx * ny * slices) as usize * block.len();
+                    let Some((buf, off, ptr)) = self.arena.alloc(&self.dev, len) else { return };
+                    for chunk in std::slice::from_raw_parts_mut(ptr, len).chunks_exact_mut(block.len()) {
+                        chunk.copy_from_slice(&block);
+                    }
+                    let (z, layer0, layers, depth) = if extent.depth > 1 { (g.offset.z, 0, 1, slices) } else { (0, range.base_array_layer, slices, 1) };
+                    let copy = vk::BufferImageCopy::default()
+                        .buffer_offset(off)
+                        .buffer_row_length(nx * bw)
+                        .buffer_image_height(ny * bh)
+                        .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).mip_level(g.level).base_array_layer(layer0).layer_count(layers))
+                        .image_offset(vk::Offset3D { x: x0 as i32, y: y0 as i32, z })
+                        .image_extent(vk::Extent3D { width: x1.min(level_extent.0) - x0, height: y1.min(level_extent.1) - y0, depth });
+                    self.rec.cmd(move |d, cb| d.device.cmd_copy_buffer_to_image(cb, buf, image, vk::ImageLayout::GENERAL, &[copy]));
+                } else if format::is_depth(fmt) {
                     let v = vk::ClearDepthStencilValue { depth: f32::from_bits(p.color[0]), stencil: p.color[1] };
                     self.rec.cmd(move |d, cb| d.device.cmd_clear_depth_stencil_image(cb, image, vk::ImageLayout::GENERAL, &v, &[range]));
                 } else if let Some(view_fmt) = texture::device_format(&self.dev, t.format).filter(|v| *v != fmt || region) {

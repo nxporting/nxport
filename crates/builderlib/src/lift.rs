@@ -581,6 +581,10 @@ fn lift_image(
         if d.init != 0 {
             seeds.insert(base + d.init as u64);
         }
+        // DT_FINI, which unloading a module calls.
+        if d.fini != 0 {
+            seeds.insert(base + d.fini as u64);
+        }
         for o in (d.init_array..d.init_array + d.init_arraysz).step_by(8) {
             match u64_at(o) {
                 Some(a) if text.contains(&a) => {

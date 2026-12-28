@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -458,6 +458,44 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             clear([8, 4, 0, 24, 12, 1], [1.0, 0.0, 0.0, 1.0]);
             clear([20, 10, 0, 8, 40, 1], [0.0, 1.0, 0.0, 0.5]);
             clear([48, 56, 0, 16, 8, 1], [1.0, 1.0, 0.0, 1.0]);
+            e.end();
+            (t, vec![])
+        }
+        // ClearTexture of regions of a depth texture and of a block-compressed one: only the regions change. The left half
+        // draws at a depth that passes where the depth texture kept its clear, the right half shows the compressed texture.
+        "clear_texture_region" => {
+            const BC1: i32 = 65;
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let ds = e.texture(size, size, DEPTH32F, TEXTURE_COMPRESSIBLE);
+            let bc = e.texture(size / 2, size, BC1, 0);
+            // Green blocks: color0 RGB565 0x07E0, every texel index 0.
+            let green = [0xE0u8, 0x07, 0, 0, 0, 0, 0, 0];
+            e.fill(bc, &green.repeat((size as usize / 2 / 4) * (size as usize / 4)));
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let pt = e.program(&passthrough_vs(), &texture_fs());
+            let handle = e.sampled(bc);
+            e.begin();
+            let clear = |t: usize, region: [i32; 6], words: [u32; 4]| {
+                let value = words.map(f32::from_bits);
+                cmd::hle_typed_cb_ClearTexture(e.cmd, t, std::ptr::null(), region.as_ptr(), value.as_ptr(), 0xF)
+            };
+            clear(ds, [0, 0, 0, size, size, 1], [1.0f32.to_bits(), 0, 0, 0]);
+            clear(ds, [4, 8, 0, 20, 16, 1], [0.25f32.to_bits(), 0, 0, 0]);
+            clear(ds, [10, 40, 0, 18, 10, 1], [0.25f32.to_bits(), 0, 0, 0]);
+            // Red blocks: color0 0xF800. Block-aligned, unaligned (the blocks it touches), and at the level's edge.
+            let red = [0xF800, 0, 0, 0];
+            clear(bc, [4, 8, 0, 12, 16, 1], red);
+            clear(bc, [18, 42, 0, 9, 9, 1], red);
+            clear(bc, [28, 56, 0, 8, 8, 1], red);
+            e.targets(&[t], ds);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.0, 1.0]);
+            e.depth_state(true, DEPTH_LESS);
+            e.draw(p, &quad(-1.0, -1.0, 0.0, 1.0, 0.6, [0.0, 1.0, 0.0, 1.0]));
+            e.depth_state(false, DEPTH_LESS);
+            cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+            e.draw(pt, &uv_quad(0.0, -1.0, 1.0, 1.0));
             e.end();
             (t, vec![])
         }
