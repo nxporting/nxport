@@ -8,7 +8,8 @@
 //   settings.toml              the settings it was built with; it marks the folder as an app
 //   guest.dll, modules.txt     the game's code, lifted and compiled with those settings (lift, compile)
 //   Dump/ExeFS, Dump/RomFS     the game files, when they are copied in; otherwise settings.toml names the dump
-//   Mods/                      the mods for this game, when there are any
+//   Mods/                      the mods for this game, when there are any; mods added to it stay when it is built again
+//   built_mods.txt             what of it the build put there
 //   shader_cache/              the Vulkan shader cache built with the app (vulkan_precompile), when shaders are
 //                              translated ahead of time; the engine adds what it translates in play
 //   shader_cache/pipelines.txt the render pipelines to compile at the first draw (the shared list at build time)
@@ -62,66 +63,52 @@ pub fn pack(o: &Options) -> Result<Option<PathBuf>, String> {
     // Made in the temporary directory and copied in finished: Explorer holds an app's nxport.exe open while it reads
     // its icon, and the icon's update needs it to itself.
     let exe = std::env::temp_dir().join(format!("nxport-app-{}.exe", std::process::id()));
-    copy(&engine, &exe)?;
-    gui_subsystem(&exe)?;
-    // The title's icon (the console's, from the dump's control data), for Explorer, the taskbar and the window.
-    match crate::app_icon::source(o.dump, tid) {
-        Some(src) => {
-            let ico = crate::app_icon::ico(&src)?;
-            #[cfg(windows)]
-            {
-                crate::app_icon::set_exe_icon(&exe, &ico)?;
-                println!("  Icon from {}", src.display());
-            }
-            // Resources are written with Windows' own calls.
-            #[cfg(not(windows))]
-            {
-                let _ = ico;
-                println!("  [!] The icon is set only when the app is built on Windows: this one keeps the default");
-            }
-        }
-        None => println!("  [!] No icon in the dump (control/icon_*.dat or Logo/{tid:016x}.png): the app keeps the default"),
-    }
-    // The game's name as the program's description: what Task Manager and Explorer show for it (the engine is the builder,
-    // whose own description says what the builder does).
-    if let Some(control) = nxport_enginelib::game::control_of(o.dump).filter(|c| c.title.is_some()) {
-        #[cfg(windows)]
-        crate::app_icon::set_exe_version(&exe, &crate::app_icon::version_resource(control.title.as_deref().unwrap_or_default(), control.version.as_deref()))?;
-        #[cfg(not(windows))]
-        let _ = control;
-    }
-    let copied = copy(&exe, &o.app.join("nxport.exe"));
+    let made = copy(&engine, &exe).and_then(|()| for_game(&exe, o.dump, tid)).and_then(|()| copy(&exe, &o.app.join("nxport.exe")));
     let _ = std::fs::remove_file(&exe);
-    copied?;
+    made?;
     // Windows looks for a program's DLLs in its own directory first: SDL3.dll from the copy the engine carries.
     let sdl = o.app.join("SDL3.dll");
     std::fs::write(&sdl, SDL3_DLL).map_err(|e| format!("{}: {e}", sdl.display()))?;
 
     let mods = o.app.join("Mods");
-    // The app's Mods folder is rebuilt from the mods source: a source inside it would be deleted first.
+    // What the last build put there goes first: a source inside the folder would go with it.
     if let (Some(src), Ok(dst)) = (o.mods.and_then(|m| m.canonicalize().ok()), mods.canonicalize()) {
         if src.starts_with(&dst) {
             return Err(format!("the mods folder {} is inside the app's own Mods folder", src.display()).into());
         }
     }
-    let _ = std::fs::remove_dir_all(&mods);
-    let mut any_mods = false;
+    remove_built_mods(o.app)?;
+    let mut built = Vec::new();
     if let Some(m) = o.mods.filter(|m| m.is_dir()) {
         let single = nxport_enginelib::mods::is_mod_dir(m);
         let candidates: Vec<(PathBuf, PathBuf)> = if single {
             vec![(m.to_path_buf(), mods.clone())]
         } else {
-            let entries = std::fs::read_dir(m).map_err(|e| format!("{}: {e}", m.display()))?;
-            entries.flatten().filter(|e| e.path().is_dir()).map(|e| (e.path(), mods.join(e.file_name()))).collect()
+            entries(m)?.into_iter().filter(|p| p.is_dir()).map(|p| (p.clone(), mods.join(p.file_name().unwrap_or_default()))).collect()
         };
         for (src, dest) in candidates {
             if for_program(&src, tid) {
                 println!("  Copying mod {}", src.display());
                 crate::mod_check::report(&src, tid, o.dump);
+                // Listed before it is copied: a build that stops here is cleaned up by the next one.
+                let copied = if single { entries(&src)? } else { vec![dest.clone()] };
+                // Not what was there already: the copy goes into it, and it stays with the rest that was added.
+                let new = copied.iter().filter_map(|p| p.file_name()).filter(|n| !mods.join(n).exists());
+                built.extend(new.map(|n| n.to_string_lossy().into_owned()));
+                let list = o.app.join(BUILT_MODS);
+                std::fs::write(&list, built.join("\n")).map_err(|e| format!("{}: {e}", list.display()))?;
                 copy_tree(&src, &dest)?;
-                any_mods = true;
             } else {
                 println!("  [!] Skipping mod '{}': for another program than {tid:016X}", src.display());
+            }
+        }
+    }
+    let mut any_mods = false;
+    if mods.is_dir() {
+        for p in entries(&mods)? {
+            any_mods = true;
+            if !p.file_name().is_some_and(|n| built.iter().any(|b| n == b.as_str())) {
+                println!("  Keeping {}, which was there before", p.display());
             }
         }
     }
@@ -169,6 +156,66 @@ pub fn pack(o: &Options) -> Result<Option<PathBuf>, String> {
     Ok(any_mods.then_some(mods))
 }
 
+/// The file in an app that lists what the build put into its Mods folder, one name a line.
+const BUILT_MODS: &str = "built_mods.txt";
+
+/// Takes what the last build put into the app's Mods folder out of it; what was added since stays.
+fn remove_built_mods(app: &Path) -> Result<(), String> {
+    let list = app.join(BUILT_MODS);
+    let Ok(names) = std::fs::read_to_string(&list) else { return Ok(()) };
+    for name in names.lines() {
+        // A name in the folder, not a way out of it.
+        if !matches!(Path::new(name).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(_)]) {
+            continue;
+        }
+        let p = app.join("Mods").join(name);
+        let removed = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", p.display())),
+            _ => {}
+        }
+    }
+    std::fs::remove_file(&list).map_err(|e| format!("{}: {e}", list.display()))
+}
+
+/// What is in a folder.
+fn entries(d: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(std::fs::read_dir(d).map_err(|e| format!("{}: {e}", d.display()))?.flatten().map(|e| e.path()).collect())
+}
+
+/// Makes the engine at `exe` the program of the game in `dump`: a GUI program with the game's icon and name.
+fn for_game(exe: &Path, dump: &Path, tid: u64) -> Result<(), String> {
+    gui_subsystem(exe)?;
+    // The title's icon (the console's, from the dump's control data), for Explorer, the taskbar and the window.
+    match crate::app_icon::source(dump, tid).map(|src| (crate::app_icon::ico(&src), src)) {
+        Some((Ok(ico), src)) => {
+            #[cfg(windows)]
+            {
+                crate::app_icon::set_exe_icon(exe, &ico)?;
+                println!("  Icon from {}", src.display());
+            }
+            // Resources are written with Windows' own calls.
+            #[cfg(not(windows))]
+            {
+                let _ = (ico, src);
+                println!("  [!] The icon is set only when the app is built on Windows: this one keeps the default");
+            }
+        }
+        // The game plays without its icon.
+        Some((Err(e), _)) => println!("  [!] The icon cannot be read ({e}): the app keeps the default"),
+        None => println!("  [!] No icon in the dump (control/icon_*.dat or Logo/{tid:016x}.png): the app keeps the default"),
+    }
+    // The game's name as the program's description: what Task Manager and Explorer show for it (the engine is the builder,
+    // whose own description says what the builder does).
+    if let Some(control) = nxport_enginelib::game::control_of(dump).filter(|c| c.title.is_some()) {
+        #[cfg(windows)]
+        crate::app_icon::set_exe_version(exe, &crate::app_icon::version_resource(control.title.as_deref().unwrap_or_default(), control.version.as_deref()))?;
+        #[cfg(not(windows))]
+        let _ = control;
+    }
+    Ok(())
+}
+
 /// Whether a mod is for program `tid` (one whose folder names no program is taken for any).
 fn for_program(m: &Path, tid: u64) -> bool {
     !nxport_enginelib::game::is_other_title_dir(m, tid)
@@ -191,10 +238,25 @@ fn gui_subsystem(exe: &Path) -> Result<(), String> {
     std::fs::write(exe, pe).map_err(|e| err(&e))
 }
 
-/// A path without the `\\?\` prefix canonicalize gives on Windows, which some readers of settings files do not take.
+/// A path as people write it, for the `\\?\C:\` and `\\?\UNC\server\share` canonicalize gives on Windows, which some
+/// readers of settings files do not take. A volume without a letter has no other name and keeps its own.
 fn plain(p: PathBuf) -> PathBuf {
     let s = p.display().to_string();
-    s.strip_prefix(r"\\?\").map_or(p, PathBuf::from)
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        Some(rest) => rest.strip_prefix(r"UNC\").map_or(p, |share| format!(r"\\{share}").into()),
+        None => p,
+    }
+}
+
+/// The name of the folder or file for the game titled `title`, on Windows: without the characters its file names cannot
+/// hold, nor the dots and spaces they cannot end in.
+pub fn file_name(title: &str) -> String {
+    let kept = title.replace([':', '/', '\\'], " -").replace(|c: char| c.is_control() || r#"<>"|?*"#.contains(c), "");
+    match kept.trim_end_matches(['.', ' ']) {
+        "" => "Game".into(),
+        name => name.into(),
+    }
 }
 
 fn mkdir(d: &Path) -> Result<(), String> {
@@ -272,6 +334,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn paths_are_written_as_people_write_them() {
+        for (given, written) in [
+            (r"\\?\C:\Games\Dump", r"C:\Games\Dump"),
+            (r"\\?\UNC\nas\games\Dump", r"\\nas\games\Dump"),
+            (r"\\?\Volume{1b2c}\Dump", r"\\?\Volume{1b2c}\Dump"),
+            (r"D:\Dump", r"D:\Dump"),
+        ] {
+            assert_eq!(plain(given.into()), PathBuf::from(written));
+        }
+    }
+
+    #[test]
+    fn a_title_makes_a_name_windows_takes() {
+        for (title, name) in [
+            ("The Legend of Zelda: Breath of the Wild", "The Legend of Zelda - Breath of the Wild"),
+            ("What the Golf?", "What the Golf"),
+            ("A \"B\" <C>|*...", "A B C"),
+            ("Pok\u{e9}mon", "Pok\u{e9}mon"),
+            ("???", "Game"),
+        ] {
+            assert_eq!(file_name(title), name);
+        }
+    }
+
     /// One test: a process packs one app at a time (the engine's temporary copy has one name).
     #[test]
     fn an_app_is_laid_out_and_mods_inside_its_own_are_refused() {
@@ -280,6 +367,11 @@ mod tests {
         for name in ["nxport.exe", "SDL3.dll", "settings.toml"] {
             assert!(f.0.join("app").join(name).is_file(), "{name} is missing");
         }
+
+        // An icon that cannot be read is no reason to have no app.
+        std::fs::create_dir_all(f.0.join("dump/control")).unwrap();
+        std::fs::write(f.0.join("dump/control/icon_AmericanEnglish.dat"), "not a picture").unwrap();
+        assert_eq!(f.pack(None), Ok(None));
 
         // The Mods folder is made again from the mods given: those inside it are refused, not deleted.
         let own = f.0.join("app/Mods/mine/romfs");
@@ -290,5 +382,38 @@ mod tests {
             assert!(refused.contains("inside the app's own Mods folder"), "{refused}");
             assert!(own.join("file").is_file(), "{source} was deleted");
         }
+
+        // A build's own mods go with the next build, those added stay, whatever they are called.
+        for m in ["given/a/romfs", "given/mine/romfs"] {
+            std::fs::create_dir_all(f.0.join(m)).unwrap();
+            std::fs::write(f.0.join(m).join("new"), "mod").unwrap();
+        }
+        let mods = f.0.join("app/Mods");
+        assert_eq!(f.pack(Some(&f.0.join("given"))), Ok(Some(mods.clone())));
+        assert!(mods.join("a/romfs/new").is_file() && own.join("file").is_file());
+        assert_eq!(f.pack(None), Ok(Some(mods.clone())));
+        assert!(!mods.join("a").exists() && own.join("file").is_file());
+    }
+}
+
+#[cfg(test)]
+mod built_mods_tests {
+    use super::*;
+
+    #[test]
+    fn only_what_a_build_listed_is_removed() {
+        let app = std::env::temp_dir().join(format!("nxport-built-mods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        for d in ["Mods/built/romfs", "Mods/added/romfs", "saves"] {
+            std::fs::create_dir_all(app.join(d)).unwrap();
+        }
+        // No list (an app built before there was one): all of it stays.
+        assert_eq!(remove_built_mods(&app), Ok(()));
+        assert!(app.join("Mods/built").is_dir());
+        std::fs::write(app.join(BUILT_MODS), "built\n../saves\ngone\n.\n").unwrap();
+        assert_eq!(remove_built_mods(&app), Ok(()));
+        assert!(!app.join("Mods/built").exists() && app.join("Mods/added/romfs").is_dir() && app.join("saves").is_dir());
+        assert!(!app.join(BUILT_MODS).exists());
+        std::fs::remove_dir_all(&app).unwrap();
     }
 }

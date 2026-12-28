@@ -40,6 +40,7 @@ pub mod saved_additions;
 pub mod sculpt;
 pub mod session;
 pub mod systems;
+mod tool_icon;
 pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.

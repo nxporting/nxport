@@ -394,63 +394,82 @@ extern "system" {
 #[repr(C, align(16))]
 struct ThreadContext([u8; 1232]);
 
-/// Handles of the process's other threads, opened for suspending. Walked from the process itself: a snapshot of the
-/// system's threads takes tens of milliseconds, and a mod's start applies many patches.
-unsafe fn other_threads() -> Vec<*mut c_void> {
+/// A stopped thread: its handle and id, and the instruction it stands at.
+struct Stopped {
+    handle: *mut c_void,
+    id: u32,
+    rip: usize,
+}
+
+/// Stops every other thread of the process, into `stopped`: whether all of them stand still. The threads are walked until
+/// a walk finds none running, as those not stopped yet start others. Walked from the process itself: a snapshot of the
+/// system's threads takes tens of milliseconds, and a mod's start applies many patches. Allocates nothing.
+unsafe fn stop_others(stopped: &mut Vec<Stopped>) -> bool {
     // Suspend/resume, get context, query limited information (for GetThreadId).
     const ACCESS: u32 = 0x0002 | 0x0008 | 0x0800;
+    const CONTEXT_CONTROL: u32 = 0x0010_0001;
     let current_process = -1isize as *mut c_void;
     let me = GetCurrentThreadId();
-    let mut out = Vec::with_capacity(256);
-    // The walk continues from the previous handle, so this thread's own stays open until the next step.
-    let mut prev: *mut c_void = std::ptr::null_mut();
-    let mut prev_is_me = false;
     loop {
-        let mut next = std::ptr::null_mut();
-        let status = NtGetNextThread(current_process, prev, ACCESS, 0, 0, &mut next);
-        if prev_is_me {
-            CloseHandle(prev);
+        let (mut found, mut all) = (false, true);
+        // The walk continues from the previous handle, so one that is not kept stays open until the next step.
+        let mut prev: *mut c_void = std::ptr::null_mut();
+        let mut keep = true;
+        while all {
+            let mut next = std::ptr::null_mut();
+            let status = NtGetNextThread(current_process, prev, ACCESS, 0, 0, &mut next);
+            if !keep {
+                CloseHandle(prev);
+            }
+            if status != 0 || next.is_null() {
+                break;
+            }
+            (prev, keep) = (next, false);
+            let id = GetThreadId(next);
+            // A thread that cannot be suspended has ended: it runs no more code.
+            if id == me || stopped.iter().any(|s| s.id == id) || SuspendThread(next) == u32::MAX {
+                continue;
+            }
+            // The suspension is only requested by then; reading the context waits for it. It fails for a thread that is
+            // ending, which the next try finds ended.
+            let mut ctx = std::mem::MaybeUninit::<ThreadContext>::zeroed().assume_init();
+            ctx.0[0x30..0x34].copy_from_slice(&CONTEXT_CONTROL.to_le_bytes());
+            if stopped.len() == stopped.capacity() || GetThreadContext(next, &mut ctx) == 0 {
+                ResumeThread(next);
+                CloseHandle(next);
+                all = false;
+                break;
+            }
+            let rip = u64::from_le_bytes(ctx.0[0xF8..0x100].try_into().unwrap()) as usize;
+            stopped.push(Stopped { handle: next, id, rip });
+            (found, keep) = (true, true);
         }
-        if status != 0 || next.is_null() {
-            break;
+        if !all || !found {
+            return all;
         }
-        prev_is_me = GetThreadId(next) == me;
-        if !prev_is_me {
-            out.push(next);
-        }
-        prev = next;
     }
-    out
+}
+
+unsafe fn resume(stopped: &mut Vec<Stopped>) {
+    for t in stopped.drain(..) {
+        ResumeThread(t.handle);
+        CloseHandle(t.handle);
+    }
 }
 
 /// Writes `jumps` (entry, bytes) with every other thread stopped and none inside the bytes being written: a thread
-/// stopped partway through those instructions would resume in the middle of the jump. Nothing here may allocate:
-/// a stopped thread can hold the heap's lock.
+/// stopped partway through those instructions would resume in the middle of the jump. Nothing here may allocate while
+/// they are stopped: one of them can hold the heap's lock.
 unsafe fn write_entries(jumps: &[(usize, [u8; ENTRY_JUMP])]) -> Result<(), String> {
-    const CONTEXT_CONTROL: u32 = 0x0010_0001;
-    let threads = other_threads();
+    let mut stopped = Vec::with_capacity(4096);
     let mut settled = false;
     for _ in 0..200 {
-        for &t in &threads {
-            SuspendThread(t);
-        }
-        let inside = threads.iter().any(|&t| {
-            let mut ctx = std::mem::MaybeUninit::<ThreadContext>::zeroed().assume_init();
-            ctx.0[0x30..0x34].copy_from_slice(&CONTEXT_CONTROL.to_le_bytes());
-            // A thread whose position cannot be read may be inside: try again (the loop gives up after its tries).
-            if GetThreadContext(t, &mut ctx) == 0 {
-                return true;
-            }
-            let rip = u64::from_le_bytes(ctx.0[0xF8..0x100].try_into().unwrap()) as usize;
-            jumps.iter().any(|&(at, _)| rip > at && rip < at + ENTRY_JUMP)
-        });
-        if !inside {
+        let inside = |t: &Stopped| jumps.iter().any(|&(at, _)| t.rip > at && t.rip < at + ENTRY_JUMP);
+        if stop_others(&mut stopped) && !stopped.iter().any(inside) {
             settled = true;
             break;
         }
-        for &t in &threads {
-            ResumeThread(t);
-        }
+        resume(&mut stopped);
         Sleep(1);
     }
     let mut result = Ok(());
@@ -466,15 +485,10 @@ unsafe fn write_entries(jumps: &[(usize, [u8; ENTRY_JUMP])]) -> Result<(), Strin
             let _ = crate::platform::os::protect(page, span, crate::platform::os::Prot::ReadExec);
             crate::platform::os::flush_icache(at, ENTRY_JUMP);
         }
-        for &t in &threads {
-            ResumeThread(t);
-        }
     } else {
         result = Err("live patches: threads stayed inside the functions to patch");
     }
-    for &t in &threads {
-        CloseHandle(t);
-    }
+    resume(&mut stopped);
     result.map_err(str::to_string)
 }
 
@@ -863,6 +877,28 @@ mod tests {
         let j = entry_jump(0x1234);
         assert_eq!(&j[..6], &[0xFF, 0x25, 0, 0, 0, 0]);
         assert_eq!(&j[6..14], &0x1234u64.to_le_bytes());
+    }
+
+    /// A game's threads come and go while a mod's patches are applied.
+    #[test]
+    fn entries_are_written_while_threads_start_and_end() {
+        let page = unsafe { crate::platform::os::alloc(0x10000, crate::platform::os::Prot::ReadWrite) }.unwrap() as usize;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let churn: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::thread::spawn(|| ()).join().unwrap();
+                    }
+                })
+            })
+            .collect();
+        let written: Vec<_> = (0..300).map(|i| unsafe { write_entries(&[(page, entry_jump(i))]) }).collect();
+        stop.store(true, Ordering::Relaxed);
+        churn.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(written.iter().filter(|w| w.is_err()).count(), 0);
+        assert_eq!(unsafe { *(page as *const [u8; ENTRY_JUMP]) }, entry_jump(299));
     }
 
     static BASE_A: [u64; 3] = [0x1000, 0x1100, 0x1200];

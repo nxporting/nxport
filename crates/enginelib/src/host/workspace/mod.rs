@@ -4,6 +4,8 @@
 // (push_input), the overlay drains them into Dear ImGui and draws the workspace on the Presentation Thread (ui.rs).
 
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod docking;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod ui;
 
 pub mod images;

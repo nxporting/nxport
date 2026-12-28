@@ -1776,6 +1776,27 @@ impl Ctx {
         }
     }
 
+    /// Images leave the texture cache: what names them goes with them.
+    pub(super) fn forget_images(&mut self, gone: &[super::texture::Image]) {
+        if gone.is_empty() {
+            return;
+        }
+        let gone: rustc_hash::FxHashSet<vk::Image> = gone.iter().map(|i| i.image).collect();
+        // By handle, which a new image may get again.
+        self.rendered_at.retain(|i, _| !gone.contains(i));
+        let cache = &mut self.bl_cache;
+        self.bl_by_slot.retain(|_, keys| {
+            keys.retain(|k| {
+                let stays = cache.get(k).is_some_and(|e| !gone.contains(&e.image));
+                if !stays {
+                    cache.remove(k);
+                }
+                stays
+            });
+            !keys.is_empty()
+        });
+    }
+
     /// Bindless textures: the packed word (bindless::Slots::word) for sampling handle `handle` as `declared`. Resolved
     /// once and kept across submits (texture_binding resolves every handle again in each) until the game registers the
     /// pool slot again (bindless_submit): a slot resolves to the state it was registered with (nvn::api::PoolSlot). Once

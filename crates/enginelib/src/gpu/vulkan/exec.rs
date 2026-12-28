@@ -363,7 +363,9 @@ pub struct Ctx {
     /// The command pool of the submit being recorded (one per submit in flight); retired pools' command buffers are freed
     /// on a helper thread (vk-pool-free), which then returns the pools for reuse.
     pool: vk::CommandPool,
-    pool_tx: std::sync::mpsc::Sender<(vk::CommandPool, Vec<vk::CommandBuffer>)>,
+    pool_tx: std::sync::mpsc::Sender<Freed>,
+    /// Images swept from the texture cache that submits in flight may still use.
+    swept_images: Vec<texture::Image>,
     free_pools: std::sync::Arc<std::sync::Mutex<Vec<vk::CommandPool>>>,
     /// Query and descriptor pools of retired submits, for reuse.
     free_occl: Vec<vk::QueryPool>,
@@ -662,6 +664,12 @@ struct EarlyReports {
     events: Vec<super::inflight::Occl>,
 }
 
+/// What the helper thread frees (vk-pool-free): the driver takes milliseconds over many.
+enum Freed {
+    Commands(vk::CommandPool, Vec<vk::CommandBuffer>),
+    Images(Vec<texture::Image>),
+}
+
 /// A submit the GPU may still be running, with what it uses: freed once its serial completed (inflight.rs).
 struct InFlight {
     serial: u64,
@@ -675,6 +683,7 @@ struct InFlight {
     occl_pool: vk::QueryPool,
     timestamps: vk::QueryPool,
     imports: Vec<(vk::Buffer, vk::DeviceMemory, usize, usize)>,
+    images: Vec<texture::Image>,
     /// Occlusion report addresses, written by the watcher.
     reports: Vec<u64>,
     /// Images whose guest bytes the watcher rewrote (render-target write-back).
@@ -711,14 +720,21 @@ impl Ctx {
         let timestamps = unsafe { new_timestamp_pool(&dev, timestamps_supported) };
         super::inflight::start(dev.device.clone(), dev.limits.timestamp_period, dev.gpu_clock);
         let free_pools: std::sync::Arc<std::sync::Mutex<Vec<vk::CommandPool>>> = Default::default();
-        let (pool_tx, pool_rx) = std::sync::mpsc::channel::<(vk::CommandPool, Vec<vk::CommandBuffer>)>();
+        let (pool_tx, pool_rx) = std::sync::mpsc::channel::<Freed>();
         {
             let device = dev.device.clone();
             let free = free_pools.clone();
             std::thread::Builder::new()
                 .name("vk-pool-free".into())
                 .spawn(move || {
-                    while let Ok((pool, cbs)) = pool_rx.recv() {
+                    while let Ok(freed) = pool_rx.recv() {
+                        let (pool, cbs) = match freed {
+                            Freed::Commands(pool, cbs) => (pool, cbs),
+                            Freed::Images(images) => {
+                                images.into_iter().for_each(|i| unsafe { i.destroy(&device) });
+                                continue;
+                            }
+                        };
                         // A count of 0 is invalid usage.
                         if !cbs.is_empty() {
                             unsafe { device.free_command_buffers(pool, &cbs) };
@@ -876,6 +892,7 @@ impl Ctx {
             inflight: Default::default(),
             pool: vk::CommandPool::null(),
             pool_tx,
+            swept_images: Vec::new(),
             free_pools,
             free_occl: Vec::new(),
             free_timestamps: Vec::new(),
@@ -966,6 +983,9 @@ impl Ctx {
         record::clear_overwritten();
         self.tex.begin_submit();
         self.bindless_submit();
+        let gone = self.tex.sweep();
+        self.forget_images(&gone);
+        self.swept_images.extend(gone);
         self.occl.pool = self.free_occl.pop().unwrap_or_else(|| Occlusion::new_pool(&self.dev));
         if self.timestamps_supported {
             self.timestamps = self.free_timestamps.pop().unwrap_or_else(|| new_timestamp_pool(&self.dev, true));
@@ -1117,6 +1137,7 @@ impl Ctx {
             occl_pool,
             timestamps,
             imports: std::mem::take(&mut self.imports.retired),
+            images: std::mem::take(&mut self.swept_images),
             reports,
             resettle: std::mem::take(&mut self.rt_resettle),
             staging: std::mem::take(&mut self.staging),
@@ -1197,8 +1218,14 @@ impl Ctx {
             let f = self.inflight.pop_front().unwrap();
             let d = &self.dev.device;
             // Freeing MoltenVK command buffers releases every recorded command: done on another thread.
-            let _ = self.pool_tx.send((f.pool, f.cbs));
-            let _ = self.pool_tx.send((f.rec_pool, f.rec_cbs));
+            let _ = self.pool_tx.send(Freed::Commands(f.pool, f.cbs));
+            let _ = self.pool_tx.send(Freed::Commands(f.rec_pool, f.rec_cbs));
+            if !f.images.is_empty() {
+                if let Some(slots) = &mut self.bl {
+                    f.images.iter().flat_map(|i| i.views()).for_each(|v| slots.forget(v));
+                }
+                let _ = self.pool_tx.send(Freed::Images(f.images));
+            }
             for p in f.desc_pools {
                 if d.reset_descriptor_pool(p, vk::DescriptorPoolResetFlags::empty()).is_ok() {
                     self.rec.give_pool(p);
