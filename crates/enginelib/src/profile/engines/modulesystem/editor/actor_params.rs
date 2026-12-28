@@ -2,15 +2,22 @@
 // (ActorParam) and each of its components', each with the files it takes values from ($parent), editable; Save writes
 // the changed files into that pack in the project.
 
+use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
+use std::sync::Mutex;
 
 use dear_imgui_rs::Ui;
+
+use crate::profile::engines::modulesystem::ares::param_registry;
 
 use super::actor_pack::ActorPack;
 use super::byml::Byml;
 use super::document::Document;
 use super::physics_params::Physics;
 use super::ui::field_widget;
+
+/// The changed files the game did not take at once: it has none of that name loaded, or its class reads itself.
+static NOT_LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// One parameter file of the pack.
 pub struct ParamFile {
@@ -19,6 +26,26 @@ pub struct ParamFile {
     pub edited: bool,
     /// Not in the actor type's pack (one of the packs the game keeps loaded): shown, not saved with the pack.
     pub resident: bool,
+}
+
+impl ParamFile {
+    /// Has the game read the file's values as they are now into its own copy of the file.
+    fn apply(&self) {
+        let Ok(doc) = &self.doc else { return };
+        if !param_registry::ParamFile::can_read_again() {
+            return;
+        }
+        let (reference, doc) = (format!("?{}", self.path), super::byml::write(doc));
+        crate::profile::game_thread::post(move || {
+            let live = param_registry::ParamFile::open(&reference).is_some_and(|f| f.read_again(doc));
+            let mut not_live = NOT_LIVE.lock().unwrap();
+            if live {
+                not_live.remove(&reference[1..]);
+            } else {
+                not_live.insert(reference[1..].to_string());
+            }
+        });
+    }
 }
 
 /// What was read of an actor type's pack.
@@ -89,7 +116,11 @@ impl Panel {
         let unsaved = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter())).filter(|f| f.edited).count();
         ui.text(&p.name);
         ui.text_disabled(&p.pack);
-        ui.text_disabled("Not shown live: Save, and the game uses the changes when it loads this actor type again.");
+        if param_registry::ParamFile::can_read_again() {
+            ui.text_disabled("The game gets changed values at once, for every actor that shares the file. Lists, files named by a file, and what an actor took when it was made come with the next load: Save first.");
+        } else {
+            ui.text_disabled("Not shown live: Save, and the game uses the changes when it loads this actor type again.");
+        }
         if unsaved > 0 {
             ui.text_colored([1.0, 0.8, 0.3, 1.0], format!("{unsaved} changed: Save keeps them in the project's copy of the pack"));
         }
@@ -128,7 +159,11 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
         if f.resident {
             ui.text_disabled("From a pack the game keeps loaded, shared by other actor types: read only here.");
         }
+        if f.edited && NOT_LIVE.lock().unwrap().contains(&f.path) {
+            ui.text_disabled("The game takes changes to this file with the next load only: Save first.");
+        }
         let _off = ui.begin_disabled_with_cond(f.resident);
+        let mut changed = false;
         match &mut f.doc {
             Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str()),
             Ok(Byml::Dict(d)) => {
@@ -138,15 +173,19 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
                         to.push((k.clone(), v));
                     }
                 }
-                f.edited |= !to.is_empty();
+                changed = !to.is_empty();
                 d.extend(to);
             }
             Ok(other) => {
                 if let Some(v) = field_widget(ui, "root", other) {
                     *other = v;
-                    f.edited = true;
+                    changed = true;
                 }
             }
+        }
+        if changed {
+            f.edited = true;
+            f.apply();
         }
     }
 }
