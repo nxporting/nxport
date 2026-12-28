@@ -126,7 +126,11 @@ pub fn dest_var_type(inst: I) -> R<A> {
 
 pub fn src_var_type(inst: I, index: usize) -> R<A> {
     // The type does not depend on the source index yet.
-    if matches!(inst, I::IMAGE_LOAD | I::IMAGE_STORE | I::IMAGE_ATOMIC | I::LOD | I::TEXTURE_SAMPLE) {
+    // Image atomics take integer coordinates and values.
+    if inst == I::IMAGE_ATOMIC {
+        return Ok(A::S32);
+    }
+    if matches!(inst, I::IMAGE_LOAD | I::IMAGE_STORE | I::LOD | I::TEXTURE_SAMPLE) {
         return Ok(A::FP32);
     } else if inst == I::CALL || inst == I::LOAD || inst == I::STORE || inst.is_atomic() {
         return Ok(A::S32);
