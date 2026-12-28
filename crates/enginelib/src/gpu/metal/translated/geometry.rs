@@ -184,7 +184,7 @@ impl Gfx {
         let shown = CachedStage { varyings: made.varyings.clone(), ..vs.clone() };
         let mut key = pipeline_key(
             point_size, vs, fs, depth_gl, p.color_state, p.channel_mask, p.depth_pf, &p.color_pfs, blends, &layout.attr_descs,
-            &layout.streams_used, &layout.streams_eff, p.nvn_targets.2,
+            &layout.streams_used, &layout.streams_eff, p.nvn_targets.2, p.alpha_ref,
         );
         key.push(gs as *const CachedStage as u64);
         key.push(input as u64);
@@ -194,7 +194,7 @@ impl Gfx {
             None => {
                 let desc = pipeline_descriptor(
                     &self.device, lib, &shown, fs, &layout.attr_descs, &layout.streams_used, &layout.streams_eff, &p.color_pfs, p.depth_pf,
-                    depth_gl, y_negate(), point_size, blends, p.color_state, p.channel_mask, p.nvn_targets.2, false, false,
+                    depth_gl, y_negate(), point_size, p.alpha_ref, blends, p.color_state, p.channel_mask, p.nvn_targets.2, false, false,
                 );
                 let built = desc.and_then(|d| {
                     self.mesh_pipeline(&d, &made.lib, &format!("gsm_{}", vs.entry), &layout.attr_descs, depth_gl, point_size)
@@ -212,6 +212,10 @@ impl Gfx {
         let mut vp = Box::new([0u32; 72]);
         vp[8..].copy_from_slice(&g.attrs);
         let (count, instances, base_instance, index) = match p.call {
+            DrawKind::Indirect { .. } => {
+                warn_once("indirect-geometry".into(), "indirect draw with a geometry stage: its vertices are assembled on the CPU, which does not know their count: skipped".into());
+                return None;
+            }
             DrawKind::Arrays { first, count, base_instance, instances } => {
                 vp[1] = first.max(0) as u32;
                 (count, instances, base_instance, None)

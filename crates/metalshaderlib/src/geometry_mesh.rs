@@ -320,17 +320,19 @@ pub fn compose(vs: &str, gs: &Stage, input: Input) -> Result<Composed, String> {
         }
     }
     k.push_str(&format!("        {ret} gm_o = {name}_gmbody({});\n", args.join(", ")));
-    // The vertex stage's outputs into the words the geometry stage reads; those it does not write stay zero.
+    // The vertex stage's outputs into the words the geometry stage reads; attributes it does not write read as
+    // (0, 0, 0, 1).
     let point_size = struct_body(vs, &ret).is_some_and(|b| b.contains("gl_PointSize"));
     if !structs[0].is_empty() {
         for (i, w) in gs.input.iter().enumerate() {
             let value = match *w {
                 Word::Position(c) => Some(format!("as_type<uint>(gm_o.{pos}[{c}])")),
                 Word::PointSize => point_size.then(|| "as_type<uint>(gm_o.gl_PointSize)".to_string()),
-                Word::User(l, c) => outs.iter().find(|o| o.2 == l as usize).map(|(ty, member, _)| {
-                    let scalar = ty.trim_end_matches(|c: char| c.is_ascii_digit());
-                    if scalar == "float" { format!("as_type<uint>(gm_o.{member}[{c}])") } else { format!("uint(gm_o.{member}[{c}])") }
-                }),
+                Word::User(l, c) => match outs.iter().find(|o| o.2 == l as usize) {
+                    Some((ty, member, _)) if ty.starts_with("float") => Some(format!("as_type<uint>(gm_o.{member}[{c}])")),
+                    Some((_, member, _)) => Some(format!("uint(gm_o.{member}[{c}])")),
+                    None => (c == 3).then(|| "as_type<uint>(1.0f)".to_string()),
+                },
                 Word::ClipDistance(_) | Word::Layer | Word::ViewportIndex => None,
             };
             if let Some(value) = value {

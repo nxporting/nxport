@@ -63,12 +63,29 @@ impl AttribState {
     pub fn get(&self, i: usize) -> Option<&u32> {
         self.as_slice().get(i)
     }
+    /// Attribute `i`'s bits where it is enabled: it was given, and its stream is one of the `streams` given.
+    pub fn enabled(&self, i: usize, streams: usize) -> Option<u32> {
+        self.get(i).copied().filter(|&b| crate::nvn::state::vertex_attrib_decode(b).0 < streams)
+    }
 }
 
 impl std::fmt::Debug for AttribState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{:08x?}", self.as_slice())
     }
+}
+
+/// A multi-draw: min(the int at `count_addr`, `max`) records `stride` bytes apart at `addr`; `index`: the index type and
+/// the address of the index buffer of an indexed one.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MultiDraw {
+    pub mode: i32,
+    pub index: Option<(i32, u64)>,
+    pub addr: u64,
+    pub count_addr: u64,
+    pub max: i32,
+    pub stride: i64,
+    pub caller: u32,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -316,6 +333,31 @@ pub enum Cmd {
     SetProvokingVertexLast(bool),
     /// nvnCommandBufferSetLineWidth: width in pixels of line primitives (NVN's default is 1).
     SetLineWidth(f32),
+    /// nvnCommandBufferSetAlphaRef: the reference of the colour state's alpha test.
+    SetAlphaRef(f32),
+    /// nvnCommandBufferSetSampleMask: the samples primitives may cover.
+    SetSampleMask(u32),
+    /// nvnCommandBufferDispatchComputeIndirect: the group counts are three ints at `addr` (GPU memory, read when the
+    /// dispatch runs).
+    DispatchComputeIndirect {
+        addr: u64,
+    },
+    /// nvnCommandBufferDrawArraysIndirect: {count, instances, first, base instance} at `addr`.
+    DrawArraysIndirect {
+        mode: i32,
+        addr: u64,
+        caller: u32,
+    },
+    /// nvnCommandBufferDrawElementsIndirect: {count, instances, first index, base vertex, base instance} at `addr`.
+    DrawElementsIndirect {
+        mode: i32,
+        index_type: i32,
+        index_addr: u64,
+        addr: u64,
+        caller: u32,
+    },
+    /// nvnCommandBufferMultiDraw{Arrays,Elements}IndirectCount.
+    MultiDrawIndirectCount(Box<MultiDraw>),
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
@@ -601,7 +643,7 @@ unsafe fn view_format_target(view: *const u8) -> (u16, u8) {
     if view.is_null() {
         (0, 0)
     } else {
-        (*(view.add(8) as *const u16), *view.add(10))
+        (*(view.add(8) as *const u16), (*(view as *const crate::nvn::api::NvnTextureView)).target().unwrap_or(0))
     }
 }
 
@@ -1192,6 +1234,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindVertexStreamState(
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindBlendState(cmd: usize, s: *const u64) {
     crate::nvn::coverage::enter();
+    if !s.is_null() {
+        crate::nvn::api::note_blend_state(std::ptr::read_unaligned(s));
+    }
     rec!(
         "nvnCommandBufferBindBlendState",
         cmd,
@@ -1245,6 +1290,9 @@ pub unsafe extern "C" fn hle_nvnCommandBufferBindDepthStencilState(cmd: usize, s
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferBindMultisampleState(cmd: usize, s: *const u64) {
     crate::nvn::coverage::enter();
+    if !s.is_null() {
+        crate::nvn::api::note_multisample_state(std::ptr::read_unaligned(s));
+    }
     rec!(
         "nvnCommandBufferBindMultisampleState",
         cmd,
@@ -1470,6 +1518,14 @@ pub unsafe extern "C" fn hle_typed_cb_SetRenderEnableConditional(
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_SetPointSize(cmd: usize, size: f32) {
     rec!("nvnCommandBufferSetPointSize", cmd, Cmd::SetPointSize(size));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetSampleMask(cmd: usize, mask: u32) {
+    rec!("nvnCommandBufferSetSampleMask", cmd, Cmd::SetSampleMask(mask));
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_SetAlphaRef(cmd: usize, reference: f32) {
+    rec!("nvnCommandBufferSetAlphaRef", cmd, Cmd::SetAlphaRef(reference));
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_SetProvokingVertexMode(cmd: usize, mode: u32) {
@@ -2065,6 +2121,47 @@ pub unsafe extern "C" fn hle_typed_cb_DrawElementsInstanced(
     );
 }
 #[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DispatchComputeIndirect(cmd: usize, addr: u64) {
+    rec!("nvnCommandBufferDispatchComputeIndirect", cmd, Cmd::DispatchComputeIndirect { addr });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DrawArraysIndirect(cmd: usize, mode: c_int, addr: u64) {
+    let caller = note_draw_caller(0);
+    rec!("nvnCommandBufferDrawArraysIndirect", cmd, Cmd::DrawArraysIndirect { mode, addr, caller });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_DrawElementsIndirect(cmd: usize, mode: c_int, index_type: c_int, index_addr: u64, addr: u64) {
+    let caller = note_draw_caller_at(0, index_addr);
+    rec!("nvnCommandBufferDrawElementsIndirect", cmd, Cmd::DrawElementsIndirect { mode, index_type, index_addr, addr, caller });
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_MultiDrawArraysIndirectCount(cmd: usize, mode: c_int, addr: u64, count_addr: u64, max: c_int, stride: i64) {
+    let caller = note_draw_caller(0);
+    rec!(
+        "nvnCommandBufferMultiDrawArraysIndirectCount",
+        cmd,
+        Cmd::MultiDrawIndirectCount(Box::new(MultiDraw { mode, index: None, addr, count_addr, max, stride, caller }))
+    );
+}
+#[no_mangle]
+pub unsafe extern "C" fn hle_typed_cb_MultiDrawElementsIndirectCount(
+    cmd: usize,
+    mode: c_int,
+    index_type: c_int,
+    index_addr: u64,
+    addr: u64,
+    count_addr: u64,
+    max: c_int,
+    stride: i64,
+) {
+    let caller = note_draw_caller_at(0, index_addr);
+    rec!(
+        "nvnCommandBufferMultiDrawElementsIndirectCount",
+        cmd,
+        Cmd::MultiDrawIndirectCount(Box::new(MultiDraw { mode, index: Some((index_type, index_addr)), addr, count_addr, max, stride, caller }))
+    );
+}
+#[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_ResetCounter(cmd: usize, counter: c_int) {
     rec!(
         "nvnCommandBufferResetCounter",
@@ -2170,6 +2267,41 @@ pub unsafe extern "C" fn hle_typed_cb_SetCopyRowStride(cmd: usize, stride: isize
 pub unsafe extern "C" fn hle_typed_cb_SetCopyImageStride(cmd: usize, stride: isize) {
     set_copy_stride(cmd, None, Some(stride));
 }
+
+/// A copy between buffer and texture memory in the pieces that mirror it (NVNcopyFlags MIRROR_Y 0x8, MIRROR_Z 0x10): each
+/// piece's offset in the buffer and its region, for texels of `texel` bytes and strides as set (0: tight); and the strides
+/// all pieces have.
+fn mirrored_copy(flags: c_int, r: Region, texel: usize, row: isize, image: isize) -> (Vec<(u64, Region)>, isize, isize) {
+    let row = if row > 0 { row } else { r.w as isize * texel as isize };
+    let image = if image > 0 { image } else { row * r.h as isize };
+    let mut pieces = Vec::new();
+    for i in 0..r.d {
+        let z = r.z + if flags & 0x10 != 0 { r.d - 1 - i } else { i };
+        let at = i as u64 * image as u64;
+        if flags & 0x8 == 0 {
+            pieces.push((at, Region { z, d: 1, ..r }));
+        } else {
+            pieces.extend((0..r.h).map(|j| (at + j as u64 * row as u64, Region { y: r.y + r.h - 1 - j, h: 1, z, d: 1, ..r })));
+        }
+    }
+    (pieces, row, image)
+}
+
+/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored.
+unsafe fn mirrored(flags: c_int, tex: usize, r: Region, (row, image): (isize, isize)) -> Option<(Vec<(u64, Region)>, isize, isize)> {
+    if flags & 0x4 != 0 {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            println!("[!] NVN: a buffer to texture copy mirrored in x is copied unmirrored");
+        }
+    }
+    if flags & 0x18 == 0 {
+        return None;
+    }
+    let format = crate::nvn::api::texture_snapshot(tex)?.1.format;
+    Some(mirrored_copy(flags, r, crate::nvn::layout::format_info(format)?.bytes as usize, row, image))
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_typed_cb_CopyBufferToTexture(
     cmd: usize,
@@ -2177,9 +2309,19 @@ pub unsafe extern "C" fn hle_typed_cb_CopyBufferToTexture(
     dst: usize,
     dst_view: *const u8,
     dst_region: *const i32,
-    _flags: c_int,
+    flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, dst, region(dst_region), (row_stride, image_stride)) {
+        for (at, region) in pieces {
+            rec!(
+                "nvnCommandBufferCopyBufferToTexture",
+                cmd,
+                Cmd::CopyBufferToTexture { src: src + at, dst: Box::new(tex_ref(dst, dst_view)), region: Box::new(region), row_stride, image_stride }
+            );
+        }
+        return;
+    }
     static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *LOG.get_or_init(|| crate::settings::get().log.log_movie) {
         println!(
@@ -2209,9 +2351,19 @@ pub unsafe extern "C" fn hle_typed_cb_CopyTextureToBuffer(
     src_view: *const u8,
     src_region: *const i32,
     dst: u64,
-    _flags: c_int,
+    flags: c_int,
 ) {
     let (row_stride, image_stride) = copy_strides(cmd);
+    if let Some((pieces, row_stride, image_stride)) = mirrored(flags, src, region(src_region), (row_stride, image_stride)) {
+        for (at, region) in pieces {
+            rec!(
+                "nvnCommandBufferCopyTextureToBuffer",
+                cmd,
+                Cmd::CopyTextureToBuffer { src: Box::new(tex_ref(src, src_view)), region: Box::new(region), dst: dst + at, row_stride, image_stride }
+            );
+        }
+        return;
+    }
     rec!(
         "nvnCommandBufferCopyTextureToBuffer",
         cmd,
@@ -2386,3 +2538,20 @@ const _: () = assert!(
     std::mem::size_of::<Cmd>() <= 48,
     "Cmd grew: keep large payloads out of line"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirrored_copies_run_the_other_way() {
+        let r = Region { x: 1, y: 2, z: 3, w: 4, h: 2, d: 2 };
+        let places = |flags, row, image| {
+            let (p, row, image) = mirrored_copy(flags, r, 4, row, image);
+            (p.iter().map(|(at, r)| (*at, r.y, r.h, r.z)).collect::<Vec<_>>(), row, image)
+        };
+        assert_eq!(places(0x10, 0, 0), (vec![(0, 2, 2, 4), (32, 2, 2, 3)], 16, 32));
+        assert_eq!(places(0x8, 0, 0), (vec![(0, 3, 1, 3), (16, 2, 1, 3), (32, 3, 1, 4), (48, 2, 1, 4)], 16, 32));
+        assert_eq!(places(0x18, 64, 256), (vec![(0, 3, 1, 4), (64, 2, 1, 4), (256, 3, 1, 3), (320, 2, 1, 3)], 64, 256));
+    }
+}

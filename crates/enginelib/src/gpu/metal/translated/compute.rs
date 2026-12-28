@@ -24,6 +24,7 @@ impl Gfx {
         x: i32,
         y: i32,
         z: i32,
+        indirect: Option<u64>,
     ) {
         let shm = st.sh.clone();
         const STAGE_COMPUTE: i32 = 5;
@@ -50,7 +51,7 @@ impl Gfx {
         };
         let cached = code.cached.unwrap();
         super::journal(|| format!("dispatch {} {}x{}x{}", cached.entry, x, y, z));
-        if x <= 0 || y <= 0 || z <= 0 {
+        if indirect.is_none() && (x <= 0 || y <= 0 || z <= 0) {
             return;
         }
         if denylist().lock().unwrap().contains(&cached.entry) {
@@ -85,6 +86,42 @@ impl Gfx {
             return;
         }
 
+        // Group counts in GPU memory: copied into the driver cbuf's group counts when the dispatch runs, and the dispatch reads
+        // them from there. The driver cbuf is made once, before the compute pass, so the copy can run ahead of it.
+        let mut indirect_args = None;
+        let mut c0_fixed: Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> = None;
+        if let Some(addr) = indirect {
+            let found = {
+                let mut g = shm.lock().unwrap();
+                self.guest_buffer_ro(&mut g, &mut st.cx, addr, 12)
+            };
+            let Some((abuf, aoff)) = found else {
+                warn_once(format!("dispatch-indirect-{addr:x}"), format!("indirect dispatch: {addr:#x} is outside every memory pool: skipped"));
+                return;
+            };
+            let Some((cbuf, coff)) = st.cx.arena.alloc(&self.device, &vec![0u8; 0x1000]) else { return };
+            self.end_encoder(st);
+            let Some(cur) = st.cur_cb.clone() else { return };
+            let (src, dst) = (abuf.clone(), cbuf.clone());
+            st.issuer.push(super::issuer::Op::Blit {
+                cb: cur,
+                label: "indirect dispatch counts",
+                f: Box::new(move |b| unsafe { use objc2_metal::MTLBlitCommandEncoder as _; b.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(&src, aoff, &dst, coff + 0x200, 12) }),
+            });
+            indirect_args = Some((abuf, aoff));
+            c0_fixed = Some((cbuf, coff));
+        }
+        let put_c0 = |st: &mut State, c0: &[u8]| -> Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> {
+            match &c0_fixed {
+                Some((b, o)) => {
+                    let dst = std::slice::from_raw_parts_mut((b.contents().as_ptr() as *mut u8).add(*o), c0.len());
+                    dst[..0x200].copy_from_slice(&c0[..0x200]);
+                    dst[0x20c..].copy_from_slice(&c0[0x20c..]);
+                    Some((b.clone(), *o))
+                }
+                None => st.cx.arena.alloc(&self.device, c0),
+            }
+        };
         // Driver cbuf contents: the dispatch's thread group counts (kernels may index their work by them), then the
         // uniform and storage buffers' descriptors.
         let mut c0 = vec![0u8; 0x1000];
@@ -216,13 +253,13 @@ impl Gfx {
         if (cached.cbuf_limits && !cached.cbuffers.iter().any(|&(_, slot)| slot == 0))
             || (cached.texture_heap && !cached.cbuffers.iter().any(|&(b, _)| b == 17))
         {
-            if let Some((buf, off)) = st.cx.arena.alloc(&self.device, &c0) {
+            if let Some((buf, off)) = put_c0(st, &c0) {
                 st.issuer.push(super::issuer::Op::CBuf(buf, off, 17));
             }
         }
         for &(binding, slot) in &cached.cbuffers {
             let bound = match slot {
-                0 => st.cx.arena.alloc(&self.device, &c0),
+                0 => put_c0(st, &c0),
                 1 => {
                     let mut g = shm.lock().unwrap();
                     self.const_bank(&mut g, code.data, code.control, cached)
@@ -387,7 +424,7 @@ impl Gfx {
                     warn_once(format!("kimg-usage-{:x}", tex_addr), format!("image {:#x} bound for {} was not created with NVN_TEXTURE_FLAGS_IMAGE", tex_addr, cached.entry));
                     return None;
                 }
-                texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(tb.declared as _), [2, 3, 4, 5], 0)
+                texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(tb.declared as _), [2, 3, 4, 5], 0, false)
             });
             let Some(tex) = tex else {
                 warn_once(
@@ -428,18 +465,12 @@ impl Gfx {
                 notes.join(" | ")
             );
         }
-        st.issuer.push(super::issuer::Op::CDispatch(
-            MTLSize {
-                width: x as usize,
-                height: y as usize,
-                depth: z as usize,
-            },
-            MTLSize {
-                width: lx as usize,
-                height: ly as usize,
-                depth: lz as usize,
-            },
-        ));
+        let threads = MTLSize { width: lx as usize, height: ly as usize, depth: lz as usize };
+        if let Some((abuf, aoff)) = indirect_args {
+            st.issuer.push(super::issuer::Op::CDispatchIndirect(abuf, aoff, threads));
+        } else {
+            st.issuer.push(super::issuer::Op::CDispatch(MTLSize { width: x as usize, height: y as usize, depth: z as usize }, threads));
+        }
         st.issuer.push(super::issuer::Op::CLinger);
         st.stats.passes += 1;
     }

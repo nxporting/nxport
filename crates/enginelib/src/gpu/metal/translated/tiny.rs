@@ -118,6 +118,7 @@ impl Gfx {
             DrawKind::Elements {
                 count, instances, ..
             } => (count, instances, true),
+            DrawKind::Indirect { .. } => decline!("indirect draw"),
         };
         if instances != 1 || !(3..=6).contains(&count) {
             decline!("{} vertices x {} instances", count, instances);
@@ -356,7 +357,7 @@ impl Gfx {
         }
         // Vertex streams 0 and 1 only (kernel buffers 25 / 26; the index buffer takes 26), no instance divisors.
         for &loc in &vs.attrs {
-            let Some(&bits) = st.vertex_attribs.get(loc as usize) else {
+            let Some(bits) = st.vertex_attribs.enabled(loc as usize, st.vertex_streams.len()) else {
                 continue;
             };
             let a = decode_attr(bits);
@@ -535,6 +536,7 @@ impl Gfx {
                     index_addr,
                 )
             }
+            DrawKind::Indirect { .. } => unreachable!("indirect draws are not drawn as tiny kernels"),
         };
         vparams[2] = index_type;
         for (loc, fmt, buf, off, _) in attr_descs {

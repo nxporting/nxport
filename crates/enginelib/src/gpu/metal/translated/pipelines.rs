@@ -26,6 +26,7 @@ pub(crate) struct PipeJob {
     pub(crate) depth_pf: MTLPixelFormat,
     pub(crate) depth_gl: bool,
     pub(crate) point_size: f32,
+    pub(crate) alpha_ref: f32,
     pub(crate) blends: [u64; 8],
     pub(crate) color_state: u32,
     pub(crate) channel_mask: u32,
@@ -253,6 +254,7 @@ pub(crate) fn build_job(j: &PipeJob) -> Option<Retained<ProtocolObject<dyn objc2
         j.depth_pf,
         j.depth_gl,
         j.point_size,
+        j.alpha_ref,
         &j.blends,
         j.color_state,
         j.channel_mask,
@@ -325,6 +327,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         },
         None => None,
     };
+    let fs = fs.map(|f| f.for_tests(e.nvn.as_ref().map_or(0, |n| n.depth_stencil)));
     let (color_pfs, depth_pf) = match &e.nvn {
         Some(n) => (n.colors.map(|(t, v)| target_pf(t, v)), target_pf(n.depth.0, n.depth.1)),
         None => (e.color_pfs.map(|f| MTLPixelFormat(f as _)), MTLPixelFormat(e.depth_pf as _)),
@@ -334,12 +337,14 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
     if e.tiny {
         queue_tiny(vs, fs, &l.attr_descs, e.depth_gl, point_size, &color_pfs);
     }
+    let a2c = e.nvn.as_ref().is_some_and(|n| n.samples > 1 && n.multisample & 3 == 3);
+    let color_state = e.color_state | (a2c as u32) << 31;
     let key = pipeline_key(
         point_size,
         vs,
         fs,
         e.depth_gl,
-        e.color_state,
+        color_state,
         e.channel_mask,
         depth_pf,
         &color_pfs,
@@ -348,6 +353,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         &l.streams_used,
         &l.streams_eff,
         e.nvn.as_ref().map_or(1, |n| n.samples),
+        0.0,
     );
     let slot = {
         let mut m = ASYNC_SLOTS.get_or_init(Default::default).lock().unwrap();
@@ -368,8 +374,9 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         depth_pf,
         depth_gl: e.depth_gl,
         point_size,
+        alpha_ref: 0.0,
         blends: e.blends,
-        color_state: e.color_state,
+        color_state,
         channel_mask: e.channel_mask,
         samples: e.nvn.as_ref().map_or(1, |n| n.samples),
         blend_color: [0.0; 4],
@@ -513,6 +520,10 @@ pub(crate) fn record_pipeline(
     blends: &[u64; 8],
     tiny: bool,
 ) {
+    // Entries carry the alpha test function but not its reference: a draw with one is not listed.
+    if fs.is_some_and(|f| f.colors.contains(&0)) && (1..=7).contains(&((p.color_state >> 13) & 0xF)) {
+        return;
+    }
     let (colors, depth, samples) = p.nvn_targets;
     // The formats a list entry gives back must be the ones drawn with, or listed pipelines are never the drawn ones.
     let derived = (colors.map(|(t, v)| target_pf(t, v)), target_pf(depth.0, depth.1));
@@ -593,6 +604,7 @@ pub(crate) fn pipeline_key(
     streams_used: &[bool; MAX_STREAMS],
     streams_eff: &[u64],
     samples: u32,
+    alpha_ref: f32,
 ) -> smallvec::SmallVec<[u64; 64]> {
     // Only the state build_translated_pipeline reads: targets without a format take none, blend factors and equations
     // (bits 4..35) count where blending is enabled, write masks for the outputs the fragment shader writes. Draws that
@@ -619,6 +631,10 @@ pub(crate) fn pipeline_key(
         cm,
         depth_pf.0 as u64,
         samples as u64,
+        // The alpha test function (colour state bits 13..17) and its reference, for a fragment shader that writes target 0.
+        if fs.is_some_and(|f| f.colors.contains(&0)) { ((color_state >> 13) & 0xF) as u64 | (alpha_ref.to_bits() as u64) << 32 } else { 0 },
+        // The logic operation (bits 8..13) and alpha to coverage (bit 31, set by DrawPacket::fill).
+        ((color_state >> 8) & 0x1F) as u64 | ((color_state >> 31) as u64) << 5,
     ];
     key.extend(color_pfs.iter().map(|p| p.0 as u64));
     key.extend(bl);
@@ -669,6 +685,7 @@ pub(crate) fn pipeline_descriptor(
     depth_gl: bool,
     y_negate: bool,
     point_size: f32,
+    alpha_ref: f32,
     blends: &[u64; 8],
     color_state: u32,
     channel_mask: u32,
@@ -759,6 +776,7 @@ pub(crate) fn pipeline_descriptor(
     // MSAA: the pipeline's raster sample count must match its attachments; clamp the same way textures are so they
     // agree on an Apple-supported count. 1 (the default) for non-multisampled passes.
     desc.setRasterSampleCount(super::clamp_sample_count(device, samples).max(1) as usize);
+    desc.setAlphaToCoverageEnabled(color_state >> 31 != 0);
     desc.setVertexFunction(Some(&vfn));
 
     if let Some(fs) = fs {
@@ -771,6 +789,16 @@ pub(crate) fn pipeline_descriptor(
                 .unwrap_or(MTLPixelFormat::Invalid);
             set_int(&fcv, 32 + loc as usize, pf_kind(pf));
             fkey.push((32 + loc as usize, pf_kind(pf) as u32));
+        }
+        // The alpha test (only alpha_test.rs's stages read the constants).
+        let alpha_func = (color_state >> 13) & 0xF;
+        if fs.colors.contains(&0) && (1..=7).contains(&alpha_func) {
+            unsafe {
+                fcv.setConstantValue_type_atIndex(std::ptr::NonNull::new(&alpha_func as *const u32 as *mut libc::c_void).unwrap(), MTLDataType::UInt, 44);
+                fcv.setConstantValue_type_atIndex(std::ptr::NonNull::new(&alpha_ref as *const f32 as *mut libc::c_void).unwrap(), MTLDataType::Float, 45);
+            }
+            fkey.push((44, alpha_func));
+            fkey.push((45, alpha_ref.to_bits()));
         }
         let set_bool = |cv: &MTLFunctionConstantValues, id: usize, v: bool| unsafe {
             cv.setConstantValue_type_atIndex(
@@ -791,6 +819,8 @@ pub(crate) fn pipeline_descriptor(
             specialised(format!("tb_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("tb_{}", fs.entry), &fcv))
         } else if args && fs.args.is_some() {
             specialised(format!("ab_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("ab_{}", fs.entry), &fcv))
+        } else if fs.tests_early {
+            specialised(format!("ft_{}", fs.entry), fkey, || lib.kernel(&fs.entry, &format!("ft_{}", fs.entry), &fcv))
         } else {
             specialised(fs.entry.clone(), fkey, || lib.function(&fs.entry, &fcv))
         };
@@ -906,8 +936,28 @@ pub(crate) fn pipeline_descriptor(
             let blend = blends[i];
             let ca = desc.colorAttachments().objectAtIndexedSubscript(i);
             ca.setPixelFormat(*pf);
-            let blending = pf_kind(*pf) == 0 && (color_state >> i) & 1 != 0;
-            ca.setBlendingEnabled(blending);
+            // A logic operation other than COPY replaces blending. Metal has none: CLEAR and NOOP are blends (exact), the
+            // others need the destination's bits in the shader.
+            let logic = (color_state >> 8) & 0x1F;
+            let blendable = pf_kind(*pf) == 0;
+            let logic_blend = blendable && matches!(logic, 0 | 5);
+            if logic != 3 && !logic_blend {
+                warn_once(
+                    format!("logic-op-{logic}"),
+                    format!("logic operation {logic} is not applied on Metal (only CLEAR and NOOP, on non-integer targets, are blends)"),
+                );
+            }
+            let blending = logic == 3 && blendable && (color_state >> i) & 1 != 0;
+            ca.setBlendingEnabled(blending || logic_blend);
+            if logic_blend {
+                let (src, dst) = if logic == 0 { (MTLBlendFactor::Zero, MTLBlendFactor::Zero) } else { (MTLBlendFactor::Zero, MTLBlendFactor::One) };
+                ca.setRgbBlendOperation(MTLBlendOperation::Add);
+                ca.setAlphaBlendOperation(MTLBlendOperation::Add);
+                ca.setSourceRGBBlendFactor(src);
+                ca.setSourceAlphaBlendFactor(src);
+                ca.setDestinationRGBBlendFactor(dst);
+                ca.setDestinationAlphaBlendFactor(dst);
+            }
             // Factors and equations only where blending is on: a target without a blend state of its own carries
             // zeros, which are no NVN factor (and Metal ignores them anyway).
             if blending {

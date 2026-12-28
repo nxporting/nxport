@@ -293,7 +293,9 @@ pub(crate) fn wants_view_flag(pf: MTLPixelFormat) -> bool {
 pub(crate) fn view_format_ok(t: &ProtocolObject<dyn MTLTexture>, pf: MTLPixelFormat) -> bool {
     let from = t.pixelFormat();
     log_view_format(from, pf);
-    if from == pf || srgb_pair(from, pf) || t.usage().contains(MTLTextureUsage::PixelFormatView) {
+    // Reading one component of a depth-stencil texture needs no usage either.
+    let stencil = (from, pf) == (MTLPixelFormat::Depth32Float_Stencil8, MTLPixelFormat::X32_Stencil8);
+    if from == pf || stencil || srgb_pair(from, pf) || t.usage().contains(MTLTextureUsage::PixelFormatView) {
         return true;
     }
     if VIEW_FLAG_FORMATS

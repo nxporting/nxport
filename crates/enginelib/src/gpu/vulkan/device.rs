@@ -55,6 +55,11 @@ pub struct Dev {
     pub link_varyings: bool,
     /// Primitive restart follows Metal's rules (MoltenVK): strips only, compared after adding the base vertex.
     pub metal_restart: bool,
+    /// vkCmdDrawIndirectCount (multi-draws with a count in GPU memory).
+    pub draw_indirect_count: bool,
+    /// Logic operations and the depth bounds test (device features).
+    pub logic_op: bool,
+    pub depth_bounds: bool,
     /// Fewest swapchain images: 3 on MoltenVK, whose image is acquirable again once its present's command buffer completes
     /// but whose drawable is let go only once on screen: with 2 images and its own submit thread an image comes back
     /// still holding a presented drawable ("addPresentedHandler cannot be called after drawable has been presented"),
@@ -453,6 +458,7 @@ impl Dev {
                 multi_viewport: supported.multi_viewport,
                 dual_src_blend: supported.dual_src_blend,
                 logic_op: supported.logic_op,
+                depth_bounds: supported.depth_bounds,
                 shader_clip_distance: supported.shader_clip_distance,
                 wide_lines: supported.wide_lines,
                 shader_float64: supported.shader_float64,
@@ -517,6 +523,7 @@ impl Dev {
                 .descriptor_binding_sampled_image_update_after_bind(bindless)
                 .descriptor_binding_update_unused_while_pending(bindless)
                 .timeline_semaphore(q12.timeline_semaphore != 0)
+                .draw_indirect_count(q12.draw_indirect_count != 0)
                 .sampler_mirror_clamp_to_edge(q12.sampler_mirror_clamp_to_edge != 0)
                 .scalar_block_layout(q12.scalar_block_layout != 0)
                 .shader_float16(q12.shader_float16 != 0)
@@ -689,6 +696,9 @@ impl Dev {
                 feedback_in_place: has_portability,
                 link_varyings: true,
                 metal_restart: has_portability,
+                draw_indirect_count: q12.draw_indirect_count != 0,
+                logic_op: supported.logic_op != 0,
+                depth_bounds: supported.depth_bounds != 0,
                 min_swapchain_images: if has_portability { 3 } else { 2 },
                 precise_occlusion: supported.occlusion_query_precise != 0,
                 cmd_pool,

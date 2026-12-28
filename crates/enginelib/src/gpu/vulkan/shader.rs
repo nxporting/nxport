@@ -49,7 +49,8 @@ pub struct StageId {
 }
 
 /// What translation takes from a stage's code and control section besides the code: the stage kind hint, the constant
-/// bank offset, where the code the translator may read ends (code and constant bank), compute dimensions.
+/// bank offset, where the code the translator may read ends (code and constant bank), compute dimensions, whether a fragment
+/// stage asks for early fragment tests (GLSLC control section +0x718 bit 0).
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Prep {
     pub hint: i32,
@@ -57,6 +58,16 @@ pub struct Prep {
     pub code_len: usize,
     pub compute: bool,
     pub compute_fields: Option<[i32; 4]>,
+    pub early_tests: bool,
+}
+
+impl Prep {
+    /// Whether a draw with this depth-stencil state runs the stage with early fragment tests: where it asks for them. Not for
+    /// depth EQUAL on Apple GPUs, whose early test there fails against the depth a discarding pre-pass left.
+    pub fn tests_early(&self, dev: &Dev, depth_stencil: u64) -> bool {
+        const EQUAL: u64 = 3;
+        self.early_tests && !(dev.discard_writes_depth && (depth_stencil >> 2) & 0xF == EQUAL)
+    }
 }
 
 /// The guest stage code at `data` and what follows it that translation reads (crate::gpu::stage_extent), within its
@@ -107,7 +118,8 @@ pub fn prep(code: &[u8], ctrl: Option<&[u8]>, index: usize) -> Prep {
         let mem = (c(0x754).max(c(0x760)).max(c(0x710)) + 15) & !15;
         [c(0x748) as i32, c(0x74c) as i32, c(0x750) as i32, mem as i32]
     });
-    Prep { hint, cb1, code_len, compute, compute_fields }
+    let early_tests = hint == 1 && ctrl_len >= 0x71c && c(0x718) & 1 != 0;
+    Prep { hint, cb1, code_len, compute, compute_fields, early_tests }
 }
 
 #[derive(Clone)]
