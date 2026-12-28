@@ -553,6 +553,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 ],
                 tables: &[],
             },
+            // Game balance (TotK 1.1.2, class main+0x4353a58): the parsed battle parameter struct, the static main+0x46abf50 -> +0x150
+            // (main+0xbc443c); main+0xbc1474 reads FramesConsiderNotAttackedRecent through main+0xbc46d0 at each call. Offsets and flag
+            // byte from its field visitor main+0x17a0490.
+            Settings {
+                class: 0x4353a58,
+                object: Object::Static { global: 0x46abf50, steps: &[0x150] },
+                fields: &[Field { name: 0x377e581, at: 0x58, kind: Kind::F32, set: Some(0x6b) }],
+                tables: &[],
+            },
             // Effect (TotK 1.1.2, class main+0x4600ec0): the limiter groups of Effect/Setting/EffectLimiterGroupList, which main+0xe07040
             // puts into the effect system ([module+0xd8], list at +0x64ea8: count, array of 0x70-byte records, name pointer first).
             // main+0xd0bd74 tests +0x38 < +0x34 (EmitLimit), main+0x228fff8 +0x38 < +0x30 (FadeLimit), when an effect is emitted.
