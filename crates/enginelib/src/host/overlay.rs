@@ -150,6 +150,11 @@ mod render_impl {
         let (stats, buf, n) = snapshot();
         let ordered_times = (buf, n);
 
+        // Dear ImGui takes viewports before a context's first frame only: a context another overlay made gives way to one
+        // with them when the workspace opens.
+        if OVERLAY_STATE.with(|st| st.borrow().as_ref().is_some_and(|s| !s.viewports)) && wants_viewports(workspace) {
+            drop_thread_state();
+        }
         OVERLAY_STATE.with(|st| {
             let mut lock = st.borrow_mut();
             if lock.is_none() {
