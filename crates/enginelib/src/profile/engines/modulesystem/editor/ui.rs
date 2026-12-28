@@ -157,7 +157,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
         Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
-        Window { id: "ed_ai_graph", title: "AI graph", side: Side::Right, open: false, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
+        Window { id: AI_GRAPH, title: "AI graph", side: Side::Right, open: false, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
         Window { id: "ed_event_flow", title: "Event flow", side: Side::Right, open: false, draw: |ui, _| super::event_flow::draw(ui) },
         Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
@@ -181,6 +181,9 @@ fn new_actor(ui: &Ui, st: &mut State, game: &crate::host::workspace::Game) {
     let project = Project::current(&st.mod_name);
     st.palette.draw(ui, &mut st.document, &project, game);
 }
+
+/// The AI graph window's id.
+pub const AI_GRAPH: &str = "ed_ai_graph";
 
 /// The AI graph window: of the selected actor, a map entry's or one the game spawned.
 fn ai_graph_window(ui: &Ui, st: &mut State) {

@@ -232,6 +232,7 @@ pub fn translate_stage_for(
     gpu.host = host;
     if matches!(target, Target::Msl(_)) {
         gpu.host.array_sets = false;
+        gpu.host.scaled_indexed_inputs = true;
     }
     if let Some(f) = compute_fields {
         gpu.local_size = [f[0].max(1), f[1].max(1), f[2].max(1)];

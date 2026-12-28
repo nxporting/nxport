@@ -194,9 +194,58 @@ fn emit_atomic_op(c: &mut Ctx, sk: StorageKind, op: AtomOp, ty: AtomSize, e0: Op
         AtomOp::EXCH => {
             if int32 { res = c.atomic(I::ATOMIC_SWAP, sk, &[e0, e1, value]) } else { invalid(c) }
         }
+        AtomOp::INC | AtomOp::DEC => {
+            if int32 {
+                res = wrapping_atomic(
+                    c,
+                    op == AtomOp::DEC,
+                    value,
+                    |c| {
+                        let zero = c.const_i(0);
+                        c.atomic(I::ATOMIC_ADD, sk, &[e0, e1, zero])
+                    },
+                    |c, old, new| c.atomic(I::ATOMIC_COMPARE_AND_SWAP, sk, &[e0, e1, old, new]),
+                );
+            } else {
+                invalid(c);
+            }
+        }
         _ => c.log(&format!("Invalid atomic operation: {}.", op.0)),
     }
     res
+}
+
+/// INC / DEC of the hardware: the old value m becomes (m >= limit ? 0 : m + 1), or (m == 0 || m > limit ? limit : m - 1).
+/// `read` returns the current value (an atomic add of zero), `cas(old, new)` the value the location held; the loop retries
+/// until the compare-and-swap saw the value it was given, and the result is the value before the update.
+pub(super) fn wrapping_atomic(
+    c: &mut Ctx,
+    decrement: bool,
+    limit: OperandId,
+    read: impl Fn(&mut Ctx) -> OperandId,
+    cas: impl Fn(&mut Ctx, OperandId, OperandId) -> OperandId,
+) -> OperandId {
+    let head = c.label();
+    c.mark_label(head);
+    let old = read(c);
+    let one = c.const_i(1);
+    let new = if decrement {
+        let prev = c.isubtract(old, one);
+        let zero = c.const_i(0);
+        let is_zero = c.icompare_equal(old, zero);
+        let above = c.icompare_greater_unsigned(old, limit);
+        let wrap = c.bitwise_or(is_zero, above);
+        c.conditional_select(wrap, limit, prev)
+    } else {
+        let next = c.iadd(old, one);
+        let wrap = c.icompare_greater_or_equal_unsigned(old, limit);
+        let zero = c.const_i(0);
+        c.conditional_select(wrap, zero, next)
+    };
+    let seen = cas(c, old, new);
+    let retry = c.icompare_not_equal(seen, old);
+    c.branch_if_true(head, retry);
+    old
 }
 
 fn emit_load(c: &mut Ctx, sk: StorageKind, size: LsSize2, a: OperandId, rd: i32, offset: i32) {

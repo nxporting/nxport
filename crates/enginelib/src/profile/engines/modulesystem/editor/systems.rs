@@ -27,6 +27,10 @@ pub enum Kind {
     F32,
     S32,
     Bool,
+    /// Four f32 in a row (red, green, blue, alpha).
+    Color,
+    /// Three f32 in a row (x, y, z).
+    Vec3,
 }
 
 /// One number of an object: the game's name for it (a string at main + `name`) and its place in the object.
@@ -38,15 +42,31 @@ pub struct Field {
     pub set: Option<u64>,
 }
 
-/// A list of records the object keeps, each with a name string (a pointer at `label`) and its own numbers; `live` are
-/// numbers the game only counts there (shown, not changed), by our own label.
+/// A list the object keeps, each record with its own numbers. `live` are numbers the game only counts there (shown, not
+/// changed), by our own label.
 pub struct Table {
-    /// Where the count (u32) is, and the record array (pointer, 8 further), in the object.
+    /// The game's name for the list (a string at main + `title`), if it has one the window shows.
+    pub title: Option<usize>,
+    /// Where the list is in the object; the count (u32) and the record array (pointer) are at `count` and `array` from there.
     pub at: u64,
+    pub count: u64,
+    pub array: u64,
+    /// Records lie one after the other `stride` apart, or the array holds a pointer to each record.
     pub stride: u64,
-    pub label: u64,
+    pub indirect: bool,
+    /// A record's name (a pointer at `label`), else our own `row` and its number.
+    pub label: Option<u64>,
+    pub row: &'static str,
     pub fields: &'static [Field],
     pub live: &'static [(&'static str, u64)],
+}
+
+/// An object inside the system's object, with numbers of its own (pointed to from `at`, or lying there).
+pub struct Part {
+    pub title: usize,
+    pub at: u64,
+    pub pointer: bool,
+    pub fields: &'static [Field],
 }
 
 /// Where a system's object is: the pointer reached by following `steps` (the pointer at each offset from the one before),
@@ -74,6 +94,7 @@ pub struct Settings {
     pub class: usize,
     pub object: Object,
     pub fields: &'static [Field],
+    pub parts: &'static [Part],
     pub tables: &'static [Table],
 }
 
@@ -81,6 +102,10 @@ pub static SETTINGS: Given<&'static [Settings]> = Given::new();
 
 fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
     let Some(name) = crate::guest::memory::read_cstr(in_main(field.name), 64) else { return };
+    edit_named(ui, field, base, id, &name);
+}
+
+fn edit_named(ui: &Ui, field: &Field, base: u64, id: &str, name: &str) {
     let at = base + field.at;
     let label = format!("{name}##{id}");
     match field.kind {
@@ -101,8 +126,46 @@ fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
             if let Some(v) = read_u32(at) {
                 let mut v = v as i32;
                 if ui.drag_int(&label, &mut v) {
+                    let set = field.set.map(|f| base + f);
                     crate::profile::game_thread::post(move || {
                         write_u32(at, v as u32);
+                        if let Some(set) = set {
+                            write_u8(set, 1);
+                        }
+                    });
+                }
+            }
+        }
+        Kind::Color => {
+            let c: Option<Vec<f32>> = (0..4).map(|i| read_f32(at + i * 4)).collect();
+            if let Some(c) = c {
+                let mut v = [c[0], c[1], c[2], c[3]];
+                if ui.color_edit4(&label, &mut v) && v.iter().all(|x| x.is_finite()) {
+                    let set = field.set.map(|f| base + f);
+                    crate::profile::game_thread::post(move || {
+                        for (i, x) in v.iter().enumerate() {
+                            write_f32(at + i as u64 * 4, *x);
+                        }
+                        if let Some(set) = set {
+                            write_u8(set, 1);
+                        }
+                    });
+                }
+            }
+        }
+        Kind::Vec3 => {
+            let c: Option<Vec<f32>> = (0..3).map(|i| read_f32(at + i * 4)).collect();
+            if let Some(c) = c {
+                let mut v = [c[0], c[1], c[2]];
+                if ui.drag_float3(&label, &mut v) && v.iter().all(|x| x.is_finite()) {
+                    let set = field.set.map(|f| base + f);
+                    crate::profile::game_thread::post(move || {
+                        for (i, x) in v.iter().enumerate() {
+                            write_f32(at + i as u64 * 4, *x);
+                        }
+                        if let Some(set) = set {
+                            write_u8(set, 1);
+                        }
                     });
                 }
             }
@@ -122,23 +185,66 @@ fn edit(ui: &Ui, field: &Field, base: u64, id: &str) {
 
 /// The settings of the system `s`, to change while the game runs.
 fn settings(ui: &Ui, s: &System) {
-    let Some(of) = SETTINGS.get().and_then(|all| all.iter().find(|x| x.class == s.class)) else { return };
-    let Some(object) = of.object.find(s.module) else { return };
-    ui.separator();
-    ui.text_disabled("Settings (until the game is closed)");
+    let Some(all) = SETTINGS.get() else { return };
+    let mut first = true;
+    for (n, of) in all.iter().filter(|x| x.class == s.class).enumerate() {
+        let Some(object) = of.object.find(s.module) else { continue };
+        if first {
+            ui.separator();
+            ui.text_disabled("Settings (until the game is closed)");
+            first = false;
+        }
+        settings_of(ui, of, object, n);
+    }
+}
+
+fn settings_of(ui: &Ui, of: &Settings, object: u64, n: usize) {
     for field in of.fields {
-        edit(ui, field, object, "f");
+        edit(ui, field, object, &format!("f{n}"));
+    }
+    for (p, part) in of.parts.iter().enumerate() {
+        let base = if part.pointer { read_u64(object + part.at).filter(|&b| b != 0) } else { Some(object + part.at) };
+        let (Some(base), Some(title)) = (base, crate::guest::memory::read_cstr(in_main(part.title), 64)) else { continue };
+        if ui.collapsing_header(format!("{title}##s{n}p{p}"), dear_imgui_rs::TreeNodeFlags::empty()) {
+            for field in part.fields {
+                edit(ui, field, base, &format!("s{n}p{p}"));
+            }
+        }
     }
     for (t, table) in of.tables.iter().enumerate() {
-        let (Some(count), Some(array)) = (read_u32(object + table.at), read_u64(object + table.at + 8)) else { continue };
+        let list = object + table.at;
+        let (Some(count), Some(array)) = (read_u32(list + table.count), read_u64(list + table.array)) else { continue };
         if array == 0 {
             continue;
         }
+        let title = table.title.and_then(|t| crate::guest::memory::read_cstr(in_main(t), 64));
+        if let Some(title) = &title {
+            ui.text_disabled(title);
+        }
         for i in 0..count as u64 {
-            let record = array + i * table.stride;
-            let name = read_u64(record + table.label).and_then(|p| crate::guest::memory::read_cstr(p, 96)).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Group {}", i + 1));
-            if ui.collapsing_header(format!("{name}##t{t}r{i}"), dear_imgui_rs::TreeNodeFlags::empty()) {
-                let id = format!("t{t}r{i}");
+            let record = if table.indirect {
+                match read_u64(array + i * 8).filter(|&r| r != 0) {
+                    Some(r) => r,
+                    None => continue,
+                }
+            } else {
+                array + i * table.stride
+            };
+            let name = table
+                .label
+                .and_then(|l| read_u64(record + l))
+                .and_then(|p| crate::guest::memory::read_cstr(p, 96))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("{} {}", table.row, i + 1));
+            let id = format!("s{n}t{t}r{i}");
+            if let [only] = table.fields {
+                if only.kind == Kind::Color {
+                    let one = Field { name: only.name, at: only.at, kind: only.kind, set: only.set };
+                    edit_named(ui, &one, record, &id, &name);
+                    continue;
+                }
+            }
+            if ui.collapsing_header(format!("{name}##{id}"), dear_imgui_rs::TreeNodeFlags::empty()) {
                 for field in table.fields {
                     edit(ui, field, record, &id);
                 }
@@ -268,8 +374,15 @@ impl Panel {
             }
             return;
         }
-        let height = ui.content_region_avail()[1];
-        ui.child_window("##systems_list").size([self.width, height]).build(ui, || {
+        // The selected system beside the list, or below it where it would have less room than the list.
+        let [room, height] = ui.content_region_avail();
+        let below = room < 2.0 * self.width;
+        let list = if below {
+            ui.child_window("##systems_above").size([0.0, height / 2.0]).child_flags(dear_imgui_rs::ChildFlags::RESIZE_Y)
+        } else {
+            ui.child_window("##systems_list").size([self.width, height])
+        };
+        list.build(ui, || {
             ui.set_next_item_width(-1.0);
             ui.input_text("##systems_filter", &mut self.filter).hint("Filter").build();
             let filter = self.filter.to_lowercase();
@@ -286,8 +399,10 @@ impl Panel {
                 }
             }
         });
-        browse::splitter(ui, &mut self.width, height);
-        ui.child_window("##systems_one").size([0.0, height]).build(ui, || {
+        if !below {
+            browse::splitter(ui, &mut self.width, height);
+        }
+        ui.child_window("##systems_one").size([0.0, 0.0]).build(ui, || {
             let Some(s) = systems.iter().find(|s| Some(s.module) == self.selected) else {
                 ui.text_disabled("Select a system.");
                 return;

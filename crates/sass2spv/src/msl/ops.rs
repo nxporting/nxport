@@ -646,6 +646,12 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<(String, A, Option<&'s
                     c.note(Global::StageIn);
                     (format!("in.loc{location}"), d.user_defined_type(location, false))
                 }
+            } else if !is_output && v == IoVariable::UserDefined {
+                // Indexed varyings of a fragment stage: the entry point's array (the vector index first).
+                c.note(Global::IndexedInputs);
+                c.note(Global::StageIn);
+                c.note(Global::Builtin(IoVariable::FragmentCoord));
+                ("in_attrs".to_string(), d.user_defined_type(0, false))
             } else if is_output {
                 c.note(Global::StageOut);
                 match v {
@@ -664,7 +670,12 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<(String, A, Option<&'s
                 let n = op.src(si)?;
                 si += 1;
                 indexed = true;
-                if ty.count() != A::SCALAR {
+                if ty.has(A::ARRAY) {
+                    let e = index(c, n)?;
+                    chain += c.deps.get(&e).map_or(0, |d| 1 + d);
+                    lv = format!("{lv}[{e}]");
+                    ty = ty & !A::ARRAY;
+                } else if ty.count() != A::SCALAR {
                     let (l, d) = component_access(c, lv, n)?;
                     lv = l;
                     chain += d;
