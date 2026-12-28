@@ -9,11 +9,12 @@
 // - The speed update (one function, every term in it is per frame) is scaled as a whole: the change it made to the speed
 //   times the step. Exact for terms that are added; for a factor applied after an added term it is the first order of
 //   the per-frame map (the error is second order in the factor's distance from 1).
-// Counters of frames, and writers of the speed outside that function, are not scaled.
+// - The speed's per-frame smoothing in the kart's move step (the store at main+0x182284) is scaled the same way.
+// Counters of frames, and the writers of the speed that run on events (collisions), are not scaled.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::site::{FRAME, X19};
+use super::site::{FRAME, X19, X8};
 
 /// Hooks are in the game's code and the setting is on.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -42,6 +43,7 @@ pub fn tick() {
 pub const DISPLACEMENT: u32 = 0;
 pub const SPEED_ENTER: u32 = 1;
 pub const SPEED_LEAVE: u32 = 2;
+pub const SPEED_SET: u32 = 3;
 
 /// The speed each body had when its speed update began.
 static BEFORE: std::sync::Mutex<Vec<(u64, f32)>> = std::sync::Mutex::new(Vec::new());
@@ -71,6 +73,11 @@ pub unsafe extern "C" fn site(frame: usize, id: u32) {
             if let Some(before) = before {
                 *speed = before + (*speed - before) * step;
             }
+        }
+        // The speed the per-frame smoothing (main+0x181f9c) is about to store, in the frame's x8.
+        SPEED_SET => {
+            let new = (frame + X8) as *mut f32;
+            *new = *speed + (*new - *speed) * step;
         }
         _ => {}
     }

@@ -9,6 +9,7 @@ use crate::guest::loader::GuestMemorySpace;
 
 pub const FRAME: usize = 0x180;
 /// Offsets in the frame.
+pub const X8: usize = 0x40;
 pub const X19: usize = 0x90;
 pub const D8: usize = 0xd0;
 pub const Q0: usize = 0x100;
@@ -46,7 +47,7 @@ fn ldp_q(a: u32, b: u32, off: u32) -> u32 {
     0xad40_0000 | (off / 16) << 15 | b << 10 | 31 << 5 | a
 }
 
-/// Puts the sites in main (at `base`): the word at each must be the one given. `hook` is the engine's function (a
+/// Puts the sites in main (at `base`): the word at each must be the one given (none is changed otherwise). `hook` is the engine's function (a
 /// trampoline for it is made); returns the first error.
 ///
 /// # Safety
@@ -57,12 +58,14 @@ pub unsafe fn install(
     sites: &[Site],
     hook: *const (),
 ) -> Result<(), String> {
+    for s in sites {
+        if std::ptr::read((base + s.at) as *const u32) != s.word {
+            return Err(format!("main+{:#x}: unexpected code", s.at));
+        }
+    }
     let tramp = mem_space.make_hle_trampoline(hook) as usize;
     for s in sites {
         let site = (base + s.at) as *mut u32;
-        if std::ptr::read(site) != s.word {
-            return Err(format!("main+{:#x}: unexpected code", s.at));
-        }
         let mut code: Vec<u32> = Vec::new();
         if s.when == Word::Before {
             code.push(s.word);
