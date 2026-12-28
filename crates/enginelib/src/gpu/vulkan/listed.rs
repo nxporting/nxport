@@ -164,11 +164,14 @@ pub fn vertex_state(e: &Entry, inputs: &[u32]) -> GraphicsState {
 }
 
 /// The fragment stage's translation state for an entry and whether its discarding fragments write depth.
-pub unsafe fn fragment_state(dev: &Dev, e: &Entry) -> Option<(GraphicsState, bool)> {
+pub unsafe fn fragment_state(dev: &Dev, e: &Entry, prep: &shader::Prep) -> Option<(GraphicsState, bool)> {
     let e = ensure_nvn(e.clone());
-    let (_, rendered, depth) = targets(dev, e.nvn.as_ref()?);
+    let n = e.nvn.as_ref()?;
+    let (_, rendered, depth) = targets(dev, n);
     let discard = dev.discard_writes_depth && depth != vk::Format::UNDEFINED && format::aspects(depth).contains(vk::ImageAspectFlags::DEPTH);
-    Some((fragment_graphics_state(rendered.into_iter()), discard))
+    let mut s = fragment_graphics_state(rendered.into_iter());
+    s.early_z_force = prep.tests_early(dev, n.depth_stencil);
+    Some((s, discard))
 }
 
 /// The pipeline description of an entry with these stages.
@@ -204,6 +207,10 @@ pub unsafe fn desc(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option
         upper_left: !e.y_negate,
         gl_depth: e.depth_gl,
         rasterizer_discard: false,
+        sample_mask: u32::MAX,
+        logic_op: if dev.logic_op { (e.color_state >> 8) & 0x1F } else { 3 },
+        depth_bounds: false,
+        several_viewports: false,
     })
 }
 
@@ -212,7 +219,7 @@ pub unsafe fn stage_keys(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> 
     let vk_ = shader::translation_key(dev, &v.known.prep, v.known.full, &Some(vertex_state(e, &v.known.inputs)), 0, 0, None, false);
     let fk = match f {
         Some(f) => {
-            let (fs, discard) = fragment_state(dev, e)?;
+            let (fs, discard) = fragment_state(dev, e, &f.known.prep)?;
             let varyings = dev.link_varyings.then_some(v.outputs);
             Some(shader::translation_key(dev, &f.known.prep, f.known.full, &Some(fs), 0, shader::FRAGMENT_BINDING_BASE, varyings, discard))
         }
@@ -232,7 +239,8 @@ pub unsafe fn stages(dev: &Dev, e: &Entry) -> Option<(Stage, Option<Stage>)> {
     let v = get(&e.vs, &vertex_state(e, &vk_.inputs), 0, None, false)?;
     let f = match &e.fs {
         Some(fs) => {
-            let (state, discard) = fragment_state(dev, e)?;
+            let known = stage_cache::by_name(full_of(fs)?)?;
+            let (state, discard) = fragment_state(dev, e, &known.prep)?;
             Some(get(fs, &state, shader::FRAGMENT_BINDING_BASE, dev.link_varyings.then_some(v.outputs), discard)?)
         }
         None => None,

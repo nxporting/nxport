@@ -23,6 +23,7 @@ mod states;
 mod binding;
 pub(crate) use binding::DepthCopy;
 mod compute;
+mod indirect;
 mod tiny;
 mod wide_line;
 mod geometry;
@@ -83,6 +84,10 @@ const CBUF_LIMITS_OFFSET: usize = 0xF00;
 /// (Metal sampler states have no bias; the console's texture unit applies the sampler's).
 const LOD_BIAS_OFFSET: usize = sass2spv::accessor::LOD_BIAS_OFFSET as usize;
 const LOD_BIAS_SLOTS: usize = sass2spv::accessor::LOD_BIAS_SLOTS as usize;
+const BORDER_OFFSET: usize = sass2spv::accessor::BORDER_OFFSET as usize;
+const BORDER_STRIDE: usize = sass2spv::accessor::BORDER_STRIDE as usize;
+/// Bytes of the driver cbuf the engine writes.
+const DRIVER_CBUF_SIZE: usize = sass2spv::accessor::DRIVER_CBUF_SIZE as usize;
 
 /// The biases of the samplers bound for one stage, by binding slot (f32 bits; 0 where none is bound).
 pub(super) fn stage_lod_biases(resolved: &ResolvedTex, nvn_stage: i32) -> [u32; LOD_BIAS_SLOTS] {
@@ -93,6 +98,48 @@ pub(super) fn stage_lod_biases(resolved: &ResolvedTex, nvn_stage: i32) -> [u32; 
         }
     }
     b
+}
+
+/// The emulated sampler borders of one stage: (binding slot, color and mode words) per bound sampler that has one.
+pub(crate) type Borders = smallvec::SmallVec<[(u8, [u32; 5]); 2]>;
+
+pub(super) fn stage_borders(resolved: &ResolvedTex, nvn_stage: i32) -> Borders {
+    let mut b = Borders::new();
+    for r in resolved.iter().filter(|r| r.0 == nvn_stage && (r.1 as usize) < LOD_BIAS_SLOTS) {
+        if let Some(w) = r.3.and_then(states::sampler_border) {
+            b.push((r.1 as u8, w));
+        }
+    }
+    b
+}
+
+/// The binding slots of `borders`, as the function constant that selects them in a stage.
+pub(super) fn border_mask(borders: &Borders) -> u32 {
+    borders.iter().fold(0, |m, (s, _)| m | 1 << s)
+}
+
+/// The border masks of a draw's vertex and fragment stages.
+pub(super) fn stage_border_masks(resolved: &ResolvedTex) -> [u32; 2] {
+    [STAGE_VERTEX, STAGE_FRAGMENT].map(|s| border_mask(&stage_borders(resolved, s)))
+}
+
+/// The border masks of a draw that its stages can apply: a stage from a cache built before the emulation has no code
+/// for it.
+pub(super) fn draw_border_masks(resolved: &ResolvedTex, vs: &CachedStage, fs: Option<&CachedStage>) -> [u32; 2] {
+    let [v, f] = stage_border_masks(resolved);
+    [if vs.border_code { v } else { 0 }, if fs.is_some_and(|f| f.border_code) { f } else { 0 }]
+}
+
+/// Writes `borders` into a driver cbuf copy (the rest is zero).
+pub(super) fn write_borders(c0: &mut [u8], borders: &Borders) {
+    for (slot, words) in borders {
+        let o = BORDER_OFFSET + *slot as usize * BORDER_STRIDE;
+        for (i, w) in words.iter().enumerate() {
+            if let Some(d) = c0.get_mut(o + i * 4..o + i * 4 + 4) {
+                d.copy_from_slice(&w.to_le_bytes());
+            }
+        }
+    }
 }
 
 /// Writes `biases` into a driver cbuf copy.
@@ -161,6 +208,8 @@ pub(crate) struct DriverCbKey {
     limits: [u32; 18],
     /// The LOD bias (f32 bits) of the sampler at each binding slot (sass2spv LOD_BIAS_OFFSET).
     lod_bias: [u32; LOD_BIAS_SLOTS],
+    /// The emulated sampler borders (sass2spv BORDER_OFFSET).
+    borders: Borders,
     heap: Option<HeapCb>,
 }
 
@@ -423,6 +472,8 @@ pub(super) struct DrawPacket {
     pub(super) color_state: u32,
     pub(super) channel_mask: u32,
     pub(super) point_size: f32,
+    pub(super) alpha_ref: f32,
+    pub(super) sample_mask: u32,
     /// Flat inputs from a primitive's last vertex (nvnCommandBufferSetProvokingVertexMode).
     pub(super) provoking_last: bool,
     pub(super) line_width: f32,
@@ -430,6 +481,7 @@ pub(super) struct DrawPacket {
     pub(super) viewport: Option<(i32, i32, i32, i32)>,
     pub(super) scissor: Option<(i32, i32, i32, i32)>,
     pub(super) depth_range: (f32, f32),
+    pub(super) viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     pub(super) depth_clamp: bool,
     pub(super) polygon_offset: (f32, f32, f32),
     pub(super) polygon: u32,
@@ -491,12 +543,15 @@ impl Default for DrawPacket {
             color_state: 0,
             channel_mask: 0,
             point_size: 1.0,
+            alpha_ref: 0.0,
+            sample_mask: u32::MAX,
             provoking_last: true,
             line_width: 1.0,
             blend_color: [0.0; 4],
             viewport: None,
             scissor: None,
             depth_range: (0.0, 1.0),
+            viewports: None,
             depth_clamp: false,
             polygon_offset: (0.0, 0.0, 0.0),
             polygon: 0,
@@ -563,7 +618,7 @@ impl DrawPacket {
         self.attr_bits.clear();
         self.vertex_buffers = [None; MAX_STREAMS];
         for &l in &vs.attrs {
-            let bits = st.vertex_attribs.get(l as usize).copied();
+            let bits = st.vertex_attribs.enabled(l as usize, st.vertex_streams.len());
             if let Some(b) = bits {
                 let s = decode_attr(b).stream;
                 if s < MAX_STREAMS && self.vertex_buffers[s].is_none() {
@@ -610,20 +665,30 @@ impl DrawPacket {
         }
         self.blend_states = st.blend_states;
         self.color_state = st.color_state;
+        if crate::nvn::state::alpha_test(st.color_state, st.colors.len()).is_none() {
+            self.color_state = self.color_state & !(0xF << 13) | (crate::nvn::state::ALPHA_FUNC_ALWAYS as u32) << 13;
+        }
         self.channel_mask = st.channel_mask;
         self.point_size = st.point_size;
+        self.alpha_ref = st.alpha_ref;
         self.provoking_last = st.provoking_last;
         self.line_width = st.line_width;
         self.blend_color = st.blend_color;
         self.viewport = st.viewport;
         self.scissor = st.scissor;
         self.depth_range = st.depth_range;
+        self.viewports.clone_from(&st.viewports);
         self.depth_clamp = st.depth_clamp;
         self.polygon_offset = st.polygon_offset;
         self.polygon = st.polygon;
         self.depth_stencil = st.depth_stencil;
         self.stencil = st.stencil;
         self.multisample = st.multisample;
+        // Alpha to coverage of a multisampled pass: bit 31 of the colour state, which the pipeline is made from.
+        if self.nvn_targets.2 > 1 && st.multisample & 2 != 0 {
+            self.color_state |= 1 << 31;
+        }
+        self.sample_mask = st.sample_mask;
         self.prim_restart = st.prim_restart;
     }
 
@@ -702,6 +767,17 @@ pub(super) enum DrawKind {
         base_vertex: i32,
         base_instance: i32,
         instances: i32,
+    },
+    /// Parameters in GPU memory (indirect.rs): `draws` records of `stride` bytes at the buffer address (the Metal buffer's
+    /// pointer, see draw_indirect), indexed by the index buffer in `index_buf` (index_type -1: none).
+    Indirect {
+        index_type: i32,
+        index_buf: usize,
+        index_off: usize,
+        args_buf: usize,
+        args_off: usize,
+        draws: u32,
+        stride: u32,
     },
 }
 

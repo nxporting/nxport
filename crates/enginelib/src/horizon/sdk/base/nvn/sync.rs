@@ -18,4 +18,6 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnEventBuilderGetStorage", func!(crate::nvn::api::hle_nvnEventBuilderGetStorage(_, _))),
     Entry("nvnEventBuilderGetMemoryPool", func!(crate::nvn::api::hle_nvnEventBuilderGetMemoryPool(_))),
     Entry("nvnEventBuilderGetMemoryOffset", func!(crate::nvn::api::hle_nvnEventBuilderGetMemoryOffset(_))),
+    Entry("nvnSyncCreateGLSync", func!(crate::nvn::api::hle_nvnSyncCreateGLSync(_, _))),
+    Entry("nvnSyncInitializeFromFencedGLSync", func!(crate::nvn::api::hle_nvnSyncInitializeFromFencedGLSync(_, _, _, _))),
 ];

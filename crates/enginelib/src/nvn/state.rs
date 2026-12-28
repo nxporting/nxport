@@ -54,7 +54,7 @@ pub fn blend_func_decode(code: u64) -> u32 {
 const BLEND_FUNC_ONE: u64 = 2;
 const BLEND_FUNC_ZERO: u64 = 1;
 const BLEND_EQUATION_ADD: u64 = 1;
-const BLEND_ADVANCED_OVERLAP_UNCORRELATED: u64 = 1;
+const BLEND_ADVANCED_OVERLAP_UNCORRELATED: u64 = 0;
 const DEPTH_FUNC_LESS: u64 = 2;
 const STENCIL_FUNC_ALWAYS: u64 = 8;
 const STENCIL_OP_KEEP: u64 = 1;
@@ -64,6 +64,13 @@ const FRONT_FACE_CCW: u64 = 1;
 const POLYGON_MODE_FILL: u64 = 2;
 pub(crate) const LOGIC_OP_COPY: u64 = 3;
 pub(crate) const ALPHA_FUNC_ALWAYS: u64 = 8;
+
+/// The alpha test function of a colour state (1 never .. 7 greater or equal), where it tests: not ALWAYS, not a state made
+/// without SetDefaults (0), and some colour target slots set (`targets`, their count: a null texture in one still tests).
+pub(crate) fn alpha_test(color_state: u32, targets: usize) -> Option<u32> {
+    let func = (color_state >> 13) & 0xF;
+    (targets > 0 && (1..ALPHA_FUNC_ALWAYS as u32).contains(&func)).then_some(func)
+}
 
 // ── NVNblendState (8 bytes) ───────────────────────────────────────────────────────────────────
 // target[0..4) srcRGB[4..10) dstRGB[10..16) srcA[16..22) dstA[22..28) eqRGB[28..32) eqA[32..36)

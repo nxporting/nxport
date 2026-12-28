@@ -391,8 +391,7 @@ impl Backend for Vulkan {
             guard::release_all();
             return true;
         }
-        guard::protect(serial);
-        true
+        guard::protect(serial) || inflight::wait(serial, timeout_ns)
     }
 
     fn invalidate_mapped_range(&self, addr: usize, len: usize) {
@@ -685,6 +684,7 @@ impl Arena {
                 | vk::BufferUsageFlags::STORAGE_BUFFER
                 | vk::BufferUsageFlags::VERTEX_BUFFER
                 | vk::BufferUsageFlags::INDEX_BUFFER
+                | vk::BufferUsageFlags::INDIRECT_BUFFER
                 | vk::BufferUsageFlags::TRANSFER_SRC
                 | vk::BufferUsageFlags::TRANSFER_DST;
             let chunk = if self.cached {

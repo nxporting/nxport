@@ -464,6 +464,8 @@ group! {
     Dump "Dumps" {
         /// Write these presented frames as PPM files
         dump_frame: Vec<u64> = Vec::new(),
+        /// Without a window, dumped frames show the overlays and the workspace too
+        dump_overlay: bool = false,
         /// Only the final presented image (no per-pass dumps)
         dump_final_only: bool = false,
         /// Exit after the last dumped frame

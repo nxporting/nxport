@@ -10,4 +10,5 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnProgramSetShadersExt", func!(crate::nvn::api::hle_nvnProgramSetShadersExt(_, _, _))),
     Entry("nvnProgramSetSubroutineLinkage", func!(crate::nvn::api::hle_nvnProgramSetSubroutineLinkage(_, _, _))),
     Entry("nvnProgramSetSampleShading", func!(crate::nvn::api::hle_nvnProgramSetSampleShading(_, _))),
+    Entry("nvnProgramGetSubtileSize", func!(crate::nvn::api::hle_nvnProgramGetSubtileSize(_))),
 ];

@@ -20,4 +20,5 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnBufferGetMemoryPool", func!(crate::nvn::api::hle_nvnBufferGetMemoryPool(_))),
     Entry("nvnBufferGetMemoryOffset", func!(crate::nvn::api::hle_nvnBufferGetMemoryOffset(_))),
     Entry("nvnBufferSetDebugLabel", func!(crate::nvn::api::hle_nvn_noop_setter(_, _, _))),
+    Entry("nvnBufferGetDebugID", func!(crate::nvn::api::hle_nvnObjectGetDebugID(_))),
 ];

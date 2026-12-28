@@ -48,4 +48,7 @@ pub(super) static PROCS: &[Entry] = &[
     Entry("nvnSamplerPoolGetSize", func!(crate::nvn::api::hle_nvnSamplerPoolGetSize(_))),
     Entry("nvnSamplerPoolRegisterSampler", func!(crate::nvn::api::hle_nvnSamplerPoolRegisterSampler(_, _, _))),
     Entry("nvnSamplerPoolRegisterSamplerBuilder", func!(crate::nvn::api::hle_nvnSamplerPoolRegisterSamplerBuilder(_, _, _))),
+    Entry("nvnSamplerGetDebugID", func!(crate::nvn::api::hle_nvnObjectGetDebugID(_))),
+    Entry("nvnSamplerBuilderSetLodSnap", func!(crate::nvn::api::hle_nvnSamplerBuilderSetLodSnap(_, _))),
+    Entry("nvnSamplerBuilderGetLodSnap", func!(crate::nvn::api::hle_nvnSamplerBuilderGetLodSnap(_))),
 ];

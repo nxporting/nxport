@@ -15,7 +15,7 @@ impl Gfx {
             return false;
         };
         let Some(vs) = p.vs else { return false };
-        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs);
+        let (mode, prim, call, fs) = (p.mode, p.prim, p.call, p.fs.map(|f| f.for_tests(p.depth_stencil)));
         let vs_code = &p.vs_code;
         let fs_code = p.fs_code.as_ref();
         // Vertex layout and pipeline: a pure function of the shaders, attribute / stream state, target formats and blend
@@ -31,8 +31,9 @@ impl Gfx {
         // Points take the command buffer's point size (only point draws, so other draws share one pipeline).
         let point_size = if mode == 0 { p.point_size } else { 1.0 };
         // Argument-buffer draws: both stages bind their resources through one struct each (their ab_ variants).
-        // Lines wider than a pixel draw through a mesh pipeline (wide_line.rs), which has no argument-buffer variant.
-        let wide_candidate = p.gs.is_none() && p.line_width > 1.0 && p.tiny.is_none() && matches!(prim, MTLPrimitiveType::Line | MTLPrimitiveType::LineStrip);
+        // Lines wider than a pixel draw through a mesh pipeline (wide_line.rs), which has no argument-buffer variant and
+        // needs the vertex count.
+        let wide_candidate = p.gs.is_none() && p.line_width > 1.0 && p.tiny.is_none() && !matches!(call, DrawKind::Indirect { .. }) && matches!(prim, MTLPrimitiveType::Line | MTLPrimitiveType::LineStrip);
         let use_ab = args_on()
             && !wide_candidate
             && p.gs.is_none()
@@ -46,6 +47,7 @@ impl Gfx {
             fs.map_or(0, |f| f as *const CachedStage as u64),
             depth_gl as u64,
             p.color_state as u64,
+            p.alpha_ref.to_bits() as u64,
             p.channel_mask as u64,
             depth_pf.0 as u64,
         ];
@@ -57,6 +59,9 @@ impl Gfx {
         memo_key.push(use_ab as u64);
         // The memo holds the pipeline, which is built for the targets' sample count.
         memo_key.push(p.nvn_targets.2 as u64);
+        // The pipeline also depends on which samplers' borders the stages emulate.
+        let borders = p.resolved_tex.as_ref().map_or([0, 0], |r| draw_border_masks(r, vs, fs));
+        memo_key.extend(borders.map(|m| m as u64));
         // Consecutive draws mostly repeat the previous draw's inputs: compare with those before hashing.
         let last_hit = env
             .cx
@@ -173,6 +178,8 @@ impl Gfx {
                     &streams_used,
                     &streams_eff,
                     p.nvn_targets.2,
+                    p.alpha_ref,
+                    borders,
                 );
                 if use_ab {
                     key.push(AB_KEY);
@@ -201,6 +208,7 @@ impl Gfx {
                         depth_pf,
                         depth_gl,
                         point_size,
+                        alpha_ref: p.alpha_ref,
                         blends,
                         color_state: p.color_state,
                         channel_mask: p.channel_mask,
@@ -208,6 +216,7 @@ impl Gfx {
                         blend_color: p.blend_color,
                         batched: false,
                         args: use_ab,
+                        borders,
                     };
                     let mut r = async_pipeline(key.as_slice(), job);
                     // Still compiling: skipped only where the pass's targets are drawn every frame (the next frame draws
@@ -225,7 +234,7 @@ impl Gfx {
                             env.sh
                                 .translated_pipelines
                                 .insert(key.to_vec(), pipe.clone());
-                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                             register_batchable(
                                 &pipe,
                                 &key,
@@ -278,6 +287,7 @@ impl Gfx {
                             depth_pf,
                             depth_gl,
                             point_size,
+                            p.alpha_ref,
                             &blends,
                             p.color_state,
                             p.channel_mask,
@@ -285,6 +295,7 @@ impl Gfx {
                             p.blend_color,
                             false,
                             use_ab,
+                            borders,
                         );
                         super::HITCH_PIPE_NS.fetch_add(
                             t0.elapsed().as_nanos() as u64,
@@ -304,7 +315,7 @@ impl Gfx {
                         };
                     };
                     env.sh.translated_pipelines.insert(key.to_vec(), pl.clone());
-                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                     register_batchable(
                         &pl,
                         &key,
@@ -416,21 +427,21 @@ impl Gfx {
 
         let (tw, th) = p.target_size;
         let k = p.target_scale as f64;
+        let exact = crate::nvn::viewports::exact(&p.viewports);
         let (vx, vy, vw, vh) = p
             .viewport
-            .map(|(x, y, w, h)| (x as f64 * k, y as f64 * k, w as f64 * k, h as f64 * k))
+            .map(|(x, y, w, h)| exact.map_or((x as f64, y as f64, w as f64, h as f64), |v| (v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64)))
+            .map(|(x, y, w, h)| (x * k, y * k, w * k, h * k))
             .unwrap_or((0.0, 0.0, tw, th));
-        env.cx.ec.viewport(
-            &enc,
-            MTLViewport {
-                originX: vx,
-                originY: vy,
-                width: vw,
-                height: vh,
-                znear: p.depth_range.0 as f64,
-                zfar: p.depth_range.1 as f64,
-            },
-        );
+        let first_viewport = MTLViewport {
+            originX: vx,
+            originY: vy,
+            width: vw,
+            height: vh,
+            znear: p.depth_range.0 as f64,
+            zfar: p.depth_range.1 as f64,
+        };
+        env.cx.ec.viewport(&enc, first_viewport);
         {
             let (mw, mh) = (tw as usize, th as usize);
             let k = p.target_scale as i32;
@@ -455,16 +466,36 @@ impl Gfx {
             let (x0, y0) = (sx.max(0) as i64, sy.max(0) as i64);
             let x1 = (sx as i64 + sw.max(0) as i64).min(mw as i64);
             let y1 = (sy as i64 + sh.max(0) as i64).min(mh as i64);
-            if x1 <= x0 || y1 <= y0 {
+            if let Some(v) = crate::nvn::viewports::several(&p.viewports) {
+                let mut all = Box::new(([first_viewport; 16], [MTLScissorRect { x: 0, y: 0, width: 1, height: 1 }; 16]));
+                for i in 0..16 {
+                    let s = if i == 0 { [sx, sy, sw, sh] } else { v.scissors[i].map(|n| n.saturating_mul(k)) };
+                    let (x0, y0) = (s[0].max(0) as i64, s[1].max(0) as i64);
+                    let x1 = (s[0] as i64 + s[2].max(0) as i64).min(mw as i64);
+                    let y1 = (s[1] as i64 + s[3].max(0) as i64).min(mh as i64);
+                    if i > 0 {
+                        let [x, y, w, h] = v.rects[i].map(|f| f as f64 * k as f64);
+                        all.0[i] = MTLViewport { originX: x, originY: y, width: w, height: h, znear: v.depth[i][0] as f64, zfar: v.depth[i][1] as f64 };
+                    }
+                    if x1 > x0 && y1 > y0 {
+                        all.1[i] = MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize };
+                    } else {
+                        // Metal takes no empty scissor: a viewport beside the target shows nothing.
+                        all.0[i] = MTLViewport { originX: -2.0, originY: -2.0, width: 1.0, height: 1.0, znear: 0.0, zfar: 1.0 };
+                    }
+                }
+                env.cx.ec.viewports(&enc, all);
+            } else if x1 <= x0 || y1 <= y0 {
                 if super::tracing_frame() {
                     println!("[ftrace] draw has an empty scissor: nothing drawn");
                 }
                 return true;
+            } else {
+                env.cx.ec.scissor(
+                    &enc,
+                    MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize },
+                );
             }
-            env.cx.ec.scissor(
-                &enc,
-                MTLScissorRect { x: x0 as usize, y: y0 as usize, width: (x1 - x0) as usize, height: (y1 - y0) as usize },
-            );
         }
 
         // Polygon state: cull[0..2) NVNface, front face[2] (CW=0, CCW=1), mode[3..5) (POINT, LINE, FILL). Culling and
@@ -594,10 +625,12 @@ impl Gfx {
             let bits = p.vertex_streams.get(s).copied().unwrap_or(0);
             let (stride, divisor) = ((bits & 0xFFFF_FFFF) as u64, bits >> 32);
             // A stream that steps by instances: the element of the draw's last one.
-            let last_instance = (divisor > 0).then(|| {
-                let (DrawKind::Arrays { base_instance, instances, .. } | DrawKind::Elements { base_instance, instances, .. }) = call;
-                base_instance.max(0) as u64 + (instances.max(1) as u64 - 1) / divisor
-            });
+            let last_instance = (divisor > 0).then(|| match call {
+                DrawKind::Arrays { base_instance, instances, .. } | DrawKind::Elements { base_instance, instances, .. } => {
+                    Some(base_instance.max(0) as u64 + (instances.max(1) as u64 - 1) / divisor)
+                }
+                DrawKind::Indirect { .. } => None,
+            }).flatten();
             if let Some((_, new_stride, copies)) = repack.iter().find(|r| r.0 == s) {
                 let last = last_instance.unwrap_or_else(|| {
                     exact_cache
@@ -610,8 +643,9 @@ impl Gfx {
                     // Repacked streams are cached by source range and layout (mostly static meshes). An entry covers the whole stream, so every draw from it
                     // shares one copy, and is validated by a hash of the source bytes once per frame. A changed
                     // stream gets a new buffer: one the GPU may still read is never rewritten.
-                    let layout_sig = copies.iter().fold(ns as u64, |h, &(a, b, c)| {
-                        (h ^ ((a as u64) << 32 | (b as u64) << 16 | c as u64))
+                    let layout_sig = copies.iter().fold(ns as u64, |h, c| {
+                        let unpack = c.unpack.map_or(0, |signed| 1 + signed as u64);
+                        (h ^ (unpack << 60 | (c.from as u64) << 32 | (c.to as u64) << 16 | c.len as u64))
                             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                     });
                     let key = (addr as u64, size, stride, layout_sig);
@@ -667,7 +701,7 @@ impl Gfx {
                             // Fixed-size unaligned moves: a memcpy call per attribute per vertex would dominate this loop.
                             let base = addr as usize as *const u8;
                             let o = out.as_mut_ptr();
-                            for &(src, dst, len) in copies {
+                            for &RepackCopy { from: src, to: dst, len, unpack } in copies {
                                 let mut from = src;
                                 let mut to = dst;
                                 for _ in 0..cap {
@@ -676,6 +710,8 @@ impl Gfx {
                                     }
                                     let (s, d) = (base.add(from), o.add(to));
                                     match len {
+                                        _ if unpack.is_some() => (d as *mut u64)
+                                            .write_unaligned(crate::gpu::packed_vertex::unpack_integers((s as *const u32).read_unaligned(), unpack == Some(true))),
                                         4 => (d as *mut u32)
                                             .write_unaligned((s as *const u32).read_unaligned()),
                                         8 => (d as *mut u64)
@@ -858,6 +894,7 @@ impl Gfx {
                         index_type, index_addr, base_vertex, base_instance, instances
                     ),
                 ),
+                DrawKind::Indirect { index_type, draws, .. } => (0, format!("indirect type={index_type} draws={draws}")),
             };
             if want_notes {
                 notes.push(format!(
@@ -877,6 +914,7 @@ impl Gfx {
             DrawKind::Arrays { base_instance, .. } | DrawKind::Elements { base_instance, .. } => {
                 base_instance
             }
+            DrawKind::Indirect { .. } => 0,
         };
         for (nvn_stage, code, cached) in [
             (STAGE_VERTEX, Some(vs_code), Some(vs)),
@@ -1058,7 +1096,7 @@ impl Gfx {
                     let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                     let sampler = r
                         .3
-                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                         .or_else(|| self.default_sampler(&mut *env.sh));
                     // Tiny kernels take the sampler as a parameter at the texture's binding (index line `tks`).
                     if let (Some(r), Some(s)) = (env.cx.ec.rec.as_mut(), sampler.as_ref()) {
@@ -1122,6 +1160,7 @@ impl Gfx {
                 }
             }
             let lod_bias = stage_lod_biases(resolved_tex, nvn_stage);
+            let borders = stage_borders(resolved_tex, nvn_stage);
             // Driver cbuf: draw parameters at the offsets Ryujinx documents for NVN titles, the storage buffer descriptors
             // of this stage, the constant buffer sizes and the samplers' LOD biases.
             let fill = |c0: &mut [u8]| {
@@ -1137,6 +1176,7 @@ impl Gfx {
                         .copy_from_slice(&l.to_le_bytes());
                 }
                 write_lod_biases(c0, &lod_bias);
+                write_borders(c0, &borders);
                 if let Some(hc) = &heap_cb {
                     for (h, a) in hc.addresses.iter().enumerate() {
                         let o = super::tex_heap::ADDRESSES + h * 8;
@@ -1155,6 +1195,7 @@ impl Gfx {
                 sb_descs: sb_descs.clone(),
                 limits,
                 lod_bias,
+                borders: borders.clone(),
                 heap: heap_cb.clone(),
             };
             let driver_cb =
@@ -1165,7 +1206,7 @@ impl Gfx {
                             return Some(x.clone());
                         }
                     }
-                    let x = env.cx.arena.alloc_with(&self.device, 0x1000, fill)?;
+                    let x = env.cx.arena.alloc_with(&self.device, DRIVER_CBUF_SIZE, fill)?;
                     env.cx.driver_cb_memo[si] = Some((dkey.clone(), x.clone()));
                     Some(x)
                 };
@@ -1469,7 +1510,7 @@ impl Gfx {
                 }
                 let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                 let sampler = sampler_id
-                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                     .or_else(|| self.default_sampler(&mut *env.sh));
                 if is_vs {
                     if let Some(i) = texture_slot(tb.binding as usize) {
@@ -1511,6 +1552,7 @@ impl Gfx {
                 | DrawKind::Elements {
                     count, instances, ..
                 } => (count as i64, instances as i64),
+                DrawKind::Indirect { .. } => (0, 1),
             };
             if inst > 1 {
                 env.cx.instanced_stats.0 += 1;
@@ -1543,6 +1585,7 @@ impl Gfx {
             let (count, indexed) = match call {
                 DrawKind::Arrays { count, .. } => (count, false),
                 DrawKind::Elements { count, .. } => (count, true),
+                DrawKind::Indirect { index_type, .. } => (0, index_type >= 0),
             };
             // Inputs: vertex stream 0 (as half4 and float4), index buffer, user cbuf contents, texture provenance.
             if let Some((addr, size)) = p.vertex_buffers[0] {
@@ -1651,6 +1694,7 @@ impl Gfx {
                 fs.map_or("-", |f| &f.entry),
                 match call {
                     DrawKind::Arrays { count, .. } | DrawKind::Elements { count, .. } => count,
+                    DrawKind::Indirect { draws, .. } => draws as i32,
                 }
             )
         } else {
@@ -1755,6 +1799,32 @@ impl Gfx {
             if let Some(op) = self.draw_geometry(env, p, g) {
                 enc.push(op);
             }
+        } else if let DrawKind::Indirect { index_type, index_buf, index_off, args_buf, args_off, draws, stride } = call {
+            // Strips and the like are rewritten into lists from their indices, which are not known here: drawn only as
+            // Metal draws them.
+            let native_restart = match (index_type, p.prim_restart) {
+                (_, None) | (-1, _) => true,
+                (1, Some(r)) => r == 0xFFFF && matches!(mode, 3 | 5),
+                (_, Some(r)) => r == u32::MAX && matches!(mode, 3 | 5),
+            };
+            if crate::gpu::restart::drawn_as_list(mode, flat) || !native_restart {
+                super::warn_once(
+                    format!("indirect-mode-{mode}-{flat}-{:?}", p.prim_restart),
+                    format!("indirect draw of primitive mode {mode} (flat inputs {flat}, restart {:?}) needs its indices rewritten on the CPU: skipped", p.prim_restart),
+                );
+            } else {
+                // The Metal buffers: pool buffers and arena chunks the planning side obtained for this submit.
+                let retain = |p: usize| Retained::retain(p as *mut ProtocolObject<dyn MTLBuffer>).unwrap();
+                for i in 0..draws as usize {
+                    let (buf, off) = (retain(args_buf), args_off + i * stride as usize);
+                    if index_type < 0 {
+                        enc.push(Op::DrawIndirect { prim, buf, off });
+                    } else {
+                        let ty = if index_type == 1 { MTLIndexType::UInt16 } else { MTLIndexType::UInt32 };
+                        enc.push(Op::DrawIndexedIndirect { prim, ty, ibuf: retain(index_buf), ioff: index_off, buf, off });
+                    }
+                }
+            }
         } else if crate::gpu::restart::drawn_as_list(mode, flat) {
             let (mut v, instances, base_instance) = match call {
                 DrawKind::Arrays { first, count, base_instance, instances } => (
@@ -1767,6 +1837,7 @@ impl Gfx {
                     instances,
                     base_instance,
                 ),
+                DrawKind::Indirect { .. } => unreachable!("indirect draws are handled first"),
             };
             if !p.provoking_last {
                 crate::gpu::restart::first_vertex_leads(mode, &mut v);
@@ -1788,6 +1859,7 @@ impl Gfx {
             }
         } else {
             match call {
+                DrawKind::Indirect { .. } => unreachable!("indirect draws are handled first"),
                 DrawKind::Arrays {
                     first,
                     count,

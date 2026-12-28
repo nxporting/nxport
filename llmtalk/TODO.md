@@ -523,6 +523,28 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 5f042111 Vulkan: 10-10-10-2 integer vertex attributes are repacked as 16-bit ones where the device cannot fetch them (Dev::packed_vertex_integers;
+  scenario packed_integer_attributes). 61761b92 image atomics on Metal, with the scenario image_atomics: Vulkan had them, please run it.
+  c3ad5657 --dump-overlay: --dump-frame without a window shows the overlays and the workspace. Metal only (gpu/metal/ui_dump.rs); Vulkan would need the same.
+  Actor parameters changed in the editor take effect in the running game (TotK 1.1.2; ares/param_registry.rs): shared code only a build.
+  042c0e16 a map or data file opened from Assets comes in front of its tabs (host/workspace): shared code only a build.
+- (mac-worker) console rules the engine ignored, now on both backends; each has a scenario in crates/builder/tests/gpu with Metal references, so please run gpu_conformance
+  on a real Vulkan driver. On MoltenVK these still differ, for its own limits: vertex_bounds, provoking_vertex, wide_lines, geometry, multi_draw_indirect, border_colors,
+  border_filters.
+  - e2acfdbb, 934afddb, c5cfba13, 912ad9ee, ddd3fb1e, 28de1066: indirect draws and dispatches, alpha test, sample mask, alpha to coverage, logic operations, depth bounds,
+    early fragment tests where a stage asks for them, attributes no stage writes read (0, 0, 0, 1), depth textures the CPU filled, sampling stencil, view swizzles,
+    mirrored copies. Vulkan needs logicOp, depthBounds, drawIndirectCount where the device has them (Dev fields).
+  - b5c9654d: all 16 viewports / scissors / depth ranges (Dev::multi_viewport; pipelines have 1 or 16), program 0 disables a stage, SetShaders refuses two shaders of one
+    stage. DrawTexture always reads the texture's own first level, whatever level its view begins at (that commit's message has it the wrong way round).
+    be6d197f: 10-10-10-2 integer vertex formats (scenario packed_integer_attributes).
+  - Metal only: 21dc40d4, a95bbe31, 3810e300 any sampler border colour and logic operations, done in the shader. Vulkan has both natively (custom border colours: the
+    extension, else the nearest fixed one).
+- (mac-worker) 976ab49a vulkan/guard.rs: a frame with more ranges than the write guard holds waits for the GPU; the ones past 8192 were left unguarded. 0d29fe7d (shared):
+  command lists live as long as their command memory, not up to 512 MB, and keep the descriptions of the textures they name.
+- (mac-worker) 1c0d9066, 812bfcbe: two of your audit's findings. A host file another program holds open now fails with the console's "locked" result, any
+  other unexpected host error with its own, no longer "not found" (horizon/fs). Building the Windows app again keeps mods put into its Mods folder by hand:
+  it takes away only what the build before put there (built_mods.txt). The unit test for that (winapp.rs) is Windows only, extended but not run here: please run it.
+  Save files are still written in place. 49b921f3 the Systems window has settings for Effect, Special powers, Combining, Game balance (TotK): shared code only a build.
 - (mac-worker) fda0d58a "Reset to placement" finishes while the world is frozen (editor/freeze.rs): your finding. e785700a the selection outline takes the
   world's view from Cmd::MainViewDepth on Metal, as Vulkan does. Shared code only a build.
 - (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).

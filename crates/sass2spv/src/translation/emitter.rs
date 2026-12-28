@@ -188,7 +188,9 @@ impl<'a> EmitterContext<'a> {
         } else if defs.stage == ShaderStage::Fragment {
             self.generate_alpha_to_coverage_dither_discard();
 
-            if defs.omap_depth {
+            // With early tests the depth is tested and written before the shader: what it outputs is dropped.
+            if defs.early_z_force() {
+            } else if defs.omap_depth {
                 let src = self.gpr(self.tc.depth_register());
                 self.store_io(StorageKind::Output, IoVariable::FragmentOutputDepth, None, &[src]);
             } else if self.tc.gpu.host.discard_writes_depth

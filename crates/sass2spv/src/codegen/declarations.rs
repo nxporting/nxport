@@ -464,6 +464,16 @@ fn create_per_vertex_struct_type(c: &mut CodeGenContext) -> Inst {
     s
 }
 
+/// What a fragment input reads where the previous stage writes nothing: (0, 0, 0, 1).
+fn unwritten_input(c: &mut CodeGenContext, spv_type: &Inst, var_type: A) -> R<Inst> {
+    if var_type != A::VECTOR4 | A::FP32 {
+        return Ok(c.m.constant_null(spv_type));
+    }
+    let float = c.get_type(A::FP32, 1)?;
+    let (zero, one) = (c.m.constant(&float, Lit::f32(0.0)), c.m.constant(&float, Lit::f32(1.0)));
+    Ok(c.m.constant_composite(spv_type, &[zero.clone(), zero.clone(), zero, one]))
+}
+
 fn declare_input_or_output(c: &mut CodeGenContext, io: IoDefinition, is_output: bool, is_per_patch: bool, iq: PixelImap, first_location: i32) -> R<()> {
     let d = c.definitions;
     let io_variable = io.io_variable;
@@ -495,8 +505,8 @@ fn declare_input_or_output(c: &mut CodeGenContext, io: IoDefinition, is_output: 
     }
     if !is_per_patch && c.unlinked_input(&io) {
         let pointer_type = c.m.type_pointer(StorageClass::PRIVATE, &spv_type, false);
-        let zero = c.m.constant_null(&spv_type);
-        let spv_var = c.m.variable(&pointer_type, StorageClass::PRIVATE, Some(&zero));
+        let value = unwritten_input(c, &spv_type, var_type)?;
+        let spv_var = c.m.variable(&pointer_type, StorageClass::PRIVATE, Some(&value));
         c.m.add_global_variable(&spv_var);
         if !c.inputs.try_add(io, spv_var) {
             return Err("System.ArgumentException: An item with the same key has already been added.".into());

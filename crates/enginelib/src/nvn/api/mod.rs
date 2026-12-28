@@ -20,6 +20,8 @@ mod queue;
 mod program;
 mod pools;
 mod sync;
+mod misc;
+mod unsupported;
 pub(crate) use device::*;
 pub(crate) use memory_pool::*;
 pub(crate) use command_buffer::*;
@@ -31,6 +33,8 @@ pub(crate) use queue::*;
 pub(crate) use program::*;
 pub(crate) use pools::*;
 pub(crate) use sync::*;
+pub(crate) use misc::*;
+pub(crate) use unsupported::{blend as note_blend_state, multisample as note_multisample_state};
 
 macro_rules! nvn_command_recorders {
     ($($fn_name:ident => $nvn_name:literal),+ $(,)?) => {
@@ -72,12 +76,9 @@ nvn_command_recorders! {
     hle_nvnCommandBufferDiscardColor => "nvnCommandBufferDiscardColor",
     hle_nvnCommandBufferDiscardDepthStencil => "nvnCommandBufferDiscardDepthStencil",
     hle_nvnCommandBufferDispatchCompute => "nvnCommandBufferDispatchCompute",
-    hle_nvnCommandBufferDispatchComputeIndirect => "nvnCommandBufferDispatchComputeIndirect",
     hle_nvnCommandBufferDownsample => "nvnCommandBufferDownsample",
     hle_nvnCommandBufferDownsampleTextureView => "nvnCommandBufferDownsampleTextureView",
-    hle_nvnCommandBufferDrawArraysIndirect => "nvnCommandBufferDrawArraysIndirect",
     hle_nvnCommandBufferDrawArraysInstanced => "nvnCommandBufferDrawArraysInstanced",
-    hle_nvnCommandBufferDrawElementsIndirect => "nvnCommandBufferDrawElementsIndirect",
     hle_nvnCommandBufferDrawElementsInstanced => "nvnCommandBufferDrawElementsInstanced",
     hle_nvnCommandBufferDrawTransformFeedback => "nvnCommandBufferDrawTransformFeedback",
     hle_nvnCommandBufferEndTransformFeedback => "nvnCommandBufferEndTransformFeedback",
@@ -87,8 +88,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferInsertDebugMarker => "nvnCommandBufferInsertDebugMarker",
     hle_nvnCommandBufferInsertDebugMarkerDynamic => "nvnCommandBufferInsertDebugMarkerDynamic",
     hle_nvnCommandBufferInsertDebugMarkerStatic => "nvnCommandBufferInsertDebugMarkerStatic",
-    hle_nvnCommandBufferMultiDrawArraysIndirectCount => "nvnCommandBufferMultiDrawArraysIndirectCount",
-    hle_nvnCommandBufferMultiDrawElementsIndirectCount => "nvnCommandBufferMultiDrawElementsIndirectCount",
     hle_nvnCommandBufferOverrideSubtileSize => "nvnCommandBufferOverrideSubtileSize",
     hle_nvnCommandBufferPauseTransformFeedback => "nvnCommandBufferPauseTransformFeedback",
     hle_nvnCommandBufferPopDebugGroup => "nvnCommandBufferPopDebugGroup",
@@ -122,7 +121,6 @@ nvn_command_recorders! {
     hle_nvnCommandBufferSetProgramSubroutines => "nvnCommandBufferSetProgramSubroutines",
     hle_nvnCommandBufferSetRenderEnable => "nvnCommandBufferSetRenderEnable",
     hle_nvnCommandBufferSetRenderEnableConditional => "nvnCommandBufferSetRenderEnableConditional",
-    hle_nvnCommandBufferSetSampleMask => "nvnCommandBufferSetSampleMask",
     hle_nvnCommandBufferSetShaderScratchMemory => "nvnCommandBufferSetShaderScratchMemory",
     hle_nvnCommandBufferSetStencilCullCriteria => "nvnCommandBufferSetStencilCullCriteria",
     hle_nvnCommandBufferSetStencilMask => "nvnCommandBufferSetStencilMask",
@@ -179,8 +177,7 @@ pub fn debug_table_sizes() -> String {
     let location_handles = LOCATION_HANDLES.lock().unwrap().len();
     let cmd_memory_lists = COMMAND_MEMORY.lock().unwrap().lists.len();
     let dirty_textures = DIRTY_TEXTURES.lock().unwrap().len();
-    let evicted_class = EVICTED_CLASS.lock().unwrap().len();
-    format!("snapshots {snapshots} by_storage {by_storage} pool_textures {pool_textures} command_lists {command_lists} location_handles {location_handles} cmd_memory_lists {cmd_memory_lists} dirty_textures {dirty_textures} evicted_class {evicted_class}")
+    format!("snapshots {snapshots} by_storage {by_storage} pool_textures {pool_textures} command_lists {command_lists} location_handles {location_handles} cmd_memory_lists {cmd_memory_lists} dirty_textures {dirty_textures}")
 }
 
 /// The frontend state the backend consults while it runs recorded commands (frame captures, capture/format.rs).
@@ -294,7 +291,7 @@ pub(crate) fn import_frontend(f: &crate::capture::format::Frontend) {
     *TEX_HISTORY.lock().unwrap() = Some(SnapshotHistory {
         by_gen: f.history.iter().map(|(g, t)| (*g, from_pod::<NvnTexture>(t))).collect(),
         order: f.history.iter().map(|(g, _)| *g).collect(),
-        copies: Default::default(),
+        ..SnapshotHistory::new()
     });
     TEX_GENERATION.fetch_max(f.next_gen, Relaxed);
     MAX_TEXTURE_SPAN.fetch_max(f.max_texture_span as usize, Relaxed);
@@ -357,7 +354,7 @@ pub(crate) fn export_lists(roots: &[u64]) -> Vec<(u64, Vec<crate::capture::forma
     out
 }
 
-/// Installs a command list under `handle` (capture replays); it is never evicted as dead or one-shot.
+/// Installs a command list under `handle` (capture replays); it stays.
 pub(crate) fn insert_command_list(handle: u64, ops: Vec<crate::capture::format::Op>) {
     static NAMES: std::sync::LazyLock<StdMutex<std::collections::HashMap<String, &'static str>>> =
         std::sync::LazyLock::new(Default::default);
@@ -369,16 +366,15 @@ pub(crate) fn insert_command_list(handle: u64, ops: Vec<crate::capture::format::
         })
         .collect();
     let list = std::sync::Arc::new(RecordedCommandList {
+        _textures: texture_holds(&ops),
         ops,
         summary: std::sync::OnceLock::new(),
         pass_events: std::sync::OnceLock::new(),
         recorder: None,
         recorded_frame: 0,
     });
-    let bytes = recorded_list_bytes(&list);
     let calls = list.summary().1.clone().into_boxed_slice();
-    COMMAND_LISTS.write().unwrap().insert(handle, (list, 0, LIST_CALLED, bytes, calls));
-    COMMAND_LIST_BYTES.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    COMMAND_LISTS.write().unwrap().insert(handle, (list, 0, calls));
     NEXT_COMMAND_HANDLE.fetch_max(handle + 1, std::sync::atomic::Ordering::Relaxed);
 }
 

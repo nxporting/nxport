@@ -65,9 +65,11 @@ pub fn render(ui: &Ui) {
     });
 
     (tools.frame)(ui, &st.game);
-    for id in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
+    let mut forward = Vec::new();
+    for (id, front) in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
         if let Some(i) = tools.windows.iter().position(|w| w.id == id) {
             st.open[i] = true;
+            forward.extend(front.then_some(i));
         }
     }
 
@@ -124,9 +126,9 @@ pub fn render(ui: &Ui) {
     style_editor(ui);
 
     let game = st.game;
-    for ((w, key), open) in tools.windows.iter().zip(&keys[1..]).zip(&st.open) {
+    for (i, ((w, key), open)) in tools.windows.iter().zip(&keys[1..]).zip(&st.open).enumerate() {
         if *open {
-            ui.window(key).build(|| (w.draw)(ui, &game));
+            ui.window(key).focused(forward.contains(&i)).build(|| (w.draw)(ui, &game));
         }
     }
     if st.open != st.remembered {

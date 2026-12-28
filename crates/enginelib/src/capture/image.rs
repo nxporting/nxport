@@ -299,6 +299,18 @@ pub fn to_rgba8(t: &Texels) -> Vec<u8> {
         .collect()
 }
 
+/// The alpha channel of non-integer texels as grey RGBA8 (to_rgba8 shows every pixel opaque); None when it is 1 everywhere.
+pub fn alpha_rgba8(t: &Texels) -> Option<Vec<u8>> {
+    let (px, int) = decode(t)?;
+    if int || px.iter().all(|p| p[3] == 1.0) {
+        return None;
+    }
+    Some(px.iter().flat_map(|p| {
+        let a = (p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        [a, a, a, 255]
+    }).collect())
+}
+
 /// Reference, result and their difference side by side: differing pixels red over a dimmed reference.
 pub fn diff_image(reference: &Texels, out: &Texels, tol: &Tolerance) -> (u32, u32, Vec<u8>) {
     let (w, h) = (reference.width, reference.height);

@@ -79,6 +79,8 @@ pub(super) enum Op {
     },
     Viewport(MTLViewport),
     Scissor(MTLScissorRect),
+    /// Viewports and scissors 0..16.
+    Viewports(Box<([MTLViewport; 16], [MTLScissorRect; 16])>),
     Cull(MTLCullMode),
     Clip(MTLDepthClipMode),
     Winding(MTLWinding),
@@ -114,6 +116,21 @@ pub(super) enum Op {
         base_vertex: isize,
         base_instance: usize,
     },
+    /// Draws with the records {count, instances, first, base instance} at `off` in `buf` (GPU memory).
+    DrawIndirect {
+        prim: MTLPrimitiveType,
+        buf: Buf,
+        off: usize,
+    },
+    /// Indexed: {count, instances, first index, base vertex, base instance}.
+    DrawIndexedIndirect {
+        prim: MTLPrimitiveType,
+        ty: MTLIndexType,
+        ibuf: Buf,
+        ioff: usize,
+        buf: Buf,
+        off: usize,
+    },
     PushGroup(String),
     PopGroup,
     /// Commits a command buffer whose encoders were all ended by earlier ops (see `Issuer::commit`), with its in-flight
@@ -128,6 +145,8 @@ pub(super) enum Op {
     /// Op::Use for the compute encoder.
     CUse(Retained<ProtocolObject<dyn MTLResource>>, MTLResourceUsage),
     CDispatch(MTLSize, MTLSize),
+    /// Group counts (three ints) at `off` in `buf`, threads per group.
+    CDispatchIndirect(Buf, usize, MTLSize),
     /// Tiny compute draws: continue the compute encoder a previous tiny draw left open on the same
     /// command buffer (its dispatches run in order: serial dispatch), else begin one.
     /// With `fresh`, always a new encoder: what the next dispatches read only through descriptor heaps is ordered after
@@ -180,6 +199,7 @@ unsafe fn exec(op: Op, enc: &mut Option<Enc>, cenc: &mut Option<CEnc>) {
             | Op::CSamp(..)
             | Op::CUse(..)
             | Op::CDispatch(..)
+            | Op::CDispatchIndirect(..)
             | Op::CJoin(..)
             | Op::CLinger
             | Op::Blit { .. }
@@ -270,6 +290,12 @@ unsafe fn exec(op: Op, enc: &mut Option<Enc>, cenc: &mut Option<CEnc>) {
             }
             if let Some(e) = cenc.as_ref() {
                 e.dispatchThreadgroups_threadsPerThreadgroup(groups, threads)
+            }
+            return;
+        }
+        Op::CDispatchIndirect(buf, off, threads) => {
+            if let Some(e) = cenc.as_ref() {
+                e.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&buf, off, threads)
             }
             return;
         }
@@ -370,6 +396,10 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         }
         Op::Viewport(v) => e.setViewport(v),
         Op::Scissor(r) => e.setScissorRect(r),
+        Op::Viewports(v) => {
+            e.setViewports_count(std::ptr::NonNull::from(&v.0[0]), 16);
+            e.setScissorRects_count(std::ptr::NonNull::from(&v.1[0]), 16);
+        }
         Op::Cull(m) => e.setCullMode(m),
         Op::Clip(m) => e.setDepthClipMode(m),
         Op::Winding(w) => e.setFrontFacingWinding(w),
@@ -443,10 +473,14 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
                 prim, count, ty, &buf, off, instances, base_vertex, base_instance,
             )
         }
+        Op::DrawIndirect { prim, buf, off } => e.drawPrimitives_indirectBuffer_indirectBufferOffset(prim, &buf, off),
+        Op::DrawIndexedIndirect { prim, ty, ibuf, ioff, buf, off } => {
+            e.drawIndexedPrimitives_indexType_indexBuffer_indexBufferOffset_indirectBuffer_indirectBufferOffset(prim, ty, &ibuf, ioff, &buf, off)
+        }
         Op::PushGroup(s) => e.pushDebugGroup(&NSString::from_str(&s)),
         Op::PopGroup => e.popDebugGroup(),
         Op::Begin { .. } | Op::End | Op::Commit(..) => {}
-        Op::CBegin(..) | Op::CPipeline(_) | Op::CBuf(..) | Op::CTex(..) | Op::CSamp(..) | Op::CUse(..) | Op::CDispatch(..) | Op::CJoin(..) | Op::CLinger | Op::Blit { .. } => {}
+        Op::CBegin(..) | Op::CPipeline(_) | Op::CBuf(..) | Op::CTex(..) | Op::CSamp(..) | Op::CUse(..) | Op::CDispatch(..) | Op::CDispatchIndirect(..) | Op::CJoin(..) | Op::CLinger | Op::Blit { .. } => {}
         Op::DrawJob(_) | Op::SubmitStart => {} // handled by the issuer thread's loop (never queued in inline mode)
     }
 }

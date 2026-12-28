@@ -73,6 +73,7 @@ struct Nvn {
     colors: Vec<RtRef>,
     depth: Option<RtRef>,
     viewport: (i32, i32, i32, i32),
+    viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     scissor: Option<(i32, i32, i32, i32)>,
     depth_range: (f32, f32),
     blend: [u64; 8],
@@ -109,6 +110,12 @@ struct Nvn {
     point_size: f32,
     /// nvnCommandBufferSetLineWidth.
     line_width: f32,
+    /// nvnCommandBufferSetAlphaRef.
+    alpha_ref: f32,
+    /// nvnCommandBufferSetSampleMask.
+    sample_mask: u32,
+    /// nvnCommandBufferSetDepthBounds, when enabled.
+    depth_bounds: Option<(f32, f32)>,
     /// The object the game draws (Cmd::Object), 0 where it names none (pick.rs).
     object: u64,
     /// The frame the submitted list the command is reached from was recorded in (pick.rs).
@@ -281,6 +288,8 @@ pub struct Ctx {
     pub(super) driver_key: Option<(i32, i32, i32, u64, u64, [i32; 3])>,
     /// The dispatch being recorded: its thread group counts (the compute driver constant buffer holds them).
     pub(super) dispatch_size: [i32; 3],
+    /// The indirect dispatch being recorded: where its group counts are (copied into the driver buffer when it runs).
+    pub(super) dispatch_counts: Option<(vk::Buffer, u64)>,
     pub(super) driver_hash: Option<(usize, u64)>,
     /// Advanced at every storage / uniform buffer binding.
     pub(super) storage_gen: u64,
@@ -478,6 +487,14 @@ impl Ranges {
             return false;
         }
         self.0.range(..b).next_back().is_some_and(|(_, &e)| e > a)
+    }
+}
+
+/// The graphics stages a program bind changes. A program bound with no stages named still brings all it has.
+fn bound_stages(program: usize, stages: i32) -> i32 {
+    match stages {
+        0 if program != 0 => 0x1F,
+        _ => stages & 0x1F,
     }
 }
 
@@ -736,7 +753,7 @@ impl Ctx {
         // Vertex formats the device cannot fetch (their attributes would read garbage).
         let missing: Vec<u32> = (1..=120)
             .filter(|&f| {
-                format::vertex(f).is_some_and(|(vf, _)| unsafe {
+                crate::gpu::packed_vertex::packed_integers(f).is_none() && format::vertex(f).is_some_and(|(vf, _)| unsafe {
                     !dev.instance.get_physical_device_format_properties(dev.pdev, vf).buffer_features.contains(vk::FormatFeatureFlags::VERTEX_BUFFER)
                 })
             })
@@ -774,6 +791,10 @@ impl Ctx {
                 stencil: [[0, 0], [0xFF, 0xFF], [0xFF, 0xFF]],
                 point_size: 1.0,
                 line_width: 1.0,
+                alpha_ref: 0.0,
+                sample_mask: u32::MAX,
+                // Logic operation COPY, alpha test ALWAYS (the colour state objects' defaults).
+                color_state: 3 << 8 | 8 << 13,
                 ..Default::default()
             },
             cb: vk::CommandBuffer::null(),
@@ -832,6 +853,7 @@ impl Ctx {
             driver_scratch: Vec::new(),
             driver_key: None,
             dispatch_size: [0; 3],
+            dispatch_counts: None,
             driver_hash: None,
             storage_gen: 0,
             uniform_gen: 0,
@@ -1440,11 +1462,13 @@ impl Ctx {
         // most draws, mostly the same as before.
         let st = &self.st;
         let changed = match c {
+            // The alpha test is off without colour targets.
+            Cmd::SetRenderTargets { colors, .. } => st.colors.is_empty() != colors.is_empty(),
             Cmd::SetDepthClamp(e) => st.depth_clamp != *e,
             Cmd::SetProvokingVertexLast(last) => st.first_provokes == *last,
             Cmd::SetPrimitiveRestart { enable, index } => st.prim_restart != enable.then_some(*index),
             Cmd::BindProgram { program, stages } => {
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 st.stage_programs.iter().enumerate().any(|(i, p)| graphics & (1 << i) != 0 && p != program)
             }
             Cmd::BindVertexAttribState(a) => st.attribs != **a,
@@ -1456,6 +1480,9 @@ impl Ctx {
             Cmd::BindPolygonState(p) => st.polygon != *p,
             Cmd::BindMultisampleState(m) => st.multisample != *m,
             Cmd::SetPointSize(s) => st.point_size != *s,
+            Cmd::SetAlphaRef(r) => st.alpha_ref != *r,
+            Cmd::SetSampleMask(m) => st.sample_mask != *m,
+            Cmd::SetDepthBounds { enable, min, max } => st.depth_bounds != enable.then_some((*min, *max)),
             _ => false,
         };
         if changed {
@@ -1465,6 +1492,9 @@ impl Ctx {
             Cmd::SetViewport { .. }
                 | Cmd::SetScissor { .. }
                 | Cmd::SetDepthRange { .. }
+                | Cmd::SetViewports { .. }
+                | Cmd::SetScissors { .. }
+                | Cmd::SetDepthRanges { .. }
                 | Cmd::SetStencilValue { .. }
                 | Cmd::SetBlendColor(_)
                 | Cmd::SetPolygonOffset { .. }
@@ -1492,7 +1522,20 @@ impl Ctx {
             Cmd::ClearDepthStencil { depth, depth_mask, stencil, stencil_mask } => {
                 self.clear_depth(*depth, *depth_mask, *stencil, *stencil_mask)
             }
-            Cmd::SetViewport { x, y, w, h } => self.st.viewport = (*x, *y, *w, *h),
+            Cmd::SetViewport { x, y, w, h } => {
+                self.st.viewport = (*x, *y, *w, *h);
+                crate::nvn::viewports::whole(&mut self.st.viewports);
+            }
+            Cmd::SetViewports { .. } | Cmd::SetScissors { .. } | Cmd::SetDepthRanges { .. } => {
+                match crate::nvn::viewports::apply(&mut self.st.viewports, c) {
+                    Some(Cmd::SetViewport { x, y, w, h }) => self.st.viewport = (x, y, w, h),
+                    Some(Cmd::SetScissor { x, y, w, h }) => self.st.scissor = Some((x, y, w, h)),
+                    Some(Cmd::SetDepthRange { near, far }) => self.st.depth_range = (near, far),
+                    _ => {}
+                }
+                // A pipeline has one viewport or all.
+                self.pipe_gen += 1;
+            }
             Cmd::SetScissor { x, y, w, h } => self.st.scissor = Some((*x, *y, *w, *h)),
             Cmd::SetDepthRange { near, far } => self.st.depth_range = (*near, *far),
             Cmd::SetStencilValue { kind, faces, value } => {
@@ -1520,7 +1563,7 @@ impl Ctx {
                 if stages & 0x20 != 0 {
                     self.st.compute_program = *program;
                 }
-                let graphics = if *stages == 0 { 0x1F } else { stages & 0x1F };
+                let graphics = bound_stages(*program, *stages);
                 if graphics != 0 {
                     self.st.program = *program;
                     for (i, p) in self.st.stage_programs.iter_mut().enumerate() {
@@ -1530,7 +1573,20 @@ impl Ctx {
                     }
                 }
             }
-            Cmd::DispatchCompute { x, y, z } => self.dispatch(*x, *y, *z),
+            Cmd::DispatchCompute { x, y, z } => self.dispatch(*x, *y, *z, None),
+            Cmd::DispatchComputeIndirect { addr } => self.dispatch(0, 0, 0, Some(*addr)),
+            Cmd::DrawArraysIndirect { mode, addr, .. } => {
+                self.draw(*mode, Draw::Indirect { index: None, args: *addr, count: 0, max: 1, stride: 16 }, 0, 1)
+            }
+            Cmd::DrawElementsIndirect { mode, index_type, index_addr, addr, .. } => {
+                self.draw(*mode, Draw::Indirect { index: Some((*index_type, *index_addr)), args: *addr, count: 0, max: 1, stride: 20 }, 0, 1)
+            }
+            Cmd::MultiDrawIndirectCount(m) => self.draw(
+                m.mode,
+                Draw::Indirect { index: m.index, args: m.addr, count: m.count_addr, max: m.max, stride: m.stride },
+                0,
+                1,
+            ),
             Cmd::DrawTexture { handle, dst, src } => self.draw_texture(*handle, *dst, *src),
             Cmd::CopyBufferToBuffer { .. }
             | Cmd::ClearBuffer { .. }
@@ -1559,7 +1615,12 @@ impl Ctx {
                     self.st.blend[target] = *b;
                 }
             }
-            Cmd::BindColorState(c) => self.st.color_state = *c,
+            Cmd::BindColorState(c) => {
+                if (*c >> 8) & 0x1F != 3 && !self.dev.logic_op {
+                    self.warn("the colour state's logic operation is not applied: the device has no logic operations");
+                }
+                self.st.color_state = *c;
+            }
             Cmd::BindChannelMaskState(m) => self.st.channel_mask = Some(*m),
             Cmd::BindDepthStencilState(d) => self.st.depth_stencil = Some(*d),
             Cmd::BindPolygonState(p) => self.st.polygon = *p,
@@ -1658,9 +1719,9 @@ impl Ctx {
                 write_report(*addr, *value as u64, crate::platform::clock::now_ns())
             }
             Cmd::ReportCounter { counter, addr } => {
-                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) reports the time (the CPU's now; the GPU's, once the
-                // work before it is done, replaces it when the submit completed: gpu_clock.rs), TIMESTAMP_TOP (0x10) zero (games
-                // reset the markers of conditional rendering with it). ZCULL_STATS (0xF) has no timestamp.
+                // SAMPLES_PASSED (1): occlusion queries. TIMESTAMP (0) and TIMESTAMP_TOP (0x10) count nothing (games
+                // reset the markers of conditional rendering with the zero). TIMESTAMP's time is the CPU's now, which the GPU's,
+                // once the work before it is done, replaces when the submit completed (gpu_clock.rs). ZCULL_STATS (0xF) has no timestamp.
                 if *counter == 1 {
                     self.occlusion_report(*addr);
                 } else {
@@ -1668,7 +1729,7 @@ impl Ctx {
                     self.ubo_epoch += 1;
                     let a = report_overwriting(self.ubo_epoch, *addr);
                     self.ubo_wrote(a, 16);
-                    write_report(*addr, if *counter == 0 { now } else { 0 }, if *counter == 0xF { 0 } else { now });
+                    write_report(*addr, 0, if *counter == 0xF { 0 } else { now });
                     if *counter == 0 && a != 0 {
                         let q = self.marks.report(a, now);
                         self.mark(vk::PipelineStageFlags::BOTTOM_OF_PIPE, q);
@@ -1680,7 +1741,15 @@ impl Ctx {
             Cmd::ResetCounter { counter: 1 } => self.occlusion_reset(),
             Cmd::SetPointSize(s) => self.st.point_size = *s,
             Cmd::SetLineWidth(w) => self.st.line_width = *w,
-            Cmd::ResetCounter { .. } | Cmd::SetDepthBounds { .. } => {}
+            Cmd::SetAlphaRef(r) => self.st.alpha_ref = *r,
+            Cmd::SetSampleMask(m) => self.st.sample_mask = *m,
+            Cmd::SetDepthBounds { enable, min, max } => {
+                if *enable && !self.dev.depth_bounds {
+                    self.warn("the depth bounds test is not applied: the device has no depth bounds test (MoltenVK has none)");
+                }
+                self.st.depth_bounds = enable.then_some((*min, *max));
+            }
+            Cmd::ResetCounter { .. } => {}
             other => {
                 // Once per kind (formatting the command for every occurrence would cost every frame).
                 if self.unimplemented_kinds.insert(std::mem::discriminant(other)) {
@@ -1719,7 +1788,7 @@ impl Ctx {
         let image = img.image;
         let all_of_it = img.levels == 1 && img.layers == 1 && img.extent.depth == 1;
         let target = (desc, all_of_it, extent);
-        let view = Textures::view(&self.dev, img, ty, fmt, level, 1, layer, 1, [2, 3, 4, 5], false)?;
+        let view = Textures::view(&self.dev, img, ty, fmt, level, 1, layer, 1, [2, 3, 4, 5], None)?;
         self.last_target = Some(target);
         self.last_sub = (level, layer);
         Some((t, view, fmt, extent, samples, image))
@@ -2288,7 +2357,7 @@ impl Ctx {
         }
         let p = self.bc_proxies.get_mut(&key).unwrap();
         let (extent, samples, image) = ((p.extent.width, p.extent.height), p.samples, p.image);
-        let v = Textures::view(&self.dev, p, vk::ImageViewType::TYPE_2D, fmt, 0, 1, r.layer as u32, 1, [2, 3, 4, 5], false)?;
+        let v = Textures::view(&self.dev, p, vk::ImageViewType::TYPE_2D, fmt, 0, 1, r.layer as u32, 1, [2, 3, 4, 5], None)?;
         Some((*t, v, fmt, extent, samples, image))
     }
 
@@ -2474,6 +2543,9 @@ impl Ctx {
 enum Draw {
     Arrays { first: i32, count: i32 },
     Elements { index_type: i32, count: i32, addr: u64, base_vertex: i32 },
+    /// Parameters in GPU memory: `count` is the address of the draw count of a multi-draw (0: one draw), `index` the index
+    /// type and the address of the index buffer.
+    Indirect { index: Option<(i32, u64)>, args: u64, count: u64, max: i32, stride: i64 },
 }
 
 
