@@ -37,6 +37,8 @@ pub(crate) struct PipeJob {
     pub(crate) batched: bool,
     /// Build the argument-buffer variant (ab_<entry> functions, --arg-buffers).
     pub(crate) args: bool,
+    /// The binding slots of each stage (vertex, fragment) whose sampler border is emulated in the shader.
+    pub(crate) borders: [u32; 2],
 }
 
 pub(crate) enum AsyncPipe {
@@ -262,6 +264,7 @@ pub(crate) fn build_job(j: &PipeJob) -> Option<Retained<ProtocolObject<dyn objc2
         j.blend_color,
         j.batched,
         j.args,
+        j.borders,
     )
 }
 
@@ -337,7 +340,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
     if e.tiny {
         queue_tiny(vs, fs, &l.attr_descs, e.depth_gl, point_size, &color_pfs);
     }
-    let a2c = e.nvn.as_ref().is_some_and(|n| n.samples > 1 && n.multisample & 3 == 3);
+    let a2c = e.nvn.as_ref().is_some_and(|n| n.samples > 1 && n.multisample & 2 != 0);
     let color_state = e.color_state | (a2c as u32) << 31;
     let key = pipeline_key(
         point_size,
@@ -354,6 +357,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         &l.streams_eff,
         e.nvn.as_ref().map_or(1, |n| n.samples),
         0.0,
+        [0, 0],
     );
     let slot = {
         let mut m = ASYNC_SLOTS.get_or_init(Default::default).lock().unwrap();
@@ -382,6 +386,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         blend_color: [0.0; 4],
         batched: false,
         args: false,
+        borders: [0, 0],
     };
     push_job(SendJob(job, slot), true);
     true
@@ -519,8 +524,14 @@ pub(crate) fn record_pipeline(
     depth_gl: bool,
     blends: &[u64; 8],
     tiny: bool,
+    borders: [u32; 2],
 ) {
-    // Entries carry the alpha test function but not its reference: a draw with one is not listed.
+    // Entries carry no sampler border masks and no shader logic operation: a draw with either is not listed (a listed
+    // pipeline would be the plain one). They carry the alpha test function but not its reference: a draw with one is not
+    // listed either.
+    if borders != [0, 0] || shader_logic_op(p.color_state, &p.color_pfs, fs).is_some() {
+        return;
+    }
     if fs.is_some_and(|f| f.colors.contains(&0)) && (1..=7).contains(&((p.color_state >> 13) & 0xF)) {
         return;
     }
@@ -605,6 +616,7 @@ pub(crate) fn pipeline_key(
     streams_eff: &[u64],
     samples: u32,
     alpha_ref: f32,
+    borders: [u32; 2],
 ) -> smallvec::SmallVec<[u64; 64]> {
     // Only the state build_translated_pipeline reads: targets without a format take none, blend factors and equations
     // (bits 4..35) count where blending is enabled, write masks for the outputs the fragment shader writes. Draws that
@@ -638,6 +650,12 @@ pub(crate) fn pipeline_key(
     ];
     key.extend(color_pfs.iter().map(|p| p.0 as u64));
     key.extend(bl);
+    // The binding slots whose sampler border the stages emulate (function constant 80).
+    if borders != [0, 0] {
+        key.push(0xB0DE);
+        key.push(borders[0] as u64);
+        key.push(borders[1] as u64);
+    }
     for (loc, fmt, buf, off, _) in attr_descs {
         key.extend([*loc as u64, fmt.0 as u64, *buf as u64, *off as u64]);
     }
@@ -672,6 +690,59 @@ fn specialised<E>(
     Ok(f)
 }
 
+/// NVN's logic ops: COPY (the default: none), CLEAR and NOOP (blends, set where the blend state is built).
+const LOGIC_OP_COPY: i32 = 3;
+/// The color kind a fragment function constant takes for an 8-bit unorm target that applies a logic op in the shader.
+const KIND_LOGIC_UNORM8: i32 = 3;
+
+fn is_unorm8(pf: MTLPixelFormat) -> bool {
+    matches!(pf, MTLPixelFormat::RGBA8Unorm | MTLPixelFormat::BGRA8Unorm)
+}
+
+fn srgb_format(pf: MTLPixelFormat) -> bool {
+    matches!(
+        pf,
+        MTLPixelFormat::RGBA8Unorm_sRGB | MTLPixelFormat::BGRA8Unorm_sRGB | MTLPixelFormat::R8Unorm_sRGB | MTLPixelFormat::RG8Unorm_sRGB
+    )
+}
+
+fn float_format(pf: MTLPixelFormat) -> bool {
+    matches!(
+        pf,
+        MTLPixelFormat::R16Float
+            | MTLPixelFormat::RG16Float
+            | MTLPixelFormat::RGBA16Float
+            | MTLPixelFormat::R32Float
+            | MTLPixelFormat::RG32Float
+            | MTLPixelFormat::RGBA32Float
+            | MTLPixelFormat::RG11B10Float
+            | MTLPixelFormat::RGB9E5Float
+    )
+}
+
+/// The logic op (NVN value) a draw applies in its fragment shader: set in the color state, not COPY, and a written target
+/// that needs the shader (integer formats: every op; 8-bit unorm: the ops that are not blends, CLEAR and NOOP). Float
+/// targets take no logic op.
+fn shader_logic_op(color_state: u32, color_pfs: &[MTLPixelFormat], fs: Option<&CachedStage>) -> Option<i32> {
+    let op = ((color_state >> 8) & 31) as i32;
+    if op == LOGIC_OP_COPY {
+        return None;
+    }
+    let blend = matches!(op, 0 | 5);
+    let needed = fs?.colors.iter().any(|&loc| {
+        let pf = color_pfs.get(loc as usize).copied().unwrap_or(MTLPixelFormat::Invalid);
+        pf != MTLPixelFormat::Invalid && (pf_kind(pf) != 0 || (is_unorm8(pf) && !blend))
+    });
+    if needed && !fs?.logic_code {
+        warn_once(
+            format!("logic-op-stage-{}", fs?.entry),
+            format!("fragment stage {} has no logic operation code (shader cache built before it): drawn as COPY", fs?.entry),
+        );
+        return None;
+    }
+    needed.then_some(op)
+}
+
 pub(crate) fn pipeline_descriptor(
     device: &super::Device,
     lib: &ShaderLibs,
@@ -692,6 +763,7 @@ pub(crate) fn pipeline_descriptor(
     samples: u32,
     batched: bool,
     args: bool,
+    borders: [u32; 2],
 ) -> Option<Retained<MTLRenderPipelineDescriptor>> {
 
     let set_int = |cv: &MTLFunctionConstantValues, id: usize, v: i32| unsafe {
@@ -702,6 +774,13 @@ pub(crate) fn pipeline_descriptor(
         );
     };
 
+    let set_uint = |cv: &MTLFunctionConstantValues, id: usize, v: u32| unsafe {
+        cv.setConstantValue_type_atIndex(
+            std::ptr::NonNull::new(&v as *const u32 as *mut libc::c_void).unwrap(),
+            MTLDataType::UInt,
+            id,
+        );
+    };
     let vcv = MTLFunctionConstantValues::new();
     for (loc, _, _, _, kind) in attrs {
         set_int(&vcv, *loc as usize, *kind);
@@ -729,6 +808,10 @@ pub(crate) fn pipeline_descriptor(
     // constant buffer and stays as it is.
     let mut vkey: Vec<(usize, u32)> = attrs.iter().map(|&(loc, _, _, _, kind)| (loc as usize, kind as u32)).collect();
     vkey.extend([(40, depth_gl as u32), (41, y_negate as u32), (42, point_size.to_bits())]);
+    if borders[0] != 0 {
+        set_uint(&vcv, 80, borders[0]);
+        vkey.push((80, borders[0]));
+    }
     let vres = if batched {
         specialised(format!("tb_{}", vs.entry), vkey, || lib.kernel(&vs.entry, &format!("tb_{}", vs.entry), &vcv))
     } else if args {
@@ -782,13 +865,23 @@ pub(crate) fn pipeline_descriptor(
     if let Some(fs) = fs {
         let fcv = MTLFunctionConstantValues::new();
         let mut fkey: Vec<(usize, u32)> = Vec::new();
+        let logic = shader_logic_op(color_state, color_pfs, Some(fs));
         for &loc in &fs.colors {
             let pf = color_pfs
                 .get(loc as usize)
                 .copied()
                 .unwrap_or(MTLPixelFormat::Invalid);
-            set_int(&fcv, 32 + loc as usize, pf_kind(pf));
-            fkey.push((32 + loc as usize, pf_kind(pf) as u32));
+            let kind = if logic.is_some() && is_unorm8(pf) { KIND_LOGIC_UNORM8 } else { pf_kind(pf) };
+            set_int(&fcv, 32 + loc as usize, kind);
+            fkey.push((32 + loc as usize, kind as u32));
+        }
+        if let Some(op) = logic {
+            set_int(&fcv, 82, op);
+            fkey.push((82, op as u32));
+        }
+        if borders[1] != 0 {
+            set_uint(&fcv, 80, borders[1]);
+            fkey.push((80, borders[1]));
         }
         // The alpha test (only alpha_test.rs's stages read the constants).
         let alpha_func = (color_state >> 13) & 0xF;
@@ -936,15 +1029,17 @@ pub(crate) fn pipeline_descriptor(
             let blend = blends[i];
             let ca = desc.colorAttachments().objectAtIndexedSubscript(i);
             ca.setPixelFormat(*pf);
-            // A logic operation other than COPY replaces blending. Metal has none: CLEAR and NOOP are blends (exact), the
-            // others need the destination's bits in the shader.
+            // A logic operation other than COPY turns blending off for every target. It applies to targets that are not
+            // sRGB or floating point (those get the fragment's color as it is). Metal has none: CLEAR and NOOP are
+            // blends (exact), the others need the destination's bits in the shader.
             let logic = (color_state >> 8) & 0x1F;
             let blendable = pf_kind(*pf) == 0;
-            let logic_blend = blendable && matches!(logic, 0 | 5);
-            if logic != 3 && !logic_blend {
+            let exempt = float_format(*pf) || srgb_format(*pf);
+            let logic_blend = blendable && !exempt && matches!(logic, 0 | 5);
+            if logic != 3 && !exempt && !logic_blend && blendable && !is_unorm8(*pf) {
                 warn_once(
                     format!("logic-op-{logic}"),
-                    format!("logic operation {logic} is not applied on Metal (only CLEAR and NOOP, on non-integer targets, are blends)"),
+                    format!("logic operation {logic} is not applied on Metal (only integer and 8-bit unorm targets take the others)"),
                 );
             }
             let blending = logic == 3 && blendable && (color_state >> i) & 1 != 0;

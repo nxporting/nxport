@@ -44,6 +44,8 @@ pub struct Dev {
     /// implementations (MoltenVK) need 4 and no; desktop drivers neither (1, yes).
     pub vertex_align: u32,
     pub beyond_stride: bool,
+    /// Whether vertex attributes of 10, 10, 10 and 2 bit integers can be fetched, unsigned and signed.
+    pub packed_vertex_integers: [bool; 2],
     /// Apple GPUs (MoltenVK): discarding fragment stages write their depth (sass2spv::accessor::Host::discard_writes_depth).
     pub discard_writes_depth: bool,
     /// Tile-based GPUs (MoltenVK): a draw may sample an attachment of its own pass begun after the last texture barrier:
@@ -60,6 +62,7 @@ pub struct Dev {
     /// Logic operations and the depth bounds test (device features).
     pub logic_op: bool,
     pub depth_bounds: bool,
+    pub multi_viewport: bool,
     /// Fewest swapchain images: 3 on MoltenVK, whose image is acquirable again once its present's command buffer completes
     /// but whose drawable is let go only once on screen: with 2 images and its own submit thread an image comes back
     /// still holding a presented drawable ("addPresentedHandler cannot be called after drawable has been presented"),
@@ -542,6 +545,9 @@ impl Dev {
             let mut port = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
             let has_portability = has(&dev_exts, portability);
             let (mut vertex_align, mut beyond_stride) = (1, true);
+            let packed_vertex_integers = [vk::Format::A2B10G10R10_UINT_PACK32, vk::Format::A2B10G10R10_SINT_PACK32].map(|f| {
+                instance.get_physical_device_format_properties(pdev, f).buffer_features.contains(vk::FormatFeatureFlags::VERTEX_BUFFER)
+            });
             if has_portability {
                 let mut q = vk::PhysicalDeviceFeatures2::default().push_next(&mut port);
                 instance.get_physical_device_features2(pdev, &mut q);
@@ -694,6 +700,7 @@ impl Dev {
                 },
                 vertex_align,
                 beyond_stride,
+                packed_vertex_integers,
                 discard_writes_depth: has_portability,
                 feedback_in_place: has_portability,
                 link_varyings: true,
@@ -701,6 +708,7 @@ impl Dev {
                 draw_indirect_count: q12.draw_indirect_count != 0,
                 logic_op: supported.logic_op != 0,
                 depth_bounds: supported.depth_bounds != 0,
+                multi_viewport: supported.multi_viewport != 0,
                 min_swapchain_images: if has_portability { 3 } else { 2 },
                 precise_occlusion: supported.occlusion_query_precise != 0,
                 cmd_pool,

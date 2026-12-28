@@ -167,6 +167,15 @@ pub unsafe fn ensure_committed(addr: usize, len: usize) {
     imp::ensure_committed(addr, len)
 }
 
+/// Remembers which pages of the reservation [base, base + len) are committed, for readable_len to answer from. For the
+/// guest's reservations, before anything of them is committed. Its guarded pages open at a read.
+/// # Safety
+/// The range is a whole reservation of the caller's, released with release.
+#[cfg(windows)]
+pub unsafe fn keep_committed(base: usize, len: usize) {
+    imp::keep_committed(base, len)
+}
+
 /// Returns committed pages [addr, addr + size) of a reservation to the reserved state: inaccessible, their memory given
 /// back, committable again.
 /// # Safety

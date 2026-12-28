@@ -350,6 +350,9 @@ pub fn path_for(out_dir: &Path, name: &str) -> PathBuf {
 }
 
 fn sanitize(name: &str) -> String {
+    if cfg!(windows) {
+        return crate::winapp::file_name(name);
+    }
     name.replace([':', '/'], " -")
 }
 

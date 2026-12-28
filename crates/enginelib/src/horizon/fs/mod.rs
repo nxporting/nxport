@@ -86,10 +86,12 @@ fn save_root() -> &'static str {
 // nn::fs Results (module 2): raw = module | (description << 9).
 const RESULT_PATH_NOT_FOUND: i32 = 0x202; // 2002-0001
 const RESULT_PATH_ALREADY_EXISTS: i32 = 0x402; // 2002-0002
+const RESULT_TARGET_LOCKED: i32 = 2 | (7 << 9); // 2002-0007
 const RESULT_DIRECTORY_NOT_EMPTY: i32 = 0x1002; // 2002-0008
 const RESULT_TARGET_NOT_FOUND: i32 = 2 | (1002 << 9); // 2002-1002
 const RESULT_USABLE_SPACE_NOT_ENOUGH: i32 = 2 | (30 << 9); // 2002-0030
 const RESULT_DATA_CORRUPTED: i32 = 2 | (4000 << 9); // 2002-4000
+const RESULT_UNEXPECTED: i32 = 2 | (5000 << 9); // 2002-5000
 
 /// Every mount name the game has mounted and not unmounted (nn::fs::IsMounted). The routing tables below are kept
 /// separately: a path under a name stays resolvable after an unmount.
@@ -179,12 +181,21 @@ fn is_save_path(guest_path: &str) -> bool {
         || extra_mount_of(guest_path).is_some()
 }
 
+/// The Result of a host file error. PathNotFound only where the path is not there: a game takes it as leave to create the
+/// file anew.
 fn errno_to_result(err: &std::io::Error) -> i32 {
+    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION: another program has the file open.
+    #[cfg(windows)]
+    if matches!(err.raw_os_error(), Some(32 | 33)) {
+        return RESULT_TARGET_LOCKED;
+    }
     match err.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => RESULT_PATH_NOT_FOUND,
         std::io::ErrorKind::AlreadyExists => RESULT_PATH_ALREADY_EXISTS,
         std::io::ErrorKind::DirectoryNotEmpty => RESULT_DIRECTORY_NOT_EMPTY,
-        std::io::ErrorKind::StorageFull => RESULT_USABLE_SPACE_NOT_ENOUGH,
-        _ => RESULT_PATH_NOT_FOUND,
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded | std::io::ErrorKind::FileTooLarge => RESULT_USABLE_SPACE_NOT_ENOUGH,
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy | std::io::ErrorKind::ReadOnlyFilesystem => RESULT_TARGET_LOCKED,
+        _ => RESULT_UNEXPECTED,
     }
 }
 
@@ -712,10 +723,13 @@ pub unsafe extern "C" fn flush_file(handle: u64) -> i32 {
             _ => None,
         }
     };
-    if let Some(f) = file {
-        let _ = f.sync_all();
+    match file.map(|f| f.sync_all()) {
+        Some(Err(e)) => {
+            eprintln!("[-] HLE: nn::fs::FlushFile on handle {handle}: {e}");
+            errno_to_result(&e)
+        }
+        _ => 0,
     }
-    0
 }
 
 #[no_mangle]
@@ -738,3 +752,22 @@ pub unsafe extern "C" fn set_file_size(handle: u64, size: i64) -> i32 {
 
 #[no_mangle]
 pub(crate) unsafe extern "C" fn set_priority_on_current_thread(_prio: i32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file that is there but cannot be opened is locked, not missing.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_permission_is_not_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("nxport_fs_locked_{}", std::process::id()));
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0)).unwrap();
+        let locked = std::fs::File::open(&path).map(|_| 0).unwrap_or_else(|e| errno_to_result(&e));
+        std::fs::remove_file(&path).unwrap();
+        let missing = std::fs::File::open(&path).map(|_| 0).unwrap_or_else(|e| errno_to_result(&e));
+        assert_eq!((locked, missing), (RESULT_TARGET_LOCKED, RESULT_PATH_NOT_FOUND));
+    }
+}

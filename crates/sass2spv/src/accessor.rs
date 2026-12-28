@@ -79,6 +79,13 @@ pub const TEXTURE_HEAP_HANDLES: i32 = 0xd60;
 /// 0..LOD_BIAS_SLOTS, which Metal sampler states cannot carry. Every sample adds its slot's value (msl/tex.rs).
 pub const LOD_BIAS_OFFSET: i32 = 0xf80;
 pub const LOD_BIAS_SLOTS: i32 = 32;
+/// The sampler border colors the shader applies itself (Metal has three fixed ones): per binding slot 0..LOD_BIAS_SLOTS,
+/// BORDER_STRIDE bytes at BORDER_OFFSET: the RGBA color (f32), then a mode word: bits 0..2 the axes with a border wrap mode,
+/// bit 3 minification and bit 4 magnification are linear, bits 5..6 the mip filter (0 none, 1 nearest, 2 linear).
+pub const BORDER_OFFSET: i32 = 0x1000;
+pub const BORDER_STRIDE: i32 = 32;
+/// Size of the driver constant buffer the engine writes.
+pub const DRIVER_CBUF_SIZE: i32 = BORDER_OFFSET + LOD_BIAS_SLOTS * BORDER_STRIDE;
 
 impl Default for Host {
     fn default() -> Self {

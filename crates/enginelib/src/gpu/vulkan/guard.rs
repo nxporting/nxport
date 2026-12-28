@@ -623,9 +623,11 @@ pub(super) fn holds(addr: usize) -> bool {
 
 /// After submit `fence` (and when guest-main's wait for it returns early): release the previous ranges and protect
 /// what submits up to `fence` that are still running read.
-pub(super) fn protect(fence: u64) {
+/// False when that is more than the table holds: nothing is protected, and the fence must wait for the work.
+#[must_use]
+pub(super) fn protect(fence: u64) -> bool {
     if !enabled() {
-        return;
+        return true;
     }
     let t0 = std::time::Instant::now();
     let mut records = RECORDS.lock().unwrap();
@@ -642,7 +644,6 @@ pub(super) fn protect(fence: u64) {
     records.retain(|r| r.2 > completed);
     let mut reads: Vec<(usize, usize, u64)> = records.iter().filter(|r| !r.3 && r.2 <= fence).map(|r| (r.0, r.1, r.2)).collect();
     let mut writes: Vec<(usize, usize)> = records.iter().filter(|r| r.3).map(|r| (r.0, r.1)).collect();
-    records.retain(|r| r.3 || r.2 > fence);
     reads.sort_unstable();
     writes.sort_unstable();
     let mut merged: Vec<(usize, usize, u64)> = Vec::with_capacity(reads.len());
@@ -680,10 +681,11 @@ pub(super) fn protect(fence: u64) {
     if ranges.len() > SLOTS {
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, Ordering::Relaxed) {
-            println!("[!] write guard: {} ranges in one frame, {SLOTS} guarded; the rest stay unguarded (once)", ranges.len());
+            println!("[!] write guard: {} ranges in one frame, {SLOTS} fit; such frames wait for the GPU (once)", ranges.len());
         }
-        ranges.truncate(SLOTS);
+        return false;
     }
+    records.retain(|r| r.3 || r.2 > fence);
     if trap_on() {
         let pending: Vec<(usize, usize, u64)> = {
             let mut x = EXACT.lock().unwrap();
@@ -721,6 +723,7 @@ pub(super) fn protect(fence: u64) {
     PAGES.fetch_add(pages as u64, Ordering::Relaxed);
     PROTECT_US.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
     log_stats();
+    true
 }
 
 /// The fence waited fully: release whatever is still held.

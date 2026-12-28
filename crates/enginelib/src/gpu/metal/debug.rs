@@ -737,7 +737,13 @@ pub(super) fn write_ppm_raw(raw: &[u8], w: usize, h: usize, bgra: bool, path: &s
     let _ = std::fs::write(path, out);
 }
 
+/// A presented texture of the game's: bottom-up in memory for NVN's LOWER_LEFT window origin (see present).
 pub(super) fn dump_ppm(tex: &Tex, path: &str) {
+    write_ppm(tex, path, crate::nvn::api::window_origin_mode() == 0);
+}
+
+/// `flip`: the texture's first row is the bottom of the screen.
+pub(super) fn write_ppm(tex: &Tex, path: &str, flip: bool) {
     let (w, h) = (tex.width(), tex.height());
     let mut raw = vec![0u8; w * h * 4];
     let region = MTLRegion {
@@ -761,8 +767,7 @@ pub(super) fn dump_ppm(tex: &Tex, path: &str) {
         MTLPixelFormat::BGRA8Unorm | MTLPixelFormat::BGRA8Unorm_sRGB
     );
     let mut out = format!("P6\n{} {}\n255\n", w, h).into_bytes();
-    // Rows as the screen shows them: bottom-up in memory for NVN's LOWER_LEFT window origin (see present).
-    let flip = crate::nvn::api::window_origin_mode() == 0;
+    // Rows as the screen shows them.
     for y in 0..h {
         let row = if flip { h - 1 - y } else { y };
         for px in raw[row * w * 4..(row + 1) * w * 4].chunks_exact(4) {

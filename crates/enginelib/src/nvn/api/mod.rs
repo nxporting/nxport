@@ -177,20 +177,18 @@ pub fn debug_table_sizes() -> String {
     let location_handles = LOCATION_HANDLES.lock().unwrap().len();
     let cmd_memory_lists = COMMAND_MEMORY.lock().unwrap().lists.len();
     let dirty_textures = DIRTY_TEXTURES.lock().unwrap().len();
-    let evicted_class = EVICTED_CLASS.lock().unwrap().len();
-    format!("snapshots {snapshots} by_storage {by_storage} pool_textures {pool_textures} command_lists {command_lists} location_handles {location_handles} cmd_memory_lists {cmd_memory_lists} dirty_textures {dirty_textures} evicted_class {evicted_class}")
+    format!("snapshots {snapshots} by_storage {by_storage} pool_textures {pool_textures} command_lists {command_lists} location_handles {location_handles} cmd_memory_lists {cmd_memory_lists} dirty_textures {dirty_textures}")
 }
 
 /// The frontend state the backend consults while it runs recorded commands (frame captures, capture/format.rs).
 pub(crate) fn export_frontend() -> crate::capture::format::Frontend {
     use crate::capture::format::{pod_bytes, PoolTexture};
     use std::sync::atomic::Ordering::Relaxed;
-    let flags = MEMORY_POOL_FLAGS.lock().unwrap().clone();
     let pools = MEMORY_POOLS
         .lock()
         .unwrap()
         .iter()
-        .map(|(&b, &s)| (b as u64, s as u64, flags.get(&b).copied().unwrap_or(0)))
+        .map(|(&(b, std::cmp::Reverse(s)), p)| (b as u64, s as u64, p.flags))
         .collect();
     let virtual_maps = VIRTUAL_MAPS.lock().unwrap().iter().map(|&(v, s, p)| (v as u64, s as u64, p as u64)).collect();
     // Stand-in copies (resolve_texture_ref, lookup_pool_texture) are host objects of this process: a replay makes its own.
@@ -265,10 +263,8 @@ pub(crate) fn import_frontend(f: &crate::capture::format::Frontend) {
     use std::sync::atomic::Ordering::Relaxed;
     {
         let mut pools = MEMORY_POOLS.lock().unwrap();
-        let mut flags = MEMORY_POOL_FLAGS.lock().unwrap();
-        for &(b, s, fl) in &f.pools {
-            pools.insert(b as usize, s as usize);
-            flags.insert(b as usize, fl);
+        for &(b, s, flags) in &f.pools {
+            pools.insert((b as usize, std::cmp::Reverse(s as usize)), memory_pool::Pool { flags, order: 0 });
         }
     }
     *VIRTUAL_MAPS.lock().unwrap() = f.virtual_maps.iter().map(|&(v, s, p)| (v as usize, s as usize, p as usize)).collect();
@@ -295,7 +291,7 @@ pub(crate) fn import_frontend(f: &crate::capture::format::Frontend) {
     *TEX_HISTORY.lock().unwrap() = Some(SnapshotHistory {
         by_gen: f.history.iter().map(|(g, t)| (*g, from_pod::<NvnTexture>(t))).collect(),
         order: f.history.iter().map(|(g, _)| *g).collect(),
-        copies: Default::default(),
+        ..SnapshotHistory::new()
     });
     TEX_GENERATION.fetch_max(f.next_gen, Relaxed);
     MAX_TEXTURE_SPAN.fetch_max(f.max_texture_span as usize, Relaxed);
@@ -358,7 +354,7 @@ pub(crate) fn export_lists(roots: &[u64]) -> Vec<(u64, Vec<crate::capture::forma
     out
 }
 
-/// Installs a command list under `handle` (capture replays); it is never evicted as dead or one-shot.
+/// Installs a command list under `handle` (capture replays); it stays.
 pub(crate) fn insert_command_list(handle: u64, ops: Vec<crate::capture::format::Op>) {
     static NAMES: std::sync::LazyLock<StdMutex<std::collections::HashMap<String, &'static str>>> =
         std::sync::LazyLock::new(Default::default);
@@ -370,16 +366,15 @@ pub(crate) fn insert_command_list(handle: u64, ops: Vec<crate::capture::format::
         })
         .collect();
     let list = std::sync::Arc::new(RecordedCommandList {
+        _textures: texture_holds(&ops),
         ops,
         summary: std::sync::OnceLock::new(),
         pass_events: std::sync::OnceLock::new(),
         recorder: None,
         recorded_frame: 0,
     });
-    let bytes = recorded_list_bytes(&list);
     let calls = list.summary().1.clone().into_boxed_slice();
-    COMMAND_LISTS.write().unwrap().insert(handle, (list, 0, LIST_CALLED, bytes, calls));
-    COMMAND_LIST_BYTES.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    COMMAND_LISTS.write().unwrap().insert(handle, (list, 0, calls));
     NEXT_COMMAND_HANDLE.fetch_max(handle + 1, std::sync::atomic::Ordering::Relaxed);
 }
 

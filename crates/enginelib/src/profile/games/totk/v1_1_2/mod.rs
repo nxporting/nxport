@@ -467,25 +467,121 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         (0x4600ec0, c"Custom_EffectSystem"),
         (0x4609d10, c"Custom_SoundPauseAll"),
     ]);
-    // Chemistry's numbers, as main+0x10ad000 copies them from Chemical/WorldParam into the chemistry world.
-    crate::profile::engines::modulesystem::editor::systems::SETTINGS.give(&[
-        crate::profile::engines::modulesystem::editor::systems::Settings {
-            class: 0x42e00b8,
-            object: 0x40,
-            fields: &[
-                (0x376ce8d, 0x1e0),
-                (0x3744b76, 0x1e4),
-                (0x3764fdc, 0x1e8),
-                (0x378dfbb, 0x1ec),
-                (0x378dfce, 0x1f0),
-                (0x3723bf3, 0x1f4),
-                (0x36f13dc, 0x1f8),
-                (0x3712b23, 0x1fc),
-                (0x36d8dfc, 0x200),
-                (0x37551e1, 0x204),
-            ],
-        },
-    ]);
+    {
+        use crate::profile::engines::modulesystem::editor::systems::{Field, Kind, Object, Settings, Table, SETTINGS};
+        SETTINGS.give(&[
+            // Chemistry: main+0x10ad000 copies Chemical/WorldParam into the chemistry world (TotK 1.1.2).
+            Settings {
+                class: 0x42e00b8,
+                object: Object::Module(&[0x40]),
+                fields: &[
+                    Field { name: 0x376ce8d, at: 0x1e0, kind: Kind::F32, set: None },
+                    Field { name: 0x3744b76, at: 0x1e4, kind: Kind::F32, set: None },
+                    Field { name: 0x3764fdc, at: 0x1e8, kind: Kind::F32, set: None },
+                    Field { name: 0x378dfbb, at: 0x1ec, kind: Kind::F32, set: None },
+                    Field { name: 0x378dfce, at: 0x1f0, kind: Kind::F32, set: None },
+                    Field { name: 0x3723bf3, at: 0x1f4, kind: Kind::F32, set: None },
+                    Field { name: 0x36f13dc, at: 0x1f8, kind: Kind::F32, set: None },
+                    Field { name: 0x3712b23, at: 0x1fc, kind: Kind::F32, set: None },
+                    Field { name: 0x36d8dfc, at: 0x200, kind: Kind::F32, set: None },
+                    Field { name: 0x37551e1, at: 0x204, kind: Kind::F32, set: None },
+                ],
+                tables: &[],
+            },
+            // Special powers (TotK 1.1.2, class main+0x434b208): Game/SpecialPower/SpecialPowerModuleParam, the parsed struct itself, which the
+            // game reads at each use (main+0xac5fc4 and others call the field accessors, e.g. main+0xac90c4): the static at main+0x46aa7d0
+            // -> +0x5118 (resource handle) -> +0x150. Value offsets and own-value flag bytes are from its field visitor main+0x12e1620.
+            Settings {
+                class: 0x434b208,
+                object: Object::Static { global: 0x46aa7d0, steps: &[0x5118, 0x150] },
+                fields: &[
+                        Field { name: 0x379f9b6, at: 0xfc, kind: Kind::F32, set: Some(0x104) },
+                        Field { name: 0x376e08d, at: 0xbc, kind: Kind::F32, set: Some(0x10b) },
+                        Field { name: 0x379f9e1, at: 0xb0, kind: Kind::F32, set: Some(0x111) },
+                        Field { name: 0x37a8552, at: 0xf0, kind: Kind::F32, set: Some(0x114) },
+                        Field { name: 0x374de71, at: 0xe4, kind: Kind::F32, set: Some(0x118) },
+                        Field { name: 0x36ea3e6, at: 0xf4, kind: Kind::F32, set: Some(0x119) },
+                        Field { name: 0x37b893c, at: 0xf8, kind: Kind::F32, set: Some(0x11a) },
+                        Field { name: 0x374de89, at: 0x90, kind: Kind::F32, set: Some(0x11b) },
+                        Field { name: 0x374dea1, at: 0x98, kind: Kind::F32, set: Some(0x11e) },
+                        Field { name: 0x37c8bd2, at: 0x8c, kind: Kind::F32, set: Some(0x11f) },
+                        Field { name: 0x375635b, at: 0x34, kind: Kind::F32, set: Some(0x121) },
+                        Field { name: 0x37c8bed, at: 0x60, kind: Kind::F32, set: Some(0x123) },
+                        Field { name: 0x374debc, at: 0x58, kind: Kind::F32, set: Some(0x124) },
+                        Field { name: 0x372cfd3, at: 0x5c, kind: Kind::F32, set: Some(0x125) },
+                        Field { name: 0x375e229, at: 0x4c, kind: Kind::F32, set: Some(0x127) },
+                        Field { name: 0x37c0dd8, at: 0x50, kind: Kind::F32, set: Some(0x128) },
+                        Field { name: 0x36ea402, at: 0x84, kind: Kind::F32, set: Some(0x129) },
+                        Field { name: 0x3776370, at: 0x64, kind: Kind::F32, set: Some(0x12a) },
+                        Field { name: 0x3745fc8, at: 0x70, kind: Kind::F32, set: Some(0x12c) },
+                        Field { name: 0x371c59f, at: 0x44, kind: Kind::F32, set: Some(0x12d) },
+                        Field { name: 0x372cff1, at: 0x40, kind: Kind::F32, set: Some(0x12e) },
+                        Field { name: 0x36e2514, at: 0x3c, kind: Kind::F32, set: Some(0x12f) },
+                        Field { name: 0x37da0e5, at: 0x80, kind: Kind::F32, set: Some(0x130) },
+                        Field { name: 0x37b0abf, at: 0x9c, kind: Kind::F32, set: Some(0x131) },
+                        Field { name: 0x3745fe4, at: 0xa4, kind: Kind::F32, set: Some(0x133) },
+                        Field { name: 0x37b0ada, at: 0x78, kind: Kind::F32, set: Some(0x134) },
+                        Field { name: 0x377638f, at: 0x6c, kind: Kind::F32, set: Some(0x135) },
+                        Field { name: 0x37c8c06, at: 0x74, kind: Kind::F32, set: Some(0x136) },
+                        Field { name: 0x3713cbf, at: 0x68, kind: Kind::F32, set: Some(0x137) },
+                        Field { name: 0x3756374, at: 0x38, kind: Kind::F32, set: Some(0x138) },
+                ],
+                tables: &[],
+            },
+            // Combining (TotK 1.1.2, class main+0x42e2910): Game/Combine/CombineModuleParam, the parsed struct: the module's handle at +0x1df0
+            // (main+0xf8fc80), the struct at +0x150. The controller setup main+0x13c7da0 (from main+0x696774 and main+0xf86178) reads these
+            // through the field accessors when a combined vehicle's controller is built. Offsets and flag bytes: its field visitor main+0x13c192c.
+            Settings {
+                class: 0x42e2910,
+                object: Object::Module(&[0x1df0, 0x150]),
+                fields: &[
+                    Field { name: 0x37bfeae, at: 0x3c, kind: Kind::F32, set: Some(0xd0) },
+                    Field { name: 0x37b7784, at: 0x38, kind: Kind::F32, set: Some(0xd1) },
+                    Field { name: 0x373c9b8, at: 0x48, kind: Kind::F32, set: Some(0xd2) },
+                    Field { name: 0x37a722c, at: 0x4c, kind: Kind::F32, set: Some(0xd3) },
+                    Field { name: 0x37753b5, at: 0x44, kind: Kind::F32, set: Some(0xd4) },
+                    Field { name: 0x37753ce, at: 0x34, kind: Kind::F32, set: Some(0xd6) },
+                    Field { name: 0x371b3f7, at: 0x30, kind: Kind::F32, set: Some(0xd7) },
+                    Field { name: 0x37753e9, at: 0x9c, kind: Kind::F32, set: Some(0xd8) },
+                    Field { name: 0x373c9ce, at: 0x98, kind: Kind::F32, set: Some(0xd9) },
+                    Field { name: 0x372c194, at: 0xa8, kind: Kind::F32, set: Some(0xda) },
+                    Field { name: 0x370aa32, at: 0xac, kind: Kind::F32, set: Some(0xdb) },
+                    Field { name: 0x375d089, at: 0xa4, kind: Kind::F32, set: Some(0xdc) },
+                    Field { name: 0x371b412, at: 0xa0, kind: Kind::F32, set: Some(0xdd) },
+                    Field { name: 0x373c9e8, at: 0x94, kind: Kind::F32, set: Some(0xde) },
+                    Field { name: 0x3723cb8, at: 0x90, kind: Kind::F32, set: Some(0xdf) },
+                ],
+                tables: &[],
+            },
+            // Game balance (TotK 1.1.2, class main+0x4353a58): the parsed battle parameter struct, the static main+0x46abf50 -> +0x150
+            // (main+0xbc443c); main+0xbc1474 reads FramesConsiderNotAttackedRecent through main+0xbc46d0 at each call. Offsets and flag
+            // byte from its field visitor main+0x17a0490.
+            Settings {
+                class: 0x4353a58,
+                object: Object::Static { global: 0x46abf50, steps: &[0x150] },
+                fields: &[Field { name: 0x377e581, at: 0x58, kind: Kind::F32, set: Some(0x6b) }],
+                tables: &[],
+            },
+            // Effect (TotK 1.1.2, class main+0x4600ec0): the limiter groups of Effect/Setting/EffectLimiterGroupList, which main+0xe07040
+            // puts into the effect system ([module+0xd8], list at +0x64ea8: count, array of 0x70-byte records, name pointer first).
+            // main+0xd0bd74 tests +0x38 < +0x34 (EmitLimit), main+0x228fff8 +0x38 < +0x30 (FadeLimit), when an effect is emitted.
+            Settings {
+                class: 0x4600ec0,
+                object: Object::Module(&[0xd8]),
+                fields: &[],
+                tables: &[Table {
+                    at: 0x64ea8,
+                    stride: 0x70,
+                    label: 0,
+                    fields: &[
+                        Field { name: 0x3752b39, at: 0x34, kind: Kind::S32, set: None },
+                        Field { name: 0x372187e, at: 0x30, kind: Kind::S32, set: None },
+                    ],
+                    live: &[("Running now", 0x38)],
+                }],
+            },
+        ]);
+    }
     crate::profile::engines::modulesystem::editor::systems::ENGLISH.give(&[
         (0x42e00b8, "Chemistry"),
         (0x42e2910, "Combining"),
@@ -1350,8 +1446,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         });
         // The registry of parameter files (main+0x47171f8), its lookup by reference (cuts the name and type, as at main+0x8739bc),
         // its release, and the path formatter (main+0x747a98 over main+0x77e02c); a file's content is at +0x150 (main+0x245548c reads it
-        // so), the parent file's object at +0x10 of the content (main+0xcfab74 follows it).
-        ares::param_registry::AT.give(ares::param_registry::At { registry: 0x47171f8, by_reference: 0x7a3f24, release: 0x8f797c, path_of: ares::param_registry::PathOf::Function(0x747a98), content: 0x150, parent: 0x10 });
+        // so), the parent file's object at +0x10 of the content (main+0xcfab74 follows it). The content's read of a document
+        // (main+0x229f808) visits its plain fields (+0x90) with the reader main+0x45cd420 and the objects in it (+0x80).
+        ares::param_registry::AT.give(ares::param_registry::At { registry: 0x47171f8, by_reference: 0x7a3f24, release: 0x8f797c, path_of: ares::param_registry::PathOf::Function(0x747a98), content: 0x150, parent: 0x10, fields: Some(ares::param_registry::Fields { read_slot: 0x20, read: 0x229f808, reader: 0x45cd420, visit_plain: 0x90, visit_inner: 0x80, name: 0, flags: 0x10, inner: 0x28 }) });
+        ares::param_registry::install(mem_space);
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
     #[cfg(nx_runtime)]

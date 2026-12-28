@@ -35,7 +35,7 @@ pub(super) struct Extra {
     slots: Vec<Slot>,
     next: usize,
     /// Swapchains a resize replaced, with the draws left before their last frames are certainly done.
-    retired: Vec<(vk::SwapchainKHR, usize)>,
+    retired: Vec<(vk::SwapchainKHR, Vec<vk::Semaphore>, usize)>,
 }
 
 impl Extra {
@@ -126,8 +126,9 @@ impl Extra {
             .old_swapchain(self.swapchain);
         let new = s.swapchain.create_swapchain(&info, None).ok()?;
         if self.swapchain != vk::SwapchainKHR::null() {
-            // Its images may still be presented: destroyed once every slot has been reused.
-            self.retired.push((self.swapchain, SLOTS));
+            // Its images may still be presented, and those presents still wait on its semaphores: destroyed once every slot
+            // has been reused.
+            self.retired.push((self.swapchain, std::mem::take(&mut self.done), SLOTS));
         }
         self.swapchain = new;
         self.images = s.swapchain.get_swapchain_images(new).ok()?;
@@ -160,13 +161,14 @@ impl Extra {
         }
         // A replaced swapchain may be destroyed once its presents are done, which the slots' fences do not cover: the device
         // is waited for, then every earlier submit's presents are done. Rare: only after a resize.
-        if self.retired.iter().any(|&(_, left)| left == 1) {
+        if self.retired.iter().any(|&(_, _, left)| left == 1) {
             let _ = d.device_wait_idle();
         }
-        self.retired.retain_mut(|(chain, left)| {
+        self.retired.retain_mut(|(chain, done, left)| {
             *left -= 1;
             if *left == 0 {
                 s.swapchain.destroy_swapchain(*chain, None);
+                done.drain(..).for_each(|s| dev.device.destroy_semaphore(s, None));
             }
             *left > 0
         });
@@ -244,8 +246,9 @@ impl Extra {
         self.slots.clear();
         self.done.drain(..).for_each(|s| d.destroy_semaphore(s, None));
         if let Some(s) = dev.surfaces.as_ref() {
-            for (chain, _) in self.retired.drain(..) {
+            for (chain, done, _) in self.retired.drain(..) {
                 s.swapchain.destroy_swapchain(chain, None);
+                done.into_iter().for_each(|s| d.destroy_semaphore(s, None));
             }
             if self.swapchain != vk::SwapchainKHR::null() {
                 s.swapchain.destroy_swapchain(self.swapchain, None);

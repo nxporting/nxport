@@ -4,6 +4,8 @@
 // (push_input), the overlay drains them into Dear ImGui and draws the workspace on the Presentation Thread (ui.rs).
 
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod docking;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod ui;
 
 pub mod images;
@@ -71,13 +73,20 @@ fn tools() -> Option<&'static Tools> {
     TOOLS.get().copied()
 }
 
-/// Windows to open at the next frame, by id.
-static TO_SHOW: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// Windows to open at the next frame, by id, and whether they come forward.
+static TO_SHOW: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
-/// Opens a tools' window (by its id) at the next frame.
+/// Opens a tools' window (by its id) at the next frame; one already open stays where it is, behind another tab too.
+pub fn open(id: &'static str) {
+    if let Ok(mut s) = TO_SHOW.lock() {
+        s.push((id, false));
+    }
+}
+
+/// Opens a tools' window (by its id) at the next frame and brings it in front of the tabs beside it.
 pub fn show(id: &'static str) {
     if let Ok(mut s) = TO_SHOW.lock() {
-        s.push(id);
+        s.push((id, true));
     }
 }
 

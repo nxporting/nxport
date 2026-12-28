@@ -143,6 +143,7 @@ pub(crate) fn register_batchable(
         blend_color: p.blend_color,
         batched: true,
         args: false,
+        borders: [0, 0],
     };
     super::batch::register(pipe, vtb, ftb, key, job);
 }

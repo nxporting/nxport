@@ -79,6 +79,8 @@ pub(super) enum Op {
     },
     Viewport(MTLViewport),
     Scissor(MTLScissorRect),
+    /// Viewports and scissors 0..16.
+    Viewports(Box<([MTLViewport; 16], [MTLScissorRect; 16])>),
     Cull(MTLCullMode),
     Clip(MTLDepthClipMode),
     Winding(MTLWinding),
@@ -394,6 +396,10 @@ unsafe fn exec_render(op: Op, enc: &mut Option<Enc>) {
         }
         Op::Viewport(v) => e.setViewport(v),
         Op::Scissor(r) => e.setScissorRect(r),
+        Op::Viewports(v) => {
+            e.setViewports_count(std::ptr::NonNull::from(&v.0[0]), 16);
+            e.setScissorRects_count(std::ptr::NonNull::from(&v.1[0]), 16);
+        }
         Op::Cull(m) => e.setCullMode(m),
         Op::Clip(m) => e.setDepthClipMode(m),
         Op::Winding(w) => e.setFrontFacingWinding(w),

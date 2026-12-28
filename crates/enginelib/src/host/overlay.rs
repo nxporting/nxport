@@ -150,6 +150,11 @@ mod render_impl {
         let (stats, buf, n) = snapshot();
         let ordered_times = (buf, n);
 
+        // Dear ImGui takes viewports before a context's first frame only: a context another overlay made gives way to one
+        // with them when the workspace opens.
+        if OVERLAY_STATE.with(|st| st.borrow().as_ref().is_some_and(|s| !s.viewports)) && wants_viewports(workspace) {
+            drop_thread_state();
+        }
         OVERLAY_STATE.with(|st| {
             let mut lock = st.borrow_mut();
             if lock.is_none() {
@@ -161,8 +166,9 @@ mod render_impl {
                     crate::host::ui::viewports::use_device(device);
                     crate::host::workspace::viewports::enable(&mut ctx);
                 }
-                // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name).
-                let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
+                // Where the workspace's windows are: read and kept up by Dear ImGui (the file keeps its old name). A
+                // run without a window leaves it alone.
+                let layout = crate::config::support_dir().filter(|d| d.is_dir() && !crate::host::display::headless()).map(|d| d.join("editor_layout.ini"));
                 #[cfg(target_os = "macos")]
                 let layout = if viewports { layout.map(|f| crate::host::workspace::viewports::layout_file(&f)) } else { layout };
                 let _ = ctx.set_ini_filename(layout);

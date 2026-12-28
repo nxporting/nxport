@@ -203,11 +203,11 @@ pub unsafe extern "C" fn hle_nvnQueueBuilderSetDefaults(b: *mut NvnQueueBuilder)
         let device = (*b).device;
         std::ptr::write_bytes(b, 0, 1);
         (*b).device = device;
-        // The defaults the device reports (device info 82, command memory: 64 KB; 85, compute memory), so
+        // The defaults the device reports (device info 82, command memory: 64 KB; 85, compute memory; 92, control memory), so
         // GetQueueMemorySize agrees with what the game reads.
         (*b).command_mem_size = super::device::device_info(82).max(0) as usize;
         (*b).compute_mem_size = super::device::device_info(85).max(0) as usize;
-        (*b).control_mem_size = 0x10000;
+        (*b).control_mem_size = super::device::device_info(92).max(0) as usize;
         (*b).priority = 100; // NVN_QUEUE_PRIORITY_NORMAL
     }
 }
@@ -426,10 +426,11 @@ pub unsafe extern "C" fn hle_nvnQueuePresentTexture(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, _sync: usize) -> u8 {
+pub unsafe extern "C" fn hle_nvnQueueWaitSync(_queue: *mut NvnQueue, sync: *const NvnSync) -> u8 {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueWaitSync");
-    1 // a GPU-side wait: the backend runs submitted command buffers in order on one queue
+    // A GPU-side wait needs nothing: the backend runs submitted command buffers in order on one queue.
+    crate::nvn::api::sync::is_fenced(sync) as u8
 }
 
 #[no_mangle]
@@ -443,8 +444,7 @@ pub unsafe extern "C" fn hle_nvnQueueFenceSync(
     record_hle_call("hle_nvnQueueFenceSync");
     // Signaled once all work submitted so far (submits execute during nvnQueueSubmitCommands) has completed.
     if !sync.is_null() {
-        crate::nvn::api::sync::set_available_at(sync, std::time::Duration::ZERO);
-        (*sync).serial = crate::gpu::backend().submitted_serial();
+        crate::nvn::api::sync::fence(sync, crate::gpu::backend().submitted_serial());
     }
 }
 
@@ -467,5 +467,4 @@ pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(_queue: *mut (), num:
     crate::capture::record::on_submit(&hs);
     crate::gpu::backend().submit(&hs);
     crate::nvn::api::command_buffer::fence_list_syncs(&hs, crate::gpu::backend().submitted_serial());
-    mark_command_lists_submitted(&hs);
 }

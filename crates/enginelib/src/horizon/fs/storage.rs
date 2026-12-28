@@ -235,7 +235,13 @@ pub unsafe extern "C" fn create_file(path: *const c_char, size: i64) -> i32 {
         }
     };
     if size > 0 {
-        let _ = f.set_len(size as u64);
+        if let Err(err) = f.set_len(size as u64) {
+            // Not made at all where its size does not fit.
+            drop(f);
+            let _ = std::fs::remove_file(&host);
+            log_fs_miss("CreateFile", &guest, &format!("size={size} -> {err}"));
+            return errno_to_result(&err);
+        }
     }
     println!("[+] HLE: nn::fs::CreateFile '{}' size={}", guest, size);
     0
