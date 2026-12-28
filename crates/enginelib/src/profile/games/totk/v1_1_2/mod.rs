@@ -430,6 +430,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
         static_compound: 0xa8,
         own_bodies: Some((0x9c, 1)),
+        // Set from the type at main+0xada014 and main+0xb79f70, refused at main+0x8ad594, cleared at main+0x77b9c0.
+        flag_only_drawn: Some(1 << 21),
     });
     crate::profile::engines::modulesystem::engine::module::module_system::MODULES_AT.give(
         crate::profile::engines::modulesystem::engine::module::module_system::ModulesAt {

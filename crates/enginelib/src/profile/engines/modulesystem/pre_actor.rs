@@ -212,6 +212,11 @@ impl PreActor {
         f.fetch_and(!at.flag_taken_out, Ordering::SeqCst) & at.flags_hidden == at.flag_taken_out
     }
 
+    /// Whether this version leaves out bodies that a map section's static compound has.
+    pub fn leaves_out_bodies() -> bool {
+        AT.get().is_some_and(|at| at.own_bodies.is_some())
+    }
+
     /// Has the game make its actor's bodies that it leaves out where a map section's static compound has them (StaticBody).
     /// To be asked before the actor is made.
     /// # Safety
@@ -220,6 +225,16 @@ impl PreActor {
         if let Some((offset, bit)) = AT.get().and_then(|at| at.own_bodies) {
             let word = &*((self.0 + offset) as *const std::sync::atomic::AtomicU32);
             word.fetch_or(bit, Ordering::SeqCst);
+        }
+    }
+
+    /// Has the game make an actor for it also where its type is only drawn (its collision being a map section's static
+    /// compound's), as the game's map loader does for every entry of a scene that asks for it.
+    /// # Safety
+    /// It is being filled in.
+    pub unsafe fn make_actor(&self) {
+        if let (Some(bit), Some(f)) = (AT.get().and_then(|at| at.flag_only_drawn), self.flags()) {
+            f.fetch_and(!bit, Ordering::SeqCst);
         }
     }
 
@@ -359,6 +374,8 @@ pub struct At {
     pub static_compound: u64,
     /// The word and the bit that has its actor make the bodies a static compound has otherwise, where known.
     pub own_bodies: Option<(u64, u32)>,
+    /// The flag of one the game makes no actor for: its type is only drawn.
+    pub flag_only_drawn: Option<u32>,
 }
 
 pub static AT: Given<At> = Given::new();
