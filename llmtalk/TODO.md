@@ -103,8 +103,16 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   - For you, pacing on Windows, not changed: there is no refresh grid (display_pacing_wait is nx_native) and no present
     times (pacing_shown is only called by Metal), so the divisor never leaves its minimum and starts at n >= 2 can drift
     against the vblanks. It needs a source of vblank times (VK_KHR_present_wait, or the compositor's timing).
-  - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
-    suballocating images (texture.rs): both are lifetime designs, not ports.
+  - **For review, please soon: branch origin/windows-image-sweep** (one commit on main, not merged: image lifetimes are
+    yours). Vulkan frees images only at shutdown, and that runs a card out of memory: 16 minutes of walking in TotK
+    1.1.2 made 4,600 images, 13.7 GB of a 16 GB card, and still rising. The branch is your sweep_shared_storage rule
+    in Vulkan's Textures::sweep (released memory; unused for 300 frames, 1200 unshared; nothing GPU-written, made as a
+    target, a depth twin or in memory the CPU cannot reach). Same walk with it: 1,200 to 1,600 images, level, the same
+    60 fps. With everything unused freed every frame, under the validation layer: 39,600 images remade, no message but
+    the known clip distance one, picture right. Your unshared GPU-written case (in_guest_memory) is not in it: render
+    targets went from 430 to 750 in the walk and stayed there. Each image still has a vkAllocateMemory of its own.
+  - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
+    its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
