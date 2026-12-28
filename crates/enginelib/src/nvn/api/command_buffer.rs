@@ -740,6 +740,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
     handle
 }
 
+/// The game will not run `handle` again. Nothing to do: a recorded list goes when its command memory is written over
+/// (kill_overlapping_lists), and the next list recorded there has the same handle.
+#[no_mangle]
+pub unsafe extern "C" fn hle_nvnDeviceFinalizeCommandHandle(_device: usize, _handle: u64) {
+    crate::nvn::coverage::enter();
+    record_hle_call("hle_nvnDeviceFinalizeCommandHandle");
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferIsRecording(cmd: *const NvnCommandBuffer) -> u8 {
     crate::nvn::coverage::enter();
