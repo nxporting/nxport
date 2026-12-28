@@ -1207,8 +1207,9 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
         }
         // Image atomics from compute: every operation on a row of an R32 integer image, then the old values and the final
         // values written to two pictures (red = value / 32) that a draw shows side by side. Rows, top to bottom: add of one
-        // texel by all eight threads (old values unordered, not shown), add 3, min 7, max 7, increment, decrement, and 6,
-        // or 16, xor 5, exchange 20, compare-exchange (comparator 6, new value 30). Texel x of every row starts at x + 4.
+        // texel by all eight threads (old values unordered, not shown), add 3, min 7, max 7, increment and decrement wrapping at 9
+        // (final 5 6 7 8 9 0 0 0 and 3 4 5 6 7 8 9 9), and 6, or 16, xor 5, exchange 20, compare-exchange (comparator 6, new
+        // value 30). Texel x of every row starts at x + 4.
         "image_atomics" => {
             const R32I: i32 = 12;
             const IMAGE: i32 = 0x4;
@@ -1217,8 +1218,8 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 (mx::ATOM_ADD, 3, false, false),
                 (mx::ATOM_MIN, 7, false, false),
                 (mx::ATOM_MAX, 7, false, false),
-                (mx::ATOM_INC, 0, false, false),
-                (mx::ATOM_DEC, 0, false, false),
+                (mx::ATOM_INC, 9, false, false),
+                (mx::ATOM_DEC, 9, false, false),
                 (mx::ATOM_AND, 6, false, false),
                 (mx::ATOM_OR, 16, false, false),
                 (mx::ATOM_XOR, 5, false, false),
