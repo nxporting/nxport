@@ -592,7 +592,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             Settings {
                 class: 0x42e47f0,
                 object: Object::Static { global: 0x4696cd8, steps: &[0x9de8, 0x150] },
-                // The hypocenter areas main+0xd88ecc tests the player's position against (and main+0xb75xxx the Korok forest radius).
+                // The areas main+0xd88ecc tests the player's position against (accessors main+0xd8a28c, 0xd8a334, 0xd8a2e0, 0x10b5624, 0xb75ba0).
                 fields: &[
                     Field { name: 0x37a72de, at: 0xbc, kind: Kind::Vec3, set: Some(0xf1) },
                     Field { name: 0x370aa82, at: 0xcc, kind: Kind::F32, set: Some(0xf2) },
