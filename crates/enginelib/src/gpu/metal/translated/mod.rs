@@ -84,6 +84,10 @@ const CBUF_LIMITS_OFFSET: usize = 0xF00;
 /// (Metal sampler states have no bias; the console's texture unit applies the sampler's).
 const LOD_BIAS_OFFSET: usize = sass2spv::accessor::LOD_BIAS_OFFSET as usize;
 const LOD_BIAS_SLOTS: usize = sass2spv::accessor::LOD_BIAS_SLOTS as usize;
+const BORDER_OFFSET: usize = sass2spv::accessor::BORDER_OFFSET as usize;
+const BORDER_STRIDE: usize = sass2spv::accessor::BORDER_STRIDE as usize;
+/// Bytes of the driver cbuf the engine writes.
+const DRIVER_CBUF_SIZE: usize = sass2spv::accessor::DRIVER_CBUF_SIZE as usize;
 
 /// The biases of the samplers bound for one stage, by binding slot (f32 bits; 0 where none is bound).
 pub(super) fn stage_lod_biases(resolved: &ResolvedTex, nvn_stage: i32) -> [u32; LOD_BIAS_SLOTS] {
@@ -94,6 +98,41 @@ pub(super) fn stage_lod_biases(resolved: &ResolvedTex, nvn_stage: i32) -> [u32; 
         }
     }
     b
+}
+
+/// The emulated sampler borders of one stage: (binding slot, color and mode words) per bound sampler that has one.
+pub(crate) type Borders = smallvec::SmallVec<[(u8, [u32; 5]); 2]>;
+
+pub(super) fn stage_borders(resolved: &ResolvedTex, nvn_stage: i32) -> Borders {
+    let mut b = Borders::new();
+    for r in resolved.iter().filter(|r| r.0 == nvn_stage && (r.1 as usize) < LOD_BIAS_SLOTS) {
+        if let Some(w) = r.3.and_then(states::sampler_border) {
+            b.push((r.1 as u8, w));
+        }
+    }
+    b
+}
+
+/// The binding slots of `borders`, as the function constant that selects them in a stage.
+pub(super) fn border_mask(borders: &Borders) -> u32 {
+    borders.iter().fold(0, |m, (s, _)| m | 1 << s)
+}
+
+/// The border masks of a draw's vertex and fragment stages.
+pub(super) fn stage_border_masks(resolved: &ResolvedTex) -> [u32; 2] {
+    [STAGE_VERTEX, STAGE_FRAGMENT].map(|s| border_mask(&stage_borders(resolved, s)))
+}
+
+/// Writes `borders` into a driver cbuf copy (the rest is zero).
+pub(super) fn write_borders(c0: &mut [u8], borders: &Borders) {
+    for (slot, words) in borders {
+        let o = BORDER_OFFSET + *slot as usize * BORDER_STRIDE;
+        for (i, w) in words.iter().enumerate() {
+            if let Some(d) = c0.get_mut(o + i * 4..o + i * 4 + 4) {
+                d.copy_from_slice(&w.to_le_bytes());
+            }
+        }
+    }
 }
 
 /// Writes `biases` into a driver cbuf copy.
@@ -162,6 +201,8 @@ pub(crate) struct DriverCbKey {
     limits: [u32; 18],
     /// The LOD bias (f32 bits) of the sampler at each binding slot (sass2spv LOD_BIAS_OFFSET).
     lod_bias: [u32; LOD_BIAS_SLOTS],
+    /// The emulated sampler borders (sass2spv BORDER_OFFSET).
+    borders: Borders,
     heap: Option<HeapCb>,
 }
 

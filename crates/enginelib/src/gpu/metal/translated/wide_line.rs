@@ -85,6 +85,7 @@ impl Gfx {
                 streams_eff,
                 p.nvn_targets.2,
                 p.alpha_ref,
+                [0, 0],
             );
             k.push(0x574C); // "WL"
             k.to_vec()
@@ -151,6 +152,7 @@ impl Gfx {
             p.nvn_targets.2,
             false,
             false,
+            [0, 0],
         )?;
         let mesh_lib = {
             let mut g = libs.lock().unwrap();

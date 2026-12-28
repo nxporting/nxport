@@ -59,6 +59,9 @@ impl Gfx {
         memo_key.push(use_ab as u64);
         // The memo holds the pipeline, which is built for the targets' sample count.
         memo_key.push(p.nvn_targets.2 as u64);
+        // The pipeline also depends on which samplers' borders the stages emulate.
+        let borders = p.resolved_tex.as_ref().map_or([0, 0], stage_border_masks);
+        memo_key.extend(borders.map(|m| m as u64));
         // Consecutive draws mostly repeat the previous draw's inputs: compare with those before hashing.
         let last_hit = env
             .cx
@@ -176,6 +179,7 @@ impl Gfx {
                     &streams_eff,
                     p.nvn_targets.2,
                     p.alpha_ref,
+                    borders,
                 );
                 if use_ab {
                     key.push(AB_KEY);
@@ -212,6 +216,7 @@ impl Gfx {
                         blend_color: p.blend_color,
                         batched: false,
                         args: use_ab,
+                        borders,
                     };
                     let mut r = async_pipeline(key.as_slice(), job);
                     // Still compiling: skipped only where the pass's targets are drawn every frame (the next frame draws
@@ -290,6 +295,7 @@ impl Gfx {
                             p.blend_color,
                             false,
                             use_ab,
+                            borders,
                         );
                         super::HITCH_PIPE_NS.fetch_add(
                             t0.elapsed().as_nanos() as u64,
@@ -1131,6 +1137,7 @@ impl Gfx {
                 }
             }
             let lod_bias = stage_lod_biases(resolved_tex, nvn_stage);
+            let borders = stage_borders(resolved_tex, nvn_stage);
             // Driver cbuf: draw parameters at the offsets Ryujinx documents for NVN titles, the storage buffer descriptors
             // of this stage, the constant buffer sizes and the samplers' LOD biases.
             let fill = |c0: &mut [u8]| {
@@ -1146,6 +1153,7 @@ impl Gfx {
                         .copy_from_slice(&l.to_le_bytes());
                 }
                 write_lod_biases(c0, &lod_bias);
+                write_borders(c0, &borders);
                 if let Some(hc) = &heap_cb {
                     for (h, a) in hc.addresses.iter().enumerate() {
                         let o = super::tex_heap::ADDRESSES + h * 8;
@@ -1164,6 +1172,7 @@ impl Gfx {
                 sb_descs: sb_descs.clone(),
                 limits,
                 lod_bias,
+                borders: borders.clone(),
                 heap: heap_cb.clone(),
             };
             let driver_cb =
@@ -1174,7 +1183,7 @@ impl Gfx {
                             return Some(x.clone());
                         }
                     }
-                    let x = env.cx.arena.alloc_with(&self.device, 0x1000, fill)?;
+                    let x = env.cx.arena.alloc_with(&self.device, DRIVER_CBUF_SIZE, fill)?;
                     env.cx.driver_cb_memo[si] = Some((dkey.clone(), x.clone()));
                     Some(x)
                 };

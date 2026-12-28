@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "logic_op"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "packed_textures", "clear_texture", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "indirect", "multi_draw_indirect", "alpha_test", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -57,6 +57,8 @@ struct Env {
     texture_pool: usize,
     sampler_pool: usize,
     next_texture_id: i32,
+    /// Mip levels of the textures made next.
+    levels: i32,
     handles: Vec<u64>,
 }
 
@@ -74,6 +76,7 @@ impl Env {
             texture_pool: 0,
             sampler_pool: 0,
             next_texture_id: 16,
+            levels: 1,
             handles: Vec::new(),
         };
         e.device = e.alloc(0x100);
@@ -150,6 +153,7 @@ impl Env {
         nvn::hle_nvnTextureBuilderSetHeight(b, h);
         nvn::hle_nvnTextureBuilderSetFormat(b, format);
         nvn::hle_nvnTextureBuilderSetFlags(b, flags);
+        nvn::hle_nvnTextureBuilderSetLevels(b, self.levels);
         nvn::hle_nvnTextureBuilderSetDepthStencilMode(b, mode);
         let size = nvn::hle_nvnTextureBuilderGetStorageSize(b);
         let align = nvn::hle_nvnTextureBuilderGetStorageAlignment(b).max(0x200);
@@ -167,15 +171,20 @@ impl Env {
 
     /// `sampled` with an NVN wrap mode for every axis and a border color.
     unsafe fn sampled_with(&mut self, tex: usize, wrap: i32, border: [f32; 4]) -> u64 {
-        self.sampler_handle(tex, None, wrap, border)
+        self.sampler_handle(tex, None, [wrap; 3], border, (0, 0))
+    }
+
+    /// `sampled_with` with a wrap mode per axis and the min / mag filters (NVN values).
+    unsafe fn sampled_filtered(&mut self, tex: usize, wrap: [i32; 3], border: [f32; 4], filters: (i32, i32)) -> u64 {
+        self.sampler_handle(tex, None, wrap, border, filters)
     }
 
     /// sampled, through a view that names the depth/stencil mode `mode`.
     unsafe fn sampled_as(&mut self, tex: usize, mode: Option<i32>) -> u64 {
-        self.sampler_handle(tex, mode, 7, [0.0; 4])
+        self.sampler_handle(tex, mode, [7; 3], [0.0; 4], (0, 0))
     }
 
-    unsafe fn sampler_handle(&mut self, tex: usize, mode: Option<i32>, wrap: i32, border: [f32; 4]) -> u64 {
+    unsafe fn sampler_handle(&mut self, tex: usize, mode: Option<i32>, wrap: [i32; 3], border: [f32; 4], filters: (i32, i32)) -> u64 {
         let view = mode.map_or(0, |mode| {
             let v = self.alloc(0x40);
             nvn::hle_nvnTextureViewSetDefaults(v as *mut nvn::NvnTextureView);
@@ -193,8 +202,8 @@ impl Env {
         let sb = self.alloc(0x100) as *mut nvn::NvnSamplerBuilder;
         nvn::hle_nvnSamplerBuilderSetDefaults(sb);
         nvn::hle_nvnSamplerBuilderSetDevice(sb, self.device);
-        nvn::hle_nvnSamplerBuilderSetMinMagFilter(sb, 0, 0);
-        nvn::hle_nvnSamplerBuilderSetWrapMode(sb, wrap, wrap, wrap);
+        nvn::hle_nvnSamplerBuilderSetMinMagFilter(sb, filters.0, filters.1);
+        nvn::hle_nvnSamplerBuilderSetWrapMode(sb, wrap[0], wrap[1], wrap[2]);
         nvn::hle_nvnSamplerBuilderSetBorderColor(sb, border.as_ptr());
         let s = self.alloc(0x100);
         nvn::hle_nvnSamplerInitialize(s as *mut nvn::NvnSampler, sb);
@@ -204,6 +213,11 @@ impl Env {
 
     /// Writes level 0 of a 2D texture from tightly packed texels, in its guest layout.
     unsafe fn fill(&mut self, tex: usize, texels: &[u8]) {
+        self.fill_level(tex, 0, texels);
+    }
+
+    /// `fill` for mip level `level`.
+    unsafe fn fill_level(&mut self, tex: usize, level: usize, texels: &[u8]) {
         let t = &*(tex as *const nvn::NvnTexture);
         let p = crate::nvn::layout::TextureParams {
             target: t.target,
@@ -216,7 +230,8 @@ impl Env {
             samples: t.samples,
             stride: t.stride,
         };
-        crate::nvn::layout::write_texels_2d(t.storage as *mut u8, 0, &p, 0, 0, 0, t.width, t.height, texels.as_ptr());
+        let (w, h) = ((t.width >> level).max(1), (t.height >> level).max(1));
+        crate::nvn::layout::write_texels_2d(t.storage as *mut u8, 0, &p, level, 0, 0, w, h, texels.as_ptr());
     }
 
     unsafe fn program(&mut self, vertex: &[u8], fragment: &[u8]) -> usize {
@@ -631,6 +646,42 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
                 let (x, y) = (-0.95 + (i % 4) as f32 * 0.5, -0.9 + (i / 4) as f32 * 0.95);
                 e.draw(p, &quad(x, y, x + 0.4, y + 0.85, 0.0, [1.0, 0.0, 0.4, 1.0]));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // CLAMP_TO_BORDER under linear filtering (a magnified edge blends the border in), one border axis, and mip levels
+        // (trilinear, nearest mip, no mip) on a minified draw: the same texture and border color, different samplers.
+        "border_filters" => {
+            e.levels = 4;
+            let src = e.texture(8, 8, RGBA8, 0);
+            e.levels = 1;
+            for level in 0..4 {
+                let n = 64 >> (2 * level);
+                e.fill_level(src, level, &[255u8, 0, 255, 255].repeat(n.max(1)));
+            }
+            let border = [0.25, 0.75, 0.0, 1.0];
+            // (wrap s, t, filters, uv range)
+            let cases = [
+                ([5, 5, 5], (1, 1), (-0.05, 1.05)),
+                ([5, 7, 7], (1, 1), (-0.05, 1.05)),
+                ([5, 5, 5], (0, 0), (-0.05, 1.05)),
+                ([5, 5, 5], (5, 1), (-1.0, 2.0)),
+                ([5, 5, 5], (3, 1), (-1.0, 2.0)),
+                ([5, 5, 5], (1, 1), (-1.0, 2.0)),
+            ];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &texture_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            for (i, &(wrap, filters, (a, b))) in cases.iter().enumerate() {
+                let handle = e.sampled_filtered(src, wrap, border, filters);
+                let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &quad_uv(x, y, x + 0.6, y + 0.85, a, b));
             }
             e.end();
             (t, vec![])

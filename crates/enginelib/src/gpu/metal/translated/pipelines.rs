@@ -37,6 +37,8 @@ pub(crate) struct PipeJob {
     pub(crate) batched: bool,
     /// Build the argument-buffer variant (ab_<entry> functions, --arg-buffers).
     pub(crate) args: bool,
+    /// The binding slots of each stage (vertex, fragment) whose sampler border is emulated in the shader.
+    pub(crate) borders: [u32; 2],
 }
 
 pub(crate) enum AsyncPipe {
@@ -262,6 +264,7 @@ pub(crate) fn build_job(j: &PipeJob) -> Option<Retained<ProtocolObject<dyn objc2
         j.blend_color,
         j.batched,
         j.args,
+        j.borders,
     )
 }
 
@@ -354,6 +357,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         &l.streams_eff,
         e.nvn.as_ref().map_or(1, |n| n.samples),
         0.0,
+        [0, 0],
     );
     let slot = {
         let mut m = ASYNC_SLOTS.get_or_init(Default::default).lock().unwrap();
@@ -382,6 +386,7 @@ pub(crate) fn queue_precompile(e: &crate::gpu::pipeline_list::Entry) -> bool {
         blend_color: [0.0; 4],
         batched: false,
         args: false,
+        borders: [0, 0],
     };
     push_job(SendJob(job, slot), true);
     true
@@ -605,6 +610,7 @@ pub(crate) fn pipeline_key(
     streams_eff: &[u64],
     samples: u32,
     alpha_ref: f32,
+    borders: [u32; 2],
 ) -> smallvec::SmallVec<[u64; 64]> {
     // Only the state build_translated_pipeline reads: targets without a format take none, blend factors and equations
     // (bits 4..35) count where blending is enabled, write masks for the outputs the fragment shader writes. Draws that
@@ -638,6 +644,12 @@ pub(crate) fn pipeline_key(
     ];
     key.extend(color_pfs.iter().map(|p| p.0 as u64));
     key.extend(bl);
+    // The binding slots whose sampler border the stages emulate (function constant 80).
+    if borders != [0, 0] {
+        key.push(0xB0DE);
+        key.push(borders[0] as u64);
+        key.push(borders[1] as u64);
+    }
     for (loc, fmt, buf, off, _) in attr_descs {
         key.extend([*loc as u64, fmt.0 as u64, *buf as u64, *off as u64]);
     }
@@ -730,6 +742,7 @@ pub(crate) fn pipeline_descriptor(
     samples: u32,
     batched: bool,
     args: bool,
+    borders: [u32; 2],
 ) -> Option<Retained<MTLRenderPipelineDescriptor>> {
 
     let set_int = |cv: &MTLFunctionConstantValues, id: usize, v: i32| unsafe {
@@ -740,6 +753,13 @@ pub(crate) fn pipeline_descriptor(
         );
     };
 
+    let set_uint = |cv: &MTLFunctionConstantValues, id: usize, v: u32| unsafe {
+        cv.setConstantValue_type_atIndex(
+            std::ptr::NonNull::new(&v as *const u32 as *mut libc::c_void).unwrap(),
+            MTLDataType::UInt,
+            id,
+        );
+    };
     let vcv = MTLFunctionConstantValues::new();
     for (loc, _, _, _, kind) in attrs {
         set_int(&vcv, *loc as usize, *kind);
@@ -767,6 +787,10 @@ pub(crate) fn pipeline_descriptor(
     // constant buffer and stays as it is.
     let mut vkey: Vec<(usize, u32)> = attrs.iter().map(|&(loc, _, _, _, kind)| (loc as usize, kind as u32)).collect();
     vkey.extend([(40, depth_gl as u32), (41, y_negate as u32), (42, point_size.to_bits())]);
+    if borders[0] != 0 {
+        set_uint(&vcv, 80, borders[0]);
+        vkey.push((80, borders[0]));
+    }
     let vres = if batched {
         specialised(format!("tb_{}", vs.entry), vkey, || lib.kernel(&vs.entry, &format!("tb_{}", vs.entry), &vcv))
     } else if args {
@@ -833,6 +857,10 @@ pub(crate) fn pipeline_descriptor(
         if let Some(op) = logic {
             set_int(&fcv, 82, op);
             fkey.push((82, op as u32));
+        }
+        if borders[1] != 0 {
+            set_uint(&fcv, 80, borders[1]);
+            fkey.push((80, borders[1]));
         }
         // The alpha test (only alpha_test.rs's stages read the constants).
         let alpha_func = (color_state >> 13) & 0xF;

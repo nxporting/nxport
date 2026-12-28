@@ -535,7 +535,7 @@ pub fn specialize_for(msl: &str, alpha_tested: bool) -> (String, Vec<u32>, Vec<u
                 "    if (out{loc}_dst_f) {name}_raw = nx_logic_unorm8(logic_op, {name}_raw, nx_dst{loc}_f);\n    if (out{loc}_dst_u) {name}_raw = nx_logic_bits(logic_op, {name}_raw, nx_dst{loc}_u);\n    if (out{loc}_dst_i) {name}_raw = nx_logic_bits(logic_op, {name}_raw, as_type<uint4>(nx_dst{loc}_i));\n"
             );
             epilogue += &format!(
-                "    if (out{loc}_kind == 0) out.{name}_f = as_type<float4>({name}_raw);\n    else if (out{loc}_kind == 1) out.{name}_u = {name}_raw;\n    else out.{name}_i = as_type<int4>({name}_raw);\n"
+                "    if (out{loc}_kind_f) out.{name}_f = as_type<float4>({name}_raw);\n    else if (out{loc}_kind == 1) out.{name}_u = {name}_raw;\n    else out.{name}_i = as_type<int4>({name}_raw);\n"
             );
         }
         let body_start = entry_end.expect("color outputs without an entry point");
@@ -689,10 +689,10 @@ pub fn bound_cbuf_reads(msl: &str) -> String {
     msl
 }
 
-/// The stage reads the driver cbuf beyond what it declares: constant buffer sizes, or the samplers' LOD biases
-/// (sass2spv's nx_lod_bias). The engine binds it even if the stage declares none (index line `cl`).
+/// The stage reads the driver cbuf beyond what it declares: constant buffer sizes, or the samplers' LOD biases and borders
+/// (sass2spv's nx_lod_bias, nx_border_data). The engine binds it even if the stage declares none (index line `cl`).
 pub fn uses_cbuf_limits(msl: &str) -> bool {
-    msl.contains("// nx: cbuf limits") || msl.contains("nx_lod_bias")
+    msl.contains("// nx: cbuf limits") || msl.contains("nx_lod_bias") || msl.contains("nx_border_data")
 }
 
 /// A fragment shader that can discard writes its depth explicitly (gl_FragCoord.z, [[depth(greater)]]). On Apple GPUs

@@ -97,7 +97,7 @@ impl Gfx {
             sd.setCompareFunction(compare_func(desc.compare_func as u32));
         }
         let [r, g, b, a] = desc.border_color;
-        sd.setBorderColor(if a < 0.5 {
+        sd.setBorderColor(if border_emulated(&desc) || a < 0.5 {
             MTLSamplerBorderColor::TransparentBlack
         } else if r + g + b > 1.5 {
             MTLSamplerBorderColor::OpaqueWhite
@@ -228,5 +228,41 @@ pub(super) fn sampler_lod_bias(id: i32) -> f32 {
             m.0 = gen;
         }
         *m.1.entry(id).or_insert_with(|| crate::nvn::api::lookup_pool_sampler(id).map_or(0.0, |d| d.lod_bias))
+    })
+}
+
+/// Metal's border colors are transparent black, opaque black and opaque white. A border wrap mode with another color is
+/// emulated in the shader (sass2spv Helper::Border) over a transparent black sampler border; comparison samplers keep the
+/// nearest fixed color.
+pub(super) fn border_emulated(d: &crate::nvn::api::SamplerDesc) -> bool {
+    const FIXED: [[f32; 4]; 3] = [[0.0; 4], [0.0, 0.0, 0.0, 1.0], [1.0; 4]];
+    d.compare_mode == 0 && [d.wrap_s, d.wrap_t, d.wrap_r].contains(&5) && !FIXED.contains(&d.border_color)
+}
+
+/// What the shader needs of an emulated border: the color and the mode word (sass2spv accessor::BORDER_OFFSET).
+pub(super) fn sampler_border(id: i32) -> Option<[u32; 5]> {
+    thread_local! {
+        static MEMO: std::cell::RefCell<(u64, HashMap<i32, Option<[u32; 5]>>)> = std::cell::RefCell::new((0, HashMap::default()));
+    }
+    let gen = crate::nvn::api::samplers_gen();
+    MEMO.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != gen || m.1.len() > 1 << 14 {
+            m.1.clear();
+            m.0 = gen;
+        }
+        *m.1.entry(id).or_insert_with(|| {
+            let d = crate::nvn::api::lookup_pool_sampler(id).filter(border_emulated)?;
+            let axes = (d.wrap_s == 5) as u32 | ((d.wrap_t == 5) as u32) << 1 | ((d.wrap_r == 5) as u32) << 2;
+            let min_linear = matches!(d.min_filter, 1 | 3 | 5) as u32;
+            let mip = match d.min_filter {
+                2 | 3 => 1,
+                4 | 5 => 2,
+                _ => 0,
+            };
+            let mode = axes | min_linear << 3 | ((d.mag_filter != 0) as u32) << 4 | mip << 5;
+            let c = d.border_color;
+            Some([c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits(), mode])
+        })
     })
 }
