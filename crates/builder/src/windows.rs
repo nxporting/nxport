@@ -27,7 +27,7 @@ fn progress(job: &Mutex<Job>, sub: String, done: usize, total: usize) {
 pub fn steps(r: Request, steps: &mut Vec<Step>) -> Output {
     let Request { name, title_id, work, dump, mods, out_dir, edits, prebuild, bundle_game, job, .. } = r;
 
-    let app = out_dir.join(name.replace([':', '/'], " -"));
+    let app = out_dir.join(nxport_builderlib::winapp::file_name(&name));
     let toolchains = crate::app::data_dir().join("toolchains");
     let (stages, cache, vulkan_cache) = (work.join("stages"), work.join("shader_cache"), work.join("vulkan_cache"));
     let c_dir = work.join("lifted");

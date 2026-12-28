@@ -62,37 +62,9 @@ pub fn pack(o: &Options) -> Result<Option<PathBuf>, String> {
     // Made in the temporary directory and copied in finished: Explorer holds an app's nxport.exe open while it reads
     // its icon, and the icon's update needs it to itself.
     let exe = std::env::temp_dir().join(format!("nxport-app-{}.exe", std::process::id()));
-    copy(&engine, &exe)?;
-    gui_subsystem(&exe)?;
-    // The title's icon (the console's, from the dump's control data), for Explorer, the taskbar and the window.
-    match crate::app_icon::source(o.dump, tid) {
-        Some(src) => {
-            let ico = crate::app_icon::ico(&src)?;
-            #[cfg(windows)]
-            {
-                crate::app_icon::set_exe_icon(&exe, &ico)?;
-                println!("  Icon from {}", src.display());
-            }
-            // Resources are written with Windows' own calls.
-            #[cfg(not(windows))]
-            {
-                let _ = ico;
-                println!("  [!] The icon is set only when the app is built on Windows: this one keeps the default");
-            }
-        }
-        None => println!("  [!] No icon in the dump (control/icon_*.dat or Logo/{tid:016x}.png): the app keeps the default"),
-    }
-    // The game's name as the program's description: what Task Manager and Explorer show for it (the engine is the builder,
-    // whose own description says what the builder does).
-    if let Some(control) = nxport_enginelib::game::control_of(o.dump).filter(|c| c.title.is_some()) {
-        #[cfg(windows)]
-        crate::app_icon::set_exe_version(&exe, &crate::app_icon::version_resource(control.title.as_deref().unwrap_or_default(), control.version.as_deref()))?;
-        #[cfg(not(windows))]
-        let _ = control;
-    }
-    let copied = copy(&exe, &o.app.join("nxport.exe"));
+    let made = copy(&engine, &exe).and_then(|()| for_game(&exe, o.dump, tid)).and_then(|()| copy(&exe, &o.app.join("nxport.exe")));
     let _ = std::fs::remove_file(&exe);
-    copied?;
+    made?;
     // Windows looks for a program's DLLs in its own directory first: SDL3.dll from the copy the engine carries.
     let sdl = o.app.join("SDL3.dll");
     std::fs::write(&sdl, SDL3_DLL).map_err(|e| format!("{}: {e}", sdl.display()))?;
@@ -169,6 +141,39 @@ pub fn pack(o: &Options) -> Result<Option<PathBuf>, String> {
     Ok(any_mods.then_some(mods))
 }
 
+/// Makes the engine at `exe` the program of the game in `dump`: a GUI program with the game's icon and name.
+fn for_game(exe: &Path, dump: &Path, tid: u64) -> Result<(), String> {
+    gui_subsystem(exe)?;
+    // The title's icon (the console's, from the dump's control data), for Explorer, the taskbar and the window.
+    match crate::app_icon::source(dump, tid).map(|src| (crate::app_icon::ico(&src), src)) {
+        Some((Ok(ico), src)) => {
+            #[cfg(windows)]
+            {
+                crate::app_icon::set_exe_icon(exe, &ico)?;
+                println!("  Icon from {}", src.display());
+            }
+            // Resources are written with Windows' own calls.
+            #[cfg(not(windows))]
+            {
+                let _ = (ico, src);
+                println!("  [!] The icon is set only when the app is built on Windows: this one keeps the default");
+            }
+        }
+        // The game plays without its icon.
+        Some((Err(e), _)) => println!("  [!] The icon cannot be read ({e}): the app keeps the default"),
+        None => println!("  [!] No icon in the dump (control/icon_*.dat or Logo/{tid:016x}.png): the app keeps the default"),
+    }
+    // The game's name as the program's description: what Task Manager and Explorer show for it (the engine is the builder,
+    // whose own description says what the builder does).
+    if let Some(control) = nxport_enginelib::game::control_of(dump).filter(|c| c.title.is_some()) {
+        #[cfg(windows)]
+        crate::app_icon::set_exe_version(exe, &crate::app_icon::version_resource(control.title.as_deref().unwrap_or_default(), control.version.as_deref()))?;
+        #[cfg(not(windows))]
+        let _ = control;
+    }
+    Ok(())
+}
+
 /// Whether a mod is for program `tid` (one whose folder names no program is taken for any).
 fn for_program(m: &Path, tid: u64) -> bool {
     !nxport_enginelib::game::is_other_title_dir(m, tid)
@@ -191,10 +196,25 @@ fn gui_subsystem(exe: &Path) -> Result<(), String> {
     std::fs::write(exe, pe).map_err(|e| err(&e))
 }
 
-/// A path without the `\\?\` prefix canonicalize gives on Windows, which some readers of settings files do not take.
+/// A path as people write it, for the `\\?\C:\` and `\\?\UNC\server\share` canonicalize gives on Windows, which some
+/// readers of settings files do not take. A volume without a letter has no other name and keeps its own.
 fn plain(p: PathBuf) -> PathBuf {
     let s = p.display().to_string();
-    s.strip_prefix(r"\\?\").map_or(p, PathBuf::from)
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        Some(rest) => rest.strip_prefix(r"UNC\").map_or(p, |share| format!(r"\\{share}").into()),
+        None => p,
+    }
+}
+
+/// The name of the folder or file for the game titled `title`, on Windows: without the characters its file names cannot
+/// hold, nor the dots and spaces they cannot end in.
+pub fn file_name(title: &str) -> String {
+    let kept = title.replace([':', '/', '\\'], " -").replace(|c: char| c.is_control() || r#"<>"|?*"#.contains(c), "");
+    match kept.trim_end_matches(['.', ' ']) {
+        "" => "Game".into(),
+        name => name.into(),
+    }
 }
 
 fn mkdir(d: &Path) -> Result<(), String> {
@@ -272,6 +292,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn paths_are_written_as_people_write_them() {
+        for (given, written) in [
+            (r"\\?\C:\Games\Dump", r"C:\Games\Dump"),
+            (r"\\?\UNC\nas\games\Dump", r"\\nas\games\Dump"),
+            (r"\\?\Volume{1b2c}\Dump", r"\\?\Volume{1b2c}\Dump"),
+            (r"D:\Dump", r"D:\Dump"),
+        ] {
+            assert_eq!(plain(given.into()), PathBuf::from(written));
+        }
+    }
+
+    #[test]
+    fn a_title_makes_a_name_windows_takes() {
+        for (title, name) in [
+            ("The Legend of Zelda: Breath of the Wild", "The Legend of Zelda - Breath of the Wild"),
+            ("What the Golf?", "What the Golf"),
+            ("A \"B\" <C>|*...", "A B C"),
+            ("Pok\u{e9}mon", "Pok\u{e9}mon"),
+            ("???", "Game"),
+        ] {
+            assert_eq!(file_name(title), name);
+        }
+    }
+
     /// One test: a process packs one app at a time (the engine's temporary copy has one name).
     #[test]
     fn an_app_is_laid_out_and_mods_inside_its_own_are_refused() {
@@ -280,6 +325,11 @@ mod tests {
         for name in ["nxport.exe", "SDL3.dll", "settings.toml"] {
             assert!(f.0.join("app").join(name).is_file(), "{name} is missing");
         }
+
+        // An icon that cannot be read is no reason to have no app.
+        std::fs::create_dir_all(f.0.join("dump/control")).unwrap();
+        std::fs::write(f.0.join("dump/control/icon_AmericanEnglish.dat"), "not a picture").unwrap();
+        assert_eq!(f.pack(None), Ok(None));
 
         // The Mods folder is made again from the mods given: those inside it are refused, not deleted.
         let own = f.0.join("app/Mods/mine/romfs");
