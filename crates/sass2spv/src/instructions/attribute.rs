@@ -357,9 +357,11 @@ pub fn ipa(c: &mut Ctx) {
     if op.idx() {
         let (vec_index, elem_index) = user_attribute_indexes(c, op.src_a());
         res = c.load_io3(StorageKind::Input, IoVariable::UserDefined, None, vec_index, elem_index);
-        let k3 = c.const_i(3);
-        let w = c.load_io2(StorageKind::Input, IoVariable::FragmentCoord, None, k3);
-        res = c.fp_multiply(res, w, I::FP32);
+        if !c.tc.gpu.host.scaled_indexed_inputs {
+            let k3 = c.const_i(3);
+            let w = c.load_io2(StorageKind::Input, IoVariable::FragmentCoord, None, k3);
+            res = c.fp_multiply(res, w, I::FP32);
+        }
     } else {
         let (fixed, r) = try_fixed_func_to_user_attribute_ipa(c, op.imm10());
         is_fixed_func = fixed;

@@ -40,6 +40,8 @@ pub enum Global {
     Builtin(IoVariable),
     /// The per-binding sampler LOD biases in the driver cbuf (accessor::LOD_BIAS_OFFSET), as `nx_lod_bias`.
     LodBias,
+    /// A fragment stage's varyings in one array indexed at run time (`in_attrs`, a local of the entry point).
+    IndexedInputs,
 }
 
 pub struct Ctx<'a> {
@@ -817,6 +819,7 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
     let mut structs = String::new();
     let mut params: Vec<(Global, String, String)> = Vec::new();
     let mut prologue = Vec::new();
+    let mut indexed_prologue: Vec<String> = Vec::new();
     let main_uses = c.uses[0].clone();
 
     // Stage inputs (vertex attributes, fragment varyings).
@@ -824,6 +827,8 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
     let mut out_members: BTreeMap<i32, String> = BTreeMap::new();
     let mut out_builtins: BTreeMap<u32, String> = BTreeMap::new();
     let mut input_builtins: Vec<IoVariable> = Vec::new();
+    let mut indexed_inputs = false;
+    let imap_of = |loc: i32| d.imap_types.as_ref().and_then(|m| m.get(loc as usize)).copied();
     for io in info.io_definitions.iter() {
         let is_output = io.storage_kind.is_output();
         if io.storage_kind.is_per_patch() {
@@ -833,7 +838,11 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
             IoVariable::UserDefined => {
                 let t = d.user_defined_type(io.location, is_output);
                 if t.has(A::ARRAY) {
-                    unsupported!("indexed user attributes");
+                    if is_output || stage != ShaderStage::Fragment {
+                        unsupported!("indexed user attributes");
+                    }
+                    indexed_inputs = true;
+                    continue;
                 }
                 let tn = type_name(t)?;
                 if stage == ShaderStage::Vertex && !is_output {
@@ -878,6 +887,30 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
                 input_builtins.push(v);
             }
             v => unsupported!("output {v:?}"),
+        }
+    }
+    // Indexed varyings: every location the stage header reads, with its own interpolation, copied into the array the
+    // indexed reads use (perspective ones scaled to plane values, as the hardware's attribute interpolation yields).
+    let indexed_in_array = indexed_inputs && main_uses.contains(&Global::IndexedInputs);
+    if indexed_inputs {
+        for loc in 0..32 {
+            let Some(imap) = imap_of(loc) else { continue };
+            if [imap.x, imap.y, imap.z, imap.w].iter().all(|&p| p == PixelImap::Unused) {
+                continue;
+            }
+            let interp = match imap.first_used_type() {
+                PixelImap::Constant => ", flat",
+                PixelImap::ScreenLinear => ", center_no_perspective",
+                _ => "",
+            };
+            in_members.insert(loc, format!("    float4 loc{loc} [[user(locn{loc}){interp}]];\n"));
+            if indexed_in_array {
+                let scale = if matches!(imap.first_used_type(), PixelImap::Perspective | PixelImap::Unused) { " * gl_FragCoord.w" } else { "" };
+                indexed_prologue.push(format!("in_attrs[{loc}] = in.loc{loc}{scale};"));
+            }
+        }
+        if indexed_in_array && !input_builtins.contains(&IoVariable::FragmentCoord) {
+            input_builtins.push(IoVariable::FragmentCoord);
         }
     }
     c.has_stage_in = !in_members.is_empty();
@@ -1069,6 +1102,10 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
     if c.has_stage_out {
         prologue.push(format!("{e}_out out = {{}};"));
     }
+    if indexed_in_array {
+        prologue.push("float4 in_attrs[32] = {};".into());
+        prologue.extend(indexed_prologue);
+    }
     // Memories: local in each invocation, shared per threadgroup.
     // Local memory is declared at its first use (place_memories).
     if c.props.local_memories.keys().any(|id| main_uses.contains(&Global::LocalMemory(*id))) {
@@ -1110,6 +1147,7 @@ fn helper_param(c: &Ctx, g: Global, io: &IoDecls) -> R<String> {
         Global::Builtin(IoVariable::SubgroupLtMask) => "thread uint4& gl_SubgroupLtMask".into(),
         Global::Builtin(IoVariable::ThreadKill) => "thread bool& gl_HelperInvocation".into(),
         Global::LodBias => "constant float* nx_lod_bias".into(),
+        Global::IndexedInputs => "thread float4 (&in_attrs)[32]".into(),
         g => unsupported!("helper parameter {g:?}"),
     })
 }
@@ -1130,6 +1168,7 @@ pub fn global_arg(c: &Ctx, g: Global) -> R<String> {
         Global::LocalMemory(id) => format!("lmem{id}"),
         Global::SharedMemory(id) => format!("smem{id}"),
         Global::LodBias => "nx_lod_bias".into(),
+        Global::IndexedInputs => "in_attrs".into(),
         Global::Builtin(v) => match v {
             IoVariable::SubgroupLtMask => "gl_SubgroupLtMask".into(),
             IoVariable::ThreadKill => "gl_HelperInvocation".into(),

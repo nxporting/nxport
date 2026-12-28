@@ -64,6 +64,9 @@ pub struct Host {
     /// they take `length` consecutive bindings like other textures (MSL: an array<> parameter over that many texture /
     /// sampler slots; Vulkan: one binding of descriptor count `length` in the stage's set).
     pub array_sets: bool,
+    /// MSL: the array an indexed fragment input reads already holds the plane values (perspective varyings times
+    /// gl_FragCoord.w, others as they are), so IPA does not scale them again.
+    pub scaled_indexed_inputs: bool,
 }
 
 /// Driver constant buffer bytes used with Host::texture_heap: GPU addresses (u64) of one texture heap per
@@ -96,6 +99,7 @@ impl Default for Host {
             texture_heap: false,
             bindless_textures: false,
             array_sets: true,
+            scaled_indexed_inputs: false,
         }
     }
 }
