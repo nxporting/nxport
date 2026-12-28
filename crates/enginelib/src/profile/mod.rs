@@ -11,7 +11,7 @@ pub mod given;
 pub mod libs;
 
 use engines::unity;
-use games::{botw, jamboree, kirby, silver_pines, smo, splatoon3, totk, wonder};
+use games::{botw, jamboree, kirby, mk8d, silver_pines, smo, splatoon3, totk, wonder};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -25,6 +25,7 @@ pub enum GameKind {
     SilverPines,
     MarioPartyJamboree,
     Splatoon3,
+    MarioKart8Deluxe,
     Unknown(u64),
 }
 
@@ -200,6 +201,7 @@ pub const BOTW_TITLE_ID: u64 = 0x0100_7EF0_0011_E000;
 pub const SILVER_PINES_TITLE_ID: u64 = 0x0100_D5B0_2684_4000;
 pub const JAMBOREE_TITLE_ID: u64 = 0x0100_9650_1733_8000;
 pub const SPLATOON3_TITLE_ID: u64 = 0x0100_C250_0FC2_0000;
+pub const MK8D_TITLE_ID: u64 = 0x0100_1520_0002_2000;
 
 pub static PROFILES: &[GameProfile] = &[
     totk::PROFILE,
@@ -210,6 +212,7 @@ pub static PROFILES: &[GameProfile] = &[
     silver_pines::PROFILE,
     jamboree::PROFILE,
     splatoon3::PROFILE,
+    mk8d::PROFILE,
 ];
 
 /// What a game dump is: its program id, profile and version (by the main module's build id), if known.
@@ -259,6 +262,7 @@ pub fn option_sections<'a>(
     match p.kind {
         GameKind::TotK => s.totk.sections(),
         GameKind::BotW => s.botw.sections(),
+        GameKind::MarioKart8Deluxe => s.mk8d.sections(),
         _ => Vec::new(),
     }
 }
@@ -270,6 +274,9 @@ pub fn keep_own_options(p: Option<&GameProfile>, patch: &mut crate::settings::Se
     }
     if !p.is_some_and(|p| p.kind == GameKind::BotW) {
         patch.botw = botw::OptionsPatch::default();
+    }
+    if !p.is_some_and(|p| p.kind == GameKind::MarioKart8Deluxe) {
+        patch.mk8d = mk8d::OptionsPatch::default();
     }
 }
 
@@ -400,6 +407,7 @@ pub fn real_time() -> bool {
     match active().kind {
         GameKind::TotK => totk::frame_time::real_time(),
         GameKind::BotW => botw::frame_time::real_time(),
+        GameKind::MarioKart8Deluxe => mk8d::step::real_time(),
         _ => unity::real_time(),
     }
 }
