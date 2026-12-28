@@ -416,8 +416,7 @@ pub(super) fn wait_fence_inner(serial: u64, timeout_ns: u64) -> bool {
         early_fence_retrap(serial);
     }
     // Pages the still-running work reads become read-only: a game write to one waits for it (metal/fence_guard.rs).
-    fence_guard::protect(serial);
-    true
+    fence_guard::protect(serial) || wait_serial(serial, timeout_ns)
 }
 
 /// Guest ranges (host start, end) that GPU work writes, storage buffers and copy destinations, with the command buffer

@@ -24,6 +24,7 @@ impl Gfx {
         _blend_color: [f32; 4],
         batched: bool,
         args: bool,
+        borders: [u32; 2],
     ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
         let desc = pipeline_descriptor(
             &self.device,
@@ -45,6 +46,7 @@ impl Gfx {
             samples,
             batched,
             args,
+            borders,
         )?;
         super::pipeline_archive::create(&self.device, &desc, &vs.entry, fs.map_or("-", |f| f.entry.as_str()))
     }

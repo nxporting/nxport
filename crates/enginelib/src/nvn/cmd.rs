@@ -88,6 +88,7 @@ pub struct MultiDraw {
     pub caller: u32,
 }
 
+/// (Saved frame captures number these by their order: new ones go at the end.)
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
     /// The object drawn from here on (the engine's own; 0: none).
@@ -358,6 +359,20 @@ pub enum Cmd {
     },
     /// nvnCommandBufferMultiDraw{Arrays,Elements}IndirectCount.
     MultiDrawIndirectCount(Box<MultiDraw>),
+    /// Viewports, scissors and depth ranges `first`.. (viewports.rs), where SetViewport / SetScissor / SetDepthRange do
+    /// not say it: more than viewport 0, or one not in whole pixels.
+    SetViewports {
+        first: u8,
+        rects: Vec<[f32; 4]>,
+    },
+    SetScissors {
+        first: u8,
+        rects: Vec<[i32; 4]>,
+    },
+    SetDepthRanges {
+        first: u8,
+        ranges: Vec<[f32; 2]>,
+    },
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).
@@ -472,6 +487,30 @@ pub enum ModelItem {
     /// A compute dispatch with the bound compute program.
     Dispatch { x: i32, y: i32, z: i32 },
     LineWidth(f32),
+}
+
+impl Cmd {
+    /// Adds the snapshot generations of the texture objects this names.
+    pub(crate) fn texture_gens(&self, out: &mut Vec<u32>) {
+        let mut add = |gen: u32| {
+            if gen != 0 {
+                out.push(gen);
+            }
+        };
+        match self {
+            Cmd::SetRenderTargets { colors, depth } => colors.iter().chain(depth.as_deref()).for_each(|r| add(r.gen)),
+            Cmd::CopyBufferToTexture { dst: t, .. } | Cmd::CopyTextureToBuffer { src: t, .. } => add(t.gen),
+            Cmd::CopyTextureToTexture(p) => [p.src.gen, p.dst.gen].into_iter().for_each(add),
+            Cmd::Downsample(p) => [p.src.gen, p.dst.gen].into_iter().for_each(add),
+            Cmd::ClearTexture(p) => add(p.dst.gen),
+            Cmd::ModelDraw(m) => m.items.iter().for_each(|i| {
+                if let ModelItem::Targets { colors, depth } = i {
+                    colors.iter().chain(depth.as_ref()).for_each(|r| add(r.gen));
+                }
+            }),
+            _ => {}
+        }
+    }
 }
 
 impl ModelItem {
@@ -928,6 +967,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewport(
         Cmd::SetViewport { x, y, w, h }
     );
 }
+/// The elements `first`.. of an array of the 16 viewports' state.
+unsafe fn elements<T: Copy, const N: usize>(first: c_int, count: c_int, at: *const T) -> Option<Vec<[T; N]>> {
+    let given = (0..16).contains(&first) && count >= 1 && first + count <= 16 && !at.is_null();
+    given.then(|| std::slice::from_raw_parts(at as *const [T; N], count as usize).to_vec())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetViewports(
     cmd: usize,
@@ -936,18 +981,18 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetViewports(
     ranges: *const f32,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !ranges.is_null() {
-        let x = (*ranges).round() as i32;
-        let y = (*ranges.add(1)).round() as i32;
-        let w = (*ranges.add(2)).round() as i32;
-        let h = (*ranges.add(3)).round() as i32;
-        LAST_VIEWPORT.with(|l| l.set((cmd, [x, y, w, h])));
-        rec!(
-            "nvnCommandBufferSetViewports",
-            cmd,
-            Cmd::SetViewport { x, y, w, h }
-        );
+    let Some(rects) = elements::<_, 4>(first, count, ranges) else { return };
+    let whole = |v: &[f32; 4]| v.iter().all(|f| f.fract() == 0.0);
+    if first == 0 {
+        LAST_VIEWPORT.with(|l| l.set((cmd, rects[0].map(|f| f.round() as i32))));
+        if let [r @ [x, y, w, h]] = *rects {
+            if whole(&r) {
+                rec!("nvnCommandBufferSetViewports", cmd, Cmd::SetViewport { x: x as i32, y: y as i32, w: w as i32, h: h as i32 });
+                return;
+            }
+        }
     }
+    rec!("nvnCommandBufferSetViewports", cmd, Cmd::SetViewports { first: first as u8, rects });
 }
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnCommandBufferSetScissor(
@@ -972,16 +1017,10 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetScissors(
     rects: *const c_int,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !rects.is_null() {
-        let x = *rects;
-        let y = *rects.add(1);
-        let w = *rects.add(2);
-        let h = *rects.add(3);
-        rec!(
-            "nvnCommandBufferSetScissors",
-            cmd,
-            Cmd::SetScissor { x, y, w, h }
-        );
+    let Some(rects) = elements::<_, 4>(first, count, rects) else { return };
+    match *rects {
+        [[x, y, w, h]] if first == 0 => rec!("nvnCommandBufferSetScissors", cmd, Cmd::SetScissor { x, y, w, h }),
+        _ => rec!("nvnCommandBufferSetScissors", cmd, Cmd::SetScissors { first: first as u8, rects }),
     }
 }
 #[no_mangle]
@@ -1051,14 +1090,10 @@ pub unsafe extern "C" fn hle_nvnCommandBufferSetDepthRanges(
     ranges: *const f32,
 ) {
     crate::nvn::coverage::enter();
-    if first == 0 && count >= 1 && !ranges.is_null() {
-        let near = *ranges;
-        let far = *ranges.add(1);
-        rec!(
-            "nvnCommandBufferSetDepthRanges",
-            cmd,
-            Cmd::SetDepthRange { near, far }
-        );
+    let Some(ranges) = elements::<_, 2>(first, count, ranges) else { return };
+    match *ranges {
+        [[near, far]] if first == 0 => rec!("nvnCommandBufferSetDepthRanges", cmd, Cmd::SetDepthRange { near, far }),
+        _ => rec!("nvnCommandBufferSetDepthRanges", cmd, Cmd::SetDepthRanges { first: first as u8, ranges }),
     }
 }
 #[no_mangle]
@@ -2024,14 +2059,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferCopyCommands(cmd: usize, n: c_int, 
     crate::horizon::call_log::record_hle_call("nvnCommandBufferCopyCommands");
     for i in 0..n.max(0) as usize {
         let h = std::ptr::read_unaligned(handles.add(i));
-        let Some(list) = crate::nvn::api::command_list(h, true) else {
+        let Some(list) = crate::nvn::api::command_list(h) else {
             static WARNED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
             let mut w = WARNED.lock().unwrap();
             if !w.contains(&h) {
                 w.push(h);
                 println!(
-                    "[!] NVN: nvnCommandBufferCopyCommands: command set {h:#x} is unknown ({}); nothing copied",
-                    crate::nvn::api::evicted_list_class(h)
+                    "[!] NVN: nvnCommandBufferCopyCommands: command set {h:#x} is {}; nothing copied",
+                    crate::nvn::api::missing_list(h)
                 );
             }
             continue;

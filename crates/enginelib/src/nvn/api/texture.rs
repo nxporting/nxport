@@ -493,8 +493,9 @@ pub(crate) const SMALL_TEXTURE_SPAN: usize = 4 << 20;
 pub(crate) static TEX_LARGE_BY_STORAGE: std::sync::Mutex<Option<std::collections::BTreeMap<usize, Vec<usize>>>> =
     std::sync::Mutex::new(None);
 
-/// Snapshots replaced at their address, by generation (bounded): commands recorded while an object described one
-/// texture still name that texture after the game re-initializes or reuses the object (resolve_texture_ref).
+/// Snapshots replaced at their address, by generation: commands recorded while an object described one texture still name
+/// that texture after the game re-initializes or reuses the object (resolve_texture_ref). One is kept while a recorded
+/// list names it (TextureHolds), and the last this many besides: for lists still being recorded and work being executed.
 pub(crate) const SNAPSHOT_HISTORY: usize = 1 << 16;
 
 /// Generations are keyed by their low 32 bits, as commands record them.
@@ -503,29 +504,106 @@ pub(crate) struct SnapshotHistory {
     pub(crate) order: std::collections::VecDeque<u32>,
     /// Stable objects standing in for a replaced snapshot, by generation (their addresses are executor texture keys).
     pub(crate) copies: rustc_hash::FxHashMap<u32, Box<NvnTexture>>,
+    /// Recorded lists naming a generation, by generation.
+    pub(crate) held: rustc_hash::FxHashMap<u32, u32>,
+    /// Generations past the window that a list still holds.
+    pub(crate) overdue: rustc_hash::FxHashSet<u32>,
+}
+
+impl SnapshotHistory {
+    pub(crate) fn new() -> Self {
+        SnapshotHistory {
+            by_gen: Default::default(),
+            order: Default::default(),
+            copies: Default::default(),
+            held: Default::default(),
+            overdue: Default::default(),
+        }
+    }
+
+    fn forget(&mut self, gen: u32) {
+        self.by_gen.remove(&gen);
+        if let Some(c) = self.copies.remove(&gen) {
+            let addr = &*c as *const NvnTexture as usize;
+            if let Some(m) = TEX_SNAPSHOTS.write().unwrap().as_mut() {
+                m.remove(&addr);
+            }
+            COPY_SOURCE.lock().unwrap().remove(&addr);
+        }
+    }
+
+    /// The oldest generation left the window: dropped unless a list holds it.
+    fn expire(&mut self, gen: u32) {
+        if self.held.contains_key(&gen) {
+            self.overdue.insert(gen);
+        } else {
+            self.forget(gen);
+        }
+    }
+
+    fn hold(&mut self, gen: u32) {
+        *self.held.entry(gen).or_insert(0) += 1;
+    }
+
+    fn release(&mut self, gen: u32) {
+        let Some(n) = self.held.get_mut(&gen) else { return };
+        *n -= 1;
+        if *n == 0 {
+            self.held.remove(&gen);
+            if self.overdue.remove(&gen) {
+                self.forget(gen);
+            }
+        }
+    }
+}
+
+/// The textures that pool slots and recorded lists describe, whatever became of their objects.
+pub(crate) fn described_textures(mut each: impl FnMut(&NvnTexture)) {
+    if let Some(slots) = super::pools::POOL_TEXTURES.lock().unwrap().as_ref() {
+        slots.values().filter(|s| s.obj != 0).for_each(|s| each(&s.state));
+    }
+    if let Some(h) = TEX_HISTORY.lock().unwrap().as_ref() {
+        h.held.keys().filter_map(|g| h.by_gen.get(g)).for_each(|t| each(t));
+    }
+}
+
+/// The texture descriptions a recorded list names, kept until the list is freed.
+pub(crate) struct TextureHolds(Box<[u32]>);
+
+impl TextureHolds {
+    pub(crate) fn new(mut gens: Vec<u32>) -> Self {
+        gens.sort_unstable();
+        gens.dedup();
+        if !gens.is_empty() {
+            let mut h = TEX_HISTORY.lock().unwrap();
+            let h = h.get_or_insert_with(SnapshotHistory::new);
+            gens.iter().for_each(|&g| h.hold(g));
+        }
+        TextureHolds(gens.into_boxed_slice())
+    }
+}
+
+impl Drop for TextureHolds {
+    fn drop(&mut self) {
+        if self.0.is_empty() {
+            return;
+        }
+        if let Some(h) = TEX_HISTORY.lock().unwrap().as_mut() {
+            self.0.iter().for_each(|&g| h.release(g));
+        }
+    }
 }
 
 pub(crate) static TEX_HISTORY: std::sync::Mutex<Option<SnapshotHistory>> = std::sync::Mutex::new(None);
 
 pub(crate) fn remember_snapshot(gen: u64, t: NvnTexture) {
     let mut h = TEX_HISTORY.lock().unwrap();
-    let h = h.get_or_insert_with(|| SnapshotHistory {
-        by_gen: Default::default(),
-        order: Default::default(),
-        copies: Default::default(),
-    });
+    let h = h.get_or_insert_with(SnapshotHistory::new);
     h.by_gen.insert(gen as u32, t);
     h.order.push_back(gen as u32);
     if h.order.len() > SNAPSHOT_HISTORY {
         if let Some(g) = h.order.pop_front() {
-            h.by_gen.remove(&g);
-            if let Some(c) = h.copies.remove(&g) {
-                let addr = &*c as *const NvnTexture as usize;
-                if let Some(m) = TEX_SNAPSHOTS.write().unwrap().as_mut() {
-                    m.remove(&addr);
-                }
-                COPY_SOURCE.lock().unwrap().remove(&addr);
-            }
+            h.expire(g);
         }
     }
 }
@@ -547,11 +625,7 @@ pub fn resolve_texture_ref(addr: usize, gen: u32) -> usize {
     // a pass using it is planned), and game threads re-initialize transient objects meanwhile.
     let current = texture_snapshot(addr).and_then(|(g, s)| (g as u32 == gen).then_some(s));
     let mut h = TEX_HISTORY.lock().unwrap();
-    let h = h.get_or_insert_with(|| SnapshotHistory {
-        by_gen: Default::default(),
-        order: Default::default(),
-        copies: Default::default(),
-    });
+    let h = h.get_or_insert_with(SnapshotHistory::new);
     if let Some(c) = h.copies.get(&gen) {
         return &**c as *const NvnTexture as usize;
     }
@@ -1976,5 +2050,34 @@ mod tests {
             assert_eq!(corner, [&want[at(22)..at(22) + 12], &want[at(23)..at(23) + 12]].concat());
             assert!(!texels_3d(&t, 0, &region(0, 0, 10, 40, 24, 3), got.as_mut_ptr(), false));
         }
+    }
+}
+
+#[cfg(test)]
+mod snapshot_history_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_description_outlives_the_window() {
+        let t: NvnTexture = unsafe { std::mem::zeroed() };
+        let mut h = SnapshotHistory::new();
+        for g in 1..=3 {
+            h.by_gen.insert(g, t);
+        }
+        h.hold(1);
+        h.hold(1);
+        h.expire(1);
+        h.expire(2);
+        assert!(h.by_gen.contains_key(&1) && !h.by_gen.contains_key(&2));
+        h.release(1);
+        assert!(h.by_gen.contains_key(&1));
+        h.release(1);
+        assert!(!h.by_gen.contains_key(&1));
+        // Released before it leaves the window: kept until then.
+        h.hold(3);
+        h.release(3);
+        assert!(h.by_gen.contains_key(&3));
+        h.expire(3);
+        assert!(h.by_gen.is_empty() && h.held.is_empty() && h.overdue.is_empty());
     }
 }

@@ -430,7 +430,7 @@ impl Gfx {
 
     /// Sampled textures whose memory the CPU can write may change without any NVN call (the game's glyph cache writes
     /// rasterized glyphs straight into its font atlas). Once per frame, re-hash such a texture and re-upload it when
-    /// its guest bytes changed. Limited to uncompressed textures the GPU never rendered into, within a per-frame budget.
+    /// its guest bytes changed. Textures the GPU rendered into are left out.
     pub(super) unsafe fn refresh_cpu_written(&self, tc: &mut TexCache, nvn_tex: usize) {
         self.refresh_cpu_written_with(tc, nvn_tex, None)
     }
@@ -442,7 +442,6 @@ impl Gfx {
         nvn_tex: usize,
         known: Option<NvnTexture>,
     ) {
-        const BUDGET: usize = 64 << 20;
         // A view of another texture's storage shares that root's Metal texture: refresh the root.
         let (nvn_tex, known) = match tc.alias_of.get(&nvn_tex) {
             Some(&(root, _)) => (root, None),
@@ -542,17 +541,6 @@ impl Gfx {
             tc.tex_checked.insert(key, frame);
             return;
         }
-        if sparse_track {
-            // Before sampling: writes during the sample change the token.
-            match crate::guest::dirty_track::protect(snap.storage as usize, len) {
-                Some(g) => {
-                    tc.tex_track_gen.insert(key, g);
-                }
-                None => {
-                    tc.tex_track_gen.remove(&key);
-                }
-            }
-        }
         let sparse = compressed.then(|| sparse_bytes_hash(&snap, &layout));
         if let Some(sp) = sparse {
             // An unchanged sample decides only for pages write tracking cannot watch: where it can, a page was written
@@ -595,17 +583,13 @@ impl Gfx {
             why("held render target");
             return;
         }
-        if tc.tex_check_budget_used + len > BUDGET {
-            why("over budget");
-            return; // try again next frame
-        }
-        tc.tex_check_budget_used += len;
         tc.tex_checked.insert(key, frame);
         if let Some(sp) = sparse {
             tc.tex_sparse.insert(key, sp);
         }
-        if tracked {
-            // Before hashing: writes during the hash change the generation.
+        if tracked || sparse_track {
+            // Before hashing: writes during the hash change the generation. Not before a return above: the writes that
+            // brought us here would count as seen.
             match crate::guest::dirty_track::protect(snap.storage as usize, len) {
                 Some(g) => {
                     tc.tex_track_gen.insert(key, g);
@@ -1241,7 +1225,8 @@ impl Gfx {
     }
 }
 /// Frees Metal textures for memory that has since been reused for other textures: entries of `tex_by_desc` whose storage
-/// address also backs another description, unused for SWEEP_AGE frames and not resolved by any live texture object.
+/// address also backs another description, unused for SWEEP_AGE frames and not resolved by any live texture object; output
+/// that is only in Metal stays while a pool slot or a recorded list describes it.
 /// Dynamic resolution can re-create render targets at the same storage in new sizes every few seconds; without this the
 /// old sizes stay allocated (memory on iOS). Not done at creation: a game may place several transient targets at one
 /// storage address within every frame, and evicting the others there would re-create dozens of textures per frame,
@@ -1575,6 +1560,8 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         .map(|(_, t)| storage_id(t))
         .collect();
 
+    // Descriptions pool slots and recorded lists still have: output of the GPU's under one is needed yet.
+    let mut described: Option<rustc_hash::FxHashSet<TexDesc>> = None;
     let mut freed: rustc_hash::FxHashSet<u64> = Default::default();
     for k in old {
         let (tex, _) = match tc.tex_by_desc.get(&k) {
@@ -1590,6 +1577,18 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
         }
         // Output that stays only in Metal is given up with it (repooled_render still sees it).
         let given_up = tc.gpu_written.contains(&id) && !in_guest_memory(&k, tex);
+        if given_up {
+            let described = described.get_or_insert_with(|| {
+                let mut all = rustc_hash::FxHashSet::default();
+                crate::nvn::api::described_textures(|t| {
+                    all.insert(TexDesc::of(t));
+                });
+                all
+            });
+            if described.contains(&k) {
+                continue;
+            }
+        }
         if tc.tex_by_desc.remove(&k).is_none() {
             continue;
         }

@@ -873,7 +873,6 @@ pub fn present(nvn_tex: usize, crop: [i32; 4]) {
         let mut st_guard = g.state.lock().unwrap();
         let st = &mut *st_guard;
         st.frame_rts.clear();
-        st.tc.tex_check_budget_used = 0;
         translated::trim_view_cache(&mut st.tc.view_cache);
         sweep_shared_storage(&mut st.tc, &st.colors, st.depth.as_ref());
         // Binding memos of an older texture-cache epoch never match again (lookups require the current one); kept, they

@@ -391,8 +391,7 @@ impl Backend for Vulkan {
             guard::release_all();
             return true;
         }
-        guard::protect(serial);
-        true
+        guard::protect(serial) || inflight::wait(serial, timeout_ns)
     }
 
     fn invalidate_mapped_range(&self, addr: usize, len: usize) {

@@ -134,6 +134,7 @@ impl Gfx {
         // NVN binds shader stages independently; the vertex and fragment stages may come from different programs.
         let vprog = st.vertex_program.or(st.program);
         let fprog = st.fragment_program.or(st.program);
+        let gprog = st.geometry_program.or(st.program);
         let Some(program) = vprog else {
             {
                 if super::tracing_frame() {
@@ -169,6 +170,8 @@ impl Gfx {
             }
         };
         let fstages = match fprog {
+            // The stage is disabled.
+            Some(0) => Default::default(),
             Some(fp) if fp != program => match lookup(fp) {
                 Err(()) => {
                     crate::gpu::history::journal(|| format!("stage-skip program {fp:#x}"));
@@ -194,10 +197,23 @@ impl Gfx {
             warn_once(format!("novs-{:x}", program), format!("program 0x{:x} has no translated vertex stage (shader cache miss?): its draws are skipped", program));
             return Err(false);
         };
-        let gs_code = stages.iter().find(|s| s.cached.is_some_and(|c| c.kind == StageKind::Geometry));
+        let gstages = match gprog {
+            Some(0) => Default::default(),
+            Some(gp) if gp != program && Some(gp) != fprog => match lookup(gp) {
+                Err(()) => {
+                    crate::gpu::history::journal(|| format!("stage-skip program {gp:#x}"));
+                    return Err(true);
+                }
+                Ok(s) => s.unwrap_or_default(),
+            },
+            Some(gp) if gp != program => fstages.clone(),
+            _ => stages.clone(),
+        };
+        let gs_code = gstages.iter().find(|s| s.cached.is_some_and(|c| c.kind == StageKind::Geometry));
         // Any stage we have no translation for (tessellation, or a failed one): the draw is skipped.
         if stages.iter().any(|s| s.cached.is_none())
             || (fprog != Some(program) && fstages.iter().any(|s| s.cached.is_none()))
+            || gstages.iter().any(|s| s.cached.is_none())
         {
             let missing: Vec<String> = stages
                 .iter()
@@ -689,7 +705,7 @@ impl Gfx {
         self.depth_feedback(st, depth_tex.as_ref().map(|(t, _)| t), &mut resolved);
 
         // Tiny passes as compute: no render pass for this draw.
-        let tiny = if gs.is_none() { self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved) } else { None };
+        let tiny = if gs.is_none() && draw_border_masks(&resolved, vs, fs) == [0, 0] && (st.color_state >> 8) & 0x1F == 3 { self.tiny_plan(st, vs, fs, &call, mode, &color_texs, &depth_tex, &resolved) } else { None };
         if let Some(tp) = tiny {
             pkt.fill(
                 st,

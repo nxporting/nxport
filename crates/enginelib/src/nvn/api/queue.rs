@@ -467,5 +467,4 @@ pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(_queue: *mut (), num:
     crate::capture::record::on_submit(&hs);
     crate::gpu::backend().submit(&hs);
     crate::nvn::api::command_buffer::fence_list_syncs(&hs, crate::gpu::backend().submitted_serial());
-    mark_command_lists_submitted(&hs);
 }

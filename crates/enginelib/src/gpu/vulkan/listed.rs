@@ -210,6 +210,7 @@ pub unsafe fn desc(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option
         sample_mask: u32::MAX,
         logic_op: if dev.logic_op { (e.color_state >> 8) & 0x1F } else { 3 },
         depth_bounds: false,
+        several_viewports: false,
     })
 }
 

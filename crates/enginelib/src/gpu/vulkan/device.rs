@@ -60,6 +60,7 @@ pub struct Dev {
     /// Logic operations and the depth bounds test (device features).
     pub logic_op: bool,
     pub depth_bounds: bool,
+    pub multi_viewport: bool,
     /// Fewest swapchain images: 3 on MoltenVK, whose image is acquirable again once its present's command buffer completes
     /// but whose drawable is let go only once on screen: with 2 images and its own submit thread an image comes back
     /// still holding a presented drawable ("addPresentedHandler cannot be called after drawable has been presented"),
@@ -699,6 +700,7 @@ impl Dev {
                 draw_indirect_count: q12.draw_indirect_count != 0,
                 logic_op: supported.logic_op != 0,
                 depth_bounds: supported.depth_bounds != 0,
+                multi_viewport: supported.multi_viewport != 0,
                 min_swapchain_images: if has_portability { 3 } else { 2 },
                 precise_occlusion: supported.occlusion_query_precise != 0,
                 cmd_pool,

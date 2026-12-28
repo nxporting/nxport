@@ -364,10 +364,16 @@ impl Gfx {
             if vertex_format(a.format).is_none() {
                 continue; // read as the default attribute
             }
+            if packed_integers(a.format).is_some() {
+                decline!("attribute {} of packed integers", loc);
+            }
             let div = st.vertex_streams.get(a.stream).map_or(0, |b| b >> 32);
             if a.stream > 1 || (indexed && a.stream != 0) || div != 0 {
                 decline!("attribute {} in stream {} (divisor {})", loc, a.stream, div);
             }
+        }
+        if crate::nvn::viewports::exact(&st.viewports).is_some() {
+            decline!("viewport not in whole pixels");
         }
         // Rectangle: viewport and scissor within the targets.
         let vp = st.viewport.unwrap_or((0, 0, w as i32, h as i32));
@@ -486,7 +492,7 @@ impl Gfx {
         let fk = (fs as *const CachedStage as usize, fkey.clone());
         if !env.sh.tiny_pipes.contains_key(&vk) || !env.sh.tiny_pipes.contains_key(&fk) {
             let blends = p.blend_states.map(|b| if b == 0 { DEFAULT_BLEND_STATE } else { b });
-            record_pipeline(vs, Some(fs), p, point_size, depth_gl, &blends, true);
+            record_pipeline(vs, Some(fs), p, point_size, depth_gl, &blends, true, [0, 0]);
         }
         let pipe = |sh: &mut SharedCaches, stage: &CachedStage, key: Vec<i64>| -> Result<ComputePipe, String> {
             let k = (stage as *const CachedStage as usize, key);

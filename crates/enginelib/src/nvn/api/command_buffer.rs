@@ -64,6 +64,15 @@ pub(crate) struct RecordedCommandList {
     pub(crate) recorder: Option<Box<Vec<(u32, [u32; 16])>>>,
     /// Frames presented when it was recorded (diagnostics: replayed lists vs. lists recorded this frame).
     pub(crate) recorded_frame: u64,
+    /// Keeps the texture descriptions its commands name.
+    pub(crate) _textures: TextureHolds,
+}
+
+/// The texture descriptions the commands name, by generation.
+pub(crate) fn texture_holds(ops: &[RecordedNvnCommand]) -> TextureHolds {
+    let mut gens = Vec::new();
+    ops.iter().filter_map(|op| op.typed.as_ref()).for_each(|c| c.texture_gens(&mut gens));
+    TextureHolds::new(gens)
 }
 
 impl RecordedCommandList {
@@ -204,7 +213,7 @@ impl RecordedCommandList {
 ///
 /// The walk is on the Presentation Thread before recording starts, and the lists were made on the game's threads (maybe
 /// another L3 cache): it is cache misses, a few per list. So it touches the map entry and the list's reference count
-/// only: the entry's last use (unique to this walk, written under the lock) says it was visited, and the entry carries
+/// only: the entry's last visit (unique to this walk, written under the lock) says it was visited, and the entry carries
 /// the handles the list calls. A visit stamp in the list and its summary read there would be two cache lines more per
 /// list.
 pub(crate) fn walk_command_lists(
@@ -216,7 +225,7 @@ pub(crate) fn walk_command_lists(
     walk_command_lists_at(list_walk_clock(), handles, stack, cache, f)
 }
 
-/// The submitted lists `handles` into `cache`, marked as walk_command_lists marks them, without following their calls
+/// The submitted lists `handles` into `cache`, marked visited as walk_command_lists marks them, without following their calls
 /// (Vulkan's vk-decode fetches those, walk_command_lists_at): held from the submit on.
 pub(crate) fn pin_command_lists(handles: &[u64], cache: &mut rustc_hash::FxHashMap<u64, std::sync::Arc<RecordedCommandList>>) {
     let now = COMMAND_LIST_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -224,9 +233,6 @@ pub(crate) fn pin_command_lists(handles: &[u64], cache: &mut rustc_hash::FxHashM
     for h in handles {
         let Some(e) = map.get_mut(h) else { continue };
         e.1 = now;
-        if e.2 == LIST_NEW {
-            e.2 = LIST_CALLED;
-        }
         cache.insert(*h, e.0.clone());
     }
 }
@@ -256,13 +262,10 @@ pub(crate) fn walk_command_lists_at(
             continue;
         }
         e.1 = now;
-        if e.2 == LIST_NEW {
-            e.2 = LIST_CALLED;
-        }
         cache.insert(h, e.0.clone());
         n += 1;
         f(&e.0);
-        stack.extend_from_slice(&e.4);
+        stack.extend_from_slice(&e.2);
     }
     n
 }
@@ -277,76 +280,17 @@ pub(crate) fn fetch_command_lists_at(now: u64, handles: &[u64], cache: &mut rust
             continue;
         }
         e.1 = now;
-        if e.2 == LIST_NEW {
-            e.2 = LIST_CALLED;
-        }
         cache.insert(*h, e.0.clone());
     }
 }
 
 /// Recorded command lists by handle, taken at EndRecording (the command buffer is reused for the next recording). Value:
-/// (list, last use, eviction class, estimated bytes, handles it calls). Lists stay after use (a handle can be submitted
-/// or called many times); past the memory budget they are evicted by class, then least-recently-used:
-///   LIST_DEAD       its command memory was handed out again (invalid in NVN too),
-///   LIST_SUBMITTED  submitted to a queue and never called: the per-frame lists, one-shot in practice,
-///   LIST_CALLED     run through CallCommands: TotK records each mesh's state/bind list once and calls it whenever the
-///                   mesh is drawn, possibly after minutes off screen,
-///   LIST_NEW        never executed yet (some are recorded at load time and first replayed much later).
-/// Plain LRU would evict the per-mesh lists of everything out of view; looking back would then draw those meshes with
-/// the previous draw's vertex buffers.
+/// (list, last visit, handles it calls). A list stays, submitted or called any number of times (TotK records each mesh's
+/// state and binds once and calls that whenever the mesh is drawn, possibly after minutes off screen), until its command
+/// memory is written over or that memory's pool ends (end_lists).
 pub(crate) static COMMAND_LISTS: std::sync::LazyLock<
-    std::sync::RwLock<rustc_hash::FxHashMap<u64, (std::sync::Arc<RecordedCommandList>, u64, u8, usize, Box<[u64]>)>>,
+    std::sync::RwLock<rustc_hash::FxHashMap<u64, (std::sync::Arc<RecordedCommandList>, u64, Box<[u64]>)>>,
 > = std::sync::LazyLock::new(|| std::sync::RwLock::new(rustc_hash::FxHashMap::default()));
-
-pub(crate) static COMMAND_LIST_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-pub(crate) const COMMAND_LIST_BUDGET: usize = 512 << 20;
-
-pub(crate) const LIST_DEAD: u8 = 0;
-
-pub(crate) const LIST_SUBMITTED: u8 = 1;
-
-pub(crate) const LIST_CALLED: u8 = 2;
-
-pub(crate) const LIST_NEW: u8 = 3;
-
-/// Diagnostics: class of each evicted list at eviction time (to tell which kind the game still replays).
-pub(crate) static EVICTED_CLASS: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<u64, u8>>> =
-    std::sync::LazyLock::new(|| StdMutex::new(rustc_hash::FxHashMap::default()));
-
-/// Class an evicted list had when it was evicted ("dead", "submitted", "called", "new").
-pub(crate) fn evicted_list_class(handle: u64) -> &'static str {
-    match EVICTED_CLASS.lock().unwrap().get(&handle) {
-        Some(&LIST_DEAD) => "dead",
-        Some(&LIST_SUBMITTED) => "submitted",
-        Some(&LIST_CALLED) => "called",
-        Some(_) => "new",
-        None => "?",
-    }
-}
-
-pub(crate) fn recorded_list_bytes(l: &RecordedCommandList) -> usize {
-    l.ops.capacity() * std::mem::size_of::<RecordedNvnCommand>()
-        + l.ops
-            .iter()
-            .map(|op| match &op.typed {
-                Some(crate::nvn::cmd::Cmd::UpdateUniformBuffer { data, .. }) => data.len(),
-                _ => 0,
-            })
-            .sum::<usize>()
-}
-
-/// Marks lists the queue executed directly (eviction prefers them).
-pub(crate) fn mark_command_lists_submitted(handles: &[u64]) {
-    let mut g = COMMAND_LISTS.write().unwrap();
-    for h in handles {
-        if let Some(e) = g.get_mut(h) {
-            if e.2 == LIST_NEW {
-                e.2 = LIST_SUBMITTED;
-            }
-        }
-    }
-}
 
 /// nvnCommandBufferFenceSync: the syncs each command buffer being recorded fences, by command buffer.
 static RECORDING_FENCES: std::sync::LazyLock<StdMutex<rustc_hash::FxHashMap<usize, Vec<usize>>>> =
@@ -377,34 +321,26 @@ pub(crate) fn fence_list_syncs(handles: &[u64], serial: u64) {
             }
         }
         if let Some(e) = lists.get(&h) {
-            todo.extend_from_slice(&e.4);
+            todo.extend_from_slice(&e.2);
         }
     }
 }
 
-/// Ticks for the lists' last use (eviction order and walk visits).
+/// Ticks for the walks over the lists.
 pub(crate) static COMMAND_LIST_CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Whether `handle` was ever returned by EndRecording (for diagnosing missing lists).
-pub(crate) fn command_handle_issued(handle: u64) -> bool {
-    handle != 0 && handle < NEXT_COMMAND_HANDLE.load(std::sync::atomic::Ordering::Relaxed)
+/// Why there is no list for `handle` (diagnostics).
+pub(crate) fn missing_list(handle: u64) -> &'static str {
+    if handle != 0 && handle < NEXT_COMMAND_HANDLE.load(std::sync::atomic::Ordering::Relaxed) {
+        "written over, or its command memory's pool is gone"
+    } else {
+        "never recorded"
+    }
 }
 
-/// The list for `handle`; `called`: run through CallCommands (not submitted to the queue).
-pub(crate) fn command_list(
-    handle: u64,
-    called: bool,
-) -> Option<std::sync::Arc<RecordedCommandList>> {
-    let now = COMMAND_LIST_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut g = COMMAND_LISTS.write().unwrap();
-    let e = g.get_mut(&handle)?;
-    e.1 = now;
-    if called && e.2 != LIST_DEAD {
-        e.2 = LIST_CALLED;
-    } else if e.2 == LIST_NEW {
-        e.2 = LIST_SUBMITTED;
-    }
-    Some(e.0.clone())
+/// The recording `handle` refers to now (a recording at the same command memory keeps its handle).
+pub(crate) fn command_list(handle: u64) -> Option<std::sync::Arc<RecordedCommandList>> {
+    COMMAND_LISTS.read().unwrap().get(&handle).map(|e| e.0.clone())
 }
 
 /// The handle the next EndRecording returns.
@@ -472,8 +408,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferAddCommandMemory(
 /// the block added last, from its first byte, command sets one after another (BeginRecording does not rewind); the
 /// GetCommandMemory* queries describe only that block. TotK measures its lists with those queries and sub-allocates
 /// its command memory accordingly, so the byte range each list occupies here is the range the game believes it
-/// occupies. A list stays valid until memory overlapping that range is added to a command buffer again; then it is
-/// dead and the first to go when the list cache needs room.
+/// occupies. A list stays valid until a new recording writes over that range, or its pool is finalized.
 pub(crate) struct CommandMemory {
     /// Command buffer -> current block (pool, offset, size) and the block-relative offset its current recording began at.
     pub(crate) cur: rustc_hash::FxHashMap<usize, (usize, i64, usize, usize)>,
@@ -501,9 +436,14 @@ pub(crate) fn command_memory_reused(cmd: usize, region: (usize, i64), size: usiz
         .insert(cmd, (region.0, region.1, size, 0));
 }
 
-/// Lists overlapping [start, start + len) of `pool` are dead: a new recording wrote over them.
-pub(crate) fn kill_overlapping_lists(m: &mut CommandMemory, pool: usize, start: i64, len: usize, by: u64) {
-    let end = start + len as i64;
+/// The lists recorded into `pool` end with it.
+pub(crate) fn command_memory_ended(pool: usize) {
+    end_lists(&mut COMMAND_MEMORY.lock().unwrap(), pool, 0, i64::MAX, 0);
+}
+
+/// Lists overlapping [start, end) of `pool`, but `by`, cannot run validly any more: a new recording wrote over them, or the
+/// pool is gone.
+fn end_lists(m: &mut CommandMemory, pool: usize, start: i64, end: i64, by: u64) {
     let from = start - m.max_len as i64;
     let hit: Vec<((usize, i64), usize, u64)> = m
         .lists
@@ -514,30 +454,17 @@ pub(crate) fn kill_overlapping_lists(m: &mut CommandMemory, pool: usize, start: 
     if hit.is_empty() {
         return;
     }
-    // Removed right away (they cannot run validly any more): kept until the cache budget forced an eviction, dead lists
-    // would pile up by the hundreds of megabytes, and each eviction would sort and free them under COMMAND_LISTS,
-    // blocking the Presentation Thread's list lookups. Freed after the lock.
+    // Freed after the lock: the Presentation Thread looks lists up under it.
     let mut freed: Vec<std::sync::Arc<RecordedCommandList>> = Vec::with_capacity(hit.len());
-    let mut bytes = 0usize;
     {
         let mut g = COMMAND_LISTS.write().unwrap();
         for (k, _, h) in &hit {
             m.lists.remove(k);
             if let Some(e) = g.remove(h) {
-                bytes += e.3;
                 freed.push(e.0);
             }
         }
     }
-    COMMAND_LIST_BYTES.fetch_sub(bytes, std::sync::atomic::Ordering::Relaxed);
-    let mut ev = EVICTED_CLASS.lock().unwrap();
-    if ev.len() > 1 << 20 {
-        ev.clear();
-    }
-    for (_, _, h) in hit {
-        ev.insert(h, LIST_DEAD);
-    }
-    drop(ev);
     // Off the game's thread, as a replaced list: EndRecording makes many frees a frame, and here they would be under the
     // COMMAND_MEMORY lock.
     for l in freed {
@@ -573,7 +500,7 @@ pub(crate) fn command_list_recorded(cmd: usize, handle: u64, used: usize) {
         let begin = begin.min(size);
         let len = used.min(size).saturating_sub(begin).max(1);
         let start = off + begin as i64;
-        kill_overlapping_lists(&mut m, pool, start, len, handle);
+        end_lists(&mut m, pool, start, start + len as i64, handle);
         m.max_len = m.max_len.max(len);
         m.lists.insert((pool, start), (len, handle));
     }
@@ -640,6 +567,7 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
         }
     }
     let snapshot = Box::new(RecordedCommandList {
+        _textures: texture_holds(ops_vec),
         // Exactly sized: the recording buffer keeps its reserved capacity (2048+ commands) for the next recording. Taking
         // the Vec itself would store that capacity with every list, however short, and make the next BeginRecording
         // allocate it again.
@@ -665,16 +593,14 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
     };
     {
         let now = COMMAND_LIST_CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let bytes = recorded_list_bytes(&snapshot);
         let calls = snapshot.summary().1.clone().into_boxed_slice();
         let mut g = COMMAND_LISTS.write().unwrap();
         let old = g.insert(
             handle,
-            (std::sync::Arc::from(snapshot), now, LIST_NEW, bytes, calls),
+            (std::sync::Arc::from(snapshot), now, calls),
         );
         drop(g);
         if let Some(old) = old {
-            COMMAND_LIST_BYTES.fetch_sub(old.3, std::sync::atomic::Ordering::Relaxed);
             // The replaced list is freed outside the lock, and off the game's thread (its commands' memory is freed one
             // allocation at a time).
             free_later(old.0);
@@ -694,56 +620,12 @@ pub unsafe extern "C" fn hle_nvnCommandBufferEndRecording(cmd: *mut NvnCommandBu
             }
             HAS_LIST_FENCES.store(!f.is_empty(), std::sync::atomic::Ordering::Release);
         }
-        // The write lock only when over budget (taking it for every list held off every reader), the total read again
-        // under it (another thread may have evicted meanwhile).
-        let over = COMMAND_LIST_BYTES.fetch_add(bytes, std::sync::atomic::Ordering::Relaxed) + bytes > COMMAND_LIST_BUDGET;
-        let mut gone = Vec::new();
-        let mut g = if over { Some(COMMAND_LISTS.write().unwrap()) } else { None };
-        let total = COMMAND_LIST_BYTES.load(std::sync::atomic::Ordering::Relaxed);
-        if let Some(g) = g.as_mut().filter(|_| total > COMMAND_LIST_BUDGET) {
-            // Evict down to 3/4 of the budget: by class (see COMMAND_LISTS), oldest first within a class.
-            let mut order: Vec<(u8, u64, u64, usize)> =
-                g.iter().map(|(h, e)| (e.2, e.1, *h, e.3)).collect();
-            order.sort_unstable();
-            let mut per_class = [(0usize, 0usize); 4];
-            for &(c, _, _, b) in &order {
-                per_class[c as usize].0 += 1;
-                per_class[c as usize].1 += b;
-            }
-            println!("[+] NVN: list cache by class (count, MB): dead {:?} submitted {:?} called {:?} new {:?}",
-                (per_class[0].0, per_class[0].1 >> 20), (per_class[1].0, per_class[1].1 >> 20), (per_class[2].0, per_class[2].1 >> 20), (per_class[3].0, per_class[3].1 >> 20));
-            let mut freed = 0usize;
-            let mut ev = EVICTED_CLASS.lock().unwrap();
-            if ev.len() > 1 << 20 {
-                ev.clear();
-            }
-            for (c, _, h, b) in order {
-                if total - freed <= COMMAND_LIST_BUDGET / 4 * 3 || h == handle {
-                    break;
-                }
-                if let Some(e) = g.remove(&h) {
-                    gone.push(e.0);
-                }
-                ev.insert(h, c);
-                freed += b;
-            }
-            drop(ev);
-            COMMAND_LIST_BYTES.fetch_sub(freed, std::sync::atomic::Ordering::Relaxed);
-            println!(
-                "[+] NVN: command list cache over {} MB: evicted {} MB (now {} lists)",
-                COMMAND_LIST_BUDGET >> 20,
-                freed >> 20,
-                g.len()
-            );
-        }
-        drop(g);
-        drop(gone); // freed outside the lock
     }
     handle
 }
 
 /// The game will not run `handle` again. Nothing to do: a recorded list goes when its command memory is written over
-/// (kill_overlapping_lists), and the next list recorded there has the same handle.
+/// (end_lists), and the next list recorded there has the same handle.
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnDeviceFinalizeCommandHandle(_device: usize, _handle: u64) {
     crate::nvn::coverage::enter();
@@ -1059,13 +941,7 @@ pub fn capture_typed_dry(f: impl FnOnce()) -> Option<Vec<crate::nvn::cmd::Cmd>> 
     }
 }
 
-/// The recording `handle` refers to now (a recording at the same command memory keeps its handle), without
-/// touching its eviction state.
-pub(crate) fn command_list_peek(handle: u64) -> Option<std::sync::Arc<RecordedCommandList>> {
-    COMMAND_LISTS.read().unwrap().get(&handle).map(|e| e.0.clone())
-}
-
-/// The address of the recording `handle` refers to now (identity checks without touching its reference count).
+/// Its address (identity checks without touching its reference count).
 pub(crate) fn command_list_ptr(handle: u64) -> Option<*const RecordedCommandList> {
     COMMAND_LISTS.read().unwrap().get(&handle).map(|e| std::sync::Arc::as_ptr(&e.0))
 }
@@ -1283,4 +1159,40 @@ pub unsafe extern "C" fn hle_nvnCommandBufferGetCopyImageStride(cmd: *const NvnC
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnCommandBufferGetCopyImageStride");
     crate::nvn::cmd::copy_strides(cmd as usize).1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_ends_with_its_command_memory() {
+        let list = |handle: u64| {
+            let l = RecordedCommandList {
+                ops: Vec::new(),
+                summary: Default::default(),
+                pass_events: Default::default(),
+                recorder: None,
+                recorded_frame: 0,
+                _textures: texture_holds(&[]),
+            };
+            COMMAND_LISTS.write().unwrap().insert(handle, (std::sync::Arc::new(l), 0, Box::default()));
+        };
+        // Pools and handles no other test uses.
+        let (pool, other, h) = (0x7001, 0x7002, u64::MAX - 10);
+        let mut m = CommandMemory { cur: Default::default(), lists: Default::default(), max_len: 0x100 };
+        for (i, key) in [(pool, 0), (pool, 0x100), (pool, 0x200), (other, 0)].into_iter().enumerate() {
+            list(h + i as u64);
+            m.lists.insert(key, (0x100, h + i as u64));
+        }
+        // Written over from the middle of the second: the third, which begins where the writing ends, stays.
+        end_lists(&mut m, pool, 0x180, 0x200, 0);
+        let there = || (0..4).map(|i| command_list(h + i).is_some()).collect::<Vec<_>>();
+        assert_eq!(there(), [true, false, true, true]);
+        end_lists(&mut m, pool, 0, i64::MAX, 0);
+        assert_eq!(there(), [false, false, false, true]);
+        assert_eq!(m.lists.len(), 1);
+        end_lists(&mut m, other, 0, i64::MAX, 0);
+        assert_eq!(there(), [false; 4]);
+    }
 }
