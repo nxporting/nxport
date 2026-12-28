@@ -607,6 +607,8 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         cbext,
         sbro: readonly_sbuffers(&text),
         cl: uses_cbuf_limits(&text),
+        nb: text.contains("nx_border_fc"),
+        nl: text.contains("logic_op_fc"),
         fl: has_flat_inputs(&text),
         th: text.contains("nx_heaps["),
         tks: tiny.as_deref().is_some_and(crate::tiny_kernels::kernels_bind_samplers),
@@ -644,6 +646,11 @@ pub struct StageRecord {
     pub sbro: Vec<u32>,
     #[serde(default)]
     pub cl: bool,
+    /// The stage has the sampler border emulation / the colour logic operation (index lines `nb`, `nl`).
+    #[serde(default)]
+    pub nb: bool,
+    #[serde(default)]
+    pub nl: bool,
     /// A fragment stage with flat inputs (their value comes from the primitive's provoking vertex).
     #[serde(default)]
     pub fl: bool,
@@ -838,6 +845,12 @@ fn write_index(path: &Path, records: &[&StageRecord]) -> std::io::Result<()> {
         }
         if r.cl {
             f.push_str("cl\n");
+        }
+        if r.nb {
+            f.push_str("nb\n");
+        }
+        if r.nl {
+            f.push_str("nl\n");
         }
         if r.fl {
             f.push_str("fl\n");

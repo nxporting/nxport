@@ -26,6 +26,7 @@ const RGBA32F: i32 = 0x2E;
 const R32F: i32 = 0x0A;
 const RG16F: i32 = 0x11;
 const RGB10A2: i32 = 0x3D;
+const RGBA8_SRGB: i32 = 0x38;
 const R11G11B10F: i32 = 0x3F;
 const DEPTH16: i32 = 0x32;
 const DEPTH24: i32 = 0x33;
@@ -684,6 +685,22 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
                 let (x, y) = (-0.95 + (i % 4) as f32 * 0.5, -0.9 + (i / 4) as f32 * 0.95);
                 e.draw(p, &quad(x, y, x + 0.4, y + 0.85, 0.0, [1.0, 0.0, 0.4, 1.0]));
+            }
+            // Floating-point and sRGB targets take no logic operation: the color is written as it is (CLEAR and XOR
+            // draw the source, over the clear color).
+            for format in [RGBA16F, RGBA8_SRGB] {
+                let other = e.texture(size, size, format, TEXTURE_COMPRESSIBLE);
+                e.targets(&[other], 0);
+                e.viewport(0, 0, size, size);
+                e.clear(0, [0.2, 0.6, 1.0, 1.0]);
+                for (i, op) in [0, 6].into_iter().enumerate() {
+                    let s = e.alloc(0x40) as *mut state::ColorState;
+                    state::hle_nvnColorStateSetDefaults(s);
+                    state::hle_nvnColorStateSetLogicOp(s, op);
+                    cmd::hle_nvnCommandBufferBindColorState(e.cmd, s as *const u32);
+                    let x = -0.95 + i as f32 * 1.0;
+                    e.draw(p, &quad(x, -0.9, x + 0.9, 0.9, 0.0, [1.0, 0.0, 0.4, 1.0]));
+                }
             }
             e.end();
             (t, vec![])

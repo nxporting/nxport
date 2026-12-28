@@ -486,7 +486,7 @@ impl Gfx {
         let fk = (fs as *const CachedStage as usize, fkey.clone());
         if !env.sh.tiny_pipes.contains_key(&vk) || !env.sh.tiny_pipes.contains_key(&fk) {
             let blends = p.blend_states.map(|b| if b == 0 { DEFAULT_BLEND_STATE } else { b });
-            record_pipeline(vs, Some(fs), p, point_size, depth_gl, &blends, true);
+            record_pipeline(vs, Some(fs), p, point_size, depth_gl, &blends, true, [0, 0]);
         }
         let pipe = |sh: &mut SharedCaches, stage: &CachedStage, key: Vec<i64>| -> Result<ComputePipe, String> {
             let k = (stage as *const CachedStage as usize, key);

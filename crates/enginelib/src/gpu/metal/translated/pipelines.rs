@@ -524,8 +524,14 @@ pub(crate) fn record_pipeline(
     depth_gl: bool,
     blends: &[u64; 8],
     tiny: bool,
+    borders: [u32; 2],
 ) {
-    // Entries carry the alpha test function but not its reference: a draw with one is not listed.
+    // Entries carry no sampler border masks and no shader logic operation: a draw with either is not listed (a listed
+    // pipeline would be the plain one). They carry the alpha test function but not its reference: a draw with one is not
+    // listed either.
+    if borders != [0, 0] || shader_logic_op(p.color_state, &p.color_pfs, fs).is_some() {
+        return;
+    }
     if fs.is_some_and(|f| f.colors.contains(&0)) && (1..=7).contains(&((p.color_state >> 13) & 0xF)) {
         return;
     }
@@ -693,6 +699,13 @@ fn is_unorm8(pf: MTLPixelFormat) -> bool {
     matches!(pf, MTLPixelFormat::RGBA8Unorm | MTLPixelFormat::BGRA8Unorm)
 }
 
+fn srgb_format(pf: MTLPixelFormat) -> bool {
+    matches!(
+        pf,
+        MTLPixelFormat::RGBA8Unorm_sRGB | MTLPixelFormat::BGRA8Unorm_sRGB | MTLPixelFormat::R8Unorm_sRGB | MTLPixelFormat::RG8Unorm_sRGB
+    )
+}
+
 fn float_format(pf: MTLPixelFormat) -> bool {
     matches!(
         pf,
@@ -716,10 +729,18 @@ fn shader_logic_op(color_state: u32, color_pfs: &[MTLPixelFormat], fs: Option<&C
         return None;
     }
     let blend = matches!(op, 0 | 5);
-    fs?.colors.iter().any(|&loc| {
+    let needed = fs?.colors.iter().any(|&loc| {
         let pf = color_pfs.get(loc as usize).copied().unwrap_or(MTLPixelFormat::Invalid);
         pf != MTLPixelFormat::Invalid && (pf_kind(pf) != 0 || (is_unorm8(pf) && !blend))
-    }).then_some(op)
+    });
+    if needed && !fs?.logic_code {
+        warn_once(
+            format!("logic-op-stage-{}", fs?.entry),
+            format!("fragment stage {} has no logic operation code (shader cache built before it): drawn as COPY", fs?.entry),
+        );
+        return None;
+    }
+    needed.then_some(op)
 }
 
 pub(crate) fn pipeline_descriptor(
@@ -1008,12 +1029,14 @@ pub(crate) fn pipeline_descriptor(
             let blend = blends[i];
             let ca = desc.colorAttachments().objectAtIndexedSubscript(i);
             ca.setPixelFormat(*pf);
-            // A logic operation other than COPY replaces blending. Metal has none: CLEAR and NOOP are blends (exact), the
-            // others need the destination's bits in the shader.
+            // A logic operation other than COPY turns blending off for every target. It applies to targets that are not
+            // sRGB or floating point (those get the fragment's color as it is). Metal has none: CLEAR and NOOP are
+            // blends (exact), the others need the destination's bits in the shader.
             let logic = (color_state >> 8) & 0x1F;
             let blendable = pf_kind(*pf) == 0;
-            let logic_blend = blendable && matches!(logic, 0 | 5);
-            if logic != 3 && !logic_blend && pf_kind(*pf) == 0 && !is_unorm8(*pf) && !float_format(*pf) {
+            let exempt = float_format(*pf) || srgb_format(*pf);
+            let logic_blend = blendable && !exempt && matches!(logic, 0 | 5);
+            if logic != 3 && !exempt && !logic_blend && blendable && !is_unorm8(*pf) {
                 warn_once(
                     format!("logic-op-{logic}"),
                     format!("logic operation {logic} is not applied on Metal (only integer and 8-bit unorm targets take the others)"),

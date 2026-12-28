@@ -60,7 +60,7 @@ impl Gfx {
         // The memo holds the pipeline, which is built for the targets' sample count.
         memo_key.push(p.nvn_targets.2 as u64);
         // The pipeline also depends on which samplers' borders the stages emulate.
-        let borders = p.resolved_tex.as_ref().map_or([0, 0], stage_border_masks);
+        let borders = p.resolved_tex.as_ref().map_or([0, 0], |r| draw_border_masks(r, vs, fs));
         memo_key.extend(borders.map(|m| m as u64));
         // Consecutive draws mostly repeat the previous draw's inputs: compare with those before hashing.
         let last_hit = env
@@ -234,7 +234,7 @@ impl Gfx {
                             env.sh
                                 .translated_pipelines
                                 .insert(key.to_vec(), pipe.clone());
-                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                            record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                             register_batchable(
                                 &pipe,
                                 &key,
@@ -315,7 +315,7 @@ impl Gfx {
                         };
                     };
                     env.sh.translated_pipelines.insert(key.to_vec(), pl.clone());
-                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false);
+                    record_pipeline(vs, fs, p, point_size, depth_gl, &blends, false, borders);
                     register_batchable(
                         &pl,
                         &key,
@@ -1073,7 +1073,7 @@ impl Gfx {
                     let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                     let sampler = r
                         .3
-                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                        .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                         .or_else(|| self.default_sampler(&mut *env.sh));
                     // Tiny kernels take the sampler as a parameter at the texture's binding (index line `tks`).
                     if let (Some(r), Some(s)) = (env.cx.ec.rec.as_mut(), sampler.as_ref()) {
@@ -1487,7 +1487,7 @@ impl Gfx {
                 }
                 let plain = p.color_state & 0xff != 0 || tex.mipmapLevelCount() <= 1;
                 let sampler = sampler_id
-                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain))
+                    .and_then(|id| self.sampler_state(&mut *env.sh, id, plain, cached.border_code))
                     .or_else(|| self.default_sampler(&mut *env.sh));
                 if is_vs {
                     if let Some(i) = texture_slot(tb.binding as usize) {

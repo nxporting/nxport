@@ -109,6 +109,11 @@ pub struct CachedStage {
     /// The stage clamps computed constant buffer reads to the bound sizes the engine writes into the driver cbuf (index
     /// line `cl`; msl_specialize.bound_cbuf_reads): it needs binding 17 even when it reads nothing else there.
     pub cbuf_limits: bool,
+    /// The stage has the sampler border emulation (index line `nb`; function constant 80) and, for a fragment stage, the
+    /// colour logic operation (index line `nl`; function constant 82). Caches built before them have neither: such a
+    /// stage is drawn with Metal's own borders and no shader logic operation.
+    pub border_code: bool,
+    pub logic_code: bool,
     /// A fragment stage with flat inputs (index line `fl`): NVN takes their value from the provoking vertex.
     pub flat_inputs: bool,
     /// Sampled textures of the bound texture table come from the descriptor heaps (index line `th`): the engine
@@ -174,6 +179,8 @@ impl CachedStage {
             sbuffers: Vec::new(),
             sb_readonly: Vec::new(),
             cbuf_limits: false,
+            border_code: false,
+            logic_code: false,
             flat_inputs: false,
             texture_heap: false,
             tiny_samplers: false,
@@ -279,6 +286,8 @@ fn parse_index(text: &str) -> Index {
                         sbuffers: Vec::new(),
                         sb_readonly: Vec::new(),
                         cbuf_limits: false,
+                        border_code: false,
+                        logic_code: false,
                         flat_inputs: false,
                         texture_heap: false,
                         tiny_samplers: false,
@@ -319,6 +328,16 @@ fn parse_index(text: &str) -> Index {
             ["cl"] => {
                 if let Some((.., st)) = cur.as_mut() {
                     st.cbuf_limits = true;
+                }
+            }
+            ["nb"] => {
+                if let Some((.., st)) = cur.as_mut() {
+                    st.border_code = true;
+                }
+            }
+            ["nl"] => {
+                if let Some((.., st)) = cur.as_mut() {
+                    st.logic_code = true;
                 }
             }
             ["et"] => early = true,
@@ -630,6 +649,12 @@ fn save_runtime_stage(weak: u64, full: u64, st: &CachedStage, msl: &str) {
     }
     if st.cbuf_limits {
         r.push_str("cl\n");
+    }
+    if st.border_code {
+        r.push_str("nb\n");
+    }
+    if st.logic_code {
+        r.push_str("nl\n");
     }
     if st.early.is_some() {
         r.push_str("et\n");
@@ -1087,6 +1112,8 @@ pub unsafe fn lookup_or_translate_dynamic(
         sbuffers,
         sb_readonly,
         cbuf_limits,
+        border_code: specialized.contains("nx_border_fc"),
+        logic_code: specialized.contains("logic_op_fc"),
         flat_inputs,
         texture_heap: specialized.contains("nx_heaps["),
         tiny_samplers: tiny.as_deref().is_some_and(nxport_metalshaderlib::tiny_kernels::kernels_bind_samplers),

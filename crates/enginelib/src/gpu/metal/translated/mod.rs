@@ -123,6 +123,13 @@ pub(super) fn stage_border_masks(resolved: &ResolvedTex) -> [u32; 2] {
     [STAGE_VERTEX, STAGE_FRAGMENT].map(|s| border_mask(&stage_borders(resolved, s)))
 }
 
+/// The border masks of a draw that its stages can apply: a stage from a cache built before the emulation has no code
+/// for it.
+pub(super) fn draw_border_masks(resolved: &ResolvedTex, vs: &CachedStage, fs: Option<&CachedStage>) -> [u32; 2] {
+    let [v, f] = stage_border_masks(resolved);
+    [if vs.border_code { v } else { 0 }, if fs.is_some_and(|f| f.border_code) { f } else { 0 }]
+}
+
 /// Writes `borders` into a driver cbuf copy (the rest is zero).
 pub(super) fn write_borders(c0: &mut [u8], borders: &Borders) {
     for (slot, words) in borders {
