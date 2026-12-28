@@ -268,8 +268,15 @@ impl Panel {
             }
             return;
         }
-        let height = ui.content_region_avail()[1];
-        ui.child_window("##systems_list").size([self.width, height]).build(ui, || {
+        // The selected system beside the list, or below it where it would have less room than the list.
+        let [room, height] = ui.content_region_avail();
+        let below = room < 2.0 * self.width;
+        let list = if below {
+            ui.child_window("##systems_above").size([0.0, height / 2.0]).child_flags(dear_imgui_rs::ChildFlags::RESIZE_Y)
+        } else {
+            ui.child_window("##systems_list").size([self.width, height])
+        };
+        list.build(ui, || {
             ui.set_next_item_width(-1.0);
             ui.input_text("##systems_filter", &mut self.filter).hint("Filter").build();
             let filter = self.filter.to_lowercase();
@@ -286,8 +293,10 @@ impl Panel {
                 }
             }
         });
-        browse::splitter(ui, &mut self.width, height);
-        ui.child_window("##systems_one").size([0.0, height]).build(ui, || {
+        if !below {
+            browse::splitter(ui, &mut self.width, height);
+        }
+        ui.child_window("##systems_one").size([0.0, 0.0]).build(ui, || {
             let Some(s) = systems.iter().find(|s| Some(s.module) == self.selected) else {
                 ui.text_disabled("Select a system.");
                 return;
