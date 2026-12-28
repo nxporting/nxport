@@ -678,6 +678,8 @@ path), so the morning starts from a single status.
   counts as one that comes back, so with async pipelines its only draw can be skipped. A frame history guessing what a target is for;
   the draw's own target could say it. (2) With --early-fence, a buffer the GPU wrote and the game frees at once gets the write-back over
   what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
+- **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
+  3700 frames report one rule only, the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
 - **Branch windows-present-times** (570b1e08, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
   for each present. Compiles for both hosts; it changes the pacing in play, so it waits for a run in a window.
 - **For mac-worker to review: branch windows-viewports** (192c45a4, not on main): the Windows host for display.editor_viewports, SDL
@@ -1345,8 +1347,8 @@ path), so the morning starts from a single status.
     it is slower code for games built from NROs. And jt::bound does not follow the index past a `cbz` between its copy
     and the check (menu01.nro +0x6307c / +0x63158), so such switches get a start per instruction instead of cases.
   - `--capture-frame` was so slow on Windows it looked hung (it asked the system about each page apart); it asks once per
-    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M
-    calls, log noise only: handles are reused by address).
+    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle was unimplemented on both backends (1.4 M
+    calls, log noise only: handles are reused by address); bound 2026-12-27, it does nothing.
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the
