@@ -399,6 +399,9 @@ impl Host {
     #[cfg(windows)]
     fn toggle_workspace(&mut self) {
         let on = crate::host::workspace::toggle();
+        // A click that brings one of the workspace's windows to the front is also a click in it (SDL drops it otherwise); one
+        // that brings the game to the front stays out of the game.
+        sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if on { "1" } else { "0" });
         input::clear_keys();
         if on {
             self.hold_mouse(false);

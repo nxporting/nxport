@@ -693,7 +693,11 @@ path), so the morning starts from a single status.
   should show whole refreshes, also after the window was covered, minimized and resized.
 - **Editor windows outside the game window, run in a real window on Windows 2026-12-27.** The editor opens and draws. Panels stayed inside the
   game window: the overlay's context was made by whichever overlay came first (the shader progress bar by default), without viewports, and
-  kept. Vulkan makes a new one when the workspace opens now. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
+  kept. Vulkan makes a new one when the workspace opens now. With that, TotK 1.1.2, default settings and a real mouse: a panel dragged out
+  is a window of its own, draws, takes clicks, hides and returns with the game when it is minimized, closes and reopens in place with F7;
+  picking, Selected and the AI graph tab work; the app exits cleanly with a window out. A first click in a window behind was dropped (SDL's
+  focus click): the workspace takes it now. **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that
+  opens there (Systems) is a strip about 20 points wide. **For mac-worker:** host/overlay.rs (Metal) makes its context the same way
   (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7 should turn viewports off there too.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
