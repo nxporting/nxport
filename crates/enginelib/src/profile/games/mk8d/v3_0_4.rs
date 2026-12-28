@@ -17,7 +17,18 @@ const LDR_S8_SPEED: u32 = 0xbd43_7e68;
 const LDP_D9_D8: u32 = 0x6d42_23e9;
 const STR_W8_SPEED: u32 = 0xb903_7e68;
 
-static SITES: [Site; 4] = [
+// The race's frame counters. The race checker's calc (main+0x878ca0) adds one to its frames in the state (+0x44) and, from
+// state 5, to its frames in the race (+0x48): the countdown and the race's phases are thresholds on them. Stopwatch
+// increments (main+0x87ab30 counting up, main+0x87aa7c down) are the frames the race clock reads (time = frames * 1000 / 60).
+const ADD_W8_1: u32 = 0x1100_0508;
+const ADD_W9_1: u32 = 0x1100_0529;
+const SUB_W8_1: u32 = 0x5100_0508;
+
+static SITES: [Site; 8] = [
+    Site { at: 0x878cc8, word: ADD_W8_1, when: Word::Replaced, id: step::CHECKER_FRAMES },
+    Site { at: 0x878ce8, word: ADD_W9_1, when: Word::Replaced, id: step::CHECKER_RACE_FRAMES },
+    Site { at: 0x87ab3c, word: ADD_W8_1, when: Word::Replaced, id: step::STOPWATCH_UP },
+    Site { at: 0x87aa84, word: SUB_W8_1, when: Word::Replaced, id: step::STOPWATCH_DOWN },
     Site { at: DISPLACEMENT_AT, word: FMOV_S0_W23, when: Word::After, id: step::DISPLACEMENT },
     // The speed update (main+0x183980): from its first read of the speed to its epilogue.
     Site { at: 0x1839ac, word: LDR_S8_SPEED, when: Word::Before, id: step::SPEED_ENTER },

@@ -10,11 +10,13 @@
 //   times the step. Exact for terms that are added; for a factor applied after an added term it is the first order of
 //   the per-frame map (the error is second order in the factor's distance from 1).
 // - The speed's per-frame smoothing in the kart's move step (the store at main+0x182284) is scaled the same way.
-// Counters of frames, and the writers of the speed that run on events (collisions), are not scaled.
+// - The race's frame counters (the race checker's frames in its state and in the race, and the stopwatches the race clock
+//   and timed events count with) advance once per console frame: a count is added on the steps that complete one.
+// The writers of the speed that run on events (collisions), and the frame counters of other systems, are not scaled.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::site::{FRAME, X19, X8};
+use super::site::{FRAME, X0, X19, X8, X9};
 
 /// Hooks are in the game's code and the setting is on.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -44,6 +46,36 @@ pub const DISPLACEMENT: u32 = 0;
 pub const SPEED_ENTER: u32 = 1;
 pub const SPEED_LEAVE: u32 = 2;
 pub const SPEED_SET: u32 = 3;
+pub const CHECKER_FRAMES: u32 = 4;
+pub const CHECKER_RACE_FRAMES: u32 = 5;
+pub const STOPWATCH_UP: u32 = 6;
+pub const STOPWATCH_DOWN: u32 = 7;
+
+/// Each counting object's progress through the console's frame: a step adds the step to it, and the count that completes a frame
+/// is made.
+static FRACTIONS: std::sync::Mutex<Vec<(u64, f64)>> = std::sync::Mutex::new(Vec::new());
+/// What the checker's frame counter was given (its race counter follows it).
+static CHECKER_COUNTED: AtomicBool = AtomicBool::new(true);
+
+/// Whether this step of `object` completes a console frame.
+fn completes_frame(object: u64) -> bool {
+    let step = step() as f64;
+    let mut all = FRACTIONS.lock().unwrap();
+    let at = match all.iter().position(|e| e.0 == object) {
+        Some(at) => at,
+        None => {
+            all.push((object, 0.0));
+            all.len() - 1
+        }
+    };
+    let mut done = all[at].1 + step;
+    let completes = done >= 1.0 - 1e-6;
+    if completes {
+        done = (done - 1.0).max(0.0);
+    }
+    all[at].1 = done;
+    completes
+}
 
 /// The speed each body had when its speed update began.
 static BEFORE: std::sync::Mutex<Vec<(u64, f32)>> = std::sync::Mutex::new(Vec::new());
@@ -78,6 +110,23 @@ pub unsafe extern "C" fn site(frame: usize, id: u32) {
         SPEED_SET => {
             let new = (frame + X8) as *mut f32;
             *new = *speed + (*new - *speed) * step;
+        }
+        // The frame counters' `add 1` is replaced: the register it adds to (x8, or x9 for the race counter) gets the 1 on the
+        // steps that complete a console frame. The stopwatches count in x0's object, the checker in x19's.
+        CHECKER_FRAMES => {
+            let counted = completes_frame(body);
+            CHECKER_COUNTED.store(counted, Ordering::Relaxed);
+            *((frame + X8) as *mut u64) += counted as u64;
+        }
+        CHECKER_RACE_FRAMES => {
+            *((frame + X9) as *mut u64) += CHECKER_COUNTED.load(Ordering::Relaxed) as u64;
+        }
+        STOPWATCH_UP | STOPWATCH_DOWN => {
+            let object = *((frame + X0) as *const u64);
+            if completes_frame(object) {
+                let count = (frame + X8) as *mut u64;
+                *count = if id == STOPWATCH_UP { *count + 1 } else { *count - 1 };
+            }
         }
         _ => {}
     }

@@ -9,7 +9,9 @@ use crate::guest::loader::GuestMemorySpace;
 
 pub const FRAME: usize = 0x180;
 /// Offsets in the frame.
+pub const X0: usize = 0x0;
 pub const X8: usize = 0x40;
+pub const X9: usize = 0x48;
 pub const X19: usize = 0x90;
 pub const D8: usize = 0xd0;
 pub const Q0: usize = 0x100;
