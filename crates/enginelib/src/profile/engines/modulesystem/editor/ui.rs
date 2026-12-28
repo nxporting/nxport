@@ -1129,14 +1129,14 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         Some(objects::Picked::Runtime(actor)) => {
             st.document.select_runtime(actor);
             st.insp_sel = None;
-            crate::host::workspace::show("ed_selected");
+            crate::host::workspace::open("ed_selected");
         }
         Some(objects::Picked::Entry(id)) => {
             let live = objects::live_objects();
             let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
             st.document.select(id, label, project);
             st.insp_sel = Some(id);
-            crate::host::workspace::show("ed_selected");
+            crate::host::workspace::open("ed_selected");
         }
         None => {
             st.document.deselect();
@@ -1151,7 +1151,7 @@ fn select_point(st: &mut State) {
     st.document.select_rail(&file, rail, Some(i));
     st.document.set_rail_handle(end);
     st.insp_sel = None;
-    crate::host::workspace::show("ed_selected");
+    crate::host::workspace::open("ed_selected");
 }
 
 /// Whether point `i` of a rail is seen where it was clicked, in a picture `height` high: nothing drawn there is in front of
@@ -1414,7 +1414,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
                 if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
                     st.insp_sel = Some(*id);
                     st.document.select(*id, label, &project);
-                    crate::host::workspace::show("ed_selected");
+                    crate::host::workspace::open("ed_selected");
                 }
             }
         }
@@ -1484,12 +1484,12 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
         let kind = selected.path.last().map_or("", |f| f.name.as_str());
         st.document.select(selected.id, kind, &Project::current(&st.mod_name));
-        crate::host::workspace::show("ed_selected");
+        crate::host::workspace::open("ed_selected");
     }
     // An actor the game spawned: selected as a click on it in the world selects it.
     if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Runtime") {
         st.document.select_runtime(selected.id);
-        crate::host::workspace::show("ed_selected");
+        crate::host::workspace::open("ed_selected");
     }
     if !details {
         return;
