@@ -58,7 +58,6 @@ fn opcodes(spv: &[u8]) -> Vec<u32> {
 const ATOMIC_COMPARE_EXCHANGE: u32 = 230;
 const ATOMIC_I_INCREMENT: u32 = 232;
 const ATOMIC_I_DECREMENT: u32 = 233;
-const ATOMIC_I_ADD: u32 = 234;
 const ATOMIC_I_SUB: u32 = 235;
 
 #[test]
@@ -67,10 +66,12 @@ fn image_inc_dec_loop_on_both_backends() {
         let code = [mov32i(0, 1), mov32i(1, 3), mov32i(2, 9), suatom(op, 3, 0, 2), exit()];
         let msl = translate(&code, &Target::Msl("main0".into())).msl;
         assert!(msl.contains("atomic_compare_exchange_weak"), "{msl}");
-        assert!(!msl.contains("atomic_fetch_add") && !msl.contains("atomic_fetch_sub"), "{msl}");
+        assert!(!msl.contains("atomic_fetch_sub"), "{msl}");
+        // The value is read with an add of zero, then exchanged against what was read.
+        assert!(msl.contains("atomic_fetch_add(") && msl.contains("int4(0)"), "{msl}");
         let spv = opcodes(&translate(&code, &Target::Spirv).binary_code);
         assert!(spv.contains(&ATOMIC_COMPARE_EXCHANGE));
-        for plain in [ATOMIC_I_INCREMENT, ATOMIC_I_DECREMENT, ATOMIC_I_ADD, ATOMIC_I_SUB] {
+        for plain in [ATOMIC_I_INCREMENT, ATOMIC_I_DECREMENT, ATOMIC_I_SUB] {
             assert!(!spv.contains(&plain), "plain atomic {plain}");
         }
     }

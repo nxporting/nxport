@@ -380,12 +380,22 @@ fn wrapping_image_atomic(
     mut sources: Vec<OperandId>,
 ) -> OperandId {
     let limit = sources.pop().unwrap();
-    wrapping_atomic(c, decrement, limit, |c, old, new| {
+    let with = |tail: &[OperandId]| {
         let mut s = sources.clone();
-        s.push(old);
-        s.push(new);
-        c.image_atomic(ty, format, flags, sb, &s)
-    })
+        s.extend_from_slice(tail);
+        s
+    };
+    let read_flags = (flags & !TextureFlags::ATOMIC_MASK) | TextureFlags::ADD;
+    wrapping_atomic(
+        c,
+        decrement,
+        limit,
+        |c| {
+            let zero = c.const_i(0);
+            c.image_atomic(ty, format, read_flags, sb, &with(&[zero]))
+        },
+        |c, old, new| c.image_atomic(ty, format, flags, sb, &with(&[old, new])),
+    )
 }
 
 fn component_size_in_bytes_log2_atom(size: SuatomSize) -> i32 {
