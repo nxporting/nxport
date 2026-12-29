@@ -523,6 +523,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 340eb507 Mario Kart 8 Deluxe 3.0.4 above 60 fps (variable-frame-rate, off by default, experimental): hooks in the game's code,
+  the vsync event follows the frame-rate limit. Nothing in it is of one platform; not run on Windows.
 - (mac-worker) b02d2571 Shader cache build (Metal): the time limit on a compiler counts the processor time it and its children used, and
   ends the whole process group. Unix only; nothing needed on Windows.
 - (mac-worker) 76e9b7e9 Terrain brush: edits stay when the game loads a tile again, the ground's collision follows them (live and saved), Smooth about 380 times faster. guest/memory.rs as_the_game / readable_by_the_game: engine code reading what the GPU may still be writing; empty where the native Metal guard is not built, so on Windows a tile a guard holds may still fail with "a tile's heights could not be read". Please try the brush there
