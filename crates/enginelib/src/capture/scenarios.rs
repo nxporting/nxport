@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "storage_bounds", "render_area", "blend_float32"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "render_area", "blend_float32"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -695,60 +695,6 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 let v: Vec<[f32; 8]> = at.iter().zip(COLORS).map(|(&(x, y), c)| vtx(x, y, 0.0, c)).collect();
                 e.vertices(&v);
                 cmd::hle_nvnCommandBufferDrawArrays(e.cmd, mode, 0, v.len() as i32);
-            }
-            e.end();
-            (t, vec![])
-        }
-        // Storage buffers bound smaller than the memory behind them: reads past the bound size return zero, writes past it are
-        // dropped. Point draws with rasterizer discard run a vertex stage that copies each vertex to the first buffer, with its colour
-        // read from the second (bound for three of its six words, the rest hold 1.0), and also stores it where the next vertex array
-        // starts, past the first buffer's bound size. Then both arrays are drawn: the first has black in its second triangle (zeros
-        // read), the second keeps its own quad, as the stores to it were dropped.
-        "storage_bounds" => {
-            const POINTS: i32 = 0;
-            const ORDER_PRIMITIVES: i32 = 0x2;
-            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
-            let draws = e.program(&passthrough_vs(), &varying_fs());
-            let mut code = vec![
-                mx::ald(0, attr(0), 4),
-                mx::ald(4, attr(1), 4),
-                mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64),
-                mx::ldc(12, 0, mx::sb_desc(0, 1), mx::B64),
-                mx::ald(10, mx::VERTEX_ID, 1),
-                mx::iscadd(11, 10, mx::ZERO, 2),
-                mx::iscadd(14, 10, mx::ZERO, 5),
-            ];
-            code.extend(mx::iadd_wide(8, 8, 11));
-            code.extend(mx::iadd_wide(12, 12, 14));
-            code.extend([mx::ldg(4, 8, 0, mx::B32), mx::ldg(5, 8, 0, mx::B32), mx::ldg(6, 8, 0, mx::B32), mx::movf(7, 1.0)]);
-            code.extend((0..8).map(|i| mx::stg(i, 12, i * 4, mx::B32)));
-            code.extend((0..8).map(|i| mx::stg(i, 12, 192 + i * 4, mx::B32)));
-            code.extend([mx::ast(POSITION, 0, 4), mx::exit()]);
-            let copy = e.program(&mx::vertex(&code), &varying_fs());
-            let words = |w: &[f32]| w.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
-            let input = e.data(&words(&[0.25, 0.5, 0.75, 1.0, 1.0, 1.0]), 0x100);
-            let first = quad(-0.9, -0.5, -0.1, 0.5, 0.0, [0.0; 4]);
-            let second: Vec<f32> = quad(0.1, -0.5, 0.9, 0.5, 0.0, [0.0, 1.0, 0.0, 1.0]).iter().flatten().copied().collect();
-            let mut arrays = vec![0u8; 192];
-            arrays.extend(words(&second));
-            let out = e.data(&arrays, 0x100);
-            e.begin();
-            e.targets(&[t], 0);
-            e.viewport(0, 0, size, size);
-            e.default_state();
-            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
-            cmd::hle_nvnCommandBufferBindProgram(e.cmd, copy, STAGES_VERTEX_FRAGMENT);
-            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 1);
-            e.vertices(&first);
-            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, input as u64, 12);
-            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 1, out as u64, 192);
-            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, 6);
-            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 0);
-            cmd::hle_typed_cb_Barrier(e.cmd, ORDER_PRIMITIVES);
-            cmd::hle_nvnCommandBufferBindProgram(e.cmd, draws, STAGES_VERTEX_FRAGMENT);
-            for at in [out, out + 192] {
-                cmd::hle_nvnCommandBufferBindVertexBuffer(e.cmd, 0, at as u64, 192);
-                cmd::hle_nvnCommandBufferDrawArrays(e.cmd, TRIANGLES, 0, 6);
             }
             e.end();
             (t, vec![])

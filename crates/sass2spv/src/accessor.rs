@@ -112,12 +112,8 @@ pub const LOD_BIAS_SLOTS: i32 = 32;
 /// bit 3 minification and bit 4 magnification are linear, bits 5..6 the mip filter (0 none, 1 nearest, 2 linear).
 pub const BORDER_OFFSET: i32 = 0x1000;
 pub const BORDER_STRIDE: i32 = 32;
-/// The bound size in bytes of the storage buffer at each Metal binding 0..STORAGE_SIZE_SLOTS (u32; 0 where none is bound): the MSL
-/// backend drops stores past it and reads zero there (msl/ops.rs).
-pub const STORAGE_SIZE_OFFSET: i32 = BORDER_OFFSET + LOD_BIAS_SLOTS * BORDER_STRIDE;
-pub const STORAGE_SIZE_SLOTS: i32 = 32;
 /// Size of the driver constant buffer the engine writes.
-pub const DRIVER_CBUF_SIZE: i32 = STORAGE_SIZE_OFFSET + STORAGE_SIZE_SLOTS * 4;
+pub const DRIVER_CBUF_SIZE: i32 = BORDER_OFFSET + LOD_BIAS_SLOTS * BORDER_STRIDE;
 
 impl Default for Host {
     fn default() -> Self {

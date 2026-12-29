@@ -44,8 +44,6 @@ pub enum Global {
     IndexedInputs,
     /// The per-binding sampler border colors and modes (accessor::BORDER_OFFSET), as `nx_border_data`.
     Border,
-    /// The bound size in bytes of each storage buffer, by Metal binding (accessor::STORAGE_SIZE_OFFSET), as `nx_sb_size`.
-    StorageSizes,
 }
 
 pub struct Ctx<'a> {
@@ -771,7 +769,7 @@ pub fn texture_type(ty: SamplerType, component: &str, access: Option<&str>) -> R
 }
 
 /// The arrays in thread memory a geometry stage reads and appends its vertices to.
-pub(super) fn is_geometry_array(binding: i32) -> bool {
+fn is_geometry_array(binding: i32) -> bool {
     use crate::translation::geometry_mesh::{INPUT_BINDING, OUTPUT_BINDING};
     binding == INPUT_BINDING || binding == OUTPUT_BINDING
 }
@@ -1065,8 +1063,7 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
     }
     let lod_bias = main_uses.contains(&Global::LodBias);
     let border = main_uses.contains(&Global::Border);
-    let sb_sizes = main_uses.contains(&Global::StorageSizes);
-    if !heap_decls.is_empty() || lod_bias || border || sb_sizes {
+    if !heap_decls.is_empty() || lod_bias || border {
         // The driver constant buffer as words: its parameter when the stage reads it, else one of its own.
         let drv = crate::accessor::DRIVER_CBUF_BINDING;
         let declared = params.iter().any(|p| p.0 == Global::ConstantBuffer(drv));
@@ -1082,9 +1079,6 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
             "constant float* nx_lod_bias = reinterpret_cast<constant float*>(nx_drv + {});",
             crate::accessor::LOD_BIAS_OFFSET / 4
         ));
-    }
-    if sb_sizes {
-        prologue.push(format!("constant uint* nx_sb_size = nx_drv + {};", crate::accessor::STORAGE_SIZE_OFFSET / 4));
     }
     if border {
         prologue.push(format!("constant uint* nx_border_data = nx_drv + {};", crate::accessor::BORDER_OFFSET / 4));
@@ -1167,7 +1161,6 @@ fn helper_param(c: &Ctx, g: Global, io: &IoDecls) -> R<String> {
         Global::LodBias => "constant float* nx_lod_bias".into(),
         Global::IndexedInputs => "thread float4 (&in_attrs)[32]".into(),
         Global::Border => "constant uint* nx_border_data".into(),
-        Global::StorageSizes => "constant uint* nx_sb_size".into(),
         g => unsupported!("helper parameter {g:?}"),
     })
 }
@@ -1190,7 +1183,6 @@ pub fn global_arg(c: &Ctx, g: Global) -> R<String> {
         Global::LodBias => "nx_lod_bias".into(),
         Global::IndexedInputs => "in_attrs".into(),
         Global::Border => "nx_border_data".into(),
-        Global::StorageSizes => "nx_sb_size".into(),
         Global::Builtin(v) => match v {
             IoVariable::SubgroupLtMask => "gl_SubgroupLtMask".into(),
             IoVariable::ThreadKill => "gl_HelperInvocation".into(),

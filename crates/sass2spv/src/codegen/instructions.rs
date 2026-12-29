@@ -507,44 +507,24 @@ fn compare_u32(c: &mut CodeGenContext, op: &Op, emit: Bin) -> Res {
     Ok((A::BOOL, Some(emit(&mut c.m, &b, &x, &y))))
 }
 
-/// Runs `emit` only where `guard` holds (a storage access inside the bound size), giving zero elsewhere.
-fn guarded(c: &mut CodeGenContext, guard: Option<Inst>, result: Option<Inst>, emit: impl FnOnce(&mut CodeGenContext) -> Option<Inst>) -> Option<Inst> {
-    let Some(cond) = guard else { return emit(c) };
-    let before = c.new_block();
-    let (then, merge) = (c.m.label(), c.m.label());
-    c.m.selection_merge(&merge, SelectionControlMask::MASK_NONE);
-    c.m.branch_conditional(&cond, &then, &merge, &[]);
-    c.m.add_label(&then);
-    let v = emit(c);
-    c.m.branch(&merge);
-    c.m.add_label(&merge);
-    let (v, t) = (v?, result?);
-    let zero = c.m.constant_null(&t);
-    Some(c.m.phi(&t, &[v, then, zero, before]))
-}
-
 fn atomic_memory_binary(c: &mut CodeGenContext, op: &Op, emit: Quad) -> Res {
     let (elem_pointer, var_type) = storage_pointer(c, op)?;
-    let guard = c.storage_guard.take();
     let value = c.get(var_type, op.src(op.sources.len() - 1)?)?;
     let one = c.const_u32_i(1);
     let zero = c.const_u32_i(0);
     let t = c.get_type(var_type, 1)?;
-    let r = guarded(c, guard, Some(t.clone()), |c| Some(emit(&mut c.m, &t, &elem_pointer, &one, &zero, &value)));
-    Ok((var_type, r))
+    Ok((var_type, Some(emit(&mut c.m, &t, &elem_pointer, &one, &zero, &value))))
 }
 
 fn atomic_memory_cas(c: &mut CodeGenContext, op: &Op) -> Res {
     let (elem_pointer, var_type) = storage_pointer(c, op)?;
-    let guard = c.storage_guard.take();
     let n = op.sources.len();
     let value0 = c.get(var_type, op.src(n - 2)?)?;
     let value1 = c.get(var_type, op.src(n - 1)?)?;
     let one = c.const_u32_i(1);
     let zero = c.const_u32_i(0);
     let t = c.get_type(var_type, 1)?;
-    let r = guarded(c, guard, Some(t.clone()), |c| Some(c.m.atomic_compare_exchange(&t, &elem_pointer, &one, &zero, &zero, &value1, &value0)));
-    Ok((var_type, r))
+    Ok((var_type, Some(c.m.atomic_compare_exchange(&t, &elem_pointer, &one, &zero, &zero, &value1, &value0))))
 }
 
 fn load_or_store(c: &mut CodeGenContext, op: &Op, is_store: bool) -> Res {
@@ -566,17 +546,13 @@ fn load_or_store(c: &mut CodeGenContext, op: &Op, is_store: bool) -> Res {
         }
     }
     let (pointer, var_type) = storage_pointer(c, op)?;
-    let guard = c.storage_guard.take();
     if is_store {
         let v = c.get(var_type, op.src(op.sources.len() - 1)?)?;
-        guarded(c, guard, None, |c| {
-            c.m.store(&pointer, &v, None);
-            None
-        });
+        c.m.store(&pointer, &v, None);
         Ok(INVALID)
     } else {
         let t = c.get_type(var_type, 1)?;
-        let v = guarded(c, guard, Some(t.clone()), |c| Some(c.m.load(&t, &pointer, None))).ok_or("System.InvalidOperationException")?;
+        let v = c.m.load(&t, &pointer, None);
         Ok((var_type, Some(bounded_cbuf_read(c, op, var_type, v)?)))
     }
 }
@@ -621,9 +597,6 @@ fn constant_operand(c: &CodeGenContext, node: Option<AstId>) -> Option<i32> {
 
 fn storage_pointer(c: &mut CodeGenContext, op: &Op) -> R<(Inst, A)> {
     let sk = op.storage_kind;
-    c.storage_guard = None;
-    // A storage buffer's runtime array: the element is checked against its length (the bound size).
-    let mut unsized_field = None;
     let mut src_index = 0usize;
     let mut per_vertex_builtin = None;
     let (storage_class, var_type, base_obj) = match sk {
@@ -648,9 +621,6 @@ fn storage_pointer(c: &mut CodeGenContext, op: &Op) -> R<(Inst, A)> {
                 };
                 let e = c.cbuf_extents.entry(binding).or_insert(0);
                 *e = if *e < 0 || extent < 0 { -1 } else { (*e).max(extent) };
-            }
-            if sk == StorageKind::StorageBuffer && field.ty.has(A::ARRAY) && field.array_length == 0 {
-                unsized_field = Some(field_index);
             }
             (StorageClass::UNIFORM, field.ty.element(), base)
         }
@@ -756,12 +726,6 @@ fn storage_pointer(c: &mut CodeGenContext, op: &Op) -> R<(Inst, A)> {
         for _ in 0..inputs_count {
             indexes.push(c.get(A::S32, op.src(src_index)?)?);
             src_index += 1;
-        }
-        if let (Some(field), true) = (unsized_field, indexes.len() >= 2) {
-            let (u, b) = (c.type_u32(), c.type_bool());
-            let len = c.m.array_length(&u, &base_obj, Lit::i32(field));
-            let index = c.m.bitcast(&u, &indexes[1]);
-            c.storage_guard = Some(c.m.u_less_than(&b, &index, &len));
         }
         let t = c.get_type(var_type, 1)?;
         let pt = c.m.type_pointer(storage_class, &t, false);

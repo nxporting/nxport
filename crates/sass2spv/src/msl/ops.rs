@@ -566,11 +566,7 @@ fn constant_operand(c: &Ctx, node: Option<AstId>) -> Option<i32> {
 
 /// The lvalue an operation's storage operands name, with its element type (codegen storage_pointer).
 /// Also the dependency count of the access chain (the index expressions it reads).
-/// What `place` gives: the lvalue, its element type, its address space, the dependency count of its access chain, and for a
-/// storage buffer access the condition that the access lies inside the bound size (the engine writes it per binding).
-type Place = (String, A, Option<&'static str>, Option<usize>, Option<String>);
-
-fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
+fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<(String, A, Option<&'static str>, Option<usize>)> {
     let sk = op.storage_kind;
     let mut si = 0usize;
     let mut chain = 0usize;
@@ -586,9 +582,6 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
             c.note_buffer(sk, first);
             let field = b.ty.fields.get(field_index as usize).ok_or("msl: field index")?;
             let mut lv = format!("{}._m{field_index}", b.name);
-            let mut guard_lv = lv.clone();
-            let mut guard_off = 0;
-            let mut guard_size = None;
             let mut t = field.ty;
             let vec4_scalars = super::scalar_array_in_vec4(b, field_index as usize);
             while si < inputs_end {
@@ -599,16 +592,11 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
                     let e = index(c, n)?;
                     chain += c.deps.get(&e).map_or(0, |d| 1 + d);
                     lv = format!("{lv}[{e}]");
-                    guard_lv = lv.clone();
                     t = t & !A::ARRAY;
                     if vec4_scalars {
                         lv.push_str(".x");
                     }
                 } else if t.count() != A::SCALAR {
-                    if let Some(k) = constant_operand(c, n) {
-                        guard_off = 4 * k;
-                        guard_size = Some("4".to_string());
-                    }
                     let (l, d) = component_access(c, lv, n)?;
                     lv = l;
                     chain += d;
@@ -618,16 +606,7 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
                 }
             }
             let space = if sk == StorageKind::ConstantBuffer { "constant" } else { "device" };
-            // A storage access outside the bound size reads zero and is dropped; the geometry stages' arrays are not buffers.
-            let guard = (sk == StorageKind::StorageBuffer && (0..crate::accessor::STORAGE_SIZE_SLOTS).contains(&first) && !super::is_geometry_array(first)).then(|| {
-                c.uses_global(Global::StorageSizes);
-                let size = guard_size.unwrap_or_else(|| format!("sizeof({guard_lv})"));
-                format!(
-                    "(reinterpret_cast<ulong>(&{guard_lv}) - reinterpret_cast<ulong>(&{}) + {guard_off}ul + {size} <= ulong(nx_sb_size[{first}]))",
-                    b.name
-                )
-            });
-            Ok((lv, field.ty.element(), Some(space), indexed.then_some(chain), guard))
+            Ok((lv, field.ty.element(), Some(space), indexed.then_some(chain)))
         }
         StorageKind::LocalMemory | StorageKind::SharedMemory => {
             let (name, m, space) = if sk == StorageKind::LocalMemory {
@@ -645,7 +624,7 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
                 si += 1;
                 lv = format!("{lv}[{e}]");
             }
-            Ok((lv, m.ty.element(), Some(space), indexed.then_some(chain), None))
+            Ok((lv, m.ty.element(), Some(space), indexed.then_some(chain)))
         }
         StorageKind::Input | StorageKind::Output => {
             let v = IoVariable::from_value(first);
@@ -705,7 +684,7 @@ fn place(c: &mut Ctx, op: &Op, value_sources: usize) -> R<Place> {
                     unsupported!("I/O index depth");
                 }
             }
-            Ok((lv, ty.element(), None, indexed.then_some(chain), None))
+            Ok((lv, ty.element(), None, indexed.then_some(chain)))
         }
         sk => unsupported!("storage {sk:?}"),
     }
@@ -753,7 +732,7 @@ fn load(c: &mut Ctx, op: &Op) -> Res {
             }
         }
     }
-    let (lv, t, _, chain, guard) = place(c, op, 0)?;
+    let (lv, t, _, chain) = place(c, op, 0)?;
     // An access chain (an expression with the index expressions as dependencies), then the load of it; a
     // variable read directly (a builtin) is a load without a chain.
     let ds: Vec<usize> = chain.into_iter().collect();
@@ -771,16 +750,12 @@ fn load(c: &mut Ctx, op: &Op) -> Res {
             return Ok((ir, Some(e)));
         }
     }
-    let lv = match guard {
-        Some(g) => format!("({g} ? {lv} : {}(0))", type_name(t)?),
-        None => lv,
-    };
     let e = c.inst_d(t, lv, &ds)?;
     Ok((t, Some(e)))
 }
 
 fn store(c: &mut Ctx, op: &Op) -> Res {
-    let (lv, t, _, _, guard) = place(c, op, 1)?;
+    let (lv, t, _, _) = place(c, op, 1)?;
     let mut ty = t;
     if matches!(op.storage_kind, StorageKind::Input | StorageKind::Output) {
         let v = IoVariable::from_value(constant_operand(c, op.src(0)?).unwrap_or(0));
@@ -797,14 +772,11 @@ fn store(c: &mut Ctx, op: &Op) -> Res {
     } else {
         v
     };
-    match guard {
-        Some(g) => stmt(format!("if ({g}) {lv} = {v}")),
-        None => stmt(format!("{lv} = {v}")),
-    }
+    stmt(format!("{lv} = {v}"))
 }
 
 fn atomic(c: &mut Ctx, op: &Op, f: &str) -> Res {
-    let (lv, t, space, _, guard) = place(c, op, 1)?;
+    let (lv, t, space, _) = place(c, op, 1)?;
     let space = space.ok_or("msl: atomic on I/O")?;
     if !matches!(t, A::U32 | A::S32) {
         unsupported!("atomic of type {}", t.0);
@@ -819,10 +791,6 @@ fn atomic(c: &mut Ctx, op: &Op, f: &str) -> Res {
     let v = c.expr(expected, op.src(op.sources.len() - 1)?)?;
     let space = if space == "constant" { "device" } else { space };
     let e = format!("{f}(({space} {at}*)&{lv}, {v}, memory_order_relaxed)");
-    let e = match guard {
-        Some(g) => format!("({g} ? {e} : {}(0))", type_name(expected)?),
-        None => e,
-    };
     let e = if expected != t { format!("as_type<{}>({e})", type_name(t)?) } else { e };
     val(t, e)
 }
@@ -830,7 +798,7 @@ fn atomic(c: &mut Ctx, op: &Op, f: &str) -> Res {
 /// Compare-and-swap with the old value as result, as SPIRV-Cross writes OpAtomicCompareExchange: a weak exchange
 /// retried while it fails spuriously (the loaded value still equals the comparator).
 fn atomic_compare_and_swap(c: &mut Ctx, op: &Op) -> Res {
-    let (lv, t, space, _, guard) = place(c, op, 2)?;
+    let (lv, t, space, _) = place(c, op, 2)?;
     let space = space.ok_or("msl: atomic on I/O")?;
     if !matches!(t, A::U32 | A::S32) {
         unsupported!("atomic of type {}", t.0);
@@ -842,14 +810,10 @@ fn atomic_compare_and_swap(c: &mut Ctx, op: &Op) -> Res {
     let space = if space == "constant" { "device" } else { space };
     let r = c.temp();
     c.pre.push(format!("{} {r};", type_name(t)?));
-    let swap = format!(
+    c.pre.push(format!(
         "do {{ {r} = {cmp}; }} while (!atomic_compare_exchange_weak_explicit(({space} {at}*)&{lv}, &{r}, {v}, \
          memory_order_relaxed, memory_order_relaxed) && {r} == {cmp});"
-    );
-    match guard {
-        Some(g) => c.pre.push(format!("if ({g}) {{ {swap} }} else {{ {r} = {}(0); }}", type_name(t)?)),
-        None => c.pre.push(swap),
-    }
+    ));
     c.deps.insert(r.clone(), 0);
     val(t, r)
 }

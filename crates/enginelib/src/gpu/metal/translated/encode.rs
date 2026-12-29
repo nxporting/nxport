@@ -946,7 +946,6 @@ impl Gfx {
                     sb_descs.push((sb_block + 0x10 * i as usize, addr, size as u64));
                 }
             }
-            let mut sb_sizes = [0u32; STORAGE_SIZE_SLOTS];
             for &(binding, _slot, cb_slot, cb_off) in &cached.sbuffers {
                 let byte = cb_off as usize * 4;
                 let desc = if cb_slot == 0 {
@@ -975,11 +974,6 @@ impl Gfx {
                         }
                     })
                 };
-                if let (Some(_), Some((_, sz))) = (&bound, desc) {
-                    if let Some(w) = buffer_slot(binding as usize).and_then(|i| sb_sizes.get_mut(i)) {
-                        *w = sz.min(u32::MAX as u64) as u32;
-                    }
-                }
                 let (buf, off) = match bound {
                     Some(b) => {
                         if want_notes {
@@ -1183,10 +1177,6 @@ impl Gfx {
                 }
                 write_lod_biases(c0, &lod_bias);
                 write_borders(c0, &borders);
-                for (i, sz) in sb_sizes.iter().enumerate() {
-                    let o = STORAGE_SIZE_OFFSET + i * 4;
-                    c0[o..o + 4].copy_from_slice(&sz.to_le_bytes());
-                }
                 if let Some(hc) = &heap_cb {
                     for (h, a) in hc.addresses.iter().enumerate() {
                         let o = super::tex_heap::ADDRESSES + h * 8;
@@ -1204,7 +1194,6 @@ impl Gfx {
                 base_instance: base_instance_value,
                 sb_descs: sb_descs.clone(),
                 limits,
-                sb_sizes,
                 lod_bias,
                 borders: borders.clone(),
                 heap: heap_cb.clone(),
