@@ -97,6 +97,34 @@ pub fn alpha_is_one(fmt: i32) -> bool {
     matches!(fmt, 55 | 58 | 65 | 69 | 109..=120 | 150 | 153 | 155)
 }
 
+/// What a buffer texture's texels hold, as a shader reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TexelClass {
+    Float,
+    Uint,
+    Sint,
+}
+
+/// The class of a color format's texels.
+pub fn texel_class(fmt: i32) -> TexelClass {
+    match fmt {
+        3 | 8 | 11 | 15 | 20 | 23 | 27 | 32 | 35 | 39 | 44 | 47 | 62 | 111 | 116 | 119 => TexelClass::Uint,
+        4 | 9 | 12 | 16 | 21 | 24 | 28 | 33 | 36 | 40 | 45 | 48 | 106 | 112 | 117 | 120 => TexelClass::Sint,
+        _ => TexelClass::Float,
+    }
+}
+
+/// RGB32F, RGB32UI and RGB32I: three 32-bit components, which no host reads as one texel buffer element. A buffer texture
+/// of these is bound as single 32-bit components, three to a texel.
+pub fn is_triple32(fmt: i32) -> bool {
+    matches!(fmt, 34..=36)
+}
+
+/// The single-component 32-bit format (R32F, R32UI, R32I) a triple32 format's components are read as.
+pub fn triple32_component(fmt: i32) -> i32 {
+    fmt - 24
+}
+
 /// Block size and bytes per block for an NVNformat value.
 pub fn format_info(fmt: i32) -> Option<FormatInfo> {
     match fmt {

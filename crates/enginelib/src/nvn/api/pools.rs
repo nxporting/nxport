@@ -154,6 +154,12 @@ pub fn set_active_sampler_pool(pool: u32) -> bool {
     ACTIVE_SAMPLER_POOL.swap(pool, std::sync::atomic::Ordering::Relaxed) != pool
 }
 
+/// The numbers of the texture and sampler pools handles resolve in now.
+pub fn active_pools() -> (u32, u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (ACTIVE_TEXTURE_POOL.load(Relaxed), ACTIVE_SAMPLER_POOL.load(Relaxed))
+}
+
 /// Bits above a texture handle's 32 that name the pools it resolves in now, for caches keyed by handle.
 pub fn active_pools_bits() -> u64 {
     use std::sync::atomic::Ordering::Relaxed;

@@ -100,6 +100,8 @@ struct Nvn {
     textures: Slots<u64, 48>,
     images: Slots<u64, 16>,
     render_disabled: bool,
+    /// What the queues the commands ran on left behind (Cmd::Queue).
+    queues: crate::gpu::queue_state::Queues,
     prim_restart: Option<u32>,
     depth_clamp: bool,
     /// nvnCommandBufferSetProvokingVertexMode FIRST: flat inputs from a primitive's first vertex (NVN's default is LAST).
@@ -312,6 +314,10 @@ pub struct Ctx {
     /// change (set_program); and the hashes with the generations they were worked out at: (pipe_gen, hash, pass_gen,
     /// hash).
     draw_memos: HashMap<(i32, u64, u64, i32, i32), draw::DrawMemo>,
+    /// The draws' states made for the buffer textures they bind (draw::buffer_variant).
+    buffer_memos: HashMap<u64, Option<draw::DrawMemo>>,
+    /// Buffer views of this submit's buffer textures: (buffer, offset, range, format).
+    texel_views: HashMap<(vk::Buffer, u64, u64, vk::Format), vk::BufferView>,
     memo_hashes: (u64, u64, u64, u64),
     /// Support buffers of this submit, by contents (viewport, bound sizes).
     pub(super) supports: rustc_hash::FxHashMap<u64, (vk::Buffer, u64)>,
@@ -684,6 +690,7 @@ struct InFlight {
     timestamps: vk::QueryPool,
     imports: Vec<(vk::Buffer, vk::DeviceMemory, usize, usize)>,
     images: Vec<texture::Image>,
+    texel_views: Vec<vk::BufferView>,
     /// Occlusion report addresses, written by the watcher.
     reports: Vec<u64>,
     /// Images whose guest bytes the watcher rewrote (render-target write-back).
@@ -866,6 +873,8 @@ impl Ctx {
             pass_gen: 0,
             draw_memo: None,
             draw_memos: HashMap::default(),
+            buffer_memos: HashMap::default(),
+            texel_views: HashMap::default(),
             memo_hashes: (u64::MAX, 0, u64::MAX, 0),
             repack_cache: Default::default(),
             repack_swept: 0,
@@ -1138,6 +1147,7 @@ impl Ctx {
             timestamps,
             imports: std::mem::take(&mut self.imports.retired),
             images: std::mem::take(&mut self.swept_images),
+            texel_views: std::mem::take(&mut self.texel_views).into_values().collect(),
             reports,
             resettle: std::mem::take(&mut self.rt_resettle),
             staging: std::mem::take(&mut self.staging),
@@ -1225,6 +1235,9 @@ impl Ctx {
                     f.images.iter().flat_map(|i| i.views()).for_each(|v| slots.forget(v));
                 }
                 let _ = self.pool_tx.send(Freed::Images(f.images));
+            }
+            for v in f.texel_views {
+                d.destroy_buffer_view(v, None);
             }
             for p in f.desc_pools {
                 if d.reset_descriptor_pool(p, vk::DescriptorPoolResetFlags::empty()).is_ok() {
@@ -1512,6 +1525,14 @@ impl Ctx {
             }
             Cmd::SetSamplerPool(pool) => {
                 crate::nvn::api::set_active_sampler_pool(*pool);
+            }
+            Cmd::Queue { queue, new } => {
+                let (texture_pool, sampler_pool) = crate::nvn::api::active_pools();
+                let now = crate::gpu::queue_state::QueueState { render_enabled: !self.st.render_disabled, texture_pool, sampler_pool };
+                let to = self.st.queues.switch(*queue, *new, now);
+                self.st.render_disabled = !to.render_enabled;
+                crate::nvn::api::set_active_texture_pool(to.texture_pool);
+                crate::nvn::api::set_active_sampler_pool(to.sampler_pool);
             }
             Cmd::SetRenderTargets { colors, depth } => {
                 self.end_pass();

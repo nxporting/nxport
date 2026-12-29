@@ -36,6 +36,20 @@ pub struct HostCapabilities {
     pub texture_heap: bool,
     /// Textures sampled through the global arrays (Host::bindless_textures): (binding, push constant word).
     pub bindless: Vec<(i32, i32)>,
+    /// Host::buffer_textures.
+    pub buffer_textures: Vec<crate::accessor::BufferTexture>,
+}
+
+impl HostCapabilities {
+    /// The buffer texture of a texture definition: what the host said of it, else float texels one to a texel.
+    pub fn buffer_texture_of(&self, handle: i32, cbuf_slot: i32) -> crate::accessor::BufferTexture {
+        self.buffer_textures.iter().copied().find(|b| b.handle == handle && b.cbuf_slot == cbuf_slot).unwrap_or(crate::accessor::BufferTexture {
+            handle,
+            cbuf_slot,
+            element: crate::accessor::BufferElement::Float,
+            triple: false,
+        })
+    }
 }
 
 #[derive(Clone)]

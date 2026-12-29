@@ -216,12 +216,12 @@ pub unsafe fn desc(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option
 
 /// The translation keys an entry gives its stages (Stage::id.key), for checking recorded entries.
 pub unsafe fn stage_keys(dev: &Dev, e: &Entry, v: &Stage, f: Option<&Stage>) -> Option<(u64, Option<u64>)> {
-    let vk_ = shader::translation_key(dev, &v.known.prep, v.known.full, &Some(vertex_state(e, &v.known.inputs)), 0, 0, None, false);
+    let vk_ = shader::translation_key(dev, &v.known.prep, v.known.full, &Some(vertex_state(e, &v.known.inputs)), 0, 0, None, false, &[]);
     let fk = match f {
         Some(f) => {
             let (fs, discard) = fragment_state(dev, e, &f.known.prep)?;
             let varyings = dev.link_varyings.then_some(v.outputs);
-            Some(shader::translation_key(dev, &f.known.prep, f.known.full, &Some(fs), 0, shader::FRAGMENT_BINDING_BASE, varyings, discard))
+            Some(shader::translation_key(dev, &f.known.prep, f.known.full, &Some(fs), 0, shader::FRAGMENT_BINDING_BASE, varyings, discard, &[]))
         }
         None => None,
     };
@@ -233,7 +233,7 @@ pub unsafe fn stages(dev: &Dev, e: &Entry) -> Option<(Stage, Option<Stage>)> {
     let get = |name: &str, state: &GraphicsState, base: u32, inputs: Option<u32>, discard: bool| -> Option<Stage> {
         let k = stage_cache::by_name(full_of(name)?)?;
         let code = stage_cache::code(k.full)?;
-        shader::get(dev, &code, k.prep, Some(k.clone()), &|_| Some(state.clone()), 0, base, inputs, discard).ok()
+        shader::get(dev, &code, k.prep, Some(k.clone()), &|_| Some(state.clone()), 0, base, inputs, discard, &[]).ok()
     };
     let vk_ = stage_cache::by_name(full_of(&e.vs)?)?;
     let v = get(&e.vs, &vertex_state(e, &vk_.inputs), 0, None, false)?;

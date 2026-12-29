@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Buffer textures made (translated::buffer_texture looks for stage variants only once there is one).
+pub(super) static BUFFER_TEXTURES_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Gfx {
     /// `texture` for a render target: a texture made here starts as one made to be rendered into (repooled_render).
     pub(super) unsafe fn target_texture(&self, tc: &mut TexCache, nvn_tex: usize) -> Option<Tex> {
@@ -10,6 +13,53 @@ impl Gfx {
         let t = self.texture(tc, nvn_tex);
         tc.for_target = false;
         t
+    }
+
+    /// A buffer texture (NVN_TARGET_BUFFER) as a Metal texture buffer over its guest memory, read in place. Three-component
+    /// 32-bit formats are single components, three to a texel (the shader reads them so: Host::buffer_textures) and the
+    /// texture is labelled with how it reads (translated::buffer_texture).
+    pub(super) unsafe fn buffer_texture(&self, tc: &mut TexCache, t: &crate::nvn::api::NvnTexture) -> Option<Tex> {
+        use crate::nvn::layout;
+        use objc2_metal::MTLResource;
+        let triple = layout::is_triple32(t.format);
+        let format = if triple { layout::triple32_component(t.format) } else { t.format };
+        let (pf, _) = metal_format(format);
+        let texels = t.width.max(0) as usize * if triple { 3 } else { 1 };
+        let info = layout::format_info(format)?;
+        if texels == 0 || info.block_w != 1 {
+            return None;
+        }
+        let gen = crate::nvn::api::pools_gen();
+        if tc.buffer_textures.0 != gen {
+            tc.buffer_textures = (gen, HashMap::default());
+        }
+        let key = (t.storage, texels, pf.0 as usize, triple);
+        if let Some(x) = tc.buffer_textures.1.get(&key) {
+            return Some(x.clone());
+        }
+        let bytes = texels * info.bytes as usize;
+        let made = (|| {
+            let (buffer, offset) = self.pool_buffer(t.storage as u64, bytes)?;
+            if offset % self.device.minimumTextureBufferAlignmentForPixelFormat(pf).max(1) != 0 {
+                return None;
+            }
+            let desc = MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
+                pf,
+                texels,
+                buffer.resourceOptions(),
+                MTLTextureUsage::ShaderRead,
+            );
+            let tex = buffer.newTextureWithDescriptor_offset_bytesPerRow(&desc, offset, bytes)?;
+            tex.setLabel(Some(&objc2_foundation::NSString::from_str(&super::translated::buffer_texture_label(layout::texel_class(format), triple))));
+            Some(tex)
+        })();
+        let Some(tex) = made else {
+            super::copy::warn_once("buffer-texture", format!("a buffer texture of format {} at 0x{:x} ({} texels) cannot be a Metal texture buffer (unaligned or unsupported): its bindings read nothing", t.format, t.storage, t.width));
+            return None;
+        };
+        BUFFER_TEXTURES_MADE.fetch_add(1, Ordering::Relaxed);
+        tc.buffer_textures.1.insert(key, tex.clone());
+        Some(tex)
     }
 
     /// Metal texture backing an NVNtexture, created on first use and re-uploaded from guest storage when the
@@ -156,9 +206,8 @@ impl Gfx {
                 nvn_tex, t.target, t.width, t.height, t.depth, t.levels, t.format, t.samples, t.storage
             );
         }
-        // Buffer textures: the translator has no texture_buffer form yet.
+        // Buffer textures are bound through buffer_texture.
         if t.target == crate::nvn::layout::NVN_TARGET_BUFFER {
-            super::copy::warn_once("buffer-texture", "buffer textures (NVN_TARGET_BUFFER) are not supported: their bindings read nothing".to_string());
             return None;
         }
         if t.width <= 0 || t.height <= 0 || t.width > 16384 || t.height > 16384 {

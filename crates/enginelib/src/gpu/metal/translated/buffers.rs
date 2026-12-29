@@ -7,7 +7,6 @@ impl Gfx {
     /// A Metal buffer + offset covering `[addr, addr + len)` of guest memory without copying it.
     pub(crate) unsafe fn pool_buffer(
         &self,
-        sh: &mut SharedCaches,
         addr: u64,
         len: usize,
     ) -> Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> {
@@ -34,7 +33,7 @@ impl Gfx {
                 return hit;
             }
         }
-        let r = self.pool_buffer_slow(sh, addr, len);
+        let r = self.pool_buffer_slow(addr, len);
         {
             if let Some(x) = &r {
                 MEMO.with(|m| {
@@ -53,14 +52,12 @@ impl Gfx {
     /// pool_buffer without the memo (`addr` already translated).
     pub(crate) unsafe fn pool_buffer_slow(
         &self,
-        sh: &mut SharedCaches,
         addr: usize,
         len: usize,
     ) -> Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> {
         // One wrapper per pool for every thread: Metal tracks hazards per buffer object, so a draw reading memory through
         // another wrapper than the compute pass that wrote it would not wait for it; and take_released_ranges hands each
         // release to one caller only.
-        let _ = sh;
         let released = crate::nvn::api::take_released_ranges();
         drop_released_pool_buffers(&released);
         let mut pool_buffers = POOL_BUFFERS.lock().unwrap();
@@ -158,7 +155,7 @@ impl Gfx {
 
     pub(crate) unsafe fn guest_buffer_rw(
         &self,
-        sh: &mut SharedCaches,
+        _sh: &mut SharedCaches,
         cx: &mut EncodeCtx,
         addr: u64,
         len: usize,
@@ -166,7 +163,7 @@ impl Gfx {
     ) -> Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> {
         let addr = crate::nvn::api::translate_virtual(addr as usize) as u64;
         {
-            if let Some(r) = self.pool_buffer(sh, addr, len) {
+            if let Some(r) = self.pool_buffer(addr, len) {
                 // The GPU reads guest memory itself: the early-fence guard keeps the game from overwriting it meanwhile.
                 if !gpu_writes {
                     super::fence_guard::note_read(addr as usize, len);

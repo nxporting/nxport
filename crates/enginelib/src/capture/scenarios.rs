@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -37,6 +37,7 @@ const TRIANGLES: i32 = 4;
 const LINES: i32 = 1;
 const LINE_STRIP: i32 = 3;
 const TARGET_2D: i32 = 1;
+const TARGET_BUFFER: i32 = crate::nvn::layout::NVN_TARGET_BUFFER;
 const TARGET_RECTANGLE: i32 = crate::nvn::layout::NVN_TARGET_RECTANGLE;
 const TARGET_2D_MULTISAMPLE: i32 = crate::nvn::layout::NVN_TARGET_2D_MULTISAMPLE;
 const TEXTURE_COMPRESSIBLE: i32 = 0x8;
@@ -66,6 +67,10 @@ struct Env {
     /// Mip levels of the textures made next.
     levels: i32,
     handles: Vec<u64>,
+    /// The queue the lists being recorded are submitted to, the queue the last one went to, and the queues seen.
+    queue: u64,
+    last_queue: Option<u64>,
+    queues_seen: Vec<u64>,
 }
 
 impl Env {
@@ -84,6 +89,9 @@ impl Env {
             next_texture_id: 16,
             levels: 1,
             handles: Vec::new(),
+            queue: 1,
+            last_queue: None,
+            queues_seen: Vec::new(),
         };
         e.device = e.alloc(0x100);
         let builder = e.alloc(0x100) as *mut nvn::NvnMemoryPoolBuilder;
@@ -309,6 +317,16 @@ impl Env {
 
     fn end(&mut self) {
         let h = unsafe { nvn::hle_nvnCommandBufferEndRecording(self.cmd as *mut nvn::NvnCommandBuffer) };
+        if self.last_queue != Some(self.queue) {
+            // As nvnQueueSubmitCommands names the queue when it changes.
+            let new = !self.queues_seen.contains(&self.queue);
+            self.queues_seen.push(self.queue);
+            self.last_queue = Some(self.queue);
+            let switch = nvn::new_command_handle();
+            let op = super::format::Op { name: "nvnQueueSubmitCommands".into(), typed: Some(cmd::Cmd::Queue { queue: self.queue, new }), args: None };
+            nvn::insert_command_list(switch, vec![op]);
+            self.handles.push(switch);
+        }
         self.handles.push(h);
     }
 
@@ -1647,6 +1665,79 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
         }
         // A rectangle texture is read with coordinates in texels, one level, and wrap modes that clamp: nearest and linear
         // filtering, repeat and mirrored repeat (clamp), a mip filter (none), the border.
+        "buffer_textures" => {
+            const R32UI: i32 = 0x0B;
+            const RGB32F: i32 = 0x22;
+            let buffer = |e: &mut Env, texels: i32, format: i32, bytes: &[u8]| {
+                let t = e.texture_with(texels, 1, format, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), (*(t as *const nvn::NvnTexture)).storage as *mut u8, bytes.len());
+                t
+            };
+            let words = |w: &[u32]| w.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+            let floats = |w: &[f32]| w.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+            let bytes4: Vec<u8> = (0..4u8).flat_map(|i| [i * 60, 255 - i * 60, i * 20, 255]).collect();
+            let rgba8 = buffer(e, 4, RGBA8, &bytes4);
+            let uints = buffer(e, 4, R32UI, &words(&[10, 20, 30, 40]));
+            let triples = buffer(e, 3, RGB32F, &floats(&[1.0, 0.5, 0.25, 0.0, 1.0, 0.5, 0.25, 0.5, 1.0]));
+            // (texture, index, 1 / scale of an unsigned integer result)
+            let cases = [(rgba8, 2, false), (rgba8, 99, false), (uints, 2, true), (uints, 7, true), (triples, 1, false), (triples, 3, false)];
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            for (i, &(tex, index, integer)) in cases.iter().enumerate() {
+                let mut code = vec![mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8)];
+                if integer {
+                    code.extend([mx::u2f(0, 0), mx::fmul32i(0, 0, 1.0 / 40.0), mx::movf(1, 0.0), mx::movf(2, 0.0), mx::movf(3, 1.0)]);
+                }
+                code.push(mx::exit());
+                let p = e.program(&passthrough_vs(), &mx::fragment(&code, &[], 0xF));
+                let handle = e.sampled(tex);
+                let (x, y) = (-0.95 + (i % 3) as f32 * 0.65, -0.9 + (i / 3) as f32 * 0.95);
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                e.draw(p, &quad_uv(x, y, x + 0.6, y + 0.85, 0.0, 1.0));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Two queues: one has rendering disabled while the other draws, and the other way round.
+        "queues" => {
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let p = e.program(&passthrough_vs(), &varying_fs());
+            let quads = [(-0.9, -0.9, [1.0, 0.0, 0.0, 1.0]), (0.1, -0.9, [0.0, 1.0, 0.0, 1.0]), (-0.9, 0.1, [1.0, 1.0, 0.0, 1.0]), (0.1, 0.1, [0.0, 1.0, 1.0, 1.0])];
+            let draw = |e: &mut Env, queue: u64, i: usize| {
+                e.queue = queue;
+                e.begin();
+                let (x, y, c) = quads[i];
+                e.draw(p, &quad(x, y, x + 0.8, y + 0.8, 0.0, c));
+                e.end();
+            };
+            let render_enable = |e: &mut Env, queue: u64, enable: u8| {
+                e.queue = queue;
+                e.begin();
+                cmd::hle_typed_cb_SetRenderEnable(e.cmd, enable as u32);
+                e.end();
+            };
+            e.queue = 1;
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_typed_cb_SetRenderEnable(e.cmd, 0);
+            e.end();
+            // Queue 2 starts with rendering enabled: red. Queue 1 still has it disabled: no green.
+            draw(e, 2, 0);
+            draw(e, 1, 1);
+            render_enable(e, 2, 0);
+            // Queue 1 enables: yellow. Queue 2 disabled: no cyan.
+            render_enable(e, 1, 1);
+            draw(e, 1, 2);
+            draw(e, 2, 3);
+            (t, vec![])
+        }
         "rectangle" => {
             let src = e.texture_with(8, 8, RGBA8, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_RECTANGLE));
             let texels: Vec<u8> = (0..64u32)

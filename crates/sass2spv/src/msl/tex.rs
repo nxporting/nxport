@@ -6,6 +6,7 @@ use super::{component, enclose, type_name, unsupported, Ctx, Global, R};
 use crate::ir::{Instruction as I, OperandType, TextureFlags};
 use crate::structured::{AstId, AstOperation, AstTexture};
 use crate::translation::definitions::AggregateType as A;
+use crate::accessor::BufferElement;
 use crate::types::{SamplerType, ShaderStage};
 
 type Res = R<(A, Option<String>)>;
@@ -110,7 +111,7 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     let is_shadow = tex.ty.has(SamplerType::SHADOW);
     let base = tex.ty.base();
     if base == SamplerType::TEXTURE_BUFFER {
-        unsupported!("texture buffers");
+        return buffer_fetch(c, o, tex);
     }
 
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
@@ -411,6 +412,39 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     }
 }
 
+/// A texel fetch from a buffer texture. Texels past its end read zero. Three-component 32-bit texels are three consecutive
+/// single-component texels (Host::buffer_textures); the fourth component is one.
+fn buffer_fetch(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
+    if !tex.flags.has(TextureFlags::INT_COORDS) {
+        unsupported!("filtered samples of a buffer texture");
+    }
+    let def = c.texture(tex.texture_set_and_binding())?;
+    let bt = c.host.buffer_texture_of(def.handle, def.cbuf_slot);
+    let mut srcs = Srcs { sources: &o.sources, index: 0 };
+    let (img, _, _) = sampled_image(c, tex, &mut srcs)?;
+    let x = srcs.next(c, A::S32)?;
+    let (vec4, one) = match bt.element {
+        BufferElement::Float => ("float4", "1.0"),
+        BufferElement::Uint => ("uint4", "1u"),
+        BufferElement::Sint => ("int4", "1"),
+    };
+    let i = c.temp();
+    c.pre.push(format!("uint {i} = uint({x});"));
+    let texel = if bt.triple {
+        let r = |k: u32| format!("{img}.read({i} * 3u + {k}u).x");
+        format!("{i} < {img}.get_width() / 3u ? {vec4}({}, {}, {}, {one}) : {vec4}(0)", r(0), r(1), r(2))
+    } else {
+        format!("{i} < {img}.get_width() ? {img}.read({i}) : {vec4}(0)")
+    };
+    let t = c.temp();
+    let as_float = if bt.element == BufferElement::Float { format!("({texel})") } else { format!("as_type<float4>({texel})") };
+    c.pre.push(format!("float4 {t} = {as_float};"));
+    let e = c.leaf(t);
+    let ty = o.vector_type(A::FP32);
+    let sw = swizzle(e.clone(), o.index, ty.count() != A::SCALAR)?;
+    Ok((ty, Some(c.inst(ty, sw, &[&e])?)))
+}
+
 fn lod(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
     let (img, smp, _) = sampled_image(c, tex, &mut srcs)?;
@@ -436,10 +470,18 @@ fn lod(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
 fn query_size(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
     let (img, _, _) = sampled_image(c, tex, &mut srcs)?;
+    let def = c.texture(tex.texture_set_and_binding())?;
+    let ty = def.ty;
+    if ty == SamplerType::TEXTURE_BUFFER {
+        if o.index == 3 {
+            return Ok((A::S32, Some("1".into())));
+        }
+        let texels = if c.host.buffer_texture_of(def.handle, def.cbuf_slot).triple { format!("{img}.get_width() / 3u") } else { format!("{img}.get_width()") };
+        return Ok((A::S32, Some(format!("int({texels})"))));
+    }
     if o.index == 3 {
         return Ok((A::S32, Some(format!("int({img}.get_num_mip_levels())"))));
     }
-    let ty = c.texture(tex.texture_set_and_binding())?.ty;
     let has_lod = !ty.has(SamplerType::MULTISAMPLE) && ty != SamplerType::TEXTURE_BUFFER;
     let base = ty.base();
     let mut dimensions = if base == SamplerType::TEXTURE_CUBE { 2 } else { ty.dimensions() };

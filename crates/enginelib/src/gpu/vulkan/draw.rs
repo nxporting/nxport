@@ -1,6 +1,7 @@
 // Draws: the pipeline for the bound state, the resources each stage's bindings name, vertex and index buffers.
 
 use super::*;
+use sass2spv::accessor::{BufferElement, BufferTexture};
 
 const DRIVER_CBUF_SIZE: usize = 0x1000;
 
@@ -9,6 +10,8 @@ const DRIVER_CBUF_SIZE: usize = 0x1000;
 pub(super) struct DescWrites {
     pub(super) buffers: smallvec::SmallVec<[(u32, vk::DescriptorType, vk::DescriptorBufferInfo); 24]>,
     pub(super) images: smallvec::SmallVec<[(u32, vk::DescriptorType, smallvec::SmallVec<[vk::DescriptorImageInfo; 1]>); 24]>,
+    /// Buffer textures: the descriptor type and the view of the memory.
+    pub(super) texels: smallvec::SmallVec<[(u32, vk::DescriptorType, vk::BufferView); 2]>,
 }
 
 /// Writes `w` into `set`, or pushes it into `cb` for `push` (bind point, layout). Dynamic uniform buffers are written at
@@ -19,6 +22,7 @@ pub(super) unsafe fn write_set(dev: &Dev, cb: vk::CommandBuffer, set: vk::Descri
         .iter()
         .map(|b| if b.1 == vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC { [vk::DescriptorBufferInfo { offset: 0, ..b.2 }] } else { [b.2] })
         .collect();
+    let views: smallvec::SmallVec<[[vk::BufferView; 1]; 2]> = w.texels.iter().map(|t| [t.2]).collect();
     let mut writes: smallvec::SmallVec<[vk::WriteDescriptorSet; 64]> = w
         .buffers
         .iter()
@@ -26,10 +30,10 @@ pub(super) unsafe fn write_set(dev: &Dev, cb: vk::CommandBuffer, set: vk::Descri
         .map(|((binding, ty, _), info)| vk::WriteDescriptorSet::default().dst_set(set).dst_binding(*binding).descriptor_type(*ty).buffer_info(info))
         .collect();
     for (binding, ty, infos) in &w.images {
-        if *ty == vk::DescriptorType::UNIFORM_TEXEL_BUFFER || *ty == vk::DescriptorType::STORAGE_TEXEL_BUFFER {
-            continue;
-        }
         writes.push(vk::WriteDescriptorSet::default().dst_set(set).dst_binding(*binding).descriptor_type(*ty).image_info(infos));
+    }
+    for ((binding, ty, _), view) in w.texels.iter().zip(&views) {
+        writes.push(vk::WriteDescriptorSet::default().dst_set(set).dst_binding(*binding).descriptor_type(*ty).texel_buffer_view(view));
     }
     match push {
         Some((point, layout)) => {
@@ -390,7 +394,7 @@ impl Ctx {
     /// `vertex`: a graphics vertex stage (its translation depends only on the attributes it reads).
     /// `may_skip`: the draw may be skipped while the async workers translate the stage.
     #[allow(clippy::too_many_arguments)]
-    unsafe fn stage(&mut self, data: u64, control: u64, index: usize, state: GraphicsState, key: u64, set: u32, fragment_inputs: Option<u32>, vertex: bool, may_skip: bool) -> bool {
+    unsafe fn stage(&mut self, data: u64, control: u64, index: usize, state: GraphicsState, key: u64, set: u32, fragment_inputs: Option<u32>, vertex: bool, may_skip: bool, buffers: &[BufferTexture]) -> bool {
         let discard_depth = set == 1 && self.discard_depth();
         let k = (data, key);
         if self.stages.contains_key(&k) {
@@ -412,7 +416,7 @@ impl Ctx {
         let known = crate::gpu::vulkan::stage_cache::identify(code, &prep);
         // Graphics stages translate on the async workers when async pipelines are on (compute stays here: a skipped
         // dispatch would leave later passes without its output).
-        let translated = if (vertex || set != 0) && crate::gpu::vulkan::async_pipe::is_async() {
+        let translated = if (vertex || set != 0) && buffers.is_empty() && crate::gpu::vulkan::async_pipe::is_async() {
             use crate::gpu::vulkan::async_pipe::{query_stage, AsyncStage, StageJob};
             let wait = !may_skip || !self.targets_recur();
             let dev = &self.dev;
@@ -426,7 +430,7 @@ impl Ctx {
             }
         } else {
             let state_for = |inputs: Option<&[u32]>| crate::gpu::vulkan::async_pipe::stage_state(&state, vertex, inputs);
-            shader::get(&self.dev, code, prep, known, &state_for, 0, base, fragment_inputs, discard_depth)
+            shader::get(&self.dev, code, prep, known, &state_for, 0, base, fragment_inputs, discard_depth, buffers)
         };
         match translated {
             Ok(s) => {
@@ -445,7 +449,7 @@ impl Ctx {
     }
 
     /// The stages, vertex layout and pipeline of a draw of `mode` with the bound program and state.
-    unsafe fn draw_state(&mut self, mode: i32) -> Option<DrawMemo> {
+    unsafe fn draw_state(&mut self, mode: i32, vbuf: &[BufferTexture], fbuf: &[BufferTexture]) -> Option<DrawMemo> {
         let Some(topology) = state::topology(mode) else {
             self.warn(format!("draw mode {mode} is not implemented"));
             return None;
@@ -468,8 +472,11 @@ impl Ctx {
             return None;
         };
         let (vstate, vkey) = self.vertex_state(topology == vk::PrimitiveTopology::POINT_LIST);
-        let vkey = hash(&(vkey, vh));
-        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, true) {
+        let mut vkey = hash(&(vkey, vh));
+        if !vbuf.is_empty() {
+            vkey = hash(&(vkey, vbuf));
+        }
+        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, true, vbuf) {
             return None;
         }
         let gkey = match gs {
@@ -483,7 +490,7 @@ impl Ctx {
                     _ => InputTopology::Triangles,
                 };
                 let gkey = hash(&(gh, self.stages[&(vd, vkey)].outputs, input as u32));
-                if !self.stage(gd, gc, 4, GraphicsState { topology: input, ..GraphicsState::engine() }, gkey, 4, None, false, true) {
+                if !self.stage(gd, gc, 4, GraphicsState { topology: input, ..GraphicsState::engine() }, gkey, 4, None, false, true, &[]) {
                     return None;
                 }
                 Some((gd, gkey))
@@ -503,8 +510,11 @@ impl Ctx {
                 let (mut fstate, fkey) = self.fragment_state();
                 let ds = self.st.depth_stencil.unwrap_or_else(state::default_depth_stencil);
                 fstate.early_z_force = shader::prep(shader::guest_code(fd, fc), shader::guest_ctrl(fc), 1).tests_early(&self.dev, ds);
-                let fkey = hash(&(fkey, fh, varyings, fstate.early_z_force));
-                if !self.stage(fd, fc, 1, fstate, fkey, 1, varyings, false, true) {
+                let mut fkey = hash(&(fkey, fh, varyings, fstate.early_z_force));
+                if !fbuf.is_empty() {
+                    fkey = hash(&(fkey, fbuf));
+                }
+                if !self.stage(fd, fc, 1, fstate, fkey, 1, varyings, false, true, fbuf) {
                     return None;
                 }
                 Some((fd, fkey))
@@ -535,6 +545,112 @@ impl Ctx {
             set_layout,
             push,
         })
+    }
+
+    /// `m` with the stages translated for the buffer textures this draw binds (None: they cannot be made).
+    unsafe fn buffer_variant(&mut self, m: DrawMemo, mode: i32) -> Option<DrawMemo> {
+        let (vspec, vok) = self.buffer_spec((m.vs.0, m.vs.2), m.vs.1, 0);
+        let (fspec, fok) = match m.fs {
+            Some((d, c, k)) => self.buffer_spec((d, k), c, 1),
+            None => (Vec::new(), true),
+        };
+        if vok && fok {
+            return Some(m);
+        }
+        let content = (mode, self.pipe_state_hash(), self.pass_state_hash(), crate::nvn::api::window_origin_mode(), crate::nvn::api::depth_mode());
+        let key = hash(&(content, &vspec, &fspec));
+        if let Some(v) = self.buffer_memos.get(&key) {
+            return v.clone();
+        }
+        let v = self.draw_state(mode, &vspec, &fspec);
+        if self.buffer_memos.len() >= DRAW_MEMOS {
+            self.buffer_memos.clear();
+        }
+        self.buffer_memos.insert(key, v.clone());
+        v
+    }
+
+    /// The buffer textures bound at the sampled bindings of stage `key` (its code at key.0, control section `control`):
+    /// what the stage must be translated for, and whether the stage as it is already declares them so.
+    unsafe fn buffer_spec(&self, key: (u64, u64), control: u64, stage: i32) -> (Vec<BufferTexture>, bool) {
+        use crate::nvn::layout::{self, TexelClass};
+        let Some(st) = self.stages.get(&key) else { return (Vec::new(), true) };
+        let mut cbufs: smallvec::SmallVec<[(i32, Option<(*const u8, usize)>); 4]> = Default::default();
+        let mut cbuf = |slot: i32| -> Option<&'static [u8]> {
+            let as_slice = |c: Option<(*const u8, usize)>| c.map(|(p, n)| unsafe { std::slice::from_raw_parts(p, n) });
+            if let Some((_, c)) = cbufs.iter().find(|(s, _)| *s == slot) {
+                return as_slice(*c);
+            }
+            let c = self.cbuf_bytes(stage, slot, &[], (key.0, control));
+            cbufs.push((slot, c));
+            as_slice(c)
+        };
+        let mut spec = Vec::new();
+        let mut declared = true;
+        for b in st.bindings.iter() {
+            let Feed::Texture { cbuf_slot, handle_index, buffer, count: 1, .. } = &b.feed else { continue };
+            let Some(h) = texture_handle(&|k| self.st.textures.get(stage, k), &mut cbuf, *cbuf_slot, *handle_index, 0) else { continue };
+            let Some((obj, _)) = crate::nvn::api::lookup_pool_texture((h & 0xFFFFF) as i32) else { continue };
+            let Some((_, t)) = crate::nvn::api::texture_snapshot(obj) else { continue };
+            if t.target != layout::NVN_TARGET_BUFFER {
+                continue;
+            }
+            let (class, triple) = (layout::texel_class(t.format), layout::is_triple32(t.format));
+            // A stage declares its buffer bindings as float texels, one to a texel, unless translated otherwise.
+            if !*buffer || class != TexelClass::Float || triple {
+                declared = false;
+            }
+            let element = match class {
+                TexelClass::Float => BufferElement::Float,
+                TexelClass::Uint => BufferElement::Uint,
+                TexelClass::Sint => BufferElement::Sint,
+            };
+            spec.push(BufferTexture { handle: *handle_index, cbuf_slot: *cbuf_slot, element, triple });
+        }
+        (spec, declared)
+    }
+
+    /// The view of the buffer texture `handle` names over its guest memory, in place (a null view when it names no buffer
+    /// texture, which reads zero). Three-component 32-bit formats are single components, three to a texel. Views live until
+    /// their submit completed.
+    unsafe fn texel_buffer_view(&mut self, handle: Option<u64>) -> vk::BufferView {
+        use crate::nvn::layout;
+        let null = vk::BufferView::null();
+        let Some(h) = handle else { return null };
+        let Some((obj, _)) = crate::nvn::api::lookup_pool_texture((h & 0xFFFFF) as i32) else { return null };
+        let Some((_, t)) = crate::nvn::api::texture_snapshot(obj) else { return null };
+        if t.target != layout::NVN_TARGET_BUFFER {
+            return null;
+        }
+        let triple = layout::is_triple32(t.format);
+        let Some(format) = format::texture(if triple { layout::triple32_component(t.format) } else { t.format }) else { return null };
+        let texels = t.width.max(0) as u64 * if triple { 3 } else { 1 };
+        let Some(info) = layout::format_info(if triple { layout::triple32_component(t.format) } else { t.format }) else { return null };
+        let bytes = texels * info.bytes as u64;
+        if bytes == 0 {
+            return null;
+        }
+        let Some((buffer, offset)) = self.imports.find(&self.dev, crate::nvn::api::translate_virtual(t.storage), bytes as usize) else {
+            self.warn("a buffer texture is in memory that cannot be imported: its bindings read zero");
+            return null;
+        };
+        let align = self.dev.limits.min_texel_buffer_offset_alignment.max(1);
+        if offset % align != 0 {
+            self.warn("a buffer texture is not aligned for a texel buffer view: its bindings read zero");
+            return null;
+        }
+        let key = (buffer, offset, bytes, format);
+        if let Some(&v) = self.texel_views.get(&key) {
+            return v;
+        }
+        let info = vk::BufferViewCreateInfo::default().buffer(buffer).format(format).offset(offset).range(bytes);
+        match self.dev.device.create_buffer_view(&info, None) {
+            Ok(v) => {
+                self.texel_views.insert(key, v);
+                v
+            }
+            Err(_) => null,
+        }
     }
 
     /// A hash of the bound state draw_state depends on (what Ctx::pipe_gen tracks), worked out once per generation.
@@ -628,7 +744,7 @@ impl Ctx {
                 let m = match self.draw_memos.get(&content_key) {
                     Some(m) => m.clone(),
                     None => {
-                        let Some(m) = self.draw_state(mode) else { return };
+                        let Some(m) = self.draw_state(mode, &[], &[]) else { return };
                         if self.draw_memos.len() >= DRAW_MEMOS {
                             self.draw_memos.clear();
                         }
@@ -639,6 +755,15 @@ impl Ctx {
                 self.draw_memo = Some(DrawMemo { key: memo_key, ..m.clone() });
                 m
             }
+        };
+        // A draw that binds a buffer texture runs stages translated for it.
+        let m = if crate::nvn::api::buffer_textures_exist() {
+            match self.buffer_variant(m, mode) {
+                Some(m) => m,
+                None => return,
+            }
+        } else {
+            m
         };
         let DrawMemo { vs: (vd, vc, vkey), gs, fs, vl, pipe, layout, set_layout, push, .. } = m;
         let fkey = fs.map(|(fd, _, k)| (fd, k));
@@ -788,7 +913,7 @@ impl Ctx {
         let (vstate, vkey) = self.vertex_state(topology == vk::PrimitiveTopology::POINT_LIST);
         let vkey = hash(&(vkey, vh));
         // Waited for where the async workers translate it: a skipped draw would leave its buffer unwritten.
-        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, false) {
+        if !self.stage(vd, vc, 0, vstate, vkey, 0, None, true, false, &[]) {
             return;
         }
         let vstage = self.stages[&(vd, vkey)].clone();
@@ -961,7 +1086,7 @@ impl Ctx {
             self.warn(format!("compute program {:#x} has no stage", self.st.compute_program));
             return;
         };
-        if !self.stage(data, control, 0, GraphicsState::zeroed(), content, 0, None, false, false) {
+        if !self.stage(data, control, 0, GraphicsState::zeroed(), content, 0, None, false, false, &[]) {
             return;
         }
         if crate::gpu::history::journal_on() {
@@ -1292,7 +1417,7 @@ impl Ctx {
             }
         }
         let (vw, vh) = (self.st.viewport.2.max(1) as f32, self.st.viewport.3.max(1) as f32);
-        let DescWrites { buffers, images } = out;
+        let DescWrites { buffers, images, texels } = out;
         let zero = Some((self.zeros.buffer, 0u64));
         // Constant buffer contents by slot, read once per draw (storage descriptors and bindless handles read them).
         let mut cbufs: smallvec::SmallVec<[(i32, Option<(*const u8, usize)>); 8]> = Default::default();
@@ -1526,6 +1651,12 @@ impl Ctx {
                         None => {}
                     }
                 }
+                Feed::Texture { cbuf_slot, handle_index, buffer: true, count: 1, .. } => {
+                    let me = &*self;
+                    let handle = texture_handle(&|k| me.st.textures.get(stage, k), &mut |s| cbuf(me, s), *cbuf_slot, *handle_index, 0);
+                    let view = self.texel_buffer_view(handle);
+                    texels.push((b.binding, b.ty, view));
+                }
                 Feed::Texture { cbuf_slot, handle_index, view, count, buffer, slot, shadow } => {
                     let mut infos: smallvec::SmallVec<[vk::DescriptorImageInfo; 1]> = Default::default();
                     for j in 0..*count {
@@ -1535,7 +1666,7 @@ impl Ctx {
                         let me = &*self;
                         let handle = texture_handle(&|k| me.st.textures.get(stage, k), &mut |s| cbuf(me, s), *cbuf_slot, *handle_index, j as i32);
                         let (v, s) = if *buffer {
-                            self.warn("buffer textures are not implemented");
+                            self.warn("arrays of buffer textures are not implemented");
                             (vk::ImageView::null(), self.default_sampler)
                         } else {
                             self.texture_binding(handle, *view, *shadow, self.st.color_state & 0xff != 0, at)
@@ -1620,7 +1751,7 @@ impl Ctx {
     /// Binds `j`'s descriptors for the next draw or dispatch, on vk-record (record::bind): pushed into the command buffer,
     /// or in a set of `set_layout`.
     unsafe fn bind_writes(&mut self, mut j: Box<record::BindJob>, point: vk::PipelineBindPoint, layout: vk::PipelineLayout, set_layout: vk::DescriptorSetLayout, push: bool) {
-        if j.w.buffers.is_empty() && j.w.images.is_empty() {
+        if j.w.buffers.is_empty() && j.w.images.is_empty() && j.w.texels.is_empty() {
             return;
         }
         (j.point, j.layout, j.set_layout, j.push) = (point, layout, set_layout, push);
@@ -2159,6 +2290,11 @@ impl Ctx {
         let Some(pass) = self.pass.as_ref().filter(|_| !desc.first_provokes) else { return };
         // Entries carry the alpha test function but not its reference: a stage translated with one is not listed.
         if crate::nvn::state::alpha_test(self.st.color_state, self.st.colors.len()).is_some() {
+            return;
+        }
+        // A stage translated for a buffer texture is not what the entry names: entries do not carry the textures' targets.
+        let buffers = |s: &Stage| s.bindings.iter().any(|b| matches!(b.feed, Feed::Texture { buffer: true, .. }));
+        if buffers(vstage) || fstage.is_some_and(buffers) {
             return;
         }
         // Nor are the sample mask, depth bounds and a count of viewports.

@@ -139,6 +139,7 @@ pub fn translate_functions(
         sampler_slots: gpu.host.sampler_slots,
         texture_heap: gpu.host.texture_heap,
         bindless: info.bindless.clone(),
+        buffer_textures: gpu.host.buffer_textures.clone(),
     };
     let (binary_code, msl) = match target {
         Target::Spirv => {

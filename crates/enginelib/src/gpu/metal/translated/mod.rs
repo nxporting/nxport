@@ -19,6 +19,7 @@
 use super::*;
 
 mod buffers;
+mod buffer_texture;
 mod states;
 mod binding;
 pub(crate) use binding::DepthCopy;
@@ -38,6 +39,7 @@ mod enc_cache;
 mod diag;
 mod draw_texture;
 pub(crate) use binding::*;
+pub(super) use buffer_texture::label_of as buffer_texture_label;
 pub(crate) use plan::forget_ubo_decisions;
 pub(crate) use tiny::*;
 pub(crate) use pipelines::*;

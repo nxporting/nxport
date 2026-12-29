@@ -373,6 +373,9 @@ pub enum Cmd {
         first: u8,
         ranges: Vec<[f32; 2]>,
     },
+    /// The commands after this one belong to `queue` (the submit's nvnQueue address); `new` when the queue was initialized
+    /// since it last submitted, so it starts from the state a queue begins with.
+    Queue { queue: u64, new: bool },
 }
 
 /// What a Cmd::BindDeferred binds (BindTexturesDeferred has a command of its own).

@@ -11,6 +11,7 @@ pub mod frame_breakdown;
 pub mod null;
 pub mod packed_vertex;
 pub mod pipeline_list;
+pub mod queue_state;
 #[cfg(nx_native)]
 pub mod report_guard;
 pub mod restart;

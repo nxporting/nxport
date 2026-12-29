@@ -1019,10 +1019,16 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
             continue;
         }
         if t.ty != SamplerType::NONE && main_uses.contains(&Global::Texture(key)) {
-            if t.ty.base() == SamplerType::TEXTURE_BUFFER {
-                unsupported!("texture buffers");
-            }
-            let tt = texture_type(t.ty, "float", None)?;
+            let tt = if t.ty.base() == SamplerType::TEXTURE_BUFFER {
+                let element = match c.host.buffer_texture_of(t.handle, t.cbuf_slot).element {
+                    crate::accessor::BufferElement::Float => "float",
+                    crate::accessor::BufferElement::Uint => "uint",
+                    crate::accessor::BufferElement::Sint => "int",
+                };
+                format!("texture_buffer<{element}>")
+            } else {
+                texture_type(t.ty, "float", None)?
+            };
             textures.push((t.binding, Global::Texture(key), format!("{tt} {} [[texture({})]]", t.name, t.binding), format!("{tt} {}", t.name)));
         }
         if main_uses.contains(&Global::Sampler(key)) {
