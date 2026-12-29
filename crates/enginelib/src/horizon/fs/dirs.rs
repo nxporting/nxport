@@ -52,7 +52,7 @@ pub unsafe extern "C" fn open_directory(
 
     let mut entries = Vec::new();
     for (name_str, meta) in listing {
-        if is_host_junk(&name_str) {
+        if is_host_junk(&name_str) || is_other_mount(Path::new(save_root()), &host_path, &name_str) {
             continue;
         }
         let name_bytes = name_str.as_bytes();
