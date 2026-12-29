@@ -81,6 +81,8 @@ pub struct FileChange {
 pub struct Changes {
     pub entries: Vec<EntryChange>,
     pub files: Vec<FileChange>,
+    /// What would not work.
+    pub problems: Vec<super::mod_problems::Problem>,
 }
 
 /// What the mod at `project` changes. Reads files only; on any thread.
@@ -109,6 +111,9 @@ pub fn read_with(project: &Project, staged: &ModBuilder, shipped: &dyn Fn(&str) 
         let removed = removed_in_area(file, &docs);
         changes.entries.extend(diff(file, shipped.as_ref(), mine, &removed));
     }
+    changes.problems = super::mod_problems::of_maps(&docs, &|file| shipped(file).ok().flatten());
+    let others: Vec<_> = crate::horizon::fs::mods().iter().filter(|(_, dir)| project.dir.as_ref() != Some(dir)).cloned().collect();
+    changes.problems.extend(super::mod_problems::of_other_mods(&paths, &others));
     let table = resource_size_table::path(&project.romfs);
     for path in &paths {
         if let Some((kind, consequence)) = classify(path, table.as_deref(), &maps) {
@@ -210,7 +215,7 @@ fn mine(project: &Project, staged: &ModBuilder, file: &str) -> Result<Option<Bym
 }
 
 /// The other file of a map file's area, as in the document.
-fn other_half(file: &str) -> Option<String> {
+pub(super) fn other_half(file: &str) -> Option<String> {
     if let Some(area) = file.strip_suffix("_Static.bcett.byml") {
         return Some(format!("{area}_Dynamic.bcett.byml"));
     }
@@ -221,15 +226,15 @@ fn hash_of(b: &Byml) -> Option<u64> {
     b.get("Hash").and_then(byml_u64)
 }
 
-fn actors(doc: &Byml) -> Vec<(u64, &Byml)> {
+pub(super) fn actors(doc: &Byml) -> Vec<(u64, &Byml)> {
     doc.get("Actors").and_then(Byml::as_array).unwrap_or_default().iter().filter_map(|a| Some((hash_of(a)?, a))).collect()
 }
 
-fn rails_of(doc: &Byml) -> Vec<(u64, &Byml)> {
+pub(super) fn rails_of(doc: &Byml) -> Vec<(u64, &Byml)> {
     doc.get(rails::FIELD).and_then(Byml::as_array).unwrap_or_default().iter().filter_map(|a| Some((hash_of(a)?, a))).collect()
 }
 
-fn gyaml(b: &Byml) -> String {
+pub(super) fn gyaml(b: &Byml) -> String {
     b.get("Gyaml").and_then(Byml::as_str).unwrap_or_default().to_string()
 }
 

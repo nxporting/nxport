@@ -443,12 +443,23 @@ pub fn debug_scenes() -> &'static [&'static str] {
     }
 }
 
+/// Sends the title to scene `name` if it is one of debug_scenes and the game can go there now. On the game's thread.
+pub fn walk_stage(name: &str) -> bool {
+    #[cfg(nx_runtime)]
+    if active().kind == GameKind::Splatoon3 {
+        return debug_scenes().iter().find(|s| **s == name).is_some_and(|s| games::splatoon3::scene_mgr::walk_stage(s));
+    }
+    #[cfg(not(nx_runtime))]
+    let _ = name;
+    false
+}
+
 /// Sends the title to scene `name` (one of debug_scenes), on the game's thread.
 pub fn load_debug_scene(name: &'static str) {
     #[cfg(nx_runtime)]
     if active().kind == GameKind::Splatoon3 {
         game_thread::post(move || {
-            if !games::splatoon3::scene_mgr::walk_stage(name) {
+            if !walk_stage(name) {
                 println!("[!] Scene: {name} not loaded (a scene change is under way, or the game is not ready)");
             }
         });

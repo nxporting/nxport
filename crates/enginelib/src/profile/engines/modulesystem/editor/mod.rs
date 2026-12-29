@@ -48,6 +48,7 @@ pub mod saved_additions;
 pub mod sculpt;
 pub mod session;
 pub mod systems;
+pub mod test_run;
 mod tool_icon;
 pub mod world_ray;
 
@@ -71,6 +72,8 @@ mod journal;
 pub mod mod_changes;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod changes_panel;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod mod_problems;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -107,6 +110,8 @@ pub fn install(addrs: Addrs) {
     if EDITOR.set(ModuleSystemEditor { addrs }).is_ok() {
         crate::profile::game_thread::each_frame(freeze::update);
         crate::profile::game_thread::between_frames(sculpt::step);
+        #[cfg(nx_runtime)]
+        test_run::install();
     }
 }
 

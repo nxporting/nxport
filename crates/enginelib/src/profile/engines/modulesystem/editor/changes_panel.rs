@@ -71,6 +71,39 @@ impl Panel {
         self.reading = Some(answer);
     }
 
+    /// The Problems window: what would not work in the mod; a click goes to the entry it is about.
+    pub fn problems(&mut self, ui: &Ui, project: &Project, staged: &ModBuilder) -> Option<Ask> {
+        self.update(project, staged);
+        let found = match &self.read {
+            None => {
+                ui.text_disabled("Reading the mod...");
+                return None;
+            }
+            Some(Err(e)) => {
+                ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str());
+                return None;
+            }
+            Some(Ok(c)) => &c.problems,
+        };
+        if found.is_empty() {
+            ui.text_disabled("Nothing found in what is saved.");
+        }
+        let mut ask = None;
+        for (i, p) in found.iter().enumerate() {
+            let Some((file, hash)) = &p.entry else {
+                ui.text_wrapped(&p.text);
+                continue;
+            };
+            if ui.selectable(format!("{}###problem{i}", p.text)) {
+                ask = Some(Ask::Select(*hash));
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text(file);
+            }
+        }
+        ask
+    }
+
     pub fn draw(&mut self, ui: &Ui, doc: &Document, project: &Project, staged: &ModBuilder, unsaved: &Unsaved) -> Option<Ask> {
         self.update(project, staged);
         ui.set_next_item_width(-1.0);

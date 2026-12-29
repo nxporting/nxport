@@ -1,4 +1,4 @@
-// The Actor parameters window: the selected actor type's parameter files as its pack holds them, the actor's own
+// The Actor window: an actor type's parameter files as its pack holds them, the actor's own
 // (ActorParam) and each of its components', each with the files it takes values from ($parent), editable; Save writes
 // the changed files into that pack in the project.
 
@@ -12,7 +12,6 @@ use crate::profile::engines::modulesystem::ares::param_registry;
 
 use super::actor_pack::ActorPack;
 use super::byml::Byml;
-use super::document::Document;
 use super::physics_params::Physics;
 use super::ui::field_widget;
 
@@ -69,8 +68,8 @@ impl Params {
 
 #[derive(Default)]
 pub struct Panel {
-    /// The selection the window shows (map entry hash or runtime actor).
-    shown: Option<u64>,
+    /// The actor type the window shows.
+    shown: Option<String>,
     asked: Option<Receiver<Result<Params, String>>>,
     params: Option<Result<Params, String>>,
     /// The other actor types with unsaved changes, by their pack.
@@ -95,17 +94,19 @@ impl Panel {
         }
     }
 
-    pub fn draw(&mut self, ui: &Ui, doc: &Document) {
-        let selection = doc.selected().map(|(hash, item)| (hash, Source::Entry(item.id))).or_else(|| doc.runtime().map(|a| (a, Source::Actor(a))));
-        let key = selection.as_ref().map(|(k, _)| *k);
-        // A change of selection reads the other actor type; the unsaved changes to this one are kept.
-        if key.is_some() && key != self.shown {
-            self.shown = key;
-            if let Some(Ok(p)) = self.params.take().filter(|p| p.as_ref().is_ok_and(|p| p.edited().next().is_some())) {
-                self.kept.insert(p.pack.clone(), p);
-            }
-            self.asked = selection.map(|(_, s)| read(s));
+    /// Shows the actor type `name`; the unsaved changes to the one shown before are kept.
+    pub fn open(&mut self, name: &str) {
+        if self.shown.as_deref() == Some(name) {
+            return;
         }
+        self.shown = Some(name.to_string());
+        if let Some(Ok(p)) = self.params.take().filter(|p| p.as_ref().is_ok_and(|p| p.edited().next().is_some())) {
+            self.kept.insert(p.pack.clone(), p);
+        }
+        self.asked = Some(read(name.to_string()));
+    }
+
+    pub fn draw(&mut self, ui: &Ui) {
         if let Some(got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
             self.params = Some(got.map(|p| self.kept.remove(&p.pack).unwrap_or(p)));
             self.asked = None;
@@ -115,7 +116,7 @@ impl Panel {
             return;
         }
         let Some(params) = &mut self.params else {
-            ui.text_disabled("Select an actor to see its parameters.");
+            ui.text_disabled("Click an actor type's name in Details, or pick one in Add actor.");
             return;
         };
         let p = match params {
@@ -168,6 +169,14 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
         let _id = ui.push_id(f.path.as_str());
         let label = format!("{}{}{}", if i == 0 { "" } else { "$parent: " }, f.path, if f.edited { " *" } else { "" });
         let Some(_open) = ui.tree_node_config(&label).default_open(i == 0).push() else { continue };
+        let packs = super::pack_catalog::with(|c| c.files.get(&f.path).map_or(0, Vec::len));
+        if packs > 1 {
+            let reading = if super::pack_catalog::complete() { "" } else { " so far" };
+            ui.text_disabled(format!("In {packs} packs{reading}"));
+            if ui.is_item_hovered() {
+                ui.tooltip_text("Other actor types' packs hold this file too. Save changes the copy in this actor type's pack.");
+            }
+        }
         if f.resident {
             ui.text_disabled("From a pack the game keeps loaded, shared by other actor types: read only here.");
         }
@@ -202,24 +211,11 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
     }
 }
 
-/// Where the selected actor's type is named.
-#[derive(Clone, Copy)]
-enum Source {
-    /// A map entry, by its PreActor.
-    Entry(u64),
-    /// An actor the game spawned.
-    Actor(u64),
-}
-
 /// Reads the actor type's parameter files on the game's thread.
-fn read(source: Source) -> Receiver<Result<Params, String>> {
+fn read(name: String) -> Receiver<Result<Params, String>> {
     let (done, answer) = std::sync::mpsc::channel();
     crate::profile::game_thread::post(move || {
-        let name = match source {
-            Source::Entry(p) => crate::profile::engines::modulesystem::pre_actor::PreActor(p).type_name(),
-            Source::Actor(a) => crate::profile::engines::modulesystem::engine::actor::actor::Actor(a).name(),
-        };
-        let _ = done.send(name.ok_or_else(|| "Its actor type is not known.".to_string()).and_then(|n| params(&n)));
+        let _ = done.send(params(&name));
     });
     answer
 }

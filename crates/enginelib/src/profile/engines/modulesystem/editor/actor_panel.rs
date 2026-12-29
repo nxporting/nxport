@@ -1,5 +1,6 @@
-// The Details window: the selected actor, to copy, remove, and edit: its placement, its fields, its links and rails, the
-// parameters of its type and its logic; or the selected rail's points.
+// The Details window: the selected entry of a Banc file, to copy, remove, and edit what the file holds of it: its place, its
+// fields, its links and rails and its logic groups; or the selected rail's points. Its actor type is a file of its own: its
+// name opens it in the Actor window.
 
 use dear_imgui_rs::Ui;
 
@@ -21,30 +22,38 @@ pub struct Panel {
     new_rail_kind: Option<Kind>,
     new_rail: Option<u64>,
     search: String,
+    /// The actor type whose name was clicked, for the Actor window to open.
+    pub open_type: Option<String>,
+}
+
+/// An actor type's name, which opens it.
+fn type_link(ui: &Ui, name: &str) -> bool {
+    let clicked = ui.text_link(name);
+    if ui.is_item_hovered() {
+        ui.tooltip_text("Open this actor type in the Actor window");
+    }
+    clicked
 }
 
 /// Returns the object it selected, if it selected one (a link's entry, an entry naming a rail).
-pub fn draw(ui: &Ui, panel: &mut Panel, params: &mut super::actor_params::Panel, doc: &mut Document, project: &Project) -> Option<u64> {
+pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -> Option<u64> {
     if doc.selected_rail().is_some() {
         return rail(ui, doc, project);
     }
     if let Some(actor) = doc.runtime() {
         let mut go = None;
-        ui.text(Actor(actor).name().unwrap_or_else(|| "Actor".to_string()));
-        if let Some(_tabs) = ui.tab_bar("details") {
-            if let Some(_tab) = ui.tab_item("Placement") {
-                runtime(ui, actor);
+        match Actor(actor).name() {
+            Some(name) => {
+                if type_link(ui, &name) {
+                    panel.open_type = Some(name);
+                }
             }
-            if let Some(_tab) = ui.tab_item("Properties") {
-                go = components(ui, actor);
-            }
-            if let Some(_tab) = ui.tab_item("Parameters") {
-                params.draw(ui, doc);
-            }
-            if let Some(_tab) = ui.tab_item("Logic") {
-                ai_graph_button(ui);
-            }
+            None => ui.text("Actor"),
         }
+        runtime(ui, actor);
+        go = components(ui, actor).or(go);
+        ui.separator();
+        ai_graph_button(ui);
         if let Some(go) = go {
             doc.select_runtime(go);
         }
@@ -57,19 +66,24 @@ pub fn draw(ui: &Ui, panel: &mut Panel, params: &mut super::actor_params::Panel,
     let id = item.id;
     let actor = super::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
     let new = !item.exists_saved;
-    ui.text(&item.label);
-    ui.text_disabled(format!("Map file  {}", item.entry.as_ref().map_or("not found", |e| e.file.as_str())));
+    ui.text("Gyaml");
+    ui.same_line();
+    let gyaml = item.new_type.clone().or_else(|| doc.entry_label(hash)).unwrap_or_else(|| item.label.clone());
+    if type_link(ui, &gyaml) {
+        panel.open_type = Some(gyaml);
+    }
+    ui.text_disabled(format!("Banc  {}", item.entry.as_ref().map_or("not found", |e| e.file.as_str())));
     if ui.is_item_hovered() {
         ui.tooltip_text(format!("Hash {hash:#018x}"));
     }
     if !item.exists_now {
-        ui.text_disabled("Removed: Save takes it out of its map file.");
+        ui.text_disabled("Removed: Save takes it out of its Banc file.");
         return None;
     }
     match &actor {
-        None if new => ui.text_disabled("New: Save adds it to its map file. It is not in the world now."),
-        _ if new => ui.text_disabled("New: Save adds it to its map file."),
-        None => ui.text_disabled("Its map file is not loaded now."),
+        None if new => ui.text_disabled("New: Save adds it to its Banc file. It is not in the world now."),
+        _ if new => ui.text_disabled("New: Save adds it to its Banc file."),
+        None => ui.text_disabled("Its Banc file is not loaded now."),
         Some(a) if !a.spawned => ui.text_disabled("Not spawned now: changes show when it spawns."),
         _ => {}
     }
@@ -90,18 +104,11 @@ pub fn draw(ui: &Ui, panel: &mut Panel, params: &mut super::actor_params::Panel,
     }
     if let Some(_tab) = ui.tab_item("Properties") {
         fields(ui, doc, hash);
-        if let Some(go) = spawned.and_then(|a| components(ui, a)) {
-            doc.select_runtime(go);
-            return None;
-        }
     }
     if let Some(_tab) = ui.tab_item("Links") {
         selected = links_section(ui, panel, doc, hash, project);
         ui.separator();
         rails_section(ui, panel, doc, hash);
-    }
-    if let Some(_tab) = ui.tab_item("Parameters") {
-        params.draw(ui, doc);
     }
     if let Some(_tab) = ui.tab_item("Logic") {
         match spawned {
@@ -141,7 +148,7 @@ fn fields(ui: &Ui, doc: &mut Document, hash: u64) {
     let Some((_, item)) = doc.selected() else { return };
     let mut edited = None;
     match &item.parameters {
-        Parameters::Reading(_) => ui.text_disabled("Reading its map file..."),
+        Parameters::Reading(_) => ui.text_disabled("Reading its Banc file..."),
         Parameters::Unknown(why) => ui.text_disabled(format!("Parameters: {why}")),
         Parameters::Read { now, .. } if now.is_empty() => ui.text_disabled("No fields of its own."),
         Parameters::Read { now, .. } => {
@@ -172,14 +179,14 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
     let file = doc.selected().and_then(|(_, i)| i.entry.as_ref()).map(|e| e.file.clone());
     let Some(file) = file else { return None };
     let Some(mine) = doc.links(hash) else {
-        ui.text_disabled("Links: once its map file is read.");
+        ui.text_disabled("Links: once its Banc file is read.");
         return None;
     };
     let entries = doc.entries(&file);
     let kinds = doc.link_kinds();
     let named = |h: u64| entries.iter().find(|e| e.0 == h).map_or_else(|| "not in its map file".to_string(), |e| e.1.clone());
     if let Err(why) = doc.area(&file) {
-        ui.text_disabled(format!("Its map file's entries: {why}"));
+        ui.text_disabled(format!("Its Banc file's Actors: {why}"));
     }
     let mut go = None;
     let mut changed = None;
@@ -252,9 +259,9 @@ fn logic_section(ui: &Ui, doc: &Document, hash: u64) -> Option<u64> {
     let mut go = None;
     let groups = doc.logic_groups(hash);
     if groups.is_empty() {
-        ui.text_disabled("In no map logic of the map files read.");
+        ui.text_disabled("In no AiGroups of the Banc files read.");
     } else {
-        ui.text_disabled(format!("Map logic ({})", groups.len()));
+        ui.text_disabled(format!("AiGroups ({})", groups.len()));
         for (i, group) in groups.into_iter().enumerate() {
             let graphs = links::group_graphs(group);
             let file_name = |g: &str| g.rsplit('/').next().unwrap_or(g).split('.').next().unwrap_or(g).to_string();
@@ -291,7 +298,7 @@ fn rails_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64) {
     let file = doc.selected().and_then(|(_, i)| i.entry.as_ref()).map(|e| e.file.clone());
     let Some(file) = file else { return };
     let Some(mine) = doc.rail_records(hash) else {
-        ui.text_disabled("Rails: once its map file is read.");
+        ui.text_disabled("Rails: once its Banc file is read.");
         return;
     };
     let all: Vec<(u64, String)> = doc.rails(&file).unwrap_or_default().iter().filter_map(|r| Some((rails::hash(r)?, rail_label(r)))).collect();
@@ -364,12 +371,12 @@ fn rail_label(rail: &Byml) -> String {
 fn rail(ui: &Ui, doc: &mut Document, project: &Project) -> Option<u64> {
     let sel = doc.selected_rail()?.clone();
     let Some(rail) = doc.rail(&sel.file, sel.hash).cloned() else {
-        ui.text_disabled("The rail is not in its map file now.");
+        ui.text_disabled("The rail is not in its Banc file now.");
         return None;
     };
     let placed = doc.placement(&sel.file);
     ui.text(format!("Rail  {}", links::kind_label(&links::kind(&rail))));
-    ui.text_disabled(format!("Map file  {}", sel.file));
+    ui.text_disabled(format!("Banc  {}", sel.file));
     ui.text_disabled(format!("Hash  {:#018x}  {}", sel.hash, if rails::closed(&rail) { "closed" } else { "open" }));
     ui.separator();
     let points = rails::points(&rail);

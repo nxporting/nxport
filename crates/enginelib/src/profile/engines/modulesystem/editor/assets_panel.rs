@@ -1,6 +1,6 @@
 // The Files window: the game's files as a folder tree beside a grid of icon cards, with the mods over them; folders are
 // read when first opened. A file the project (a mod) provides is marked; the search box narrows the folder shown; a map
-// opens in the Map file window, a data file in the Asset view window. Packs are folders of the files they hold.
+// opens in the Outliner, a data file in the Asset view window. Packs are folders of the files they hold.
 
 use super::assets::{self, Asset, Kind};
 use super::browse;
@@ -100,7 +100,7 @@ impl Default for Panel {
 
 /// What the window asks of the editor this frame.
 pub enum Ask {
-    /// Open this map file (RomFS-relative) in the Map file window.
+    /// Open this map file (RomFS-relative) in the Outliner.
     OpenMap(String),
 }
 

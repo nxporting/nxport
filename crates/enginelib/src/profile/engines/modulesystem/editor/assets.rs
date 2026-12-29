@@ -98,7 +98,8 @@ pub struct Asset {
 /// the folder is nowhere.
 pub fn folder(rel: &str) -> Vec<Asset> {
     let Some(listed) = crate::horizon::fs::romfs::listing(rel) else { return Vec::new() };
-    sorted(listed.into_iter().map(|e| {
+    // A mod's folder on a Mac has hidden files of the system's own.
+    sorted(listed.into_iter().filter(|e| !e.name.starts_with('.')).map(|e| {
         let (dir, size) = e.kind.unwrap_or((false, 0));
         Asset {
             kind: if dir { Kind::Folder } else { Kind::of(&e.name) },

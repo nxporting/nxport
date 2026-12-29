@@ -39,6 +39,14 @@ pub fn player_area_pending() -> bool {
     true
 }
 
+/// Where the player is, also while the editor has his place. On the game's main thread.
+pub fn player_place() -> Option<[f32; 3]> {
+    if TAKEN.load(Ordering::Relaxed) {
+        return Some(*PLAYERS.lock().unwrap());
+    }
+    ReferencePositions::instance()?.try_get(PLAYER)
+}
+
 /// Where the camera is, as the systems with one centre are given it.
 #[repr(align(16))]
 struct Place([AtomicU32; 3]);

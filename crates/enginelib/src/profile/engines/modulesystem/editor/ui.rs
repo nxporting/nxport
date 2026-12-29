@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
-use imgui::{Key, MouseButton, Ui};
+use imgui::{Key, MouseButton, TabItemFlags, Ui};
 
 use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
@@ -75,7 +75,7 @@ struct State {
     document: Document,
     /// The Details window's.
     selected_panel: actor_panel::Panel,
-    /// What the game is doing for the Map file window (it loads and saves the map files): its answer, when it has one.
+    /// What the game is doing for the Outliner's map file (it loads and saves the map files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
     /// What the save being made took: the files to write and the map file, if it was changed.
     saving: Option<(ModBuilder, Option<Byml>)>,
@@ -92,6 +92,10 @@ struct State {
     params: super::actor_params::Panel,
     systems: super::systems::Panel,
     /// The Changes window.
+    /// The Outliner is to show the map file that was opened.
+    show_map_file: bool,
+    /// The game is to start again once what is being saved is.
+    test_when_saved: bool,
     changes: changes_panel::Panel,
     // File Override.
     fo_target: String,
@@ -142,6 +146,8 @@ impl Default for State {
             params: Default::default(),
             systems: Default::default(),
             changes: Default::default(),
+            show_map_file: false,
+            test_when_saved: false,
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -159,19 +165,20 @@ fn state() -> &'static Mutex<State> {
 /// The map editor's tools, as the workspace shows them.
 static TOOLS: Tools = Tools {
     windows: &[
-        Window { id: "ed_world", title: "Outliner", side: Side::Left, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
-        Window { id: "ed_map_file", title: "Map file", side: Side::Left, draw: |ui, _| with(|st| outliner(ui, st)) },
+        Window { id: "ed_world", title: "Outliner", side: Side::Left, draw: |ui, _| with(|st| outliner(ui, st)) },
         Window { id: "ed_visibility", title: "Visibility", side: Side::Left, draw: |ui, _| with(|st| visibility(ui, st)) },
         Window { id: "ed_collision", title: "Collision", side: Side::Left, draw: |ui, _| collision(ui) },
         Window { id: "ed_terrain", title: "Terrain", side: Side::Left, draw: |ui, _| with(|st| terrain(ui, st)) },
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
+        Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui)) },
         Window { id: "ed_asset_view", title: "File", side: Side::Right, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_fileov", title: "Replace file", side: Side::Right, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_palette", title: "Add actor", side: Side::Bottom, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
         Window { id: "ed_assets", title: "Files", side: Side::Bottom, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_changes", title: "Changes", side: Side::Bottom, draw: |ui, _| with(|st| changes(ui, st)) },
+        Window { id: "ed_problems", title: "Problems", side: Side::Bottom, draw: |ui, _| with(|st| problems(ui, st)) },
         Window { id: AI_GRAPH, title: "AI graph", side: Side::Bottom, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
         Window { id: "ed_event_flow", title: "Event flow", side: Side::Bottom, draw: |ui, _| super::event_flow::draw(ui) },
     ],
@@ -181,10 +188,10 @@ static TOOLS: Tools = Tools {
             title: "Map",
             windows: &[
                 ("ed_world", Side::Left, true),
-                ("ed_map_file", Side::Left, false),
                 ("ed_selected", Side::Right, true),
                 ("ed_palette", Side::Bottom, true),
                 ("ed_changes", Side::Bottom, true),
+                ("ed_problems", Side::Bottom, true),
             ],
             left: 0.2,
             right: 0.24,
@@ -216,6 +223,7 @@ static TOOLS: Tools = Tools {
             title: "Files",
             windows: &[
                 ("ed_assets", Side::Left, true),
+                ("ed_actor", Side::Right, true),
                 ("ed_asset_view", Side::Right, true),
                 ("ed_fileov", Side::Right, true),
                 ("ed_changes", Side::Bottom, false),
@@ -288,13 +296,17 @@ fn selected_window(ui: &Ui, st: &mut State) {
         Details::Entry => return properties(ui, st),
     }
     let project = Project::current(&st.mod_name);
-    if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.params, &mut st.document, &project) {
+    if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.document, &project) {
         st.insp_sel = Some(id);
+    }
+    if let Some(name) = st.selected_panel.open_type.take() {
+        st.params.open(&name);
+        crate::host::workspace::show("ed_actor");
     }
 }
 
 /// What the Details window shows: the selection, an object of the Outliner that is not an actor, or the entry chosen in the
-/// Map file window.
+/// Outliner's map file.
 #[derive(Clone, Copy)]
 enum Details {
     Selection,
@@ -547,7 +559,7 @@ fn view(ui: &Ui, st: &mut State) {
         }
     }
     if let Some(mut on) = super::with(|b| b.primitives_shown()).flatten() {
-        if ui.menu_item_toggle_no_shortcut("Primitive models", &mut on, true) {
+        if ui.menu_item_toggle_no_shortcut("BancPrimitiveModel", &mut on, true) {
             super::with(|b| b.show_primitives(on));
         }
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
@@ -607,6 +619,16 @@ fn status(ui: &Ui, st: &mut State) {
         let _off = ui.begin_disabled_with_cond(unsaved == 0 || st.pending.is_some());
         if ui.small_button("Save") {
             st.save();
+        }
+    }
+    // An app on iOS cannot start itself again.
+    if !cfg!(target_os = "ios") {
+        let _off = ui.begin_disabled_with_cond(st.pending.is_some());
+        if ui.small_button("Test") {
+            st.test();
+        }
+        if ui.is_item_hovered() {
+            ui.tooltip_text("Saves the mod, starts the game again and goes back here.\nWhat was played since the game's own last save is lost.");
         }
     }
     match unsaved {
@@ -794,6 +816,7 @@ fn handles(ui: &Ui, st: &mut State) {
         now = to;
     }
     let draw = ui.get_background_draw_list();
+    let _inside = draw.push_clip_rect([st.game[0], st.game[1]], [st.game[0] + st.game[2], st.game[1] + st.game[3]], false);
     let over = st.game_hovered || st.gizmo.dragging();
     // Drawn as Blender 4.4 draws its transform gizmo (sizes in gizmo.rs, colours and widths above), each filled shape one
     // polygon (imgui smooths every filled shape's edge: shapes built of triangles show their seams).
@@ -900,12 +923,12 @@ fn handles(ui: &Ui, st: &mut State) {
     }
 }
 
-/// The Files window; a map double-clicked there opens in the Map file window.
+/// The Files window; a map double-clicked there opens in the Outliner.
 /// The actor types shown as primitive models (things without a model of their own), each with how many are spawned and
 /// whether it is drawn; a search narrows the list.
 fn visibility(ui: &Ui, st: &mut State) {
     if super::with(|b| b.primitives_shown()).flatten() != Some(true) {
-        ui.text_disabled("Primitive models are hidden (View).");
+        ui.text_disabled("BancPrimitiveModel is hidden (View).");
         return;
     }
     ui.set_next_item_width(-160.0);
@@ -1126,7 +1149,8 @@ fn assets(ui: &Ui, st: &mut State) {
     if let Some(super::assets_panel::Ask::OpenMap(path)) = st.assets.draw(ui) {
         st.path = path;
         st.load();
-        crate::host::workspace::show("ed_map_file");
+        st.show_map_file = true;
+        crate::host::workspace::show("ed_world");
     }
 }
 
@@ -1157,6 +1181,7 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
         return None;
     }
     let draw = ui.get_background_draw_list();
+    let _inside = draw.push_clip_rect([st.game[0], st.game[1]], [st.game[0] + st.game[2], st.game[1] + st.game[3]], false);
     let r = ORIGIN_SIZE / 2.0;
     let mut under = None;
     for shown in origins.iter() {
@@ -1205,6 +1230,7 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
         return None;
     }
     let draw = ui.get_background_draw_list();
+    let _inside = draw.push_clip_rect([st.game[0], st.game[1]], [st.game[0] + st.game[2], st.game[1] + st.game[3]], false);
     let selected = st.document.selected_rail();
     let mut under = None;
     for (file, placed) in st.document.rail_files() {
@@ -1493,8 +1519,20 @@ const SCROLL: f32 = 40.0;
 // Panels
 // ---------------------------------------------------------------------------
 
+/// The Outliner: what is in the world, or the entries of any map file, loaded or not.
 fn outliner(ui: &Ui, st: &mut State) {
-    ui.input_text("Stage", &mut st.path).build();
+    let Some(_bar) = ui.tab_bar("outliner") else { return };
+    if let Some(_tab) = ui.tab_item("World") {
+        inspector_panel(ui, st);
+    }
+    let show = if std::mem::take(&mut st.show_map_file) { TabItemFlags::SET_SELECTED } else { TabItemFlags::NONE };
+    if let Some(_tab) = ui.tab_item_with_flags("Banc", None, show) {
+        map_file(ui, st);
+    }
+}
+
+fn map_file(ui: &Ui, st: &mut State) {
+    ui.input_text("Banc", &mut st.path).build();
     if ui.button("Load") {
         st.load();
     }
@@ -1519,7 +1557,7 @@ fn outliner(ui: &Ui, st: &mut State) {
 
 fn properties(ui: &Ui, st: &mut State) {
     let Some(sel) = st.selected else {
-        ui.text_disabled("Select an entry in the Map file window.");
+        ui.text_disabled("Select an entry in the Outliner's Banc tab.");
         return;
     };
     if st.loaded_sel != Some(sel) {
@@ -1552,7 +1590,7 @@ fn properties(ui: &Ui, st: &mut State) {
     let params = st.dynamic_params(sel);
     if !params.is_empty() {
         ui.separator();
-        ui.text_disabled(format!("Dynamic ({} params)", params.len()));
+        ui.text_disabled(format!("Dynamic ({})", params.len()));
         for (key, val) in &params {
             if let Some(new) = field_widget(ui, key, val) {
                 st.set_dynamic(sel, key, new);
@@ -1606,14 +1644,7 @@ fn changes(ui: &Ui, st: &mut State) {
     };
     match st.changes.draw(ui, &st.document, &project, &st.out, &unsaved) {
         None => {}
-        Some(changes_panel::Ask::Select(hash)) => match st.document.select_entry(hash, &project) {
-            Some(id) => {
-                st.insp_sel = Some(id);
-                st.details = Details::Selection;
-                crate::host::workspace::show("ed_selected");
-            }
-            None => st.status = "It is not in the part of the world that is loaded now.".to_string(),
-        },
+        Some(changes_panel::Ask::Select(hash)) => go_to(st, hash, &project),
         Some(changes_panel::Ask::Revert { hash, saved }) => match changes_panel::revert(&mut st.document, hash, &saved, &project) {
             Ok(()) => {}
             Err(Some(why)) => st.status = why,
@@ -1626,6 +1657,26 @@ fn changes(ui: &Ui, st: &mut State) {
             }),
         },
         Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| super::mod_changes::revert_file(project, out, &file)),
+    }
+}
+
+/// The Problems window.
+fn problems(ui: &Ui, st: &mut State) {
+    let project = Project::current(&st.mod_name);
+    if let Some(changes_panel::Ask::Select(hash)) = st.changes.problems(ui, &project, &st.out) {
+        go_to(st, hash, &project);
+    }
+}
+
+/// Selects the map entry `hash` and shows it, where its map file is loaded.
+fn go_to(st: &mut State, hash: u64, project: &Project) {
+    match st.document.select_entry(hash, project) {
+        Some(id) => {
+            st.insp_sel = Some(id);
+            st.details = Details::Selection;
+            crate::host::workspace::show("ed_selected");
+        }
+        None => st.status = "It is not in the part of the world that is loaded now.".to_string(),
     }
 }
 
@@ -2031,10 +2082,10 @@ pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
 }
 
 // ---------------------------------------------------------------------------
-// The Map file window's state: opening and saving map files through the game (editor::bcett).
+// The Outliner's map file: opening and saving map files through the game (editor::bcett).
 // ---------------------------------------------------------------------------
 
-/// What the game did for the Map file window.
+/// What the game did for the editor.
 enum Done {
     /// A map file opened (its path), with what was staged then.
     Opened(String, Result<(Byml, ModBuilder), String>),
@@ -2119,6 +2170,9 @@ impl State {
             }
             Done::Opened(_, Err(e)) => self.status = e,
             Done::Saved(Ok((written, missing))) => {
+                if std::mem::take(&mut self.test_when_saved) {
+                    self.start_test();
+                }
                 // Changes made while the game was saving stay to be saved.
                 let (taken, doc) = self.saving.take().unwrap_or_default();
                 self.out.remove_saved(&taken);
@@ -2147,6 +2201,7 @@ impl State {
             Done::StageSaved(Err(e)) => self.status = format!("Stage not saved: {e}"),
             Done::Saved(Err(e)) => {
                 self.saving = None;
+                self.test_when_saved = false;
                 self.status = format!("Not saved: {e}");
             }
         }
@@ -2239,6 +2294,25 @@ impl State {
             let _ = done.send(Done::StageSaved(saved));
         });
         self.pending = Some(answer);
+    }
+
+    /// Saves what is unsaved, then starts the game again to go back to where the editor is.
+    fn test(&mut self) {
+        if self.unsaved() > 0 {
+            self.save();
+            self.test_when_saved = self.pending.is_some();
+        } else {
+            self.start_test();
+        }
+    }
+
+    fn start_test(&self) {
+        let stage = super::new_stage::scene_of_files(self.document.map_files());
+        crate::profile::game_thread::post_between_frames(|| {
+            if let Err(e) = super::test_run::start(super::test_run::here(stage)) {
+                println!("[!] Editor: not tested: {e}");
+            }
+        });
     }
 
     /// Has the game write everything changed into the mod.

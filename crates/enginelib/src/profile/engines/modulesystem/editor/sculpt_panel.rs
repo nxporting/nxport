@@ -240,6 +240,7 @@ pub fn frame(ui: &Ui, picture: [f32; 4], hovered: bool) -> bool {
     sculpt::set_input(input);
     if on && gw > 0.0 {
         let draw = ui.get_background_draw_list();
+        let _inside = draw.push_clip_rect([gx, gy], [gx + gw, gy + gh], false);
         for (circle, color, width) in [(&out.outer, OUTER, 1.5), (&out.inner, INNER, 1.0)] {
             let points: Vec<[f32; 2]> = circle.iter().filter_map(|&q| project(q)).collect();
             if points.len() == circle.len() && points.len() > 2 {

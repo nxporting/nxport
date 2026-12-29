@@ -208,6 +208,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         copies: Some((0x45c2a90, 0x2a47078)),
         model_class: 0x45bd1b8,
     });
+    // The warp (TotK 1.1.2): entry 0x20 of the system registry, by its getter main+0x12026c0; main+0x198ed5c is what the
+    // map screen (main+0x1afe0b0) calls to go to a place.
+    #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::engine::system::warp::AT.give(crate::profile::engines::modulesystem::engine::system::warp::At {
+        systems: 0x462add8,
+        system_of: 0x12026c0,
+        entry: 0x20,
+        warp: 0x198ed5c,
+    });
     // EventMgr (TotK 1.1.2): the static main+0x47223e8; a request as the sequence node SeqOneShotRequestEvent
     // (main+0x19bafe0) builds it: 0x1b20 bytes, constructor main+0x1047430, its name at +0x1a90 (set by the string copy main+0xb2f164, as the node does), handed to
     // main+0x11ed244 (manager, request), its handles +0x1968 / +0x1950 destroyed by main+0x7611e4.
