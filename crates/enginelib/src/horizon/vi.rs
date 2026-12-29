@@ -68,6 +68,11 @@ pub(crate) static mut DUMMY_WINDOW: usize = 0x3000;
 /// rate above it (games that pace themselves by the vsync event, such as Unity's player, cannot go faster than it).
 static VSYNC_PERIOD_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(16_666_667);
 
+/// The vsync event's rate in Hz.
+pub(crate) fn vsync_rate() -> u32 {
+    (1_000_000_000 / VSYNC_PERIOD_NS.load(std::sync::atomic::Ordering::Relaxed).max(1)) as u32
+}
+
 /// Sets the vsync event's rate in Hz (60: the console's).
 pub(crate) fn set_vsync_rate(hz: u32) {
     let ns = 1_000_000_000 / hz.max(1) as u64;

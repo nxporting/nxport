@@ -738,6 +738,7 @@ group! {
 pub(crate) use group;
 
 use crate::profile::games::botw::{Options as BotwOptions, OptionsPatch as BotwOptionsPatch};
+use crate::profile::games::mk8d::{Options as Mk8dOptions, OptionsPatch as Mk8dOptionsPatch};
 use crate::profile::games::totk::{Options as TotkOptions, OptionsPatch as TotkOptionsPatch};
 
 /// Every setting.
@@ -799,6 +800,10 @@ pub struct Settings {
     #[patch(nesting)]
     #[patch(attribute(command(flatten)))]
     pub botw: BotwOptions,
+    /// Mario Kart 8 Deluxe.
+    #[patch(nesting)]
+    #[patch(attribute(command(flatten)))]
+    pub mk8d: Mk8dOptions,
     #[patch(nesting)]
     #[patch(attribute(command(flatten)))]
     pub unity: Unity,
