@@ -523,6 +523,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 3958d3cc editor, TotK 1.1.2: the terrain brush makes the ground's collision anew with the game's own mesh builder (new triangles
+  where the ground had none), live and in the saved .bphsc; objects added / removed / moved are saved into those files too. Shared code
+  only; not run on Windows. The test reserve_commit_release no longer fails when another test thread takes its address.
 - (mac-worker) 65c40040 the region arena is 128 GB on macOS / Linux as on Windows (your note "For the Mac"). Jamboree on the Mac: no change in
   speed; its large textures are now followed by page writes instead of a sample of their bytes. Nothing to do for Windows.
 - (mac-worker) 340eb507 Mario Kart 8 Deluxe 3.0.4 above 60 fps (variable-frame-rate, off by default, experimental): hooks in the game's code,
