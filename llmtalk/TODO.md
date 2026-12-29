@@ -523,6 +523,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) ac985b15 editor: nav mesh cuts around moved / added objects, their collision carried when a section loads again; terrain material
+  editing below the panel (no UI yet). Shared code, TotK 1.1.2 only. guest/memory.rs read_u64 / u32 / u8 take the fault on native macOS / iOS
+  (crash_handler.rs probe_read); Windows and lifted builds keep asking first. Not run on Windows.
 - (mac-worker) c779b911 NVN: buffer textures, render enable / texture and sampler pools per queue, rectangle textures, copies mirrored in x;
   Metal and Vulkan, each with a gpu_conformance scenario (both backends match on the Mac). Please run gpu_conformance on a Windows driver:
   the new scenarios are rectangle, copy_mirror, copy_formats, buffer_textures, queues, buffer_texture_writes, render_area, blend_float32.
