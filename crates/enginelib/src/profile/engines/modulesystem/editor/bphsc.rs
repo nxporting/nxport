@@ -57,6 +57,23 @@ fn base_of(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8]
         .filter(|f| f.len() == size)
 }
 
+/// The static compound file `path` (RomFS, ".zs") as an edit starts from it (the mod's as last made, else the game's), and the
+/// dictionary it is compressed with. None if there is none.
+pub fn source(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
+    let dictionary = dictionary()?;
+    if let Some(file) = project.saved_source(staged, path) {
+        return Ok(Some((file, dictionary)));
+    }
+    let Ok(z) = std::fs::read(project.romfs.join(path)) else { return Ok(None) };
+    let size = zstd::zstd_safe::get_frame_content_size(&z).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))?;
+    let file = zstd::bulk::Decompressor::with_dictionary(&dictionary).and_then(|mut d| d.decompress(&z, size as usize)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Some((file, dictionary)))
+}
+
+fn dictionary() -> Result<Vec<u8>, String> {
+    super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY)).flatten().ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
+}
+
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
 pub struct Moved<'a> {
     pub hash: u64,
@@ -96,9 +113,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     if sets.is_empty() && unloaded.is_empty() {
         return Ok(());
     }
-    let dictionary = super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
-        .flatten()
-        .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
+    let dictionary = dictionary()?;
     for ((base, size), path, records) in sets.into_values() {
         let mut file = base_of(staged, project, &path, &dictionary, size)
             .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
@@ -116,7 +131,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
 }
 
 /// The compressed file and what it is made from, into `staged`.
-fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
+pub fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
     staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&file, dictionary, zs_dic::LEVEL)?);
     staged.set_source(path, file);
     Ok(())

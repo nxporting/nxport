@@ -5,17 +5,22 @@
 // own code, from the tile as the game's tool would save it; the normal maps, the game renders again. On the game's main thread,
 // between frames.
 
-use crate::guest::memory::read_u8;
+use crate::guest::memory::{as_the_game, readable_by_the_game};
 use crate::profile::engines::modulesystem::terrain::height_map_resource::HeightMapResource;
 use crate::profile::engines::modulesystem::terrain::image_resource::View;
-use crate::profile::engines::modulesystem::terrain::normal_map;
+use crate::profile::engines::modulesystem::terrain::normal_map::{self, Queued};
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// What a change overwrote: for each tile it wrote, its texels as they were (column, row), to put back.
+/// A tile's place: the field, the depth, and the cell of that depth. The game loads a tile's resource and lets it go as the
+/// camera moves; the place stays.
+pub type Place = (String, u32, u32);
+
+/// What a change overwrote: for each tile it wrote, its texels as they were (by their place in the tile), to put back.
 #[derive(Default)]
 pub struct Undo {
-    tiles: BTreeMap<u64, (Tile, BTreeMap<(u32, u32), u16>)>,
+    tiles: BTreeMap<Place, HashMap<usize, u16>>,
 }
 
 impl Undo {
@@ -24,63 +29,280 @@ impl Undo {
     }
 }
 
-/// The ground height at the world point (x, z) as the loaded tiles hold it (bilinear between texels), and the spacing of the
-/// texels there. None where no tile is loaded.
-pub fn height_at(tree: &TileTree, x: f32, z: f32) -> Option<(f32, f32)> {
-    let (low, high) = tree.range()?;
-    let tile = tree.tile_at(x, z)?;
-    let view = tile.resource.view(0)?;
-    let spacing = tile.size / view.inner_width as f32;
-    let border = view.border[0] * view.inner_width as f32;
-    let u = ((x - (tile.center[0] - tile.size * 0.5)) / spacing + border).clamp(0.0, (view.width - 1) as f32);
-    let v = ((z - (tile.center[1] - tile.size * 0.5)) / spacing + border).clamp(0.0, (view.height - 1) as f32);
-    let (c0, r0) = (u.floor() as u32, v.floor() as u32);
-    let (c1, r1) = ((c0 + 1).min(view.width - 1), (r0 + 1).min(view.height - 1));
-    let (fu, fv) = (u - c0 as f32, v - r0 as f32);
-    let at = |c, r| read_texel(&view, c, r).map(f32::from);
-    let top = at(c0, r0)? * (1.0 - fu) + at(c1, r0)? * fu;
-    let bottom = at(c0, r1)? * (1.0 - fu) + at(c1, r1)? * fu;
-    Some((low + (high - low) * (top * (1.0 - fv) + bottom * fv) / 65535.0, spacing))
+/// The ground heights the loaded tiles hold. Points near each other are in one tile: the last one is kept, so the tree is
+/// walked only when a point leaves it. For use within one step between frames, in which the tiles stay.
+pub struct Heights<'a> {
+    tree: &'a TileTree,
+    range: (f32, f32),
+    last: RefCell<Option<Held>>,
 }
 
-/// `tile` as the loaded tiles have it now (its resource moves when the game loads it again), None where it is not loaded: the
-/// tile at its centre or one of those above it.
-fn loaded_as(tree: &TileTree, tile: &Tile) -> Option<Tile> {
-    let found = tree.tile_at(tile.center[0], tile.center[1])?;
-    std::iter::once(found.clone()).chain(tree.tiles_above(&found)).find(|t| t.entry == tile.entry)
+/// A tile, its texels, and the square it answers for.
+struct Held {
+    tile: Tile,
+    texels: Texels,
+    cell: [f32; 4],
+}
+
+impl<'a> Heights<'a> {
+    pub fn new(tree: &'a TileTree) -> Option<Self> {
+        Some(Heights { tree, range: tree.range()?, last: RefCell::new(None) })
+    }
+
+    /// The ground height at the world point (x, z) (bilinear between texels), and the spacing of the texels there. None where
+    /// no tile is loaded.
+    pub fn at(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        let mut last = self.last.borrow_mut();
+        if !last.as_ref().is_some_and(|h| h.cell[0] <= x && x < h.cell[2] && h.cell[1] <= z && z < h.cell[3]) {
+            let (tile, cell) = self.tree.tile_and_cell_at(x, z)?;
+            let texels = Texels::of(&tile).ok()?;
+            *last = Some(Held { tile, texels, cell });
+        }
+        let Held { tile, texels, .. } = last.as_ref()?;
+        let view = &texels.view;
+        let (low, high) = self.range;
+        let spacing = tile.size / view.inner_width as f32;
+        let border = view.border[0] * view.inner_width as f32;
+        let u = ((x - (tile.center[0] - tile.size * 0.5)) / spacing + border).clamp(0.0, (view.width - 1) as f32);
+        let v = ((z - (tile.center[1] - tile.size * 0.5)) / spacing + border).clamp(0.0, (view.height - 1) as f32);
+        let (c0, r0) = (u.floor() as u32, v.floor() as u32);
+        let (c1, r1) = ((c0 + 1).min(view.width - 1), (r0 + 1).min(view.height - 1));
+        let (fu, fv) = (u - c0 as f32, v - r0 as f32);
+        let texel = |c, r| f32::from(texels.get(c, r));
+        let top = texel(c0, r0) * (1.0 - fu) + texel(c1, r0) * fu;
+        let bottom = texel(c0, r1) * (1.0 - fu) + texel(c1, r1) * fu;
+        Some((low + (high - low) * (top * (1.0 - fv) + bottom * fv) / 65535.0, spacing))
+    }
+}
+
+/// An edited tile: its heights as they should be, whatever the game has loaded.
+pub struct Edited {
+    grid: Grid,
+    heights: Vec<u16>,
+    /// What the game's file of the tile holds, and what the mod's do: what the tile has when the game loads it again. With
+    /// each, a texel that tells it from `heights` (none where they are the same).
+    files: Vec<(Vec<u16>, Option<usize>)>,
+}
+
+impl Edited {
+    fn new(tile: &Tile, texels: &Texels) -> Self {
+        Self::with(Grid::of(tile, &texels.view), texels.all())
+    }
+
+    fn with(grid: Grid, heights: Vec<u16>) -> Self {
+        let files = vec![(heights.clone(), None)];
+        Edited { grid, heights, files }
+    }
+
+    /// The tile where it is loaded: the one at its centre or one of those above it.
+    fn loaded(&self, tree: &TileTree, place: &Place) -> Option<Tile> {
+        loaded_at(tree, self.grid.center, (place.1, place.2))
+    }
+
+    /// Finds again what tells the files from the heights, where the heights changed.
+    fn tell_apart(&mut self) {
+        for (file, at) in &mut self.files {
+            if at.is_none_or(|i| file[i] == self.heights[i]) {
+                *at = file.iter().zip(&self.heights).position(|(a, b)| a != b);
+            }
+        }
+    }
+
+    /// Whether the loaded tile is as one of its files has it, not as edited: the game has loaded it again.
+    fn loaded_again(&self, texels: &Texels) -> bool {
+        let cols = texels.view.width as usize;
+        self.files.iter().any(|(file, at)| {
+            at.is_some_and(|i| texels.get((i % cols) as u32, (i / cols) as u32) == file[i]) && texels.all() == *file
+        })
+    }
+
+    /// The file the game's tool would write for the tile.
+    pub fn file(&self) -> Result<Vec<u8>, String> {
+        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
+        codec.encode(&self.heights, self.grid.inner, self.grid.border)
+    }
 }
 
 /// The tiles edited since this was made.
 #[derive(Default)]
 pub struct HeightEdit {
-    tiles: BTreeMap<u64, Tile>,
+    tiles: BTreeMap<Place, Edited>,
+    /// Tiles read from their files because a change came near them while they were not loaded, but not changed yet; none for
+    /// a place the terrain has no tile at.
+    read: HashMap<Place, Option<Edited>>,
+    /// Changes made, undoing one too.
+    edits: usize,
+    /// Tiles whose normal map is to be made again once the game has a record of it: it makes one a while after the tile.
+    waiting: BTreeSet<Place>,
 }
 
-/// A tile's texel at (column, row): where the tile is in the world. x and z of the point it holds.
-fn position(tile: &Tile, view: &View, col: u32, row: u32) -> [f32; 2] {
-    let spacing = tile.size / view.inner_width as f32;
-    let border = view.border[0] * view.inner_width as f32;
-    [tile.center[0] - tile.size * 0.5 + (col as f32 - border) * spacing, tile.center[1] - tile.size * 0.5 + (row as f32 - border) * spacing]
+/// How the ground differs from the game's in a rectangle.
+pub struct Changed<'a> {
+    /// The edited tiles there, the finest first.
+    tiles: Vec<&'a Edited>,
+    /// Metres for a step of a texel.
+    step: f32,
+}
+
+impl Changed<'_> {
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty()
+    }
+
+    /// How much higher the ground is at the world point (x, z), in metres, between the texels of the finest tile.
+    pub fn at(&self, x: f32, z: f32) -> f32 {
+        let holds = |g: &Grid| (x - g.center[0]).abs() <= g.size * 0.5 && (z - g.center[1]).abs() <= g.size * 0.5;
+        let Some(tile) = self.tiles.iter().find(|t| holds(&t.grid)) else { return 0.0 };
+        let (g, (was, _)) = (&tile.grid, &tile.files[0]);
+        let [x0, z0] = g.position(0, 0);
+        let last = (g.side() - 1) as f32;
+        let (u, v) = (((x - x0) / g.spacing()).clamp(0.0, last), ((z - z0) / g.spacing()).clamp(0.0, last));
+        let (col, row) = ((u as u32).min(g.side() - 2), (v as u32).min(g.side() - 2));
+        let (fu, fv) = (u - col as f32, v - row as f32);
+        let change = |c: u32, r: u32| {
+            let i = (r * g.side() + c) as usize;
+            f32::from(tile.heights[i]) - f32::from(was[i])
+        };
+        let top = change(col, row) * (1.0 - fu) + change(col + 1, row) * fu;
+        let bottom = change(col, row + 1) * (1.0 - fu) + change(col + 1, row + 1) * fu;
+        (top * (1.0 - fv) + bottom * fv) * self.step
+    }
+}
+
+/// The loaded tile at `at` (depth and cell), whose centre is `center`: the finest there or one of those above it.
+fn loaded_at(tree: &TileTree, center: [f32; 2], at: (u32, u32)) -> Option<Tile> {
+    let found = tree.tile_at(center[0], center[1])?;
+    std::iter::once(found).chain(tree.tiles_above(&found)).find(|t| (t.level, t.index) == at)
+}
+
+/// The place of a loaded tile.
+fn place_of(tile: &Tile) -> Result<Place, String> {
+    let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
+    Ok((field, tile.level, tile.index))
+}
+
+/// Writes the texels `at` of a loaded tile.
+fn write_texels(tree: &TileTree, tile: &Tile, view: &View, at: impl Iterator<Item = (usize, u16)>) {
+    let cols = view.width as usize;
+    let game = as_the_game();
+    for (i, texel) in at {
+        // SAFETY: a texel of a loaded tile, in the game's texture memory; the game reads it as plain memory.
+        unsafe { (texel_at(view, (i % cols) as u32, (i / cols) as u32) as *mut u16).write_unaligned(texel) };
+    }
+    drop(game);
+    tree.mark_changed(tile);
+}
+
+/// Where a tile's texels are in the world: its centre and side, and the texels it covers, with the border on each side.
+#[derive(Clone, Copy)]
+struct Grid {
+    center: [f32; 2],
+    size: f32,
+    inner: u32,
+    border: u32,
+}
+
+impl Grid {
+    fn of(tile: &Tile, view: &View) -> Self {
+        Grid { center: tile.center, size: tile.size, inner: view.inner_width, border: (view.width - view.inner_width) / 2 }
+    }
+
+    /// The texels to a side.
+    fn side(&self) -> u32 {
+        self.inner + 2 * self.border
+    }
+
+    fn spacing(&self) -> f32 {
+        self.size / self.inner as f32
+    }
+
+    /// x and z of the point the texel at (column, row) holds.
+    fn position(&self, col: u32, row: u32) -> [f32; 2] {
+        let from = |center: f32, i: u32| center - self.size * 0.5 + (i as f32 - self.border as f32) * self.spacing();
+        [from(self.center[0], col), from(self.center[1], row)]
+    }
+
+    /// The texels that can be in the rectangle: the first column and row, and those after the last.
+    fn texels_in(&self, area: [f32; 4]) -> [[u32; 2]; 2] {
+        let origin = self.position(0, 0);
+        let of = |at: f32, from: f32| (at - from) / self.spacing();
+        let end = |at: f32, from: f32| ((of(at, from).ceil() + 1.0).max(0.0) as u32).min(self.side());
+        [
+            [of(area[0], origin[0]).floor().max(0.0) as u32, of(area[1], origin[1]).floor().max(0.0) as u32],
+            [end(area[2], origin[0]), end(area[3], origin[1])],
+        ]
+    }
+
+    /// Whether some texel, the border's too, is in the rectangle.
+    fn meets(&self, area: [f32; 4]) -> bool {
+        let reach = self.size * 0.5 + self.border as f32 * self.spacing();
+        (0..2).all(|k| self.center[k] - reach <= area[k + 2] && area[k] <= self.center[k] + reach)
+    }
+
+    /// The cell of quarter `q` (bit 0 the side of larger x, bit 1 of larger z), whose tile has as many texels.
+    fn quarter(&self, q: u32) -> Grid {
+        let to = |bit: u32| if q >> bit & 1 != 0 { self.size * 0.25 } else { -self.size * 0.25 };
+        Grid { center: [self.center[0] + to(0), self.center[1] + to(1)], size: self.size * 0.5, ..*self }
+    }
+
+    /// The texels in the rectangle that `new(x, z, now)` changes (which one, what it was, what it becomes), of a tile whose
+    /// texels `texel` gives. An error where a height is outside the range the texels cover.
+    fn changes(&self, area: [f32; 4], (low, high): (f32, f32), texel: impl Fn(u32, u32) -> u16, new: &impl Fn(f32, f32, f32) -> f32) -> Result<Vec<(usize, u16, u16)>, String> {
+        let mut out = Vec::new();
+        let [first, end] = self.texels_in(area);
+        for row in first[1]..end[1] {
+            for col in first[0]..end[0] {
+                let [x, z] = self.position(col, row);
+                if x < area[0] || x > area[2] || z < area[1] || z > area[3] {
+                    continue;
+                }
+                let was = texel(col, row);
+                let now = new(x, z, low + (high - low) * (f32::from(was) / 65535.0));
+                let to = ((now - low) / (high - low) * 65535.0).round();
+                if !(0.0..=65535.0).contains(&to) {
+                    return Err(format!("the height {now} at ({x}, {z}) is outside the terrain's range {low} to {high}"));
+                }
+                if to as u16 != was {
+                    out.push(((row * self.side() + col) as usize, was, to as u16));
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 fn texel_at(view: &View, col: u32, row: u32) -> u64 {
     view.memory + u64::from(row) * u64::from(view.pitch) + u64::from(col) * u64::from(view.stride)
 }
 
-fn read_texel(view: &View, col: u32, row: u32) -> Option<u16> {
-    let a = texel_at(view, col, row);
-    Some(u16::from_le_bytes([read_u8(a)?, read_u8(a + 1)?]))
+/// A loaded tile's texels, found readable once: for use within one step between frames, in which the tile stays.
+struct Texels {
+    view: View,
 }
 
-/// The texels of a tile, row after row.
-fn texels(view: &View) -> Option<Vec<u16>> {
-    let mut all = Vec::with_capacity((view.width * view.height) as usize);
-    for row in 0..view.height {
-        for col in 0..view.width {
-            all.push(read_texel(view, col, row)?);
-        }
+impl Texels {
+    fn of(tile: &Tile) -> Result<Self, String> {
+        let view = tile.resource.view(0).ok_or("a tile has no height view")?;
+        let whole = view.height > 0 && readable_by_the_game(view.memory, u64::from(view.height - 1) * u64::from(view.pitch) + u64::from(view.width) * u64::from(view.stride));
+        if whole { Ok(Texels { view }) } else { Err("a tile's heights could not be read".into()) }
     }
-    Some(all)
+
+    fn get(&self, col: u32, row: u32) -> u16 {
+        assert!(col < self.view.width && row < self.view.height);
+        let _game = as_the_game();
+        // SAFETY: a texel of the tile, whose memory was found readable.
+        unsafe { (texel_at(&self.view, col, row) as *const u16).read_unaligned() }
+    }
+
+    /// Row after row.
+    fn all(&self) -> Vec<u16> {
+        (0..self.view.height).flat_map(|row| (0..self.view.width).map(move |col| self.get(col, row))).collect()
+    }
+
+    fn count(&self) -> usize {
+        self.view.width as usize * self.view.height as usize
+    }
 }
 
 impl HeightEdit {
@@ -89,86 +311,180 @@ impl HeightEdit {
     }
 
     /// The tiles edited.
-    pub fn tiles(&self) -> impl Iterator<Item = &Tile> {
-        self.tiles.values()
+    pub fn tiles(&self) -> impl Iterator<Item = (&Place, &Edited)> {
+        self.tiles.iter()
+    }
+
+    /// How many changes there were, undoing one too.
+    pub fn edits(&self) -> usize {
+        self.edits
+    }
+
+    /// How the ground of `field` differs from the game's in the rectangle.
+    pub fn changed_in(&self, field: &str, area: [f32; 4]) -> Result<Changed<'_>, String> {
+        let (low, high) = TileTree::current().and_then(|t| t.range()).ok_or("the terrain's height range could not be read")?;
+        let mut tiles: Vec<&Edited> = self.tiles.iter().filter(|(p, e)| p.0 == field && e.grid.meets(area)).map(|(_, e)| e).collect();
+        tiles.sort_by(|a, b| a.grid.size.total_cmp(&b.grid.size));
+        Ok(Changed { tiles, step: (high - low) / 65535.0 })
+    }
+
+    /// Where the edited ground is: the field and the cell of each edited tile that has no finer edited one below it.
+    pub fn areas(&self) -> Vec<(String, [f32; 4])> {
+        let above: HashSet<Place> = self.tiles.keys().filter(|p| p.1 > 0).map(|p| (p.0.clone(), p.1 - 1, p.2 >> 2)).collect();
+        let cell = |g: &Grid| [g.center[0] - g.size * 0.5, g.center[1] - g.size * 0.5, g.center[0] + g.size * 0.5, g.center[1] + g.size * 0.5];
+        self.tiles.iter().filter(|(p, _)| !above.contains(p)).map(|(p, e)| (p.0.clone(), cell(&e.grid))).collect()
+    }
+
+    /// Gives the edited tiles the game has loaded again their heights back. Every frame, before anything reads the heights.
+    pub fn keep(&mut self, tree: &TileTree) -> Result<(), String> {
+        if self.tiles.is_empty() {
+            return Ok(());
+        }
+        let field = crate::profile::libs::phive_static_compound::field();
+        let mut again = Vec::new();
+        // The deepest first: finding a tile finds those above it.
+        let mut found: HashMap<(u32, u32), Tile> = HashMap::new();
+        for (place, edited) in self.tiles.iter().rev().filter(|(p, _)| Some(&p.0) == field.as_ref()) {
+            if !found.contains_key(&(place.1, place.2)) {
+                let Some(at) = tree.tile_at(edited.grid.center[0], edited.grid.center[1]) else { continue };
+                found.extend(tree.tiles_above(&at).into_iter().chain([at]).map(|t| ((t.level, t.index), t)));
+            }
+            let Some(tile) = found.get(&(place.1, place.2)).cloned() else { continue };
+            let Some(texels) = Texels::of(&tile).ok().filter(|t| t.count() == edited.heights.len()) else { continue };
+            if edited.loaded_again(&texels) {
+                write_texels(tree, &tile, &texels.view, edited.heights.iter().copied().enumerate());
+                again.push(tile);
+            }
+        }
+        for place in std::mem::take(&mut self.waiting) {
+            let Some(tile) = self.tiles.get(&place).filter(|_| Some(&place.0) == field.as_ref()).and_then(|e| e.loaded(tree, &place)) else { continue };
+            if normal_map::render_again(tree, &tile)? == Queued::NoRecord {
+                self.waiting.insert(place);
+            }
+        }
+        if again.is_empty() { Ok(()) } else { self.refresh(tree, &again) }
+    }
+
+    /// The heights as they are now go into the mod's files: the game may load them from there.
+    pub fn staged(&mut self) {
+        for e in self.tiles.values_mut().filter(|e| e.files.iter().all(|(file, _)| *file != e.heights)) {
+            e.files.push((e.heights.clone(), None));
+        }
     }
 
     /// Sets the height of every sample in the rectangle [x0, z0, x1, z1] (world units) to `new(x, z, now)`, where `now` is
-    /// the height there now: the samples of every tile that holds some, the border samples of neighbours too. Nothing is
-    /// written if some height is outside the range the tree's texels cover. Returns how many texels were written.
-    pub fn set_region(&mut self, area: [f32; 4], new: impl Fn(f32, f32, f32) -> f32) -> Result<usize, String> {
-        self.set_region_undoable(area, new, None)
-    }
-
-    /// As `set_region`, keeping in `undo` what it overwrites (the first value of a texel stays through later changes).
-    pub fn set_region_undoable(&mut self, area: [f32; 4], new: impl Fn(f32, f32, f32) -> f32, mut undo: Option<&mut Undo>) -> Result<usize, String> {
+    /// the height there now: the samples of every tile that holds some, the border samples of neighbours too, and of the
+    /// finer tiles that are not loaded, for when they are. Nothing is written if some height is outside the range the tree's
+    /// texels cover. `undo` keeps what is overwritten (the first value of a texel stays through later changes). Returns how
+    /// many texels were written.
+    pub fn set_region(&mut self, area: [f32; 4], new: impl Fn(f32, f32, f32) -> f32, undo: &mut Undo) -> Result<usize, String> {
         let tree = TileTree::current().ok_or("no terrain is loaded")?;
-        let (low, high) = tree.range().ok_or("the terrain's height range could not be read")?;
-        let tiles = Self::tiles_in(&tree, area)?;
-        let mut writes: Vec<(Tile, Vec<(u32, u32, u16, u16)>)> = Vec::new();
+        let range = tree.range().ok_or("the terrain's height range could not be read")?;
+        let (loaded, unloaded) = self.with_finer(&tree, Self::tiles_in(&tree, area)?, area)?;
+        let mut writes: Vec<(Place, Vec<(usize, u16, u16)>, Option<(Tile, Texels)>)> = Vec::new();
+        for tile in loaded {
+            let texels = Texels::of(&tile)?;
+            let out = Grid::of(&tile, &texels.view).changes(area, range, |col, row| texels.get(col, row), &new)?;
+            writes.push((place_of(&tile)?, out, Some((tile, texels))));
+        }
+        for place in unloaded {
+            let Some(e) = self.tiles.get(&place).or_else(|| self.read.get(&place)?.as_ref()) else { continue };
+            let out = e.grid.changes(area, range, |col, row| e.heights[(row * e.grid.side() + col) as usize], &new)?;
+            writes.push((place, out, None));
+        }
         let mut total = 0;
-        for tile in tiles {
-            let view = tile.resource.view(0).ok_or("a tile has no height view")?;
-            let mut out = Vec::new();
-            for row in 0..view.height {
-                for col in 0..view.width {
-                    let [x, z] = position(&tile, &view, col, row);
-                    if x < area[0] || x > area[2] || z < area[1] || z > area[3] {
-                        continue;
-                    }
-                    let was = read_texel(&view, col, row).ok_or("a tile's heights could not be read")?;
-                    let now = new(x, z, low + (high - low) * (f32::from(was) / 65535.0));
-                    let texel = ((now - low) / (high - low) * 65535.0).round();
-                    if !(0.0..=65535.0).contains(&texel) {
-                        return Err(format!("the height {now} at ({x}, {z}) is outside the terrain's range {low} to {high}"));
-                    }
-                    if texel as u16 != was {
-                        out.push((col, row, was, texel as u16));
-                    }
-                }
+        for (place, out, tile) in writes.into_iter().filter(|w| !w.1.is_empty()) {
+            if !self.tiles.contains_key(&place) {
+                let read = self.read.remove(&place).flatten();
+                let Some(edited) = tile.as_ref().map(|(tile, texels)| Edited::new(tile, texels)).or(read) else { continue };
+                self.tiles.insert(place.clone(), edited);
             }
+            let Some(edited) = self.tiles.get_mut(&place) else { continue };
+            if let Some((tile, texels)) = &tile {
+                write_texels(&tree, tile, &texels.view, out.iter().map(|&(i, _, texel)| (i, texel)));
+            }
+            out.iter().for_each(|&(i, _, texel)| edited.heights[i] = texel);
+            edited.tell_apart();
+            let kept = undo.tiles.entry(place).or_default();
+            out.iter().for_each(|&(i, was, _)| {
+                kept.entry(i).or_insert(was);
+            });
             total += out.len();
-            writes.push((tile, out));
         }
-        for (tile, out) in writes {
-            let view = tile.resource.view(0).ok_or("a tile has no height view")?;
-            for &(col, row, was, texel) in &out {
-                // SAFETY: a texel of a loaded tile, in the game's texture memory; the game reads it as plain memory.
-                unsafe { (texel_at(&view, col, row) as *mut u16).write_unaligned(texel) };
-                if let Some(undo) = undo.as_deref_mut() {
-                    undo.tiles.entry(tile.entry).or_insert_with(|| (tile.clone(), BTreeMap::new())).1.entry((col, row)).or_insert(was);
-                }
-            }
-            if !out.is_empty() {
-                tree.mark_changed(&tile);
-                self.tiles.insert(tile.entry, tile);
-            }
-        }
+        self.edits += usize::from(total > 0);
         Ok(total)
     }
 
-    /// Puts back what `undo` overwrote, in the tiles that are still the ones loaded (a tile the game unloaded since is gone
-    /// with its change). Returns how many tiles were put back; `refresh` makes what is derived again.
-    pub fn restore(&mut self, undo: &Undo) -> Result<usize, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
-        let mut done = 0;
-        for (tile, was) in undo.tiles.values() {
-            let Some(now) = loaded_as(&tree, tile) else { continue };
-            let view = now.resource.view(0).ok_or("a tile has no height view")?;
-            for (&(col, row), &texel) in was {
-                // SAFETY: a texel of a loaded tile, in the game's texture memory.
-                unsafe { (texel_at(&view, col, row) as *mut u16).write_unaligned(texel) };
-            }
-            tree.mark_changed(&now);
-            self.tiles.insert(now.entry, now);
-            done += 1;
+    /// `tiles` with the loaded ones below them, and the places of the ones below that are not loaded, down to the finest the
+    /// terrain has, which are read from their files: all those with texels in the rectangle.
+    fn with_finer(&mut self, tree: &TileTree, mut tiles: Vec<Tile>, area: [f32; 4]) -> Result<(Vec<Tile>, Vec<Place>), String> {
+        let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
+        let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
+        let mut loaded: HashSet<(u32, u32)> = tiles.iter().map(|t| (t.level, t.index)).collect();
+        let mut from = Vec::new();
+        for t in &tiles {
+            from.push((t.level, t.index, Grid::of(t, &Texels::of(t)?.view)));
         }
-        Ok(done)
+        let mut unloaded = Vec::new();
+        while let Some((level, index, grid)) = from.pop() {
+            for q in 0..4 {
+                let (at, grid) = ((level + 1, index << 2 | q), grid.quarter(q));
+                if loaded.contains(&at) || !grid.meets(area) {
+                    continue;
+                }
+                if let Some(tile) = loaded_at(tree, grid.center, at) {
+                    loaded.insert(at);
+                    tiles.push(tile);
+                } else {
+                    let place = (field.clone(), at.0, at.1);
+                    if !self.tiles.contains_key(&place) {
+                        let read = self.read.entry(place.clone()).or_insert_with(|| {
+                            let decoded = codec.decode(&super::height_save::loaded_file(&place)?, grid.inner, grid.border).ok()?;
+                            Some(Edited::with(grid, decoded.heights))
+                        });
+                        if read.is_none() {
+                            continue;
+                        }
+                    }
+                    unloaded.push(place);
+                }
+                from.push((at.0, at.1, grid));
+            }
+        }
+        Ok((tiles, unloaded))
     }
 
-    /// The tiles `undo` holds.
-    pub fn tiles_of(undo: &Undo) -> Vec<Tile> {
-        undo.tiles.values().map(|(t, _)| t.clone()).collect()
+    /// Puts back what `undo` overwrote, in the tiles that are loaded now and in the others for when they are; `refresh_tiles`
+    /// makes what is derived again.
+    pub fn restore(&mut self, undo: &Undo) -> Result<(), String> {
+        self.edits += 1;
+        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let field = crate::profile::libs::phive_static_compound::field();
+        for (place, was) in &undo.tiles {
+            let Some(edited) = self.tiles.get_mut(place) else { continue };
+            was.iter().for_each(|(&i, &texel)| edited.heights[i] = texel);
+            edited.tell_apart();
+            let Some(tile) = edited.loaded(&tree, place).filter(|_| Some(&place.0) == field.as_ref()) else { continue };
+            let view = tile.resource.view(0).ok_or("a tile has no height view")?;
+            write_texels(&tree, &tile, &view, was.iter().map(|(&i, &t)| (i, t)));
+        }
+        Ok(())
+    }
+
+    /// Makes what the game derives from the texels of the tiles `undo` holds again, where they are loaded.
+    pub fn refresh_tiles(&mut self, undo: &Undo) -> Result<(), String> {
+        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let field = crate::profile::libs::phive_static_compound::field();
+        let tiles: Vec<Tile> =
+            undo.tiles.keys().filter(|p| Some(&p.0) == field.as_ref()).filter_map(|p| self.tiles.get(p)?.loaded(&tree, p)).collect();
+        self.refresh(&tree, &tiles)
+    }
+
+    fn refresh(&mut self, tree: &TileTree, tiles: &[Tile]) -> Result<(), String> {
+        for tile in refresh(tree, tiles)? {
+            self.waiting.insert(place_of(&tile)?);
+        }
+        Ok(())
     }
 
     /// The tiles that hold samples of the rectangle: the finest loaded tile at each of a grid of points, and the neighbours
@@ -213,58 +529,46 @@ impl HeightEdit {
         }
         Ok(all.into_values().collect())
     }
+}
 
-    /// The file the game's tool would write for `tile` as it is now: its heights, encoded.
-    pub fn file_of(tile: &Tile) -> Result<Vec<u8>, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
-        let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
-        let tile = &loaded_as(&tree, tile).ok_or("an edited tile is no longer loaded (move the camera back to it to save)")?;
-        let view = tile.resource.view(0).ok_or("a tile has no height view")?;
-        let heights = texels(&view).ok_or("a tile's heights could not be read")?;
-        codec.encode(&heights, view.inner_width, (view.width - view.inner_width) / 2)
+/// Makes what the game derives from the tiles' texels again: the pyramid of each tile (decoded by the game from the tile as
+/// its tool would encode it), and its range, and that of the tiles above it, and the normal maps (the game renders them
+/// again). Returns the tiles whose normal map the game has no record of yet.
+fn refresh(tree: &TileTree, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
+    let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
+    let mut ranges = Vec::new();
+    for tile in tiles {
+        let (low, high) = refresh_tile(codec, tile)?;
+        codec.set_range(tile.entry, low, high).ok_or("a tile's range could not be set")?;
+        ranges.push((tile, low, high));
     }
-
-    /// Makes what the game derives from the edited tiles' texels again: the pyramid of each tile (decoded by the game from
-    /// the tile as its tool would encode it), and its range, and that of the tiles above it, and the normal maps (the game
-    /// renders them again).
-    pub fn refresh(&mut self) -> Result<(), String> {
-        self.refresh_tiles(&self.tiles.values().cloned().collect::<Vec<_>>())
+    // The tiles above keep the range of what they hold.
+    for (tile, low, high) in ranges {
+        for above in tree.tiles_above(tile) {
+            let (l, h) = codec.range(above.entry).ok_or("a tile's range could not be read")?;
+            codec.set_range(above.entry, l.min(low), h.max(high)).ok_or("a tile's range could not be set")?;
+        }
     }
-
-    /// As `refresh`, for these edited tiles only.
-    pub fn refresh_tiles(&self, tiles: &[Tile]) -> Result<(), String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
-        let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
-        let mut ranges = Vec::new();
-        for tile in tiles {
-            let (low, high) = refresh_tile(codec, tile)?;
-            codec.set_range(tile.entry, low, high).ok_or("a tile's range could not be set")?;
-            ranges.push((tile, low, high));
+    // The game renders the normal map of a tile from its heights when the tile is loaded: asked to again.
+    let mut waiting = Vec::new();
+    for tile in tiles {
+        if normal_map::render_again(tree, tile)? == Queued::NoRecord {
+            waiting.push(tile.clone());
         }
-        // The tiles above keep the range of what they hold.
-        for (tile, low, high) in ranges {
-            for above in tree.tiles_above(tile) {
-                let (l, h) = codec.range(above.entry).ok_or("a tile's range could not be read")?;
-                codec.set_range(above.entry, l.min(low), h.max(high)).ok_or("a tile's range could not be set")?;
-            }
-        }
-        // The game renders the normal map of a tile from its heights when the tile is loaded: asked to again.
-        for tile in tiles {
-            normal_map::render_again(&tree, tile)?;
-        }
-        Ok(())
     }
+    Ok(waiting)
 }
 
 /// Makes the pyramid of `tile` again, and returns the range of its texels as fractions of the tree's range.
 fn refresh_tile(codec: HeightMapResource, tile: &Tile) -> Result<(f32, f32), String> {
-    let view = tile.resource.view(0).ok_or("a tile has no height view")?;
-    let heights = texels(&view).ok_or("a tile's heights could not be read")?;
+    let texels = Texels::of(tile)?;
+    let (view, heights) = (&texels.view, texels.all());
     let (side, border) = (view.inner_width, (view.width - view.inner_width) / 2);
     let decoded = codec.decode(&codec.encode(&heights, side, border)?, side, border)?;
     for (l, level) in decoded.pyramid.iter().enumerate() {
         let v = tile.resource.view(l as u32 + 1).ok_or("a tile has no pyramid level")?;
         let row = (v.width * v.stride) as usize;
+        let _game = as_the_game();
         for (r, bytes) in level.chunks_exact(row).enumerate() {
             // SAFETY: the level's memory in the game's texture memory, as many rows as it has.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (v.memory + r as u64 * u64::from(v.pitch)) as *mut u8, row) };
@@ -272,4 +576,38 @@ fn refresh_tile(codec: HeightMapResource, tile: &Tile) -> Result<(f32, f32), Str
     }
     let (lowest, highest) = (heights.iter().min().copied().unwrap_or(0), heights.iter().max().copied().unwrap_or(0));
     Ok((f32::from(lowest) / 65535.0, f32::from(highest) / 65535.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Grid;
+
+    const TILE: Grid = Grid { center: [100.0, -300.0], size: 64.0, inner: 16, border: 2 };
+
+    /// A cell's quarters cover it, each with a sample wherever the cell has one.
+    #[test]
+    fn quarters() {
+        for q in 0..4u32 {
+            let part = TILE.quarter(q);
+            assert_eq!((part.size, part.spacing()), (32.0, 2.0));
+            let first = part.position(part.border, part.border);
+            let side = |k: usize| f32::from(q >> k & 1 != 0) * 32.0;
+            assert_eq!(first, [68.0 + side(0), -332.0 + side(1)]);
+            let whole = TILE.position(TILE.border + (side(0) / 4.0) as u32, TILE.border + (side(1) / 4.0) as u32);
+            assert_eq!(first, whole);
+        }
+    }
+
+    /// Only the samples in the rectangle change, the border's too.
+    #[test]
+    fn changes_in_the_rectangle() {
+        let flat = |_, _| 32768;
+        let up = |_: f32, _: f32, now: f32| now + 1.0;
+        let out = TILE.changes([60.0, -340.0, 72.0, -332.0], (0.0, 100.0), flat, &up).unwrap();
+        // Columns at 60, 64 (the border), 68 and 72; rows at -340, -336 (the border) and -332.
+        assert_eq!(out.len(), 12);
+        assert_eq!(out[0], (0, 32768, 33423));
+        assert!(TILE.meets([50.0, -300.0, 60.0, -290.0]) && !TILE.meets([50.0, -300.0, 59.0, -290.0]));
+        assert!(TILE.changes([68.0, -332.0, 72.0, -328.0], (0.0, 100.0), flat, &|_, _, _| 101.0).is_err());
+    }
 }

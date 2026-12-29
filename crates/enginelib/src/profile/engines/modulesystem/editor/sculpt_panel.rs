@@ -74,7 +74,7 @@ pub fn draw(ui: &Ui) -> bool {
         ui.text_wrapped(&out.status);
     }
     ui.text_disabled("Left drag paints; Shift is the opposite brush; Ctrl flattens to the height under the press.");
-    ui.text_disabled("Collision does not follow: the physics meshes are separate from the terrain's heights.");
+    ui.text_disabled("The ground's collision follows when a stroke ends.");
     save
 }
 

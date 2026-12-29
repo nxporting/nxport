@@ -20,6 +20,7 @@ pub mod debug_draw;
 pub mod depths_light;
 pub mod drawn_object;
 pub mod freeze;
+pub mod ground_collision;
 pub mod height_edit;
 pub mod height_save;
 pub mod reset;

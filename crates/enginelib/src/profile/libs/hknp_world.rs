@@ -58,6 +58,20 @@ impl HknpWorld {
 impl HknpWorld {
     // Added methods.
 
+    /// Takes up that the shape of `body`, a static body, changed in place: its bounds are made again and what rests in them
+    /// is woken, then what the world keeps of its contacts goes. As the world does for a shape that tells it of a change,
+    /// which a mesh does not. On the game's thread, with the world still.
+    pub fn static_shape_changed(&self, body: HknpBody) -> Option<()> {
+        let at = AT.get()?.shape_changed.as_ref()?;
+        let main = crate::guest::loader::main_base() as u64;
+        // SAFETY: the world's own functions, with a body that is in it.
+        unsafe {
+            crate::guest::call((main + at.update_bounds) as usize, &[self.0, body.0, 0, 1, 0]);
+            crate::guest::call((main + at.rebuild_caches) as usize, &[self.0, u64::from(body.index())]);
+        }
+        Some(())
+    }
+
     /// castRay of the world's own virtual, as Phive casts a ray with nothing filtered out (the character controller's
     /// probe, main+0x2bb010): a closest-hit collector made as the game makes one, and a query from `from` to `to`.
     /// Some(None) where the ray meets nothing. On the game's thread, with the world still.
@@ -196,11 +210,21 @@ pub struct At {
     pub flags_added: u32,
     pub shape: u64,
     pub user_data: u64,
+    /// Taking up a static body's changed shape, where the version has it.
+    pub shape_changed: Option<ShapeChangedAt>,
     /// Casting a ray, where the version has it.
     pub ray: Option<RayAt>,
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// Where a version keeps what takes up a static body's changed shape (main + offset).
+pub struct ShapeChangedAt {
+    /// (world, body, transform or null, 1, 0): a body's bounds and its place in the broad phase.
+    pub update_bounds: u64,
+    /// (world, body id): what is kept of a body's contacts.
+    pub rebuild_caches: u64,
+}
 
 /// Where a version keeps what a ray cast uses (main + offset), and the layout of its query and collector.
 pub struct RayAt {

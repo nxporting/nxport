@@ -696,6 +696,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     #[cfg(nx_runtime)]
     crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
+        field_corner: [-5000.0, -4000.0],
+        field_sections: [10, 8],
+        section_size: 1000.0,
         instance: 0x462ac90,
         sets_owner: 200,
         sets: 0x208,
@@ -778,6 +781,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         flags_added: 0x3,
         shape: 0x78,
         user_data: 0xb8,
+        // What the world's step calls for a static body whose shape says its bounds changed (main+0x1da3c0).
+        shape_changed: Some(crate::profile::libs::hknp_world::ShapeChangedAt { update_bounds: 0x762b00, rebuild_caches: 0x1547d0 }),
         ray: Some(crate::profile::libs::hknp_world::RayAt {
             // Phive's character controller casts a ray at main+0x2bb010 (its call at main+0x2bb178), and a node of the
             // game's logic graphs at main+0x1183c48; both build the collector and query as read here.
