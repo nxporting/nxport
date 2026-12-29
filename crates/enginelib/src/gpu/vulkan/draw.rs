@@ -630,7 +630,10 @@ impl Ctx {
         if bytes == 0 {
             return null;
         }
-        let Some((buffer, offset)) = self.imports.find(&self.dev, crate::nvn::api::translate_virtual(t.storage), bytes as usize) else {
+        // Memory this submit's GPU work writes is read where it wrote it (its shadow), as vertex data is.
+        let address = crate::nvn::api::translate_virtual(t.storage);
+        let shadow = self.shadow(address, bytes as usize, false);
+        let Some((buffer, offset)) = shadow.or_else(|| self.imports.find(&self.dev, address, bytes as usize)) else {
             self.warn("a buffer texture is in memory that cannot be imported: its bindings read zero");
             return null;
         };
