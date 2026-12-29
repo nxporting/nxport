@@ -909,6 +909,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
+    // A step (main+0xb07a78) gives the world's signal (world+0x800) before anything else it does with the world.
+    crate::profile::libs::hknp_world::install(base, mem_space, 0xb07bb4, 0x1cdef0);
     crate::profile::libs::hknp_world::AT.give(crate::profile::libs::hknp_world::At {
         bodies: 0x38,
         body_count: 0x40,
@@ -920,7 +922,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         shape: 0x78,
         user_data: 0xb8,
         // What the world's step calls for a static body whose shape says its bounds changed (main+0x1da3c0).
-        shape_changed: Some(crate::profile::libs::hknp_world::ShapeChangedAt { update_bounds: 0x762b00, rebuild_caches: 0x1547d0 }),
+        // Set to 1 by the step's functions when they are done (main+0x1cd8bc).
+        state: Some(0x830),
+        shape_changed: Some(crate::profile::libs::hknp_world::ShapeChangedAt { update_bounds: 0x762b00, rebuild_caches: 0x1547d0, set_shape: 0x153b40 }),
         ray: Some(crate::profile::libs::hknp_world::RayAt {
             // Phive's character controller casts a ray at main+0x2bb010 (its call at main+0x2bb178), and a node of the
             // game's logic graphs at main+0x1183c48; both build the collector and query as read here.
@@ -968,6 +972,15 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x7e3a50,
+    });
+    // As main+0xf3532c makes a mesh of another shape's surface.
+    crate::profile::libs::hknp_mesh_shape_build::AT.give(crate::profile::libs::hknp_mesh_shape_build::At {
+        info_ctor: 0xf35520,
+        build: 0xf355d0,
+        geometry_vertices: 0x18,
+        geometry_triangles: 0x28,
+        user_data: 0x28,
+        held_shape: 0x28,
     });
     // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).

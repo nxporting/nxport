@@ -168,6 +168,41 @@ impl Changed<'_> {
         let bottom = change(col, row + 1) * (1.0 - fu) + change(col + 1, row + 1) * fu;
         (top * (1.0 - fv) + bottom * fv) * self.step
     }
+
+    /// Whether the change somewhere inside a triangle (x, z of its corners) is more than `by` metres from the plane through the
+    /// changes at its corners: what moving its corners alone leaves out.
+    pub fn bends_in(&self, corners: [[f32; 2]; 3], by: f32) -> bool {
+        let [a, b, c] = corners;
+        let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if twice == 0.0 {
+            return false;
+        }
+        let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
+        let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
+        let area = [low[0], low[1], high[0], high[1]];
+        let mut at_corners = None;
+        self.tiles.iter().filter(|t| t.grid.meets(area)).any(|t| {
+            let (g, was) = (&t.grid, &t.files[0].0);
+            let [first, end] = g.texels_in(area);
+            let row_changed = |row: u32| {
+                let of = |col: u32| (row * g.side() + col) as usize;
+                t.heights[of(first[0])..of(end[0])] != was[of(first[0])..of(end[0])]
+            };
+            if first[0] >= end[0] || !(first[1]..end[1]).any(row_changed) {
+                return false;
+            }
+            let [ha, hb, hc] = *at_corners.get_or_insert_with(|| corners.map(|p| self.at(p[0], p[1])));
+            (first[1]..end[1]).any(|row| {
+                (first[0]..end[0]).any(|col| {
+                    let p = g.position(col, row);
+                    let v = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / twice;
+                    let w = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / twice;
+                    let inside = v >= 0.0 && w >= 0.0 && v + w <= 1.0;
+                    inside && (self.at(p[0], p[1]) - (ha + v * (hb - ha) + w * (hc - ha))).abs() > by
+                })
+            })
+        })
+    }
 }
 
 /// The loaded tile at `at` (depth and cell), whose centre is `center`: the finest there or one of those above it.
@@ -580,7 +615,7 @@ fn refresh_tile(codec: HeightMapResource, tile: &Tile) -> Result<(f32, f32), Str
 
 #[cfg(test)]
 mod tests {
-    use super::Grid;
+    use super::{Changed, Edited, Grid};
 
     const TILE: Grid = Grid { center: [100.0, -300.0], size: 64.0, inner: 16, border: 2 };
 
@@ -609,5 +644,22 @@ mod tests {
         assert_eq!(out[0], (0, 32768, 33423));
         assert!(TILE.meets([50.0, -300.0, 60.0, -290.0]) && !TILE.meets([50.0, -300.0, 59.0, -290.0]));
         assert!(TILE.changes([68.0, -332.0, 72.0, -328.0], (0.0, 100.0), flat, &|_, _, _| 101.0).is_err());
+    }
+
+    #[test]
+    fn a_bump_between_the_corners() {
+        // 8 m, a texel each 0.5 m; the middle one is 1 m higher.
+        let grid = Grid { center: [4.0, 4.0], size: 8.0, inner: 16, border: 2 };
+        let mut edited = Edited::with(grid, vec![100; 400]);
+        edited.heights[10 * 20 + 10] = 110;
+        let changed = Changed { tiles: vec![&edited], step: 0.1 };
+        assert_eq!((changed.at(4.0, 4.0), changed.at(1.0, 1.0)), (1.0, 0.0));
+        assert!(changed.bends_in([[0.0, 0.0], [8.0, 0.0], [0.0, 8.0]], 0.5));
+        assert!(changed.bends_in([[0.0, 0.0], [0.0, 8.0], [8.0, 0.0]], 0.5));
+        assert!(!changed.bends_in([[0.0, 0.0], [8.0, 0.0], [0.0, 8.0]], 1.5));
+        assert!(!changed.bends_in([[0.0, 0.0], [3.0, 0.0], [0.0, 3.0]], 0.05));
+        // The whole ground raised by the same: moving the corners does it.
+        edited.heights.fill(110);
+        assert!(!Changed { tiles: vec![&edited], step: 0.1 }.bends_in([[1.0, 1.0], [7.0, 1.0], [1.0, 7.0]], 0.05));
     }
 }

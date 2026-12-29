@@ -25,6 +25,14 @@ impl HknpShape {
 
     // Added methods.
 
+    /// Lets go of a reference to it (hkReferencedObject::removeReference).
+    pub fn release(self) {
+        if let Some(at) = AT.get() {
+            // SAFETY: the caller's reference to a live shape.
+            unsafe { crate::guest::call(crate::guest::loader::main_base() + at.remove_reference as usize, &[self.0]) };
+        }
+    }
+
     /// buildSurfaceGeometry, as Phive calls it to make a drawable of a shape: an hkGeometry made through Havok's
     /// allocator, filled by the shape type's function at level of detail `level_of_detail`, then released.
     pub fn build_surface_geometry(&self, level_of_detail: u32) -> Option<SurfaceGeometry> {

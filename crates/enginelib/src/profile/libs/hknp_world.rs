@@ -5,6 +5,43 @@ use crate::guest::memory::{load, read_u32, read_u64, readable};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp_shape::HknpShape;
 use crate::profile::libs::phive_rigid_body::PhiveRigidBody;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+// Hooks: the signal a world gives before each step (its one call, in the step) now goes through before_step, which gives it
+// and then does what waits for the world to be still (HknpWorld::before_next_step).
+
+/// What is done before a world's next step.
+type Job = fn(HknpWorld);
+static WAITING: Mutex<Vec<(u64, Job)>> = Mutex::new(Vec::new());
+static GIVE_SIGNAL: AtomicUsize = AtomicUsize::new(0);
+
+/// `call`: the step's call that gives the signal, `give`: what it calls (main + offsets).
+#[cfg(nx_runtime)]
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, call: usize, give: usize) {
+    const BL: u32 = 0x9400_0000;
+    let was = BL | ((give as i64 - call as i64) >> 2) as u32 & 0x03ff_ffff;
+    GIVE_SIGNAL.store(base + give, Ordering::Relaxed);
+    if let Err(e) = crate::guest::hook::replace_with_call(base, mem_space, call, &[was], vec![BL], 0, crate::hle!(before_step(_, _, _))) {
+        println!("[!] hknpWorld: main+{call:#x}: {e}");
+    }
+}
+
+/// On the thread that steps `world`, which nothing else uses then.
+#[cfg(nx_runtime)]
+unsafe extern "C" fn before_step(signal: u64, world: u64, step: u64) {
+    crate::guest::call(GIVE_SIGNAL.load(Ordering::Relaxed), &[signal, world, step]);
+    let jobs: Vec<Job> = {
+        let mut waiting = WAITING.lock().unwrap();
+        if waiting.is_empty() {
+            return;
+        }
+        waiting.extract_if(.., |(w, _)| *w == world).map(|(_, job)| job).collect()
+    };
+    for job in jobs {
+        job(HknpWorld(world));
+    }
+}
 
 /// An hknpWorld.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,9 +95,25 @@ impl HknpWorld {
 impl HknpWorld {
     // Added methods.
 
+    /// Has the thread that steps the world do `job` before the next step, once however often it is asked for until then:
+    /// the world is stepped on threads of its own, also between two frames.
+    pub fn before_next_step(&self, job: fn(HknpWorld)) {
+        let mut waiting = WAITING.lock().unwrap();
+        if !waiting.iter().any(|(w, j)| *w == self.0 && std::ptr::fn_addr_eq(*j, job)) {
+            waiting.push((self.0, job));
+        }
+    }
+
+    /// Whether no step of it is under way.
+    pub fn is_idle(&self) -> bool {
+        /// What the state is between two steps.
+        const IDLE: u32 = 1;
+        AT.get().and_then(|at| read_u32(self.0 + at.state?)) == Some(IDLE)
+    }
+
     /// Takes up that the shape of `body`, a static body, changed in place: its bounds are made again and what rests in them
     /// is woken, then what the world keeps of its contacts goes. As the world does for a shape that tells it of a change,
-    /// which a mesh does not. On the game's thread, with the world still.
+    /// which a mesh does not. Before a step (before_next_step).
     pub fn static_shape_changed(&self, body: HknpBody) -> Option<()> {
         let at = AT.get()?.shape_changed.as_ref()?;
         let main = crate::guest::loader::main_base() as u64;
@@ -69,6 +122,18 @@ impl HknpWorld {
             crate::guest::call((main + at.update_bounds) as usize, &[self.0, body.0, 0, 1, 0]);
             crate::guest::call((main + at.rebuild_caches) as usize, &[self.0, u64::from(body.index())]);
         }
+        Some(())
+    }
+
+    /// setBodyShape: `body` gets another shape, which the world holds from then on and lets go of the one before. On the thread
+    /// that steps the world, before a step.
+    pub fn set_body_shape(&self, body: HknpBody, shape: HknpShape) -> Option<()> {
+        /// In an id: that the rest is the body's index.
+        const BY_INDEX: u64 = 1 << 63;
+        let at = AT.get()?.shape_changed.as_ref()?;
+        let main = crate::guest::loader::main_base() as u64;
+        // SAFETY: the world's own function, with a body that is in it and a live shape.
+        unsafe { crate::guest::call((main + at.set_shape) as usize, &[self.0, BY_INDEX | u64::from(body.index()), shape.0, 0]) };
         Some(())
     }
 
@@ -211,6 +276,8 @@ pub struct At {
     pub shape: u64,
     pub user_data: u64,
     /// Taking up a static body's changed shape, where the version has it.
+    /// In the world: how far its step is.
+    pub state: Option<u64>,
     pub shape_changed: Option<ShapeChangedAt>,
     /// Casting a ray, where the version has it.
     pub ray: Option<RayAt>,
@@ -224,6 +291,8 @@ pub struct ShapeChangedAt {
     pub update_bounds: u64,
     /// (world, body id): what is kept of a body's contacts.
     pub rebuild_caches: u64,
+    /// setBodyShape (world, body id, shape, 0).
+    pub set_shape: u64,
 }
 
 /// Where a version keeps what a ray cast uses (main + offset), and the layout of its query and collector.

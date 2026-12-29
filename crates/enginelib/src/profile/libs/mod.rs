@@ -25,11 +25,14 @@ pub mod evfl;
 #[cfg(nx_runtime)]
 pub mod gsys;
 #[cfg(nx_runtime)]
+pub mod hk_tagfile;
 pub mod hkai_world;
 #[cfg(nx_runtime)]
 pub mod hknp_compound_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_mesh_shape;
+pub mod hknp_mesh_shape_build;
+pub mod hknp_mesh_shape_file;
 pub mod hknp_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_world;

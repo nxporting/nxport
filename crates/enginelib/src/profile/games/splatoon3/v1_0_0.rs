@@ -596,6 +596,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         flags_added: 0x3,
         shape: 0x78,
         user_data: 0x98,
+        state: None,
         shape_changed: None,
         ray: None,
     });
