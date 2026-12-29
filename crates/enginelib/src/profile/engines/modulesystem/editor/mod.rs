@@ -493,13 +493,15 @@ impl ModuleSystemEditor {
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
         crate::profile::game_thread::post(move || {
-            // The map file may have been unloaded since: only the same entry.
             let ours = is_entry(id);
             let p = PreActor(id);
             if ours && p.hash() == Some(hash) {
                 let was = p.transform();
                 p.set_transform(&transform);
                 live_edits::moved(p, hash, &transform, was);
+            } else {
+                // One just added, or whose map file was unloaded since.
+                live_edits::place(hash, &transform);
             }
         });
     }

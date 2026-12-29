@@ -458,14 +458,13 @@ pub fn put_all_back() {
 
 /// Places an entry, now or once its map file is loaded.
 pub fn place(hash: u64, to: &Transform) {
-    let was = find(hash).and_then(|p| p.transform());
-    edit(hash, |e| {
-        e.place = Some(*to);
-        e.original = e.original.or(was);
-    });
-    if let Some(pre_actor) = find(hash) {
-        pre_actor.set_transform(to);
-        freeze::moved(pre_actor.0);
+    match find(hash) {
+        Some(pre_actor) => {
+            let was = pre_actor.transform();
+            pre_actor.set_transform(to);
+            moved(pre_actor, hash, to, was);
+        }
+        None => edit(hash, |e| e.place = Some(*to)),
     }
 }
 
