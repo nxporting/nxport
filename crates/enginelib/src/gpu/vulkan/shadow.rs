@@ -41,6 +41,11 @@ pub(crate) struct Shadows {
     slots: BTreeMap<usize, Slot>,
     /// Slots earlier submits wrote, by guest start: (serial, buffer, offset, length); valid until that submit completed.
     last: BTreeMap<usize, (u64, vk::Buffer, u64, usize)>,
+    /// Copies (source, source offset, destination, destination offset, bytes) the commands recorded next must run first, in
+    /// stream order: the contents of slots this submit already wrote, moved into the larger slot that replaced them.
+    pub(super) pending: Vec<(vk::Buffer, u64, vk::Buffer, u64, u64)>,
+    /// How many merges happened (a binding resolved before one may name a slot that was folded into another).
+    pub(super) merges: u64,
 }
 
 impl Shadows {
@@ -110,7 +115,7 @@ impl Shadows {
             }
         }
         if self.slot_overlaps(a, len) {
-            return None;
+            return self.merged(dev, a, len, write, serial, completed, upload);
         }
         if len > Self::MAX_SLOT && !self.last.range(..a + len).next_back().is_some_and(|(s, v)| s + v.3 > a) {
             return None;
@@ -119,7 +124,7 @@ impl Shadows {
         self.last.retain(|_, v| v.0 > completed);
         let prev = self.last.range(..=a).next_back().filter(|(s, v)| *s + v.3 >= a + len).map(|(&s, &v)| (s, v));
         if prev.is_none() && self.last.range(..a + len).next_back().is_some_and(|(s, v)| s + v.3 > a) {
-            return None;
+            return self.merged(dev, a, len, write, serial, completed, upload);
         }
         let (start, n) = prev.map_or((a, len), |(s, v)| (s, v.3));
         let (buffer, off, ptr) = self.alloc(dev, n)?;
@@ -141,6 +146,71 @@ impl Shadows {
         Some((buffer, off + (a - start) as u64))
     }
 
+    /// A range that covers part of a slot, or part of what an earlier submit wrote: one slot over the union of it and everything it
+    /// touches. It starts as guest memory, then takes what earlier submits wrote (copied ahead of this submit's commands) and
+    /// what this submit's slots hold (copied in stream order: `pending`). None past MAX_SLOT, or when no memory is left: the
+    /// slots stay as they are and the caller binds guest memory, so what GPU work wrote through the slots the range overlaps
+    /// is not seen there until the submit completed.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn merged(
+        &mut self,
+        dev: &Dev,
+        a: usize,
+        len: usize,
+        write: bool,
+        serial: u64,
+        completed: u64,
+        upload: &mut dyn FnMut(vk::Buffer, u64, vk::Buffer, u64, u64),
+    ) -> Option<(vk::Buffer, u64)> {
+        self.last.retain(|_, v| v.0 > completed);
+        let (mut lo, mut hi) = (a, a + len);
+        loop {
+            let (l0, h0) = (lo, hi);
+            for (&s, v) in &self.slots {
+                if s < hi && s + v.len > lo {
+                    lo = lo.min(s);
+                    hi = hi.max(s + v.len);
+                }
+            }
+            for (&s, v) in &self.last {
+                if s < hi && s + v.3 > lo {
+                    lo = lo.min(s);
+                    hi = hi.max(s + v.3);
+                }
+            }
+            if (lo, hi) == (l0, h0) {
+                break;
+            }
+        }
+        let n = hi - lo;
+        if n > Self::MAX_SLOT {
+            return None;
+        }
+        let (buffer, off, ptr) = self.alloc(dev, n)?;
+        crate::gpu::report_guard::engine_copy(std::slice::from_raw_parts_mut(ptr, n), lo as *const u8);
+        super::guard::patch(lo, ptr, n);
+        let mut lasts: Vec<(usize, (u64, vk::Buffer, u64, usize))> = self.last.range(..hi).filter(|(s, v)| **s + v.3 > lo).map(|(&s, &v)| (s, v)).collect();
+        lasts.sort_by_key(|(_, v)| v.0);
+        for (s, (_, pbuf, poff, plen)) in lasts {
+            for c in &mut self.retired {
+                if c.buf.buffer == pbuf {
+                    c.user = c.user.max(serial);
+                }
+            }
+            upload(pbuf, poff, buffer, off + (s - lo) as u64, plen as u64);
+        }
+        let inside: Vec<usize> = self.slots.range(..hi).filter(|(s, v)| **s + v.len > lo).map(|(&s, _)| s).collect();
+        let mut written = write;
+        for s in inside {
+            let old = self.slots.remove(&s).unwrap();
+            written |= old.written;
+            self.pending.push((old.buffer, old.off, buffer, off + (s - lo) as u64, old.len as u64));
+        }
+        self.merges += 1;
+        self.slots.insert(lo, Slot { buffer, off, ptr, len: n, written });
+        Some((buffer, off + (a - lo) as u64))
+    }
+
     /// The submit `serial` was recorded: its written slots, to copy back to guest memory once it completed (guest
     /// address, slot buffer, offset, length, mapped slot); later submits copy from them while it runs.
     pub(super) fn end_submit(&mut self, serial: u64) -> Vec<(usize, vk::Buffer, u64, usize, *const u8)> {
@@ -148,6 +218,7 @@ impl Shadows {
         for (start, s) in std::mem::take(&mut self.slots) {
             if s.written {
                 writebacks.push((start, s.buffer, s.off, s.len, s.ptr as *const u8));
+                self.last.retain(|&k, v| !(k >= start && k + v.3 <= start + s.len));
                 self.last.insert(start, (serial, s.buffer, s.off, s.len));
             }
         }

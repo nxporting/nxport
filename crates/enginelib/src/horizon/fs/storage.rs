@@ -206,6 +206,9 @@ pub unsafe extern "C" fn create_directory(path: *const c_char) -> i32 {
     let Some((guest, host)) = save_host_path(path) else {
         return RESULT_PATH_NOT_FOUND;
     };
+    if let Err(r) = before_change(&guest, &host) {
+        return r;
+    }
     if let Err(err) = std::fs::create_dir(&host) {
         log_fs_miss(
             "CreateDirectory",
@@ -223,6 +226,9 @@ pub unsafe extern "C" fn create_file(path: *const c_char, size: i64) -> i32 {
     let Some((guest, host)) = save_host_path(path) else {
         return RESULT_PATH_NOT_FOUND;
     };
+    if let Err(r) = before_change(&guest, &host) {
+        return r;
+    }
     let f = match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&host) {
         Ok(f) => f,
         Err(err) => {
@@ -252,6 +258,9 @@ pub unsafe extern "C" fn delete_file(path: *const c_char) -> i32 {
     let Some((guest, host)) = save_host_path(path) else {
         return RESULT_PATH_NOT_FOUND;
     };
+    if let Err(r) = before_change(&guest, &host) {
+        return r;
+    }
     if let Err(err) = std::fs::remove_file(&host) {
         return errno_to_result(&err);
     }
@@ -268,6 +277,9 @@ pub unsafe extern "C" fn delete_directory_recursively(path: *const c_char) -> i3
     // which must never go.
     if is_mount_root(&guest) {
         return clean_directory_recursively(path);
+    }
+    if let Err(r) = before_change(&guest, &host) {
+        return r;
     }
     match std::fs::remove_dir_all(&host) {
         Ok(_) => {
@@ -298,6 +310,9 @@ pub unsafe extern "C" fn clean_directory_recursively(path: *const c_char) -> i32
             continue;
         }
         let p = e.path();
+        if let Err(r) = before_change(&guest, &p) {
+            return r;
+        }
         let r = if p.is_dir() {
             std::fs::remove_dir_all(&p)
         } else {
@@ -431,10 +446,13 @@ pub unsafe extern "C" fn rename_directory(old_path: *const c_char, new_path: *co
 /// RenameFile / RenameDirectory as Horizon has them: the source must be an entry of that kind (else PathNotFound) and
 /// the destination must not exist (PathAlreadyExists). The host's rename would replace an existing file instead.
 unsafe fn rename(old_path: *const c_char, new_path: *const c_char, dir: bool) -> i32 {
-    let (Some((_, from)), Some((_, to))) = (save_host_path(old_path), save_host_path(new_path))
+    let (Some((from_guest, from)), Some((to_guest, to))) = (save_host_path(old_path), save_host_path(new_path))
     else {
         return RESULT_PATH_NOT_FOUND;
     };
+    if let Err(r) = before_change(&from_guest, &from).and_then(|()| before_change(&to_guest, &to)) {
+        return r;
+    }
     rename_host(&from, &to, dir)
 }
 
@@ -469,6 +487,9 @@ pub unsafe extern "C" fn delete_directory(path: *const c_char) -> i32 {
             }
             Err(e) => errno_to_result(&e),
         };
+    }
+    if let Err(r) = before_change(&guest, &host) {
+        return r;
     }
     let r = delete_directory_host(&host);
     if r == 0 {

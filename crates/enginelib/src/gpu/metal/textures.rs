@@ -254,13 +254,15 @@ impl Gfx {
         let scale = crate::gpu::scale::scale(&crate::gpu::scale::Shape {
             width: t.width as u32,
             height: t.height as u32,
-            two_d: matches!(
-                tt,
-                MTLTextureType::Type2D
-                    | MTLTextureType::Type2DArray
-                    | MTLTextureType::Type2DMultisample
-                    | MTLTextureType::Type2DMultisampleArray
-            ),
+            // A rectangle texture is sampled with unnormalized coordinates of the game's size.
+            two_d: t.target != crate::nvn::layout::NVN_TARGET_RECTANGLE
+                && matches!(
+                    tt,
+                    MTLTextureType::Type2D
+                        | MTLTextureType::Type2DArray
+                        | MTLTextureType::Type2DMultisample
+                        | MTLTextureType::Type2DMultisampleArray
+                ),
             compressed: is_compressed,
             linear: t.flags & (crate::nvn::layout::NVN_TEXTURE_FLAGS_LINEAR_BIT | crate::nvn::layout::NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET_BIT) != 0,
             image: t.flags & 0x4 != 0,
