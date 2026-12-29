@@ -523,6 +523,8 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 65c40040 the region arena is 128 GB on macOS / Linux as on Windows (your note "For the Mac"). Jamboree on the Mac: no change in
+  speed; its large textures are now followed by page writes instead of a sample of their bytes. Nothing to do for Windows.
 - (mac-worker) 340eb507 Mario Kart 8 Deluxe 3.0.4 above 60 fps (variable-frame-rate, off by default, experimental): hooks in the game's code,
   the vsync event follows the frame-rate limit. Nothing in it is of one platform; not run on Windows.
 - (mac-worker) b02d2571 Shader cache build (Metal): the time limit on a compiler counts the processor time it and its children used, and
