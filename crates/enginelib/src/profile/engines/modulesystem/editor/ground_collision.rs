@@ -5,12 +5,15 @@
 // once while the world is frozen and has none.
 
 use super::bphsc;
-use super::height_edit::{Changed, HeightEdit};
+use super::ground_materials::{self, usage, Entry, Palette, Shipped};
+use super::height_edit::{Changed, HeightEdit, Place};
+use super::material_edit::{MaterialEdit, Painted};
 use super::mesh_refine::Triangles;
+use crate::profile::engines::modulesystem::terrain::material_map_resource::Texel;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp_mesh_shape_build;
-use crate::profile::libs::hknp_mesh_shape_file::shape_file_with;
+use crate::profile::libs::hknp_mesh_shape_file::{materials, shape_file_with};
 use crate::profile::libs::hknp_shape::HknpShape;
 use crate::profile::libs::hknp_world::HknpWorld;
 use crate::profile::libs::phive_static_compound::{self, ground_mesh, StaticCompoundSet};
@@ -82,12 +85,17 @@ const OFF: f32 = 0.045;
 /// The shortest that a triangle's longest side is in the games' ground collision, in metres.
 const SHORTEST: f32 = 1.0;
 
-/// The ground of a section, whose corner is `corner`, with what `changed` adds: finer than `ground` where moving its vertices
-/// would leave out some of that.
-fn edited(ground: &Triangles, corner: [f32; 2], changed: &Changed) -> Triangles {
+/// The ground of a section, whose corner is `corner`, with what `changed` adds and the physics materials `painted` gives (see
+/// `ground_materials`): finer than `ground` where moving its vertices would leave out some of the height, and along the border
+/// of the paint.
+fn edited(ground: &Triangles, corner: [f32; 2], changed: &Changed, painted: Option<&Painted>) -> Triangles {
     let mut out = ground.clone();
     let place = |v: [f32; 3]| [corner[0] + v[0], corner[1] + v[2]];
-    out.refine(|t| Triangles::longest_side(t) > SHORTEST && changed.bends_in(t.map(place), OFF));
+    out.refine(|t| {
+        let long = Triangles::longest_side(t);
+        let corners = t.map(place);
+        (long > SHORTEST && changed.bends_in(corners, OFF)) || painted.is_some_and(|p| long > p.spacing() && p.mixed(corners))
+    });
     for v in &mut out.vertices {
         let [x, z] = place(*v);
         v[1] += changed.at(x, z);
@@ -116,12 +124,17 @@ pub struct GroundCollision {
     edits: usize,
     /// What is wrong with a section's ground since the last change, by its file.
     problems: BTreeMap<String, String>,
+    /// The ground of the files as the game ships it (by RomFS path, ".zs"; none where a file has none), and the material tiles
+    /// as it ships them.
+    shipped: HashMap<String, Option<Shipped>>,
+    tiles: HashMap<Place, Vec<Texel>>,
 }
 
 impl GroundCollision {
     /// Brings the loaded sections' ground up to `edit`: after a change, and where the game has loaded a section since.
-    pub fn keep(&mut self, edit: &HeightEdit) -> Result<(), String> {
-        if edit.edits() == 0 {
+    pub fn keep(&mut self, edit: &HeightEdit, paint: &MaterialEdit) -> Result<(), String> {
+        let edits = edit.edits() + paint.edits();
+        if edits == 0 {
             return Ok(());
         }
         let world = PhiveSystem::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
@@ -130,11 +143,11 @@ impl GroundCollision {
             apply(world);
         }
         let mut ids = loaded();
-        if self.edits == edit.edits() && self.done == ids {
+        if self.edits == edits && self.done == ids {
             return Ok(());
         }
         let field = phive_static_compound::field().ok_or("the game's current field is not known")?;
-        if self.edits != edit.edits() {
+        if self.edits != edits {
             self.done.clear();
             self.problems.clear();
         }
@@ -152,8 +165,8 @@ impl GroundCollision {
             // SAFETY: the loaded file, found readable, which nothing writes.
             let file = unsafe { std::slice::from_raw_parts(base as *const u8, size) };
             // One section's error is no other's.
-            match self.shape(file, &path, &field, edit) {
-                Ok(Some((mesh, made))) => {
+            match self.shape(file, &path, &field, edit, paint, None) {
+                Ok(Some((mesh, made, _))) => {
                     // One not taken up yet is of an earlier edit.
                     let (old, rest) = std::mem::take(&mut shapes.changes).into_iter().partition(|c| c.set == *id);
                     shapes.changes = rest;
@@ -169,26 +182,71 @@ impl GroundCollision {
         if !shapes.changes.is_empty() {
             world.before_next_step(apply);
         }
-        (self.edits, self.done) = (edit.edits(), ids);
+        (self.edits, self.done) = (edits, ids);
         Ok(())
     }
 
-    /// The shape of a file's ground with the edits (none where it has none now), and where the file has its own; None where no
-    /// edit has touched it.
-    fn shape(&mut self, file: &[u8], path: &str, field: &str, edit: &HeightEdit) -> Result<Option<(usize, Option<HknpShape>)>, String> {
+    /// The shape of a file's ground with the edits (none where it has none now), where the file has its own, and the entries
+    /// its materials need where they are more than it has (`donors` gives the entry to add for a physics material it lacks, where
+    /// entries can be added); None where no edit has touched it.
+    #[allow(clippy::type_complexity)]
+    fn shape(
+        &mut self,
+        file: &[u8],
+        path: &str,
+        field: &str,
+        edit: &HeightEdit,
+        paint: &MaterialEdit,
+        donors: Option<&HashMap<u32, Entry>>,
+    ) -> Result<Option<(usize, Option<HknpShape>, Option<Vec<Entry>>)>, String> {
         let Some((at, corner, size)) = ground_mesh(file) else { return Ok(None) };
-        let changed = edit.changed_in(field, [corner[0], corner[1], corner[0] + size[0], corner[1] + size[1]])?;
-        if changed.is_empty() && !self.grounds.contains_key(path) {
+        let area = [corner[0], corner[1], corner[0] + size[0], corner[1] + size[1]];
+        let changed = edit.changed_in(field, area)?;
+        let painted = paint.painted_in(field, area, &mut self.tiles)?;
+        if changed.is_empty() && painted.is_empty() && !self.grounds.contains_key(path) {
             return Ok(None);
         }
+        let entries = materials(Bphsc::parse(file)?.ground().ok_or("a static compound file has no ground")?)?;
         if !self.grounds.contains_key(path) {
             let (vertices, triangles) = HknpMeshShape::new(file, at).triangles()?;
             self.grounds.insert(path.to_string(), Triangles { vertices, triangles });
         }
         let ground = &self.grounds[path];
-        let now = edited(ground, corner, &changed);
+        let mut now = edited(ground, corner, &changed, Some(&painted).filter(|p| !p.is_empty()));
+        let mut grown = None;
+        if !painted.is_empty() {
+            if !self.shipped.contains_key(path) {
+                let shipped = bphsc::shipped(path)?.map(|f| Shipped::read(&f)).transpose()?.flatten();
+                self.shipped.insert(path.to_string(), shipped);
+            }
+            if let Some(shipped) = &self.shipped[path] {
+                let used = usage(&entries, &ground.triangles);
+                let donor = |m: u32| donors.and_then(|d| d.get(&m).copied());
+                let mut palette = Palette::new(entries.clone(), &used, donors.map(|_| &donor as &dyn Fn(u32) -> Option<Entry>));
+                ground_materials::retag(&mut now, |v| [corner[0] + v[0], corner[1] + v[2]], &|x, z| painted.target(x, z), shipped, &mut palette);
+                grown = (palette.entries.len() > entries.len()).then_some(palette.entries);
+            }
+        }
         let made = (now != *ground).then(|| make(&now)).transpose()?;
-        Ok(Some((at, made)))
+        Ok(Some((at, made, grown)))
+    }
+
+    /// For each physics material, the entry the loaded sections use most for it.
+    fn donors(&self) -> HashMap<u32, Entry> {
+        let mut best: HashMap<u32, (usize, Entry)> = HashMap::new();
+        for id in loaded() {
+            let Some((base, size)) = id.2.filter(|&(b, s)| crate::guest::memory::all_readable(b, s as u64)) else { continue };
+            // SAFETY: the loaded file, found readable, which nothing writes.
+            let file = unsafe { std::slice::from_raw_parts(base as *const u8, size) };
+            let Ok(Some(ground)) = Shipped::read(file) else { continue };
+            for (entry, count) in ground.usage {
+                let at = best.entry(ground_materials::material_of(&entry)).or_insert((0, entry));
+                if count > at.0 {
+                    *at = (count, entry);
+                }
+            }
+        }
+        best.into_iter().map(|(m, (_, e))| (m, e)).collect()
     }
 
     /// What to tell of the ground's collision, if something is wrong with it.
@@ -197,16 +255,17 @@ impl GroundCollision {
     }
 
     /// Adds to `staged` the files of the sections with edited ground, loaded or not.
-    pub fn stage(&mut self, staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> Result<(), String> {
+    pub fn stage(&mut self, staged: &mut ModBuilder, project: &Project, edit: &HeightEdit, paint: &MaterialEdit) -> Result<(), String> {
         let mut files: Vec<(String, String)> = Vec::new();
-        for (field, area) in edit.areas() {
+        let donors = self.donors();
+        for (field, area) in edit.areas().into_iter().chain(paint.areas()) {
             files.extend(phive_static_compound::section_files(&field, area).into_iter().map(|path| (field.clone(), path)));
         }
         files.sort();
         files.dedup();
         for (field, path) in files {
             let Some((was, dictionary)) = bphsc::source(staged, project, &path)? else { continue };
-            let Some((_, made)) = self.shape(&was, &path, &field, edit)? else { continue };
+            let Some((_, made, entries)) = self.shape(&was, &path, &field, edit, paint, Some(&donors))? else { continue };
             let mut file = Bphsc::parse(&was)?;
             if !self.parts.contains_key(&path) {
                 self.parts.insert(path.clone(), file.ground().ok_or("a static compound file has no ground")?.to_vec());
@@ -216,7 +275,7 @@ impl GroundCollision {
             let ground = match made {
                 Some(shape) => {
                     let ground = hknp_mesh_shape_build::bytes(shape).ok_or_else(|| "the made collision mesh cannot be read".to_string());
-                    let ground = ground.and_then(|bytes| shape_file_with(part, &HknpMeshShape::new(bytes, 0)));
+                    let ground = ground.and_then(|bytes| shape_file_with(part, &HknpMeshShape::new(bytes, 0), entries.as_deref()));
                     shape.release();
                     ground?
                 }

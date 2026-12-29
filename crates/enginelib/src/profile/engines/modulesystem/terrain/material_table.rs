@@ -2,6 +2,8 @@
 // of the material texture arrays it is drawn from, the texture scale and an average colour.
 
 use crate::horizon::fs::romfs::resolve_to_file;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 /// One material.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,9 +60,16 @@ impl MaterialTable {
     }
 
     /// The table of the running game's `field` ("MainField").
-    pub fn of_field(field: &str) -> Result<Self, String> {
+    pub fn of_field(field: &str) -> Result<Arc<Self>, String> {
+        static READ: Mutex<BTreeMap<String, Arc<MaterialTable>>> = Mutex::new(BTreeMap::new());
+        let mut read = READ.lock().unwrap();
+        if let Some(table) = read.get(field) {
+            return Ok(table.clone());
+        }
         let path = resolve_to_file(&format!("TerrainArc/{field}.tscb")).ok_or_else(|| format!("the terrain scene file of {field} was not found"))?;
-        Self::parse(&std::fs::read(path).map_err(|e| e.to_string())?)
+        let table = Arc::new(Self::parse(&std::fs::read(path).map_err(|e| e.to_string())?)?);
+        read.insert(field.to_string(), table.clone());
+        Ok(table)
     }
 }
 

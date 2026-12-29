@@ -41,10 +41,19 @@ pub fn source(staged: &ModBuilder, project: &Project, path: &str) -> Result<Opti
     if let Some(file) = project.saved_source(staged, path) {
         return Ok(Some((file, dictionary)));
     }
-    let Ok(z) = std::fs::read(project.romfs.join(path)) else { return Ok(None) };
+    Ok(shipped_in(&project.romfs, path, &dictionary)?.map(|file| (file, dictionary)))
+}
+
+/// The static compound file `path` (RomFS, ".zs") as the game ships it, whatever mods change. None if it has none.
+pub fn shipped(path: &str) -> Result<Option<Vec<u8>>, String> {
+    shipped_in(crate::game::romfs(), path, &dictionary()?)
+}
+
+fn shipped_in(romfs: &std::path::Path, path: &str, dictionary: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let Ok(z) = std::fs::read(romfs.join(path)) else { return Ok(None) };
     let size = zstd::zstd_safe::get_frame_content_size(&z).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))?;
-    let file = zstd::bulk::Decompressor::with_dictionary(&dictionary).and_then(|mut d| d.decompress(&z, size as usize)).map_err(|e| format!("{path}: {e}"))?;
-    Ok(Some((file, dictionary)))
+    let file = zstd::bulk::Decompressor::with_dictionary(dictionary).and_then(|mut d| d.decompress(&z, size as usize)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Some(file))
 }
 
 fn dictionary() -> Result<Vec<u8>, String> {
