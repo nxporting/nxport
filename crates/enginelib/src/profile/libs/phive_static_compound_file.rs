@@ -711,6 +711,49 @@ mod tests {
         eprintln!("{removed} removals ({dropped} dropped a body), {copied} copies, {moved} moves, all consistent");
     }
 
+    /// A file whose ground part (the nested file in a raw section) is longer, as a saved terrain leaves it, still takes
+    /// moves, removals and copies as data, and keeps that part byte for byte.
+    #[test]
+    fn edits_keep_a_longer_ground_part() {
+        let Some(files) = shipped() else { return };
+        let mut checked = 0;
+        for path in files.iter().step_by(4) {
+            let bytes = std::fs::read(path).unwrap();
+            let mut file = Bphsc::parse(&bytes).unwrap();
+            let entries = file.entries().unwrap();
+            let Some(first) = (0..entries.len()).find(|&e| entries[e].records() > 0) else { continue };
+            let Some(at) = file.sections.iter().position(|s| matches!(s, Section::Raw(b) if b.starts_with(b"Phive\0"))) else { continue };
+            let Section::Raw(ground) = &mut file.sections[at] else { unreachable!() };
+            ground.extend((0..4096 + 48).map(|i| (i * 7) as u8));
+            let ground = ground.clone();
+            let file = Bphsc::parse(&file.write()).unwrap();
+            assert!(file.write().len() > bytes.len());
+            let t = entries[first].hash;
+            let mut moved = file.clone();
+            assert!(moved.replace_placed(t, |_, i| {
+                let mut n = *i;
+                let p = i.translation();
+                n.set_place(i.rotation(), [p[0], p[1] + 2.0, p[2]], i.scale());
+                n
+            })
+            .unwrap());
+            let mut removed = file.clone();
+            assert!(removed.remove_entry(t).unwrap());
+            let mut copied = file.clone();
+            copied.copy_entry(t, 0x1234_5678_9abc_def0, entries[first].second_hash, |_, i| *i).unwrap();
+            for f in [moved, removed, copied] {
+                let f = Bphsc::parse(&f.write()).unwrap();
+                consistent(&f).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let Some(Section::Raw(g)) = f.sections.iter().find(|s| matches!(s, Section::Raw(b) if b.starts_with(b"Phive\0"))) else {
+                    panic!("{}: the ground part is gone", path.display())
+                };
+                assert!(*g == ground, "{}: the ground part changed", path.display());
+            }
+            checked += 1;
+        }
+        eprintln!("{checked} files with a longer ground part take moves, removals and copies");
+    }
+
     trait TapShape {
         fn tap_shape(self, like: Instance) -> Instance;
     }

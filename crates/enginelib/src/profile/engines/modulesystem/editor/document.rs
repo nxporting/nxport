@@ -856,8 +856,42 @@ impl Document {
             .filter_map(|(&hash, i)| Some(super::bphsc::Moved { hash, entry: i.entry.as_ref()?, from: i.saved, to: i.now }))
             .collect();
         super::bphsc::stage(staged, project, &moved)?;
+        self.stage_baked(staged, project)?;
         super::sculpt::stage(staged, project)?;
         Ok(())
+    }
+
+    /// Entries removed or added since the last save, in the section collision files that bake the objects of the types the game
+    /// draws only: removed ones lose their collision, added ones (copies of an entry with it, or of the same actor type) get it.
+    fn stage_baked(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
+        let removed: Vec<super::bphsc::Removed> = self
+            .items
+            .iter()
+            .filter(|(_, i)| i.exists_saved && !i.exists_now)
+            .filter_map(|(&hash, i)| Some(super::bphsc::Removed { hash, entry: i.entry.as_ref()? }))
+            .collect();
+        let mut added = Vec::new();
+        for (&hash, i) in self.items.iter().filter(|(_, i)| !i.exists_saved && i.exists_now) {
+            let Some(entry) = i.entry.as_ref() else { continue };
+            // Entries of the same actor type in the map file, the original of a copy first.
+            let mut templates: Vec<(u64, Transform)> = Vec::new();
+            if let Some(from) = i.copy_of.and_then(|h| self.items.get(&h).map(|t| (h, t))) {
+                templates.push((from.0, from.1.saved));
+            }
+            let gyaml = i.new_type.clone().or_else(|| i.copy_of.and_then(|h| self.area(&entry.file).ok().and_then(|a| a.entries.get(&h)).map(|e| e.gyaml.clone())));
+            if let Some(gyaml) = gyaml {
+                for (&h, t) in self.items.iter().filter(|(&h, t)| h != hash && t.exists_saved && t.entry.as_ref().is_some_and(|e| e.file == entry.file)) {
+                    if self.area(&entry.file).ok().and_then(|a| a.entries.get(&h)).is_some_and(|e| e.gyaml == gyaml) && !templates.iter().any(|x| x.0 == h) {
+                        templates.push((h, t.saved));
+                    }
+                }
+            }
+            if !templates.is_empty() {
+                added.push(super::bphsc::Added { hash, entry, templates, to: i.now, second_hash: i.new_type.as_ref().map(|_| 0) });
+            }
+        }
+        // Those without collision made keep the bodies made for them at load.
+        super::bphsc::stage_changes(staged, project, &removed, &added).map(drop)
     }
 
     /// Whether something changed since the last call, but for a drag that goes on.

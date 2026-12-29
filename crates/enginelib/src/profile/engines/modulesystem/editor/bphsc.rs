@@ -5,9 +5,10 @@
 
 use super::objects::{rotation_matrix, MapEntry, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{zs_dic, Handle};
+use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic, Handle};
 use crate::profile::libs::hknp_compound_shape;
-use crate::profile::libs::phive_static_compound::{StaticCompoundFile, StaticCompoundSet};
+use crate::profile::libs::phive_static_compound::{section_files, StaticCompoundFile, StaticCompoundSet};
+use crate::profile::libs::phive_static_compound_file::Bphsc;
 use std::collections::BTreeMap;
 
 /// The game's dictionaries, and the one its static compound files are compressed with.
@@ -88,6 +89,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     let Some(shape_at) = hknp_compound_shape::AT.get() else { return Ok(()) };
     // By set: its loaded file, the path the game loaded it from (".zs"), and the instance records to take over (address).
     let mut sets: BTreeMap<u64, ((u64, usize), String, Vec<u64>)> = BTreeMap::new();
+    // Moves whose file the mod has made another size since the game loaded it: the file is edited as data.
+    let mut later: Vec<&Moved> = Vec::new();
     // Entries with no set loaded: their collision, if they have any, is moved in their file.
     let mut unloaded = Vec::new();
     for m in moved {
@@ -101,7 +104,12 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         let file = set.loaded_file().ok_or_else(|| format!("the collision file of entry {hash:#x} was not found in memory"))?;
         let instances = set.entry_instances(index);
         let path = set.path().ok_or_else(|| format!("the game has no record of the file of entry {hash:#x}'s collision"))?;
-        let set = sets.entry(set.0).or_insert_with(|| (file, format!("{path}.zs"), Vec::new()));
+        let path = format!("{path}.zs");
+        if base_of(staged, project, &path, &dictionary()?, file.1).is_none() {
+            later.push(m);
+            continue;
+        }
+        let set = sets.entry(set.0).or_insert_with(|| (file, path, Vec::new()));
         for (shape, id) in instances {
             let r = shape.instance(id).ok_or_else(|| format!("entry {hash:#x}: instance {id} not found"))?;
             if r < file.0 || r + shape_at.instance_size > file.0 + file.1 as u64 {
@@ -110,7 +118,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
             set.2.push(r);
         }
     }
-    if sets.is_empty() && unloaded.is_empty() {
+    if sets.is_empty() && unloaded.is_empty() && later.is_empty() {
         return Ok(());
     }
     let dictionary = dictionary()?;
@@ -127,13 +135,190 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         }
         put(staged, &path, file, &dictionary)?;
     }
-    stage_unloaded(staged, project, &dictionary, &unloaded)
+    stage_unloaded(staged, project, &dictionary, &unloaded, &mut later)?;
+    stage_moved_as_data(staged, project, &dictionary, &later)
 }
 
 /// The compressed file and what it is made from, into `staged`.
 pub fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
     staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&file, dictionary, zs_dic::LEVEL)?);
     staged.set_source(path, file);
+    Ok(())
+}
+
+/// A map entry the mod has taken out.
+pub struct Removed<'a> {
+    pub hash: u64,
+    pub entry: &'a MapEntry,
+}
+
+/// A map entry the mod added: an entry that has the collision wanted (`templates`, tried in order, with where each is
+/// placed in the file), the place of the new one, and the second hash the file keeps beside the hash (the template's if None).
+pub struct Added<'a> {
+    pub hash: u64,
+    pub entry: &'a MapEntry,
+    pub templates: Vec<(u64, Transform)>,
+    pub to: Transform,
+    pub second_hash: Option<u32>,
+}
+
+/// The collision files of `map_file` as data, each read once from what the mod has made of it, else the game's.
+struct Files<'a> {
+    staged: &'a ModBuilder,
+    project: &'a Project,
+    dictionary: Vec<u8>,
+    read: BTreeMap<String, Option<Bphsc>>,
+    changed: Vec<String>,
+}
+
+impl<'a> Files<'a> {
+    fn new(staged: &'a ModBuilder, project: &'a Project) -> Result<Self, String> {
+        Ok(Files { staged, project, dictionary: dictionary()?, read: BTreeMap::new(), changed: Vec::new() })
+    }
+
+    fn get(&mut self, path: &str) -> Result<Option<&mut Bphsc>, String> {
+        if !self.read.contains_key(path) {
+            let file = match source(self.staged, self.project, path)? {
+                Some((bytes, _)) => Some(Bphsc::parse(&bytes).map_err(|e| format!("{path}: {e}"))?),
+                None => None,
+            };
+            self.read.insert(path.to_string(), file);
+        }
+        Ok(self.read.get_mut(path).and_then(Option::as_mut))
+    }
+
+    /// The first of `paths` that has an entry of `hash` with collision.
+    fn holding(&mut self, paths: &[String], hash: u64) -> Result<Option<String>, String> {
+        for path in paths {
+            let Some(file) = self.get(path)? else { continue };
+            if let Some(e) = file.entry_of(hash)? {
+                if !file.placed(e)?.is_empty() {
+                    return Ok(Some(path.clone()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The files that changed, written, and the dictionary they are compressed with.
+    fn finish(mut self) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+        self.changed.sort();
+        self.changed.dedup();
+        let out = self.changed.iter().map(|p| (p.clone(), self.read[p].as_ref().expect("changed").write())).collect();
+        (out, self.dictionary)
+    }
+}
+
+/// An instance carried with its entry as the entry's place went from `from` to `to`.
+fn carry(from: &Transform, to: &Transform) -> impl Fn(usize, &crate::profile::libs::hknp_compound_data::Instance) -> crate::profile::libs::hknp_compound_data::Instance {
+    let (from, to) = ((from.position, rotation_matrix(from.rotation)), (to.position, rotation_matrix(to.rotation)));
+    move |_, i| {
+        let saved = hknp_compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() };
+        let t = crate::profile::engines::modulesystem::pre_actor::carried(&saved, from, to);
+        let mut n = *i;
+        n.set_place(t.rotation, t.translation, t.scale);
+        n
+    }
+}
+
+/// Moves whose entries are carried in the files as data: the instance the mod has, carried as the entry moved.
+fn stage_moved_as_data(staged: &mut ModBuilder, project: &Project, _dictionary: &[u8], moved: &[&Moved]) -> Result<(), String> {
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let mut files = Files::new(staged, project)?;
+    let dictionary = files.dictionary.clone();
+    for m in moved {
+        let paths = candidates(&m.entry.file);
+        let Some(path) = files.holding(&paths, m.hash)? else { continue };
+        files.get(&path)?.expect("read").replace_placed(m.hash, carry(&m.from, &m.to))?;
+        files.changed.push(path);
+    }
+    for (path, bytes) in files.finish().0 {
+        let size = bytes.len();
+        put(staged, &path, bytes, &dictionary)?;
+        raise_room(staged, project, &path, size)?;
+    }
+    Ok(())
+}
+
+/// Takes the collision of entries removed from their map files out of the section's collision file, and puts that of entries
+/// added (a copy of an entry that has it, in the file of the section they are placed in) in. The game then loads the
+/// section with them: nothing else makes bodies for them (saved_additions). Returns the added entries whose collision could
+/// not be made, which keep the bodies made for them at load.
+pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Removed], added: &[Added]) -> Result<Vec<u64>, String> {
+    if removed.is_empty() && added.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut files = Files::new(staged, project)?;
+    for r in removed {
+        let paths = candidates(&r.entry.file);
+        if let Some(path) = files.holding(&paths, r.hash)? {
+            files.get(&path)?.expect("read").remove_entry(r.hash)?;
+            files.changed.push(path);
+        }
+    }
+    let mut left = Vec::new();
+    for a in added {
+        let paths = candidates(&a.entry.file);
+        let at = a.to.position;
+        // The file of the section it is placed in, among the ones its map file has.
+        let target = match paths.len() {
+            1 => paths.clone(),
+            _ => {
+                let field = paths[0].split('/').nth(2).unwrap_or_default();
+                let wanted = section_files(field, [at[0], at[2], at[0], at[2]]);
+                paths.iter().filter(|p| wanted.contains(p)).cloned().collect()
+            }
+        };
+        let mut done = false;
+        for path in target {
+            let Some(file) = files.get(&path)? else { continue };
+            for (template, from) in &a.templates {
+                let Some(e) = file.entry_of(*template)?.filter(|&e| file.placed(e).is_ok_and(|p| !p.is_empty())) else { continue };
+                let second = a.second_hash.unwrap_or(file.entries()?[e].second_hash);
+                file.copy_entry(*template, a.hash, second, carry(from, &a.to))?;
+                done = true;
+                break;
+            }
+            if done {
+                files.changed.push(path);
+                break;
+            }
+        }
+        if !done {
+            left.push(a.hash);
+        }
+    }
+    let (out, dictionary) = files.finish();
+    for (path, bytes) in out {
+        let size = bytes.len();
+        put(staged, &path, bytes, &dictionary)?;
+        raise_room(staged, project, &path, size)?;
+    }
+    Ok(left)
+}
+
+/// Gives the file `path` (RomFS, ".zs") as much room in the resource size table as it had beyond the game's own, now that it is
+/// `size` bytes: the game makes the buffer it loads a file into as large as the table says (keyed by the name without ".zs"),
+/// and fails the load of a larger one. A file the table does not name is left as it is.
+fn raise_room(staged: &mut ModBuilder, project: &Project, path: &str, size: usize) -> Result<(), String> {
+    let key = path.trim_end_matches(".zs");
+    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
+    let bytes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
+    let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
+    let Some(have) = sizes.get(key) else { return Ok(()) };
+    let game = std::fs::read(project.romfs.join(path)).map_err(|e| format!("{path}: {e}"))?;
+    let game_size = zstd::zstd_safe::get_frame_content_size(&game).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))? as u32;
+    let room = have.max((size as u32).saturating_add(have.saturating_sub(game_size)));
+    if room == have {
+        return Ok(());
+    }
+    sizes.set(key, room);
+    let sizes = sizes.write();
+    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
+    staged.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
+    staged.set_source(&table, sizes);
     Ok(())
 }
 
@@ -157,7 +342,7 @@ fn load(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<Loa
 
 /// The collision of entries with no set loaded: each entry is looked up by its hash in its section's files, which the game
 /// loads, and its instances found as a set would find them; each is carried as the entry moved, into the mod's file.
-fn stage_unloaded(staged: &mut ModBuilder, project: &Project, dictionary: &[u8], moved: &[&Moved]) -> Result<(), String> {
+fn stage_unloaded<'a>(staged: &mut ModBuilder, project: &Project, dictionary: &[u8], moved: &[&'a Moved<'a>], later: &mut Vec<&'a Moved<'a>>) -> Result<(), String> {
     let Some(shape_at) = hknp_compound_shape::AT.get() else { return Ok(()) };
     let mut loaded: BTreeMap<String, Option<Loaded>> = BTreeMap::new();
     let mut by_file: BTreeMap<String, Vec<(&Moved, u64)>> = BTreeMap::new();
@@ -181,8 +366,10 @@ fn stage_unloaded(staged: &mut ModBuilder, project: &Project, dictionary: &[u8],
     for (path, entries) in by_file {
         let Some(Loaded { file, .. }) = loaded[&path].as_ref() else { continue };
         let (at, size) = file.loaded_file().ok_or_else(|| format!("{path} is not in memory"))?;
-        let mut out = base_of(staged, project, &path, dictionary, size)
-            .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
+        let Some(mut out) = base_of(staged, project, &path, dictionary, size) else {
+            later.extend(entries.iter().map(|(m, _)| *m));
+            continue;
+        };
         let mut moves = Vec::new();
         for (m, index) in entries {
             let instances = file.entry_instances(index);
