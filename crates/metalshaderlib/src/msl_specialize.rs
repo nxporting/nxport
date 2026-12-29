@@ -579,7 +579,9 @@ pub fn specialize_for(msl: &str, alpha_tested: bool) -> (String, Vec<u32>, Vec<u
                 params += &format!(", {ty} nx_dst{loc}_{k} [[color({loc}), function_constant(out{loc}_dst_{k})]]");
             }
         }
-        msl.insert_str(close, &params);
+        // An entry point without inputs has no parameter for them to follow.
+        let first = msl[..close].trim_end().ends_with('(');
+        msl.insert_str(close, if first { &params[2..] } else { &params });
     }
 
     if is_vertex {
@@ -872,6 +874,19 @@ mod early_tests {
         assert!(v.contains("[[early_fragment_tests]]\nfragment s_x_out ft_s_x(s_x_in in [[stage_in]], device _3& fp_s0 [[buffer(18)]])"));
         assert!(early_variant(&stage("const device _3& fp_s0 [[buffer(18)]]", "return {};")).is_none());
         assert!(early_variant(&stage("float4 gl_FragCoord [[position]]", "discard_fragment();")).is_some());
+    }
+
+    #[test]
+    fn a_colour_output_without_inputs() {
+        let stage = |params: &str| {
+            format!(
+                "#include <metal_stdlib>\n\nusing namespace metal;\n\nstruct s_1_out\n{{\n    uint4 color0 [[color(0)]];\n}};\n\n\
+                 fragment s_1_out s_1({params})\n{{\n    s_1_out out = {{}};\n    out.color0.x = 1u;\n    return out;\n}}\n"
+            )
+        };
+        let entry = |params: &str| specialize(&stage(params)).0.lines().find(|l| l.starts_with("fragment ")).unwrap().to_string();
+        assert!(entry("").contains("s_1(float4 nx_dst0_f"));
+        assert!(entry("float4 p [[position]]").contains("[[position]], float4 nx_dst0_f"));
     }
 
     #[test]
