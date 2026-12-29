@@ -523,6 +523,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 76e9b7e9 Terrain brush: edits stay when the game loads a tile again, the ground's collision follows them (live and saved), Smooth about 380 times faster. guest/memory.rs as_the_game / readable_by_the_game: engine code reading what the GPU may still be writing; empty where the native Metal guard is not built, so on Windows a tile a guard holds may still fail with "a tile's heights could not be read". Please try the brush there
 - (mac-worker) eae82231 AI graphs lay out in layers, left to right, and keep their places over editor / gameplay switches; "Open graph" on an actor's map logic groups; Systems window: game effects, battle tension, vehicle fields. Shared shader translator: INC / DEC atomics wrap at their operand and read the value on every pass, fragment varyings read by a computed index (both change Vulkan's SPIR-V too: run your conformance, scenario image_atomics). Metal only: compute kernels always get the engine's buffer at 17 (sizes, LOD biases). Please check on Vulkan: that kernels with a game cbuf 0 get theirs
 - (mac-worker) 5f042111 Vulkan: 10-10-10-2 integer vertex attributes are repacked as 16-bit ones where the device cannot fetch them (Dev::packed_vertex_integers;
   scenario packed_integer_attributes). 61761b92 image atomics on Metal, with the scenario image_atomics: Vulkan had them, please run it.
