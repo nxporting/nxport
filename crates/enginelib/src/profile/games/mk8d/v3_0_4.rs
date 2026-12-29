@@ -39,7 +39,7 @@ pub struct Counter {
     pub object: u32,
 }
 
-pub static COUNTERS: [Counter; 33] = [
+pub static COUNTERS: [Counter; 30] = [
     Counter { at: 0x172b1c, word: 0x11000508, object: 19 },
     Counter { at: 0x172d80, word: 0x71000508, object: 19 },
     Counter { at: 0x172e4c, word: 0x71000529, object: 19 },
@@ -55,13 +55,10 @@ pub static COUNTERS: [Counter; 33] = [
     Counter { at: 0x17317c, word: 0x71000508, object: 19 },
     Counter { at: 0x1731c8, word: 0x1100054a, object: 19 },
     Counter { at: 0x173284, word: 0x71000508, object: 19 },
-    Counter { at: 0x175e84, word: 0x11000508, object: 19 },
     Counter { at: 0x1762f0, word: 0x11000508, object: 19 },
     Counter { at: 0x1762f8, word: 0x51000508, object: 19 },
     Counter { at: 0x176490, word: 0x7100050a, object: 19 },
-    Counter { at: 0x1769c4, word: 0x11000508, object: 19 },
     Counter { at: 0x1769d0, word: 0x11000508, object: 19 },
-    Counter { at: 0x176aa0, word: 0x11000508, object: 19 },
     Counter { at: 0x176c68, word: 0x11000528, object: 0 },
     Counter { at: 0x176dcc, word: 0x51000508, object: 19 },
     Counter { at: 0x181d00, word: 0x71000508, object: 19 },
