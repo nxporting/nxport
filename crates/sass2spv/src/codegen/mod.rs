@@ -90,6 +90,8 @@ pub struct CodeGenContext<'a> {
 
     pub constant_buffers: HashMap<i32, Inst>,
     pub storage_buffers: HashMap<i32, Inst>,
+    /// Set by instructions::storage_pointer for a storage buffer access: whether its element lies inside the bound size.
+    pub storage_guard: Option<Inst>,
     pub local_memories: HashMap<i32, Inst>,
     pub shared_memories: HashMap<i32, Inst>,
     pub samplers_types: HashMap<SetBindingPair, SamplerType>,
@@ -519,6 +521,7 @@ pub fn generate(
         host,
         constant_buffers: HashMap::new(),
         storage_buffers: HashMap::new(),
+        storage_guard: None,
         local_memories: HashMap::new(),
         shared_memories: HashMap::new(),
         samplers_types: HashMap::new(),

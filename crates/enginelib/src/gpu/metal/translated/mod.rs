@@ -89,6 +89,8 @@ const LOD_BIAS_SLOTS: usize = sass2spv::accessor::LOD_BIAS_SLOTS as usize;
 const BORDER_OFFSET: usize = sass2spv::accessor::BORDER_OFFSET as usize;
 const BORDER_STRIDE: usize = sass2spv::accessor::BORDER_STRIDE as usize;
 /// Bytes of the driver cbuf the engine writes.
+const STORAGE_SIZE_OFFSET: usize = sass2spv::accessor::STORAGE_SIZE_OFFSET as usize;
+const STORAGE_SIZE_SLOTS: usize = sass2spv::accessor::STORAGE_SIZE_SLOTS as usize;
 const DRIVER_CBUF_SIZE: usize = sass2spv::accessor::DRIVER_CBUF_SIZE as usize;
 
 /// The biases of the samplers bound for one stage, by binding slot (f32 bits; 0 where none is bound).
@@ -208,6 +210,8 @@ pub(crate) struct DriverCbKey {
     base_instance: i32,
     sb_descs: Vec<(usize, u64, u64)>,
     limits: [u32; 18],
+    /// The bound size of the storage buffer at each Metal binding (sass2spv STORAGE_SIZE_OFFSET).
+    sb_sizes: [u32; STORAGE_SIZE_SLOTS],
     /// The LOD bias (f32 bits) of the sampler at each binding slot (sass2spv LOD_BIAS_OFFSET).
     lod_bias: [u32; LOD_BIAS_SLOTS],
     /// The emulated sampler borders (sass2spv BORDER_OFFSET).

@@ -124,7 +124,7 @@ impl Gfx {
         };
         // Driver cbuf contents: the dispatch's thread group counts (kernels may index their work by them), then the
         // uniform and storage buffers' descriptors.
-        let mut c0 = vec![0u8; 0x1000];
+        let mut c0 = vec![0u8; DRIVER_CBUF_SIZE];
         for (k, n) in [x, y, z].iter().enumerate() {
             c0[0x200 + 4 * k..0x204 + 4 * k].copy_from_slice(&n.to_le_bytes());
         }
@@ -221,8 +221,37 @@ impl Gfx {
                 }
             }
         }
+        // Each storage buffer's descriptor (address, size) and its bound size in the driver cbuf (see STORAGE_SIZE_OFFSET).
+        let sb_descs: Vec<Option<(u64, u64)>> = cached
+            .sbuffers
+            .iter()
+            .map(|&(_binding, _slot, cb_slot, cb_off)| {
+                let byte = cb_off as usize * 4;
+                if cb_slot == 0 && byte + 12 <= c0.len() {
+                    let a = u64::from_le_bytes(c0[byte..byte + 8].try_into().unwrap());
+                    let sz = u32::from_le_bytes(c0[byte + 8..byte + 12].try_into().unwrap()) as u64;
+                    Some((a, sz))
+                } else if cb_slot >= 3 {
+                    st.uniform_buffers.get(&(STAGE_COMPUTE, cb_slot as i32 - 3)).copied().and_then(|(ua, usz)| {
+                        (ua > 0x10000 && byte + 12 <= usz).then(|| {
+                            let a = std::ptr::read_unaligned((ua as usize + byte) as *const u64);
+                            (a, user_sb_size(a))
+                        })
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for (&(binding, ..), desc) in cached.sbuffers.iter().zip(&sb_descs) {
+            if let (Some((a, sz)), Some(w)) = (desc, c0.get_mut(STORAGE_SIZE_OFFSET + binding as usize * 4..).and_then(|w| w.get_mut(..4))) {
+                if *a > 0x10000 && binding < STORAGE_SIZE_SLOTS as _ {
+                    w.copy_from_slice(&((*sz).min(u32::MAX as u64) as u32).to_le_bytes());
+                }
+            }
+        }
         // Bound size of each constant buffer the kernel reads, in the driver cbuf (see CBUF_LIMITS_OFFSET).
-        if c0.len() >= CBUF_LIMITS_OFFSET + 18 * 4 {
+        {
             for b in 0..18usize {
                 let l = match cached
                     .cbuffers
@@ -230,7 +259,7 @@ impl Gfx {
                     .find(|c| c.0 as usize == b)
                     .map(|c| c.1)
                 {
-                    Some(0) => cbuf_limit(c0.len()),
+                    Some(0) => cbuf_limit(0x1000),
                     Some(n) if n >= 3 => st
                         .uniform_buffers
                         .get(&(STAGE_COMPUTE, n as i32 - 3))
@@ -310,25 +339,8 @@ impl Gfx {
             st.issuer
                 .push(super::issuer::Op::CBuf(buf, off, binding as usize));
         }
-        for &(binding, _slot, cb_slot, cb_off) in &cached.sbuffers {
+        for (&(binding, _slot, cb_slot, cb_off), &desc) in cached.sbuffers.iter().zip(&sb_descs) {
             let byte = cb_off as usize * 4;
-            let desc = if cb_slot == 0 && byte + 12 <= c0.len() {
-                let a = u64::from_le_bytes(c0[byte..byte + 8].try_into().unwrap());
-                let sz = u32::from_le_bytes(c0[byte + 8..byte + 12].try_into().unwrap()) as u64;
-                Some((a, sz))
-            } else if cb_slot >= 3 {
-                st.uniform_buffers
-                    .get(&(STAGE_COMPUTE, cb_slot as i32 - 3))
-                    .copied()
-                    .and_then(|(ua, usz)| {
-                        (ua > 0x10000 && byte + 12 <= usz).then(|| {
-                            let a = std::ptr::read_unaligned((ua as usize + byte) as *const u64);
-                            (a, user_sb_size(a))
-                        })
-                    })
-            } else {
-                None
-            };
             // Storage buffers the shader never writes are GPU reads (write tracking and the early-fence guard keep them).
             let ro = cached.sb_readonly.contains(&binding);
             let bound = desc.and_then(|(a, sz)| {
