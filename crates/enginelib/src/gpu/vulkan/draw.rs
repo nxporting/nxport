@@ -783,12 +783,23 @@ impl Ctx {
             self.fb_dirty = None;
         }
         let mut j = self.rec.job();
-        self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
-        if let Some((gd, gc, k)) = gs {
-            self.stage_writes((gd, k), gd, gc, 4, &call, base_instance, &mut j.w);
-        }
-        if let Some((fd, fc, k)) = fs {
-            self.stage_writes((fd, k), fd, fc, 1, &call, base_instance, &mut j.w);
+        // A binding that overlaps part of an earlier one merges their slots (shadow.rs): the ones resolved before it name
+        // a slot that was folded away, so the draw resolves again, now that every range is inside one slot.
+        loop {
+            let merges = self.shadows.merges;
+            j.w.buffers.clear();
+            j.w.images.clear();
+            j.w.texels.clear();
+            self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
+            if let Some((gd, gc, k)) = gs {
+                self.stage_writes((gd, k), gd, gc, 4, &call, base_instance, &mut j.w);
+            }
+            if let Some((fd, fc, k)) = fs {
+                self.stage_writes((fd, k), fd, fc, 1, &call, base_instance, &mut j.w);
+            }
+            if self.shadows.merges == merges {
+                break;
+            }
         }
         let storage = j.w.buffers.iter().filter(|b| b.1 == vk::DescriptorType::STORAGE_BUFFER).count() as u64;
         // A feedback copy ended the pass: it resumes (loading what was rendered).
@@ -984,7 +995,16 @@ impl Ctx {
             crate::gpu::history::journal_fmt(format_args!("vertex-only draw s_{:016x} {count} x{instances}", vstage.known.full));
         }
         let mut j = self.rec.job();
-        self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
+        loop {
+            let merges = self.shadows.merges;
+            j.w.buffers.clear();
+            j.w.images.clear();
+            j.w.texels.clear();
+            self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
+            if self.shadows.merges == merges {
+                break;
+            }
+        }
         self.barrier();
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: 1, height: 1 } };
         self.rec.cmd(move |d, cb| {
@@ -1150,7 +1170,16 @@ impl Ctx {
         let mut j = self.rec.job();
         self.dispatch_size = [x, y, z];
         self.dispatch_counts = counts.map(|i| (i.buffer, i.offset));
-        self.stage_writes((data, content), data, control, 5, &Draw::Arrays { first: 0, count: 0 }, 0, &mut j.w);
+        loop {
+            let merges = self.shadows.merges;
+            j.w.buffers.clear();
+            j.w.images.clear();
+            j.w.texels.clear();
+            self.stage_writes((data, content), data, control, 5, &Draw::Arrays { first: 0, count: 0 }, 0, &mut j.w);
+            if self.shadows.merges == merges {
+                break;
+            }
+        }
         let s = &self.stages[&(data, content)];
         let (set_layout, full) = (s.set_layout, s.known.full);
         self.rec.op(record::Op::Pipeline(vk::PipelineBindPoint::COMPUTE, pipe));
