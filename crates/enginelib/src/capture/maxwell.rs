@@ -144,6 +144,11 @@ pub fn suatom_cas_2d(rd: u64, ra: u64, rb: u64, handle: u64) -> u64 {
     (0xEA << 56) | (3 << 54) | (6 << 51) | (handle << 36) | (DIM_2D << 33) | (7 << 30) | (rb << 20) | PT | (ra << 8) | rd
 }
 
+/// ATOMS.<op> Rd, [Ra], Rb (32-bit, shared memory): the old value into Rd.
+pub fn atoms(op: u64, rd: u64, ra: u64, rb: u64) -> u64 {
+    (0xEC << 56) | (op << 52) | (rb << 20) | PT | (ra << 8) | rd
+}
+
 /// SUST.P.2D image(Ra, Ra+1) = Rs.. (the components of `mask`, one register each).
 pub fn sust_2d(rs: u64, ra: u64, mask: u64, handle: u64) -> u64 {
     (0x1D65 << 51) | (handle << 36) | (DIM_2D << 33) | (mask << 20) | PT | (ra << 8) | rs
@@ -291,6 +296,27 @@ mod tests {
         }
         let m = compute_msl(&[s2r(0, SR_TID_X), mov32i(1, 3), mov32i(2, 6), mov32i(3, 30), suatom_cas_2d(4, 0, 2, image), exit()]);
         assert!(m.contains("atomic_compare_exchange_weak"), "{m}");
+    }
+
+    #[test]
+    fn wrapping_increment_and_decrement() {
+        let image = IMAGE_HANDLE;
+        for op in [ATOM_INC, ATOM_DEC] {
+            let code = [s2r(0, SR_TID_X), mov32i(1, 3), mov32i(2, 9), suatom_2d(op, 3, 0, 2, image), exit()];
+            let m = compute_msl(&code);
+            assert!(m.contains("atomic_compare_exchange_weak"), "{m}");
+            // Adding zero is the loop's read of the value; nothing else is added outside the exchange.
+            assert!(m.lines().filter(|l| l.contains("atomic_fetch_add")).all(|l| l.contains("int4(0)")), "{m}");
+            assert!(!m.contains("atomic_fetch_sub"), "{m}");
+            // The loop keeps retrying while the exchange saw another value, and the limit is compared unsigned.
+            assert!(m.contains("do {") || m.contains("while"), "{m}");
+            let spv = sass2spv::translate_stage_to(&compute(&code), 3, -1, Some([8, 1, 1, 0]), &sass2spv::Target::Spirv).expect("translates").binary_code;
+            let has = |opcode: u32| spv.chunks_exact(4).skip(5).any(|w| u32::from_le_bytes(w.try_into().unwrap()) & 0xFFFF == opcode);
+            assert!(has(230), "OpAtomicCompareExchange"); // 230
+            assert!(!has(232) && !has(233), "no plain increment / decrement");
+            let shared = compute_msl(&[s2r(0, SR_TID_X), mov32i(2, 9), atoms(op, 3, 0, 2), exit()]);
+            assert!(shared.contains("compare_exchange"), "{shared}");
+        }
     }
 
     #[test]

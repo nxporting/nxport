@@ -12,6 +12,7 @@ pub mod asset_save;
 pub mod bcett;
 pub mod ai_graph;
 pub mod node_graph;
+pub mod graph_layout;
 pub mod bphsc;
 pub mod byml;
 pub mod camera;
