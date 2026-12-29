@@ -1298,6 +1298,14 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         info_high: 0x24,
     });
     #[cfg(nx_runtime)]
+    crate::profile::engines::modulesystem::terrain::material_map_resource::AT.give(crate::profile::engines::modulesystem::terrain::material_map_resource::At {
+        vtable: 0x45f78d8,
+        decode_slot: 13,
+        encode_slot: 14,
+        header_side: 2,
+        header_border: 4,
+    });
+    #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::terrain::image_resource::AT.give(crate::profile::engines::modulesystem::terrain::image_resource::At {
         views: 0x4b8,
         view_size: 0x20,

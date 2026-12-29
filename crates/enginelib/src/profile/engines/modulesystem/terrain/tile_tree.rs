@@ -54,6 +54,17 @@ impl TileTree {
         })
     }
 
+    /// The object of the resource type whose object has the virtual method table at main+`vtable`.
+    pub fn type_object(&self, vtable: u64) -> Option<u64> {
+        let at = AT.get()?;
+        let count = read_u32(self.0 + at.types_count)? as u64;
+        let types = read_u64(self.0 + at.types)?;
+        (0..count).find_map(|i| {
+            let object = read_u64(read_u64(types + i * 8)? + at.type_object)?;
+            (read_u64(object)? == in_main(vtable as usize)).then_some(object)
+        })
+    }
+
     /// The record `node` has for the resource type in `slot`: the resource, its state and so on.
     pub fn entry_of(&self, node: u64, slot: u32) -> Option<u64> {
         let at = AT.get()?;
@@ -140,9 +151,20 @@ impl TileTree {
 
     /// Marks the tile's memory as changed by the CPU, which the game's own code takes up before it next reads the heights.
     pub fn mark_changed(&self, tile: &Tile) -> Option<()> {
+        self.mark_entry_changed(tile.entry)
+    }
+
+    /// The same for a tile record of any resource type.
+    pub fn mark_entry_changed(&self, entry: u64) -> Option<()> {
         let at = AT.get()?;
-        let state = read_u8(tile.entry + at.entry_state + at.entry_changed_byte)?;
-        crate::guest::memory::write_u8(tile.entry + at.entry_state + at.entry_changed_byte, state | at.entry_changed).then_some(())
+        let state = read_u8(entry + at.entry_state + at.entry_changed_byte)?;
+        crate::guest::memory::write_u8(entry + at.entry_state + at.entry_changed_byte, state | at.entry_changed).then_some(())
+    }
+
+    /// `tile`'s node as a tile of the resource type in `slot`, where the node has that resource loaded.
+    pub fn of_type(&self, tile: &Tile, slot: u32) -> Option<Tile> {
+        let (entry, resource) = self.loaded_tile(tile.node, slot)?;
+        Some(Tile { entry, resource, ..*tile })
     }
 
     /// The object of the height map resource type, which the tree's list of types holds.

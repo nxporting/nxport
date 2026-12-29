@@ -23,6 +23,8 @@ pub mod drawn_object;
 pub mod freeze;
 pub mod ground_collision;
 pub mod height_edit;
+pub mod material_edit;
+pub mod material_save;
 pub mod height_save;
 pub mod reset;
 pub mod live_edits;
