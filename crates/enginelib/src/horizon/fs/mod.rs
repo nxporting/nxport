@@ -146,6 +146,12 @@ pub(crate) unsafe fn register_writable_mount(kind: &str, name: *const c_char) {
     }
 }
 
+/// Whether the entry `name` of the host folder `dir` is another mount's folder: the "save:" / "data:" mounts are the save
+/// folder itself, which has the folders of the others (register_writable_mount). They are no files of the game's there.
+fn is_other_mount(save_root: &Path, dir: &Path, name: &str) -> bool {
+    name.starts_with("mount_") && dir.components().eq(save_root.components())
+}
+
 /// Read-only mounts of host directories (system data): mount name -> directory.
 static READ_ONLY_MOUNTS: Mutex<Vec<(String, PathBuf)>> = Mutex::new(Vec::new());
 
@@ -759,6 +765,14 @@ mod tests {
 
     /// A file that is there but cannot be opened is locked, not missing.
     #[cfg(unix)]
+    #[test]
+    fn other_mounts_are_no_entries_of_the_save_mount() {
+        let root = Path::new("/saves/game");
+        assert!(is_other_mount(root, Path::new("/saves/game/"), "mount_sd"));
+        assert!(!is_other_mount(root, Path::new("/saves/game"), "slot_00"));
+        assert!(!is_other_mount(root, Path::new("/saves/game/slot_00"), "mount_sd"));
+    }
+
     #[test]
     fn a_file_without_permission_is_not_missing() {
         use std::os::unix::fs::PermissionsExt;

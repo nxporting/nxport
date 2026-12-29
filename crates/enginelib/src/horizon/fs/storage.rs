@@ -294,6 +294,9 @@ pub unsafe extern "C" fn clean_directory_recursively(path: *const c_char) -> i32
         Err(e) => return errno_to_result(&e),
     };
     for e in entries.flatten() {
+        if is_other_mount(std::path::Path::new(save_root()), &host, &e.file_name().to_string_lossy()) {
+            continue;
+        }
         let p = e.path();
         let r = if p.is_dir() {
             std::fs::remove_dir_all(&p)
@@ -456,8 +459,9 @@ pub unsafe extern "C" fn delete_directory(path: *const c_char) -> i32 {
     // The root stays (see delete_directory_recursively): an empty one is as good as deleted, a full one is not empty.
     if is_mount_root(&guest) {
         return match std::fs::read_dir(&host) {
-            Ok(mut d) => {
-                if d.next().is_none() {
+            Ok(d) => {
+                let root = std::path::Path::new(save_root());
+                if d.flatten().all(|e| is_other_mount(root, &host, &e.file_name().to_string_lossy())) {
                     0
                 } else {
                     RESULT_DIRECTORY_NOT_EMPTY
