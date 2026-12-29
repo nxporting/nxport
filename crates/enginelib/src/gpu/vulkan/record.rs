@@ -113,6 +113,7 @@ impl Recorder {
                                 bind(&dev, cb, &mut sets, &shared, &j);
                                 j.w.buffers.clear();
                                 j.w.images.clear();
+                                j.w.texels.clear();
                                 let _ = jobs_tx.send(j);
                             },
                             op => unsafe { run(&dev, &mut cb, &mut sets, op, &ended_tx) },
@@ -222,7 +223,7 @@ struct Sets {
 /// one mesh or material), and the set bound last stays bound across pipeline changes (same layout).
 unsafe fn bind(dev: &Dev, cb: vk::CommandBuffer, s: &mut Sets, pools: &Pools, j: &BindJob) {
     let w = &j.w;
-    if w.buffers.is_empty() && w.images.is_empty() {
+    if w.buffers.is_empty() && w.images.is_empty() && w.texels.is_empty() {
         return;
     }
     let key = (!j.push).then(|| {
@@ -245,6 +246,11 @@ unsafe fn bind(dev: &Dev, cb: vk::CommandBuffer, s: &mut Sets, pools: &Pools, j:
                 h.write_u64(vk::Handle::as_raw(i.sampler));
                 h.write_u64(vk::Handle::as_raw(i.image_view));
             }
+        }
+        for (binding, ty, view) in &w.texels {
+            h.write_u32(*binding);
+            h.write_i32(ty.as_raw());
+            h.write_u64(vk::Handle::as_raw(*view));
         }
         h.finish()
     });

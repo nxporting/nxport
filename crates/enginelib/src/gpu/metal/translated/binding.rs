@@ -157,6 +157,20 @@ impl Gfx {
         let base = ty.split('+').next().unwrap_or("Texture2D");
         let array = ty.contains("+Array");
         let shadow = ty.contains("+Shadow");
+        if base == "TextureBuffer" {
+            // One zero texel (the declared element type may be integer: zero bits read the same).
+            let buffer = self.device.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared)?;
+            std::ptr::write_bytes(buffer.contents().as_ptr() as *mut u8, 0, 16);
+            let desc = MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
+                MTLPixelFormat::RGBA8Unorm,
+                1,
+                MTLResourceOptions::StorageModeShared,
+                MTLTextureUsage::ShaderRead,
+            );
+            let t = buffer.newTextureWithDescriptor_offset_bytesPerRow(&desc, 0, 16)?;
+            tc.dummy_textures.insert(ty.to_string(), t.clone());
+            return Some(t);
+        }
         let (tt, depth) = match (base, array) {
             ("Texture1D", false) => (MTLTextureType::Type1D, 1),
             ("Texture1D", true) => (MTLTextureType::Type1DArray, 1),
@@ -422,6 +436,17 @@ impl Gfx {
         let twins_before = tca.with(|tc| tc.twin_uses);
         let (resolved, alias_root) = tca.with(|tc| {
             let resolved = pool.and_then(|(tex_addr, view)| {
+                if let Some((_, snap)) = super::tex_info(tex_addr) {
+                    let is_buffer = snap.target == crate::nvn::layout::NVN_TARGET_BUFFER;
+                    // Buffer textures are bound as they are, whatever the stage declares (the draw then takes the variant of the
+                    // stage that declares them: translated::buffer_texture); a buffer binding without one reads nothing.
+                    if is_buffer {
+                        return self.buffer_texture(tc, &snap);
+                    }
+                    if want == MTLTextureType::TypeTextureBuffer {
+                        return None;
+                    }
+                }
                 let t = self.texture(tc, tex_addr)?;
                 let info = super::tex_info(tex_addr);
                 // The CPU-write check runs once per frame per texture object (generation): skip the call itself after that
@@ -461,7 +486,9 @@ impl Gfx {
         if ok {
             if let Some((tex_addr, view)) = pool {
                 // Only a resolution made without side effects on the cache can be replayed.
+                // Buffer textures are resolved at every bind: each one registers its read with the early-fence guard.
                 if super::tex_epoch() == epoch_before
+                    && resolved.as_ref().map_or(true, |t| t.textureType() != MTLTextureType::TypeTextureBuffer)
                     && crate::nvn::api::texture_dirty_gen() == dirty_before
                     && tca.with(|tc| tc.twin_uses) == twins_before
                 {

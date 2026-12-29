@@ -37,6 +37,17 @@ pub struct NvnTextureBuilder {
     pub packaged_data: usize,
 }
 
+/// Whether a buffer texture (NVN_TARGET_BUFFER) was ever initialized: draws look at their bound textures for them only then.
+pub fn buffer_textures_exist() -> bool {
+    BUFFER_TEXTURES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static BUFFER_TEXTURES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn note_buffer_texture() {
+    BUFFER_TEXTURES.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NvnTexture {
@@ -322,6 +333,9 @@ pub unsafe extern "C" fn hle_nvnTextureInitialize(
     record_hle_call("hle_nvnTextureInitialize");
     if tex.is_null() || builder.is_null() {
         return 0;
+    }
+    if (*builder).target == crate::nvn::layout::NVN_TARGET_BUFFER {
+        note_buffer_texture();
     }
     let fp = crate::guest_reg!(x29);
     crate::profile::texture_initialized((*builder).width.max(0) as u32, (*builder).height.max(0) as u32, fp);

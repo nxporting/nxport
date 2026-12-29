@@ -83,7 +83,7 @@ impl Gfx {
         let sampler = {
             let shm = st.sh.clone();
             let mut g = shm.lock().unwrap();
-            sampler_id.and_then(|id| self.sampler_state(&mut g, id, true, false)).or_else(|| self.default_sampler(&mut g))
+            sampler_id.and_then(|id| self.sampler_state(&mut g, id, true, false, super::is_rectangle(&tex))).or_else(|| self.default_sampler(&mut g))
         };
         let blend = st.blend_states[0];
         let blending = st.color_state & 1 != 0;

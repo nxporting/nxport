@@ -495,6 +495,7 @@ impl Dev {
                 // One set per stage, resources matched by binding (shader.rs build_stage): arrays take consecutive bindings.
                 array_sets: false,
                 scaled_indexed_inputs: false,
+                buffer_textures: Vec::new(),
             };
             // Stages that may be required to run 32 lanes wide (Module::stage): sass2spv writes subgroup operations for 32.
             let subgroup_32 = {
@@ -696,6 +697,7 @@ impl Dev {
                     // One set per stage, resources matched by binding (shader.rs build_stage): arrays take consecutive bindings.
                     array_sets: false,
                 scaled_indexed_inputs: false,
+                buffer_textures: Vec::new(),
                     ..shader_host
                 },
                 vertex_align,

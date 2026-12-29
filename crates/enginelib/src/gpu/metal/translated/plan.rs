@@ -668,6 +668,18 @@ impl Gfx {
         // A draw whose samples of its pass's colour targets are all at its own pixel reads them from the tile with a
         // variant of its fragment stage (tile_feedback.rs): its pass stays open.
         let mut fs = fs;
+        let mut vs = vs;
+        // A draw that binds a buffer texture runs stages translated for it (buffer_texture.rs).
+        if super::buffer_texture::active() {
+            if let Some(v) = super::buffer_texture::variant(vs, STAGE_VERTEX, (vs_code.data, vs_code.control), &resolved) {
+                vs = v;
+            }
+            if let (Some(f), Some(fc)) = (fs, fs_code) {
+                if let Some(v) = super::buffer_texture::variant(f, STAGE_FRAGMENT, (fc.data, fc.control), &resolved) {
+                    fs = Some(v);
+                }
+            }
+        }
         // So is a draw of what the editor has selected, made again to mark its outline (metal/outline.rs).
         if st.outline_probes {
             fs = super::outline::stage(&self.device);

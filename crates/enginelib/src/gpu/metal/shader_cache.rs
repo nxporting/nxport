@@ -835,18 +835,18 @@ pub(super) struct RuntimeStage {
 /// Translates the guest stage at `data` (control section `control`; `stage_index` 1 = fragment when its header does not
 /// say) to specialized MSL.
 pub(super) unsafe fn translate_runtime(data: u64, control: u64, stage_index: usize) -> Option<RuntimeStage> {
-    translate_for(data, control, stage_index, None, false)
+    translate_for(data, control, stage_index, None, false, &[])
 }
 
 /// translate_runtime of a fragment stage with the alpha test (alpha_test.rs).
 pub(super) unsafe fn translate_alpha_tested(data: u64, control: u64) -> Option<RuntimeStage> {
-    translate_for(data, control, 1, None, true)
+    translate_for(data, control, 1, None, true, &[])
 }
 
 /// translate_runtime of a geometry stage for the primitives it is given.
 pub(super) unsafe fn translate_geometry(data: u64, control: u64, input: sass2spv::types::InputTopology) -> Option<RuntimeStage> {
     let state = sass2spv::accessor::GraphicsState { topology: input, ..sass2spv::accessor::GraphicsState::engine() };
-    translate_for(data, control, 2, Some(state), false)
+    translate_for(data, control, 2, Some(state), false, &[])
 }
 
 /// GLSLC control section +0x718 bit 0: the stage asks for early fragment tests.
@@ -857,7 +857,14 @@ unsafe fn asks_early_tests(control: u64) -> bool {
         && *((control + 0x718) as *const u32) & 1 != 0
 }
 
-unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Option<sass2spv::accessor::GraphicsState>, alpha_tested: bool) -> Option<RuntimeStage> {
+unsafe fn translate_for(
+    data: u64,
+    control: u64,
+    stage_index: usize,
+    state: Option<sass2spv::accessor::GraphicsState>,
+    alpha_tested: bool,
+    buffer_textures: &[sass2spv::accessor::BufferTexture],
+) -> Option<RuntimeStage> {
     let magic = *(data as *const u32);
     // Compute stages: TotK's carry a 0x12345679 preamble; older GLSLC output has none and is told apart by its control
     // section's workgroup size, as in the cache build.
@@ -920,7 +927,15 @@ unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Opti
     // Stages near the end of a mapping: a fixed window would read past it.
     let code_slice = std::slice::from_raw_parts(data as *const u8, crate::guest::exec::crash_handler::readable_len(data as usize, crate::gpu::stage_extent(control)));
     let target = sass2spv::Target::Msl(sass2spv::MSL_ENTRY_PLACEHOLDER.into());
-    let (msl, info, size, geometry) = match sass2spv::pipeline::translate_stage_for(code_slice, stage_hint, cb1, compute_fields, &target, state, Default::default()) {
+    let (msl, info, size, geometry) = match sass2spv::pipeline::translate_stage_for(
+        code_slice,
+        stage_hint,
+        cb1,
+        compute_fields,
+        &target,
+        state,
+        sass2spv::accessor::Host { buffer_textures: buffer_textures.to_vec(), ..Default::default() },
+    ) {
         Ok(p) if !p.msl.is_empty() => {
             let info = p.manifest();
             (p.msl, info, p.size as usize, p.geometry)
@@ -944,7 +959,8 @@ unsafe fn translate_for(data: u64, control: u64, stage_index: usize, state: Opti
     };
     let full = fnv1a64(&code_slice[..total.min(code_slice.len())]);
 
-    let entry = format!("s_{full:016x}");
+    // A stage translated for buffer textures is a function of its own.
+    let entry = if buffer_textures.is_empty() { format!("s_{full:016x}") } else { format!("s_{full:016x}_b{:x}", fnv1a64(format!("{buffer_textures:?}").as_bytes())) };
     let msl_raw = msl.replace(sass2spv::MSL_ENTRY_PLACEHOLDER, &entry);
     let (specialized, attrs, colors, varyings) = super::msl_specialize::specialize_for(&msl_raw, alpha_tested);
 
@@ -989,10 +1005,32 @@ pub unsafe fn lookup_or_translate_dynamic(
     if let Some(st) = dynamic_at(data) {
         return Some(st);
     }
+    translate_dynamic(data, control, stage_index, &[])
+}
 
+/// A stage translated for the buffer textures bound to its bindings (not registered for lookups by address: the caller
+/// keeps it, translated::buffer_texture).
+pub(super) unsafe fn translate_buffer_variant(
+    data: u64,
+    control: u64,
+    stage_index: usize,
+    buffer_textures: &[sass2spv::accessor::BufferTexture],
+) -> Option<&'static CachedStage> {
+    translate_dynamic(data, control, stage_index, buffer_textures)
+}
+
+unsafe fn translate_dynamic(
+    data: u64,
+    control: u64,
+    stage_index: usize,
+    buffer_textures: &[sass2spv::accessor::BufferTexture],
+) -> Option<&'static CachedStage> {
+    let variant = !buffer_textures.is_empty();
     let RuntimeStage { stage, info, compute_fields, code_slice, total, full, entry, specialized, attrs, colors, varyings, geometry: _ } =
-        translate_runtime(data, control, stage_index)?;
-    if let Some(by_hash) = DYNAMIC_STAGES_BY_HASH.get() {
+        translate_for(data, control, stage_index, None, false, buffer_textures)?;
+    if variant {
+        // Below: only the stage itself.
+    } else if let Some(by_hash) = DYNAMIC_STAGES_BY_HASH.get() {
         if let Some(&existing) = by_hash.lock().unwrap().get(&full) {
             DYNAMIC_STAGES
                 .get_or_init(|| Mutex::new(HashMap::new()))
@@ -1139,6 +1177,9 @@ pub unsafe fn lookup_or_translate_dynamic(
     if cached.kind == StageKind::Fragment {
         cached.fs_effects.get_or_init(|| fragment_effects(data));
     }
+    if variant {
+        return Some(&*cached);
+    }
     if code_slice.len() >= WEAK_LEN && !is_geometry {
         save_runtime_stage(fnv1a64(&code_slice[..WEAK_LEN]), full, cached, &specialized);
     }
@@ -1180,6 +1221,7 @@ pub fn declared_texture_type(ty: &str) -> usize {
     let array = norm.contains("Array");
     let ms = norm.contains("Multisample");
     match (base, array, ms) {
+        ("TextureBuffer", ..) => 9,
         ("Texture1D", false, _) => 0,
         ("Texture1D", true, _) => 1,
         ("Texture3D", ..) => 7,

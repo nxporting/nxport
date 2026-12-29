@@ -997,12 +997,71 @@ fn sampled_image_load(c: &mut CodeGenContext, tex: &AstTexture, declaration: &su
             mark_non_uniform(c, &image);
         }
     } else {
-        image = c.m.load(&declaration.sampled_image_type, &image, None);
+        // A buffer texture is read without a sampler.
+        let load_type = if c.samplers_types.get(&tex.texture_set_and_binding()).is_some_and(|t| t.base() == SamplerType::TEXTURE_BUFFER) {
+            declaration.image_type.clone()
+        } else {
+            declaration.sampled_image_type.clone()
+        };
+        image = c.m.load(&load_type, &image, None);
         if image_indexed {
             mark_non_uniform(c, &image);
         }
     }
     Ok(image)
+}
+
+/// A texel fetch from a buffer texture (see msl::tex::buffer_fetch).
+fn buffer_fetch(c: &mut CodeGenContext, op: &Op, tex: &AstTexture, declaration: &super::SamplerDeclaration, srcs: &mut Srcs, image: Inst) -> Res {
+    use crate::accessor::BufferElement;
+    if !tex.flags.has(TextureFlags::INT_COORDS) {
+        return Err("filtered samples of a buffer texture".into());
+    }
+    let def = c.properties.textures.get(&tex.texture_set_and_binding()).ok_or("System.Collections.Generic.KeyNotFoundException")?;
+    let bt = c.host.buffer_texture_of(def.handle, def.cbuf_slot);
+    let (element, one) = match bt.element {
+        BufferElement::Float => (c.type_fp32(), Lit::f32(1.0)),
+        BufferElement::Uint => (c.type_u32(), Lit::u32(1)),
+        BufferElement::Sint => (c.type_s32(), Lit::i32(1)),
+    };
+    let vec4 = c.m.type_vector(&element, Lit::i32(4), false);
+    let s = c.type_s32();
+    let x = srcs.next(c, A::S32)?;
+    let width = c.m.image_query_size(&s, &image);
+    let zero = c.m.constant(&s, Lit::i32(0));
+    let three = c.m.constant(&s, Lit::i32(3));
+    let texels = if bt.triple { c.m.u_div(&s, &width, &three) } else { width };
+    let b = c.type_bool();
+    // Negative indices are large unsigned ones: out of range too.
+    let inside = c.m.u_less_than(&b, &x, &texels);
+    let at = c.m.select(&s, &inside, &x, &zero);
+    let none = ImageOperandsMask(0);
+    let fetched = if bt.triple {
+        let base = c.m.i_mul(&s, &at, &three);
+        let mut parts = Vec::new();
+        for k in 0..3 {
+            let k = c.m.constant(&s, Lit::i32(k));
+            let i = c.m.i_add(&s, &base, &k);
+            let r = c.m.image_fetch(&vec4, &image, &i, none, &[]);
+            parts.push(c.m.composite_extract(&element, &r, &[Lit::i32(0).into()]));
+        }
+        parts.push(c.m.constant(&element, one));
+        c.m.composite_construct(&vec4, &parts)
+    } else {
+        c.m.image_fetch(&vec4, &image, &at, none, &[])
+    };
+    let b4 = c.m.type_vector(&b, Lit::i32(4), false);
+    let inside4 = c.m.composite_construct(&b4, &[inside.clone(), inside.clone(), inside.clone(), inside]);
+    let blank = c.m.constant_null(&vec4);
+    let mut result = c.m.select(&vec4, &inside4, &fetched, &blank);
+    let f = c.type_fp32();
+    let fvec4 = c.m.type_vector(&f, Lit::i32(4), false);
+    if bt.element != BufferElement::Float {
+        result = c.m.bitcast(&fvec4, &result);
+    }
+    let _ = declaration;
+    let t = op.vector_type(A::FP32);
+    Ok((t, Some(swizzled_result(c, &result, t, op.index)?)))
 }
 
 fn texture_sample(c: &mut CodeGenContext, op: &Op) -> Res {
@@ -1022,6 +1081,9 @@ fn texture_sample(c: &mut CodeGenContext, op: &Op) -> Res {
     let mut srcs = Srcs { op, index: 0 };
     let declaration = c.samplers.get(&tex.texture_set_and_binding()).cloned().ok_or("System.Collections.Generic.KeyNotFoundException")?;
     let mut image = sampled_image_load(c, &tex, &declaration, &mut srcs)?;
+    if tex.ty.base() == SamplerType::TEXTURE_BUFFER {
+        return buffer_fetch(c, op, &tex, &declaration, &mut srcs, image);
+    }
 
     let coords_count = tex.ty.dimensions();
     let mut p_count = coords_count;
@@ -1211,12 +1273,16 @@ fn texture_query_size(c: &mut CodeGenContext, op: &Op) -> Res {
     let mut srcs = Srcs { op, index: 0 };
     let declaration = c.samplers.get(&tex.texture_set_and_binding()).cloned().ok_or("System.Collections.Generic.KeyNotFoundException")?;
     let image = sampled_image_load(c, &tex, &declaration, &mut srcs)?;
-    let image = c.m.image(&declaration.image_type, &image);
+    let ty = *c.samplers_types.get(&tex.texture_set_and_binding()).ok_or("System.Collections.Generic.KeyNotFoundException")?;
+    let is_buffer = ty.base() == SamplerType::TEXTURE_BUFFER;
+    let image = if is_buffer { image } else { c.m.image(&declaration.image_type, &image) };
     if op.index == 3 {
         let s = c.type_s32();
+        if is_buffer {
+            return Ok((A::S32, Some(c.m.constant(&s, Lit::i32(1)))));
+        }
         return Ok((A::S32, Some(c.m.image_query_levels(&s, &image))));
     }
-    let ty = *c.samplers_types.get(&tex.texture_set_and_binding()).ok_or("System.Collections.Generic.KeyNotFoundException")?;
     let has_lod = !ty.has(SamplerType::MULTISAMPLE) && ty != SamplerType::TEXTURE_BUFFER;
     let mut dimensions = if ty.base() == SamplerType::TEXTURE_CUBE { 2 } else { ty.dimensions() };
     if ty.has(SamplerType::ARRAY) {
@@ -1237,6 +1303,14 @@ fn texture_query_size(c: &mut CodeGenContext, op: &Op) -> Res {
     if dimensions != 1 {
         let s = c.type_s32();
         result = c.m.composite_extract(&s, &result, &[Lit::i32(op.index).into()]);
+    }
+    if is_buffer {
+        let def = c.properties.textures.get(&tex.texture_set_and_binding()).ok_or("System.Collections.Generic.KeyNotFoundException")?;
+        if c.host.buffer_texture_of(def.handle, def.cbuf_slot).triple {
+            let s = c.type_s32();
+            let three = c.m.constant(&s, Lit::i32(3));
+            result = c.m.u_div(&s, &result, &three);
+        }
     }
     Ok((A::S32, Some(result)))
 }

@@ -273,6 +273,9 @@ pub(crate) fn import_frontend(f: &crate::capture::format::Frontend) {
     *TEX_SNAPSHOTS.write().unwrap() = Some(
         f.textures.iter().map(|(a, g, t)| (*a as usize, (*g, from_pod::<NvnTexture>(t)))).collect(),
     );
+    if f.textures.iter().any(|(_, _, t)| from_pod::<NvnTexture>(t).target == crate::nvn::layout::NVN_TARGET_BUFFER) {
+        note_buffer_texture();
+    }
     {
         let mut idx: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
         let mut large: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
@@ -352,6 +355,11 @@ pub(crate) fn export_lists(roots: &[u64]) -> Vec<(u64, Vec<crate::capture::forma
         ));
     }
     out
+}
+
+/// A command list handle nothing else has.
+pub(crate) fn new_command_handle() -> u64 {
+    NEXT_COMMAND_HANDLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Installs a command list under `handle` (capture replays); it stays.

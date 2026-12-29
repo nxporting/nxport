@@ -535,6 +535,11 @@ pub(crate) fn record_pipeline(
     if fs.is_some_and(|f| f.colors.contains(&0)) && (1..=7).contains(&((p.color_state >> 13) & 0xF)) {
         return;
     }
+    // Nor do they carry the textures' targets: a stage declaring a buffer texture is not what its entry names.
+    let buffers = |s: &CachedStage| s.textures.iter().any(|t| t.declared == MTLTextureType::TypeTextureBuffer.0 as usize);
+    if buffers(vs) || fs.is_some_and(buffers) {
+        return;
+    }
     let (colors, depth, samples) = p.nvn_targets;
     // The formats a list entry gives back must be the ones drawn with, or listed pipelines are never the drawn ones.
     let derived = (colors.map(|(t, v)| target_pf(t, v)), target_pf(depth.0, depth.1));

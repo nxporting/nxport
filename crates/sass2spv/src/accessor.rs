@@ -67,6 +67,34 @@ pub struct Host {
     /// MSL: the array an indexed fragment input reads already holds the plane values (perspective varyings times
     /// gl_FragCoord.w, others as they are), so IPA does not scale them again.
     pub scaled_indexed_inputs: bool,
+    /// Sampled textures the bound texture of which is a buffer texture (texel fetches from memory): the stage is translated
+    /// for them, as the descriptor the game binds there decides the type, which the code does not say.
+    pub buffer_textures: Vec<BufferTexture>,
+}
+
+/// What a buffer texture's texels are read as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BufferElement {
+    Float,
+    Uint,
+    Sint,
+}
+
+/// A sampled buffer texture, by where its handle is (as the manifest names a texture binding). `triple`: three 32-bit
+/// components per texel, which no host has as a texel buffer: the host binds the memory as single 32-bit components
+/// (three times as many) and the shader reads each texel as three of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BufferTexture {
+    pub handle: i32,
+    pub cbuf_slot: i32,
+    pub element: BufferElement,
+    pub triple: bool,
+}
+
+impl Host {
+    pub fn buffer_texture(&self, handle: i32, cbuf_slot: i32) -> Option<&BufferTexture> {
+        self.buffer_textures.iter().find(|b| b.handle == handle && b.cbuf_slot == cbuf_slot)
+    }
 }
 
 /// Driver constant buffer bytes used with Host::texture_heap: GPU addresses (u64) of one texture heap per
@@ -107,6 +135,7 @@ impl Default for Host {
             bindless_textures: false,
             array_sets: true,
             scaled_indexed_inputs: false,
+            buffer_textures: Vec::new(),
         }
     }
 }
@@ -404,7 +433,10 @@ impl GpuAccessor {
     pub fn sampler_array_length_from_pool(&self) -> i32 {
         0
     }
-    pub fn sampler_type(&self, _handle: i32, _cbuf_slot: i32) -> SamplerType {
+    pub fn sampler_type(&self, handle: i32, cbuf_slot: i32) -> SamplerType {
+        if self.host.buffer_texture(handle, cbuf_slot).is_some() {
+            return SamplerType::TEXTURE_BUFFER;
+        }
         SamplerType::TEXTURE_2D
     }
     pub fn texture_array_length_from_buffer(&self, _slot: i32) -> i32 {

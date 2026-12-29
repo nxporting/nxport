@@ -258,7 +258,7 @@ fn stage_queue() -> &'static (Mutex<StageQueue>, Condvar) {
                     };
                     let state_for = |inputs: Option<&[u32]>| stage_state(&j.state, j.vertex, inputs);
                     let r = unsafe {
-                        super::shader::get(&j.dev, &j.code, j.prep, j.known.clone(), &state_for, 0, j.base, j.fragment_inputs, j.discard_depth)
+                        super::shader::get(&j.dev, &j.code, j.prep, j.known.clone(), &state_for, 0, j.base, j.fragment_inputs, j.discard_depth, &[])
                     };
                     *slot.0.lock().unwrap() = Some(r);
                     slot.1.notify_all();

@@ -287,10 +287,18 @@ pub fn translation_key(
     binding_base: u32,
     fragment_inputs: Option<u32>,
     discard_writes_depth: bool,
+    buffer_textures: &[sass2spv::accessor::BufferTexture],
 ) -> u64 {
     // Bindless textures: graphics stages' own resources in set 1, the global arrays in set 0.
     let set = if dev.bindless.is_some() && !prep.compute { 1 } else { set };
-    let host = sass2spv::accessor::Host { stage_set: Some(set as i32), binding_base: binding_base as i32, fragment_inputs, discard_writes_depth, ..dev.shader_host.clone() };
+    let host = sass2spv::accessor::Host {
+        stage_set: Some(set as i32),
+        binding_base: binding_base as i32,
+        fragment_inputs,
+        discard_writes_depth,
+        buffer_textures: buffer_textures.to_vec(),
+        ..dev.shader_host.clone()
+    };
     key_for(&host, prep, full, state)
 }
 
@@ -309,11 +317,19 @@ pub unsafe fn get(
     binding_base: u32,
     fragment_inputs: Option<u32>,
     discard_writes_depth: bool,
+    buffer_textures: &[sass2spv::accessor::BufferTexture],
 ) -> Result<Stage, String> {
     use super::stage_cache as sc;
     // Bindless textures: graphics stages' own resources in set 1, the global arrays in set 0.
     let set = if dev.bindless.is_some() && !prep.compute { 1 } else { set };
-    let host = sass2spv::accessor::Host { stage_set: Some(set as i32), binding_base: binding_base as i32, fragment_inputs, discard_writes_depth, ..dev.shader_host.clone() };
+    let host = sass2spv::accessor::Host {
+        stage_set: Some(set as i32),
+        binding_base: binding_base as i32,
+        fragment_inputs,
+        discard_writes_depth,
+        buffer_textures: buffer_textures.to_vec(),
+        ..dev.shader_host.clone()
+    };
     let translate = |state: Option<sass2spv::accessor::GraphicsState>| -> Result<sass2spv::ShaderProgram, String> {
         let p = sass2spv::translate_stage_for(code, prep.hint, prep.cb1, prep.compute_fields, &sass2spv::Target::Spirv, state, host.clone())?;
         if p.binary_code.is_empty() {

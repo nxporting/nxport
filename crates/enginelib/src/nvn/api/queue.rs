@@ -278,6 +278,7 @@ pub unsafe extern "C" fn hle_nvnQueueInitialize(
     if q.is_null() || builder.is_null() {
         return 0;
     }
+    queue_forget(q as usize);
     std::ptr::write(
         q,
         NvnQueue {
@@ -300,6 +301,7 @@ pub unsafe extern "C" fn hle_nvnQueueInitialize(
 pub unsafe extern "C" fn hle_nvnQueueFinalize(q: *mut NvnQueue) {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueFinalize");
+    queue_forget(q as usize);
     if !q.is_null() {
         std::ptr::write_bytes(q, 0, 1);
     }
@@ -448,7 +450,7 @@ pub unsafe extern "C" fn hle_nvnQueueFenceSync(
     }
 }
 
-pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(_queue: *mut (), num: i32, handles: *const u64) {
+pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(queue: *mut (), num: i32, handles: *const u64) {
     crate::nvn::coverage::enter();
     record_hle_call("hle_nvnQueueSubmitCommands");
     struct Encode(u64);
@@ -461,10 +463,54 @@ pub(crate) unsafe extern "C" fn hle_nvnQueueSubmitCommands(_queue: *mut (), num:
     if handles.is_null() || num <= 0 {
         return;
     }
-    let hs: Vec<u64> = (0..num as usize)
-        .map(|i| std::ptr::read_unaligned(handles.add(i)))
-        .collect();
+    let mut hs: Vec<u64> = Vec::with_capacity(num as usize + 1);
+    hs.extend(queue_switch(queue as usize));
+    hs.extend((0..num as usize).map(|i| std::ptr::read_unaligned(handles.add(i))));
     crate::capture::record::on_submit(&hs);
     crate::gpu::backend().submit(&hs);
     crate::nvn::api::command_buffer::fence_list_syncs(&hs, crate::gpu::backend().submitted_serial());
+}
+
+/// Which queue submitted last and which queues have submitted since they were initialized.
+struct QueueTrack {
+    last: Option<usize>,
+    known: std::collections::HashSet<usize>,
+    /// The list holding a queue's Cmd::Queue, by (queue, new).
+    lists: std::collections::HashMap<(usize, bool), u64>,
+}
+
+static QUEUES: std::sync::Mutex<Option<QueueTrack>> = std::sync::Mutex::new(None);
+
+/// A queue is initialized or finalized: its state is dropped, and its next submit starts it afresh.
+fn queue_forget(queue: usize) {
+    if let Some(t) = QUEUES.lock().unwrap().as_mut() {
+        t.known.remove(&queue);
+        if t.last == Some(queue) {
+            t.last = None;
+        }
+    }
+}
+
+/// The list that makes the backends continue with `queue`'s state, when the queue differs from the last submit's. State a
+/// queue keeps (render enable, the texture and sampler pools) belongs to it, not to the device.
+fn queue_switch(queue: usize) -> Option<u64> {
+    let mut g = QUEUES.lock().unwrap();
+    let t = g.get_or_insert_with(|| QueueTrack { last: None, known: Default::default(), lists: Default::default() });
+    if t.last == Some(queue) {
+        return None;
+    }
+    t.last = Some(queue);
+    let new = t.known.insert(queue);
+    Some(*t.lists.entry((queue, new)).or_insert_with(|| {
+        let handle = crate::nvn::api::new_command_handle();
+        crate::nvn::api::insert_command_list(
+            handle,
+            vec![crate::capture::format::Op {
+                name: "nvnQueueSubmitCommands".into(),
+                typed: Some(crate::nvn::cmd::Cmd::Queue { queue: queue as u64, new }),
+                args: None,
+            }],
+        );
+        handle
+    }))
 }

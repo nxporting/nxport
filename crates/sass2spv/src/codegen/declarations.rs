@@ -163,7 +163,15 @@ fn declare_samplers(c: &mut CodeGenContext, samplers: &[&TextureDefinition]) -> 
         let set_index = sampler.set;
         let (image_type, sampled_image_type) = if sampler.ty != SamplerType::NONE {
             let dim = dim_of(sampler.ty)?;
-            let f = c.type_fp32();
+            let f = if sampler.ty.base() == SamplerType::TEXTURE_BUFFER {
+                match c.host.buffer_texture_of(sampler.handle, sampler.cbuf_slot).element {
+                    crate::accessor::BufferElement::Float => c.type_fp32(),
+                    crate::accessor::BufferElement::Uint => c.type_u32(),
+                    crate::accessor::BufferElement::Sint => c.type_s32(),
+                }
+            } else {
+                c.type_fp32()
+            };
             let image_type = c.m.type_image(
                 &f,
                 dim,
@@ -199,7 +207,7 @@ fn declare_samplers(c: &mut CodeGenContext, samplers: &[&TextureDefinition]) -> 
             continue;
         }
         let sampled_or_separate_image_type =
-            if sampler.separate || table_slot.is_some() { image_type.clone() } else { sampled_image_type.clone() };
+            if sampler.separate || table_slot.is_some() || sampler.ty.base() == SamplerType::TEXTURE_BUFFER { image_type.clone() } else { sampled_image_type.clone() };
         let sampled_image_pointer_type = c.m.type_pointer(StorageClass::UNIFORM_CONSTANT, &sampled_or_separate_image_type, false);
         let mut sampled_image_array_pointer_type = sampled_image_pointer_type.clone();
         if sampler.array_length == 0 {

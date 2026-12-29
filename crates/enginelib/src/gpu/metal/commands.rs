@@ -486,6 +486,15 @@ impl Gfx {
                         crate::nvn::api::active_pools_changed();
                     }
                 }
+                Cmd::Queue { queue, new } => {
+                    let (texture_pool, sampler_pool) = crate::nvn::api::active_pools();
+                    let now = crate::gpu::queue_state::QueueState { render_enabled: st.render_enabled, texture_pool, sampler_pool };
+                    let to = st.queues.switch(*queue, *new, now);
+                    st.render_enabled = to.render_enabled;
+                    if crate::nvn::api::set_active_texture_pool(to.texture_pool) | crate::nvn::api::set_active_sampler_pool(to.sampler_pool) {
+                        crate::nvn::api::active_pools_changed();
+                    }
+                }
                 Cmd::BindVertexBuffer { index, addr, size } => {
                     st.vertex_buffers.insert(*index, (*addr, *size));
                 }

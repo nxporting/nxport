@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// Buffer textures made (translated::buffer_texture looks for stage variants only once there is one).
+pub(super) static BUFFER_TEXTURES_MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl Gfx {
     /// `texture` for a render target: a texture made here starts as one made to be rendered into (repooled_render).
     pub(super) unsafe fn target_texture(&self, tc: &mut TexCache, nvn_tex: usize) -> Option<Tex> {
@@ -10,6 +13,55 @@ impl Gfx {
         let t = self.texture(tc, nvn_tex);
         tc.for_target = false;
         t
+    }
+
+    /// A buffer texture (NVN_TARGET_BUFFER) as a Metal texture buffer over its guest memory, read in place. Three-component
+    /// 32-bit formats are single components, three to a texel (the shader reads them so: Host::buffer_textures) and the
+    /// texture is labelled with how it reads (translated::buffer_texture).
+    pub(super) unsafe fn buffer_texture(&self, tc: &mut TexCache, t: &crate::nvn::api::NvnTexture) -> Option<Tex> {
+        use crate::nvn::layout;
+        use objc2_metal::MTLResource;
+        let triple = layout::is_triple32(t.format);
+        let format = if triple { layout::triple32_component(t.format) } else { t.format };
+        let (pf, _) = metal_format(format);
+        let texels = t.width.max(0) as usize * if triple { 3 } else { 1 };
+        let info = layout::format_info(format)?;
+        if texels == 0 || info.block_w != 1 {
+            return None;
+        }
+        let gen = crate::nvn::api::pools_gen();
+        if tc.buffer_textures.0 != gen {
+            tc.buffer_textures = (gen, HashMap::default());
+        }
+        // The GPU reads the guest's memory itself: the early-fence guard keeps the game from overwriting it meanwhile.
+        super::fence_guard::note_read(crate::nvn::api::translate_virtual(t.storage), texels * info.bytes as usize);
+        let key = (t.storage, texels, pf.0 as usize, triple);
+        if let Some(x) = tc.buffer_textures.1.get(&key) {
+            return Some(x.clone());
+        }
+        let bytes = texels * info.bytes as usize;
+        let made = (|| {
+            let (buffer, offset) = self.pool_buffer(t.storage as u64, bytes)?;
+            if offset % self.device.minimumTextureBufferAlignmentForPixelFormat(pf).max(1) != 0 {
+                return None;
+            }
+            let desc = MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
+                pf,
+                texels,
+                buffer.resourceOptions(),
+                MTLTextureUsage::ShaderRead,
+            );
+            let tex = buffer.newTextureWithDescriptor_offset_bytesPerRow(&desc, offset, bytes)?;
+            tex.setLabel(Some(&objc2_foundation::NSString::from_str(&super::translated::buffer_texture_label(layout::texel_class(format), triple))));
+            Some(tex)
+        })();
+        let Some(tex) = made else {
+            super::copy::warn_once("buffer-texture", format!("a buffer texture of format {} at 0x{:x} ({} texels) cannot be a Metal texture buffer (unaligned or unsupported): its bindings read nothing", t.format, t.storage, t.width));
+            return None;
+        };
+        BUFFER_TEXTURES_MADE.fetch_add(1, Ordering::Relaxed);
+        tc.buffer_textures.1.insert(key, tex.clone());
+        Some(tex)
     }
 
     /// Metal texture backing an NVNtexture, created on first use and re-uploaded from guest storage when the
@@ -156,9 +208,8 @@ impl Gfx {
                 nvn_tex, t.target, t.width, t.height, t.depth, t.levels, t.format, t.samples, t.storage
             );
         }
-        // Buffer textures: the translator has no texture_buffer form yet.
+        // Buffer textures are bound through buffer_texture.
         if t.target == crate::nvn::layout::NVN_TARGET_BUFFER {
-            super::copy::warn_once("buffer-texture", "buffer textures (NVN_TARGET_BUFFER) are not supported: their bindings read nothing".to_string());
             return None;
         }
         if t.width <= 0 || t.height <= 0 || t.width > 16384 || t.height > 16384 {
@@ -287,6 +338,7 @@ impl Gfx {
             ));
         }
         let tex = self.device.newTextureWithDescriptor(&desc)?;
+        set_rectangle(&tex, t.target == crate::nvn::layout::NVN_TARGET_RECTANGLE);
         if crate::gpu::scale::factor() > 1 {
             set_tex_scale(&tex, scale as u32);
             if let Some(old) = tc.demoted.remove(&(t.storage as usize)) {
@@ -1637,6 +1689,30 @@ pub(crate) fn sweep_shared_storage(tc: &mut TexCache, colors: &[RtRef], depth: O
     }
     tc.desc_used.retain(|k, _| tc.tex_by_desc.contains_key(k));
     tc.bound_at.retain(|_, &mut f| f + UNSHARED_AGE >= frame);
+}
+
+/// Metal textures made for rectangle textures, by storage id.
+static RECT_TEXTURES: std::sync::Mutex<Option<rustc_hash::FxHashSet<u64>>> = std::sync::Mutex::new(None);
+static RECT_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Records whether a new texture is a rectangle texture (an earlier texture's entry at the same address goes).
+fn set_rectangle(t: &Tex, rect: bool) {
+    if !rect && RECT_COUNT.load(Ordering::Relaxed) == 0 {
+        return;
+    }
+    let mut m = RECT_TEXTURES.lock().unwrap();
+    let m = m.get_or_insert_with(Default::default);
+    if rect {
+        m.insert(storage_id(t));
+    } else {
+        m.remove(&storage_id(t));
+    }
+    RECT_COUNT.store(m.len(), Ordering::Relaxed);
+}
+
+/// Whether a Metal texture (or a view of it) stands for a rectangle texture: its samplers take unnormalized coordinates.
+pub(crate) fn is_rectangle(t: &Tex) -> bool {
+    RECT_COUNT.load(Ordering::Relaxed) != 0 && RECT_TEXTURES.lock().unwrap().as_ref().is_some_and(|m| m.contains(&storage_id(t)))
 }
 
 /// Identity of a texture's storage: a view's parent, else the texture itself.

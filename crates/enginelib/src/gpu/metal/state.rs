@@ -56,6 +56,8 @@ pub(crate) struct State {
     pub(crate) images_bound: BindTable<u64>,
     /// Queue render enable (nvnCommandBufferSetRenderEnable): when false, draws and clears are discarded.
     pub(crate) render_enabled: bool,
+    /// What the queues the commands ran on left behind (Cmd::Queue).
+    pub(crate) queues: crate::gpu::queue_state::Queues,
     /// nvnCommandBufferSetRasterizerDiscard: draws make no fragments; only those whose vertex stage writes a buffer are
     /// made, without targets (plan_draw).
     pub(crate) rasterizer_discard: bool,
@@ -259,6 +261,9 @@ pub(crate) struct TexCache {
     /// Texture object -> (generation, frame) of its last CPU-write check (see bound_texture).
     pub(super) refresh_memo: HashMap<usize, (Option<u64>, u64)>,
     pub(super) dummy_textures: HashMap<String, Tex>,
+    /// Buffer textures over guest memory by (storage, components, pixel format, three to a texel), valid for the pool
+    /// generation (nvn::api::pools_gen) they were made in.
+    pub(super) buffer_textures: (u64, HashMap<(usize, usize, usize, bool), Tex>),
     /// Write generation (guest/dirty_track.rs) each write-tracked texture description was last hashed at.
     pub(super) tex_track_gen: HashMap<TexDesc, u64>,
     /// Gfx::texture's fast path: (nvn::api::tex_table_epoch, nvn::api::texture_dirty_gen, generation) when the object last resolved
@@ -333,6 +338,7 @@ impl Default for TexCache {
             tex_gens: HashMap::default(),
             refresh_memo: HashMap::default(),
             dummy_textures: HashMap::default(),
+            buffer_textures: (0, HashMap::default()),
             tex_track_gen: HashMap::default(),
             tex_memo: HashMap::default(),
             alias_views: HashMap::default(),
@@ -607,6 +613,7 @@ impl Default for State {
             writeback_jobs: Vec::new(),
             rt_history: HashMap::default(),
             render_enabled: true,
+            queues: Default::default(),
             rasterizer_discard: false,
             occl: Occlusion::default(),
             object: 0,

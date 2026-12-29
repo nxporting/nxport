@@ -60,6 +60,11 @@ pub fn texs_2d(rd: u64, rd2: u64, ra: u64, rb: u64, handle: u64) -> u64 {
     (0b1101100 << 57) | (1 << 53) | (4 << 50) | (handle << 36) | (rd2 << 28) | (rb << 20) | PT | (ra << 8) | rd
 }
 
+/// TLDS Rd, Rd2, Ra, tex[handle]: a 1D texel fetch at the integer in Ra, level 0, RGBA into Rd, Rd+1 and Rd2, Rd2+1.
+pub fn tlds_1d(rd: u64, rd2: u64, ra: u64, handle: u64) -> u64 {
+    (0b1101101 << 57) | (4 << 50) | (handle << 36) | (rd2 << 28) | (RZ << 20) | PT | (ra << 8) | rd
+}
+
 /// I2F.F32.U32 Rd, Rb.
 pub fn u2f(rd: u64, rb: u64) -> u64 {
     (0b0101110010111 << 51) | (rb << 20) | PT | (2 << 10) | (2 << 8) | rd
