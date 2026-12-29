@@ -4,7 +4,7 @@
 // stat). Paths resolve as nn::fs paths do (resolve_path). A FILE the engine did not open is a console stream (stdout,
 // stderr): what is written to it goes to the log, a line at a time.
 
-use super::resolve_path;
+use super::{before_change, resolve_path};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -92,6 +92,9 @@ pub(crate) unsafe extern "C" fn fopen(path: *const c_char, mode: *const c_char) 
         Some('a') => o.append(true).create(true).read(plus),
         _ => return 0,
     };
+    if (plus || !mode.starts_with('r')) && before_change(&path, &host).is_err() {
+        return 0;
+    }
     match o.open(&host) {
         Ok(file) => {
             let h = new_handle();
@@ -288,16 +291,28 @@ pub(crate) unsafe extern "C" fn closedir(d: usize) -> i32 {
 }
 
 pub(crate) unsafe extern "C" fn mkdir(path: *const c_char, _mode: u32) -> i32 {
-    let Some(host) = guest_str(path).and_then(|p| resolve_path(&p)) else { return -1 };
+    let Some(path) = guest_str(path) else { return -1 };
+    let Some(host) = resolve_path(&path) else { return -1 };
+    if before_change(&path, &host).is_err() {
+        return -1;
+    }
     std::fs::create_dir(&host).map_or(-1, |_| 0)
 }
 
 pub(crate) unsafe extern "C" fn rmdir(path: *const c_char) -> i32 {
-    let Some(host) = guest_str(path).and_then(|p| resolve_path(&p)) else { return -1 };
+    let Some(path) = guest_str(path) else { return -1 };
+    let Some(host) = resolve_path(&path) else { return -1 };
+    if before_change(&path, &host).is_err() {
+        return -1;
+    }
     std::fs::remove_dir(&host).map_or(-1, |_| 0)
 }
 
 pub(crate) unsafe extern "C" fn unlink(path: *const c_char) -> i32 {
-    let Some(host) = guest_str(path).and_then(|p| resolve_path(&p)) else { return -1 };
+    let Some(path) = guest_str(path) else { return -1 };
+    let Some(host) = resolve_path(&path) else { return -1 };
+    if before_change(&path, &host).is_err() {
+        return -1;
+    }
     std::fs::remove_file(&host).map_or(-1, |_| 0)
 }

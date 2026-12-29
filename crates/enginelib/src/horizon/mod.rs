@@ -45,6 +45,7 @@ pub mod vi;
 pub mod sm;
 pub mod diag;
 mod packed_mods;
+mod code_copy;
 pub mod svc;
 pub mod sync;
 pub mod thread_stack;

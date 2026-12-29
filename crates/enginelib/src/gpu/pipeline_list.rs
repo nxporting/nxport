@@ -23,9 +23,10 @@ fn shared_path() -> Option<PathBuf> {
 
 struct List {
     seen: HashSet<Entry>,
+    /// The entries precompile() is to take.
     entries: Vec<Entry>,
     file: Option<std::fs::File>,
-    /// precompile() has taken `entries`: entries added later are queued as they arrive.
+    /// precompile() has taken `entries`: those added later are queued as they arrive.
     precompiling: bool,
 }
 
@@ -35,7 +36,9 @@ impl List {
         let mut new = Vec::new();
         for e in text.lines().filter_map(Entry::parse) {
             if self.seen.insert(e.clone()) {
-                self.entries.push(e.clone());
+                if !self.precompiling {
+                    self.entries.push(e.clone());
+                }
                 new.push(e);
             }
         }
@@ -124,7 +127,7 @@ pub fn precompile(compile: Compile) {
         let entries = {
             let mut l = list_state().lock().unwrap();
             l.precompiling = true;
-            l.entries.clone()
+            std::mem::take(&mut l.entries)
         };
         queue(entries);
     });

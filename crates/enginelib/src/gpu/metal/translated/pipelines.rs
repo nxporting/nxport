@@ -201,6 +201,8 @@ pub(crate) fn pipe_queue() -> &'static (Mutex<PipeQueue>, std::sync::Condvar) {
                     g.listed_failed += !ok as usize;
                     g.listed_ns += ns;
                     if g.listed.is_empty() && g.listed_done == g.listed_n {
+                        // The list is long and done: its room goes with it.
+                        g.listed = Default::default();
                         println!(
                             "[+] Pipelines: {} listed compiled ({} failed), {:.1} s of compile time{}",
                             g.listed_done,

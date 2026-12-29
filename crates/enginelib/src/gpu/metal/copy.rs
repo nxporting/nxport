@@ -591,8 +591,8 @@ fn resolved(r: &crate::nvn::cmd::TexRef) -> crate::nvn::cmd::TexRef {
 impl super::Gfx {
     /// A texture copy the blit engine cannot do (other format, other size, mirrored), drawn: per layer, a triangle over the
     /// destination region samples the source region (nearest, or linear with NVN_COPY_FLAGS_LINEAR_FILTER_BIT), and the
-    /// render target's format does the conversion. Float, unorm and snorm formats (compressed sources sample as such);
-    /// others are skipped with a warning.
+    /// render target's format does the conversion. Float, unorm and snorm formats (compressed sources sample as such), integers of one signedness (nearest) and
+    /// single-aspect depth; others are skipped with a warning.
     #[allow(clippy::too_many_arguments)]
     fn copy_by_draw(
         &self,
@@ -606,39 +606,59 @@ impl super::Gfx {
     ) {
         use objc2_metal::{MTLDevice, MTLSamplerDescriptor, MTLSamplerMinMagFilter, MTLSamplerAddressMode};
         let (spf, dpf) = (stex.pixelFormat(), dtex.pixelFormat());
-        let plain = |t: &Tex| {
-            !is_depth_stencil(t.pixelFormat())
-                && super::translated::pf_kind(t.pixelFormat()) == 0
-                && t.sampleCount() <= 1
-                && t.textureType() != MTLTextureType::Type3D
-        };
-        if !plain(stex) || !plain(dtex) || !dtex.usage().contains(MTLTextureUsage::RenderTarget) {
+        // Float, unorm and snorm formats copy to each other; integers to the same signedness; depth to depth.
+        let plain = |t: &Tex| t.sampleCount() <= 1 && t.textureType() != MTLTextureType::Type3D;
+        let depth_only = |pf: MTLPixelFormat| matches!(pf, MTLPixelFormat::Depth16Unorm | MTLPixelFormat::Depth32Float);
+        let kind = |pf: MTLPixelFormat| if depth_only(pf) { 3 } else { super::translated::pf_kind(pf) as usize };
+        let (sk, dk) = (kind(spf), kind(dpf));
+        let drawable = !is_depth_stencil(spf) && !is_depth_stencil(dpf) || depth_only(spf) && depth_only(dpf);
+        if !drawable || !plain(stex) || !plain(dtex) || sk != dk || !dtex.usage().contains(MTLTextureUsage::RenderTarget) {
             warn_once(
                 "t2t-draw",
                 format!("CopyTextureToTexture {:?} -> {:?} (other format, size or mirrored) is not drawable here (skipped)", spf, dpf),
             );
             return;
         }
-        let key = dpf.0 as usize;
+        let key = dpf.0 as usize * 4 + dk;
         if !st.copy_pipes.contains_key(&key) {
-            let src = "#include <metal_stdlib>\nusing namespace metal;\n\
-                 struct V { float4 pos [[position]]; float2 uv; };\n\
-                 vertex V copy_vs(uint i [[vertex_id]]) { float2 p = float2((i << 1) & 2, i & 2); \
-                 V o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); o.uv = float2(p.x, 1.0 - p.y); return o; }\n\
-                 fragment float4 copy_fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], \
-                 constant float4& r [[buffer(0)]]) { return t.sample(s, r.xy + in.uv * r.zw, level(0)); }\n";
-            let Ok(lib) = self.device.newLibraryWithSource_options_error(&NSString::from_str(src), None) else {
+            let (ty, out, body) = match dk {
+                0 => ("texture2d<float>", "float4", "t.sample(s, uv, level(0))"),
+                1 => ("texture2d<uint>", "uint4", "t.read(uint2(clamp(uv * float2(t.get_width(), t.get_height()), 0.0, float2(t.get_width(), t.get_height()) - 1.0)))"),
+                2 => ("texture2d<int>", "int4", "t.read(uint2(clamp(uv * float2(t.get_width(), t.get_height()), 0.0, float2(t.get_width(), t.get_height()) - 1.0)))"),
+                _ => ("depth2d<float>", "D", "D{t.sample(s, uv, level(0))}"),
+            };
+            let src = format!(
+                "#include <metal_stdlib>\nusing namespace metal;\n\
+                 struct V {{ float4 pos [[position]]; float2 uv; }};\n\
+                 struct D {{ float d [[depth(any)]]; }};\n\
+                 vertex V copy_vs(uint i [[vertex_id]]) {{ float2 p = float2((i << 1) & 2, i & 2); \
+                 V o; o.pos = float4(p * 2.0 - 1.0, 0.0, 1.0); o.uv = float2(p.x, 1.0 - p.y); return o; }}\n\
+                 fragment {out} copy_fs(V in [[stage_in]], {ty} t [[texture(0)]], sampler s [[sampler(0)]], \
+                 constant float4& r [[buffer(0)]]) {{ float2 uv = r.xy + in.uv * r.zw; return {body}; }}\n"
+            );
+            let Ok(lib) = self.device.newLibraryWithSource_options_error(&NSString::from_str(&src), None) else {
                 return;
             };
             let desc = objc2_metal::MTLRenderPipelineDescriptor::new();
             desc.setVertexFunction(lib.newFunctionWithName(&NSString::from_str("copy_vs")).as_deref());
             desc.setFragmentFunction(lib.newFunctionWithName(&NSString::from_str("copy_fs")).as_deref());
-            unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(dpf);
+            if dk == 3 {
+                desc.setDepthAttachmentPixelFormat(dpf);
+            } else {
+                unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(dpf);
+            }
             let Ok(p) = self.device.newRenderPipelineStateWithDescriptor_error(&desc) else {
                 warn_once("t2t-pipe", format!("CopyTextureToTexture: no copy pipeline for {:?}", dpf));
                 return;
             };
             st.copy_pipes.insert(key, p);
+        }
+        if dk == 3 && st.copy_depth_state.is_none() {
+            use objc2_metal::{MTLCompareFunction, MTLDepthStencilDescriptor, MTLDevice};
+            let d = MTLDepthStencilDescriptor::new();
+            d.setDepthCompareFunction(MTLCompareFunction::Always);
+            d.setDepthWriteEnabled(true);
+            st.copy_depth_state = self.device.newDepthStencilStateWithDescriptor(&d);
         }
         if st.copy_samplers.is_none() {
             let make = |f: MTLSamplerMinMagFilter| {
@@ -696,14 +716,26 @@ impl super::Gfx {
                 return;
             };
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            let att = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
-            att.setTexture(Some(dtex));
-            att.setLevel(dg.level);
-            att.setSlice(dg.slice0 + i);
-            att.setLoadAction(MTLLoadAction::Load);
-            att.setStoreAction(MTLStoreAction::Store);
+            if dk == 3 {
+                let att = pass.depthAttachment();
+                att.setTexture(Some(dtex));
+                att.setLevel(dg.level);
+                att.setSlice(dg.slice0 + i);
+                att.setLoadAction(MTLLoadAction::Load);
+                att.setStoreAction(MTLStoreAction::Store);
+            } else {
+                let att = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+                att.setTexture(Some(dtex));
+                att.setLevel(dg.level);
+                att.setSlice(dg.slice0 + i);
+                att.setLoadAction(MTLLoadAction::Load);
+                att.setStoreAction(MTLStoreAction::Store);
+            }
             st.issuer.push(super::issuer::Op::Begin { cb: cb.retain(), desc: pass, label: "copy texture->texture (drawn)".to_string() });
             st.issuer.push(super::issuer::Op::Pipeline(pipe.clone()));
+            if let Some(d) = st.copy_depth_state.as_ref().filter(|_| dk == 3) {
+                st.issuer.push(super::issuer::Op::DepthStencil(d.clone()));
+            }
             st.issuer.push(super::issuer::Op::Viewport(objc2_metal::MTLViewport {
                 originX: dg.origin.x as f64,
                 originY: dg.origin.y as f64,

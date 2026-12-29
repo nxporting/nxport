@@ -146,6 +146,7 @@ pub(crate) struct State {
     /// Texture copies drawn (format conversion, scaling, mirroring): pipelines by destination pixel format, and the
     /// nearest / linear samplers (copy.rs copy_by_draw).
     pub(crate) copy_pipes: HashMap<usize, Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    pub(crate) copy_depth_state: Option<Retained<ProtocolObject<dyn objc2_metal::MTLDepthStencilState>>>,
     pub(crate) copy_samplers: Option<[Retained<ProtocolObject<dyn objc2_metal::MTLSamplerState>>; 2]>,
     /// nvnCommandBufferDrawTexture pipelines by (pixel format, blend state, blending on, channel mask)
     /// (translated/draw_texture.rs).
@@ -659,6 +660,7 @@ impl Default for State {
             clear_pipes: HashMap::default(),
             clear_ds_states: HashMap::default(),
             copy_pipes: HashMap::default(),
+            copy_depth_state: None,
             draw_texture_pipes: HashMap::default(),
             draw_texture_lib: None,
             copy_samplers: None,
