@@ -469,9 +469,17 @@ mod tests {
             assert_ne!(other, r);
             release(other, size);
             release(r, size);
-            // Released: the same address is free again.
-            assert_eq!(reserve(At::Exactly(r), size).unwrap(), r);
-            release(r, size);
+            // Released: the same address is free again, unless another thread of the test program was given it since.
+            let free_again = (0..64).any(|_| {
+                let r = reserve(At::Anywhere, size).unwrap();
+                release(r, size);
+                let again = reserve(At::Exactly(r), size);
+                if let Ok(at) = again {
+                    release(at, size);
+                }
+                again.is_ok_and(|at| at == r)
+            });
+            assert!(free_again);
         }
     }
 }

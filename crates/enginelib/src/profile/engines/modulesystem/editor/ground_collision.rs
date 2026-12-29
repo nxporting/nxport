@@ -44,7 +44,6 @@ fn apply(world: HknpWorld) {
     }
     let loaded = loaded();
     let bodies = world.bodies();
-    shapes.made.retain(|(set, _)| loaded.contains(set));
     for change in std::mem::take(&mut shapes.changes) {
         let file = change.set.2.filter(|_| loaded.contains(&change.set)).map(|(base, _)| HknpShape(base + change.mesh as u64));
         let had = shapes.made.iter().find(|(set, _)| *set == change.set).map(|(_, shape)| *shape).or(file);
@@ -141,6 +140,8 @@ impl GroundCollision {
         }
         let done = std::mem::take(&mut self.done);
         let mut shapes = SHAPES.lock().unwrap();
+        // A shape goes with its section, which can come back in the same place.
+        shapes.made.retain(|(set, _)| ids.contains(set));
         for id in ids.iter_mut().filter(|id| !done.contains(id)) {
             let Some((base, size)) = id.2 else { continue };
             let Some(path) = StaticCompoundSet(id.0).path().map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
@@ -224,7 +225,9 @@ impl GroundCollision {
             file.set_ground(ground)?;
             let file = file.write();
             if file != was {
+                let size = file.len();
                 bphsc::put(staged, &path, file, &dictionary)?;
+                bphsc::raise_room(staged, project, &path, size)?;
             }
         }
         Ok(())

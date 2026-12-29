@@ -204,7 +204,7 @@ struct Output {
     stderr: String,
 }
 
-/// Runs `cmd` with captured output, killing it if its resident set exceeds `max_rss_mb` or timeout.
+/// Runs `cmd` with captured output, killing it if its resident set exceeds `max_rss_mb` or it works longer than the limit.
 fn run(cmd: Command, max_rss_mb: u64) -> Result<Output, String> {
     run_timeout(cmd, max_rss_mb, 60)
 }
@@ -218,11 +218,11 @@ impl Drop for ChildGuard {
     }
 }
 
-/// Ends process `pid` at once.
+/// Ends process `pid` at once (the leader of a group: with the processes it started).
 fn kill_pid(pid: u32) {
     #[cfg(unix)]
     unsafe {
-        libc::kill(pid as i32, libc::SIGKILL);
+        libc::kill(-(pid as i32), libc::SIGKILL);
     }
     #[cfg(windows)]
     unsafe {
@@ -240,22 +240,41 @@ fn kill_pid(pid: u32) {
     }
 }
 
-/// Resident set of process `pid` in KB (0 where it is not read: on Windows only the timeout applies).
-fn rss_kb(pid: u32) -> u64 {
+/// What the process group of `leader` uses: its resident set in KB and the processor time of its live processes. None where it is
+/// not read (on Windows only the time since the start applies).
+fn group_usage(leader: u32) -> Option<(u64, std::time::Duration)> {
     #[cfg(unix)]
     {
-        let rss = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output().ok();
-        rss.and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok()).unwrap_or(0)
+        let list = Command::new("ps").args(["-A", "-o", "pgid=,rss=,time="]).output().ok()?;
+        Some(usage_in(&String::from_utf8_lossy(&list.stdout), leader))
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        0
+        let _ = leader;
+        None
     }
+}
+
+/// `group_usage` from lines of group, resident set and time ([hours:]minutes:seconds).
+#[cfg(any(unix, test))]
+fn usage_in(list: &str, group: u32) -> (u64, std::time::Duration) {
+    let mut sum = (0, 0.0);
+    for line in list.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next().and_then(|g| g.parse().ok()) != Some(group) {
+            continue;
+        }
+        sum.0 += fields.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        sum.1 += fields.next().unwrap_or("").split(':').fold(0.0, |t, part| t * 60.0 + part.parse::<f64>().unwrap_or(0.0));
+    }
+    (sum.0, std::time::Duration::from_secs_f64(sum.1))
 }
 
 fn run_timeout(mut cmd: Command, max_rss_mb: u64, timeout_secs: u64) -> Result<Output, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
+    // A group of its own: a compiler starts processes that do its work.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -280,12 +299,13 @@ fn run_timeout(mut cmd: Command, max_rss_mb: u64, timeout_secs: u64) -> Result<O
                 if *finished {
                     return;
                 }
-                if start.elapsed().as_secs() >= timeout_secs {
+                // The time it worked: on a busy or sleeping machine it may take far longer.
+                let (kb, worked) = group_usage(pid).unwrap_or_else(|| (0, start.elapsed()));
+                if worked.as_secs() >= timeout_secs {
                     *timed_out.lock().unwrap() = true;
                     kill_pid(pid);
                     return;
                 }
-                let kb = rss_kb(pid);
                 if kb / 1024 > max_rss_mb {
                     *killed.lock().unwrap() = Some(kb / 1024);
                     kill_pid(pid);
@@ -1542,4 +1562,16 @@ pub fn build_ios(
         println!("    {f}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::usage_in;
+
+    #[test]
+    fn a_group_and_nothing_else() {
+        let list = "  10   100   0:01.50\n  11  9000  50:00.00\n  10    20   1:02.25\n  10     1 1:00:00.00\nx\n";
+        assert_eq!(usage_in(list, 10), (121, std::time::Duration::from_secs_f64(3663.75)));
+        assert_eq!(usage_in(list, 12), (0, std::time::Duration::ZERO));
+    }
 }

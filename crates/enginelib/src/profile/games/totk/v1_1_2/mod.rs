@@ -972,6 +972,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x7e3a50,
+        add_reference: Some(0x6883c0),
     });
     // As main+0xf3532c makes a mesh of another shape's surface.
     crate::profile::libs::hknp_mesh_shape_build::AT.give(crate::profile::libs::hknp_mesh_shape_build::At {
@@ -982,6 +983,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         size: 0x8,
         user_data: 0x28,
         held_shape: 0x28,
+        referenced_shape: 0x40,
     });
     // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
