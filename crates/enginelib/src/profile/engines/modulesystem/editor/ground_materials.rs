@@ -98,13 +98,15 @@ pub struct Palette<'a> {
     usage: &'a HashMap<Entry, usize>,
     /// The entry the game uses most for a physics material elsewhere, where entries can be added.
     others: Option<&'a dyn Fn(u32) -> Option<Entry>>,
+    /// The physics materials that no entry was found for.
+    pub missing: Vec<u32>,
 }
 
 impl<'a> Palette<'a> {
     /// `entries` as a file has them; `others` gives the entry to add for a material the file has none of, where entries can
     /// be added to it.
     pub fn new(entries: Vec<Entry>, usage: &'a HashMap<Entry, usize>, others: Option<&'a dyn Fn(u32) -> Option<Entry>>) -> Self {
-        Palette { entries, usage, others }
+        Palette { entries, usage, others, missing: Vec::new() }
     }
 
     /// The tag of the entry the file uses most for `material`, else one made from what other ground uses, else none.
@@ -118,7 +120,10 @@ impl<'a> Palette<'a> {
         if let Some((i, _)) = best {
             return Some(i as u32);
         }
-        let entry = self.others?(material)?;
+        let Some(entry) = self.others.and_then(|others| others(material)) else {
+            self.missing.push(material);
+            return None;
+        };
         self.entries.push(entry);
         Some(self.entries.len() as u32 - 1)
     }

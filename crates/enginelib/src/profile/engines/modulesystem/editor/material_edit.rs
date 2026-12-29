@@ -114,7 +114,8 @@ pub struct Painted {
     classes: Vec<u32>,
 }
 
-/// The material that has more of a texel.
+/// The material that has more of a texel: the blend's second plane from 128 (a negative signed byte), as the game's readers take it
+/// (TotK 1.1.2 main+0x80a4cc, 0xb107d0, 0xb75434, 0x133a7f4, 0x166e6f8).
 fn dominant(texel: Texel) -> u8 {
     if texel[2] >= 128 { texel[1] } else { texel[0] }
 }
@@ -162,7 +163,7 @@ impl Painted {
         let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
         let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
         let area = [low[0], low[1], high[0], high[1]];
-        let mut first: Option<Option<Option<u32>>> = None;
+        let mut first: Option<Option<u32>> = None;
         self.tiles.iter().filter(|t| t.grid.meets(area)).any(|t| {
             let g = &t.grid;
             let [from, end] = g.texels_in(area);
@@ -174,7 +175,7 @@ impl Painted {
                     if !(v >= 0.0 && w >= 0.0 && v + w <= 1.0) {
                         return false;
                     }
-                    let here = self.target(p[0], p[1]);
+                    let here = self.target(p[0], p[1]).flatten();
                     *first.get_or_insert(here) != here
                 })
             })
@@ -254,6 +255,15 @@ mod tests {
             let c = t.map(|v| ground.vertices[v as usize]);
             assert!(!p.mixed(c.map(|v| [v[0], v[2]])) || Triangles::longest_side(c) <= p.spacing());
         }
+    }
+
+    #[test]
+    fn a_triangle_across_the_edge_of_a_tile_with_no_change_there_is_not_mixed() {
+        let p = tile();
+        // Across the tile's right edge (x = 8 plus its border), where the paint is far away.
+        assert!(!p.mixed([[6.0, 2.0], [12.0, 2.0], [6.0, 6.0]]));
+        // Across the paint border it still is.
+        assert!(p.mixed([[2.0, 2.0], [12.0, 2.0], [2.0, 6.0]]));
     }
 
     #[test]

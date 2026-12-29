@@ -135,6 +135,7 @@ impl GroundCollision {
     pub fn keep(&mut self, edit: &HeightEdit, paint: &MaterialEdit) -> Result<(), String> {
         let edits = edit.edits() + paint.edits();
         if edits == 0 {
+            self.problems.clear();
             return Ok(());
         }
         let world = PhiveSystem::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
@@ -224,6 +225,10 @@ impl GroundCollision {
                 let donor = |m: u32| donors.and_then(|d| d.get(&m).copied());
                 let mut palette = Palette::new(entries.clone(), &used, donors.map(|_| &donor as &dyn Fn(u32) -> Option<Entry>));
                 ground_materials::retag(&mut now, |v| [corner[0] + v[0], corner[1] + v[2]], &|x, z| painted.target(x, z), shipped, &mut palette);
+                if donors.is_none() && !palette.missing.is_empty() {
+                    // The held shape has the materials of the file it was made from.
+                    self.problems.insert(path.to_string(), "Collision: this ground gets its painted surface at the next load.".to_string());
+                }
                 grown = (palette.entries.len() > entries.len()).then_some(palette.entries);
             }
         }
