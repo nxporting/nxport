@@ -583,7 +583,7 @@ struct Shadow {
     dst: usize,
     src: usize,
     size: usize,
-    baseline: Vec<u8>,
+    baseline: super::code_copy::CodeCopy,
     /// A view of code that comes from a signed AOT image (guest/exec/aot.rs, iOS): its writes are checked against the image (which
     /// already holds the mods' patches) and dropped; signed pages cannot change.
     image: bool,
@@ -676,7 +676,8 @@ unsafe fn map_process_memory(r: &mut [u64; 8]) -> u64 {
             }
             page += PAGE;
         }
-        let baseline = std::slice::from_raw_parts(src as *const u8, size).to_vec();
+        // The pages of a signed image stay the image's own.
+        let baseline = if in_image { super::code_copy::CodeCopy::bytes(src, size) } else { super::code_copy::CodeCopy::of(src, size) };
         std::ptr::copy_nonoverlapping(baseline.as_ptr(), dst as *mut u8, size);
         SHADOWS.lock().unwrap().push(Shadow {
             dst,
