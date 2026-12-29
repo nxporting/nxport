@@ -41,15 +41,21 @@ pub fn open(staged: &ModBuilder, project: &Project, path: &str) -> Result<Byml, 
 /// name. Read from the RomFS here: the game's own load gives a mod's file, and is not to be used on all of its threads.
 pub fn shipped(path: &str) -> Result<Option<Byml>, String> {
     let romfs = crate::game::romfs();
-    let read = |p: &str| std::fs::read(romfs.join(p)).map_err(|e| format!("{p}: {e}"));
     if !romfs.join(format!("{path}.zs")).is_file() {
         return Ok(None);
     }
+    let dictionary = dictionary(romfs)?;
+    let compressed = std::fs::read(romfs.join(format!("{path}.zs"))).map_err(|e| format!("{path}.zs: {e}"))?;
+    byml::parse(&zs_dic::decompress_with_dict(&compressed, &dictionary)?).map(Some)
+}
+
+/// The dictionary the game's map files are compressed with, from the RomFS at `romfs`.
+pub fn dictionary(romfs: &std::path::Path) -> Result<Vec<u8>, String> {
+    let read = |p: &str| std::fs::read(romfs.join(p)).map_err(|e| format!("{p}: {e}"));
     let pack = zstd::stream::decode_all(read(&format!("{DICTIONARIES}.zs"))?.as_slice()).map_err(|e| format!("{DICTIONARIES}: {e}"))?;
     let (files, _) = crate::profile::libs::sarc_writer::read(&pack)?;
-    let dictionary = files.iter().find(|f| f.name == DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
-    let source = zs_dic::decompress_with_dict(&read(&format!("{path}.zs"))?, &dictionary.data)?;
-    byml::parse(&source).map(Some)
+    let dictionary = files.into_iter().find(|f| f.name == DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
+    Ok(dictionary.data)
 }
 
 /// Adds the map file `path`, changed to `doc`, to `staged`, with its size in the resource size table. On the game's main

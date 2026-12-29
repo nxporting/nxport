@@ -2,7 +2,7 @@
 // mod layout (romfs/, exefs/). What is saved goes into the mod at the next start; while the game runs the loader shows it
 // over the mod (Project::shown).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// One output mod being built: paths relative to the mod root (e.g. "romfs/Foo/Bar.bin", "exefs/subsdk9") to their
@@ -13,6 +13,8 @@ pub struct ModBuilder {
     /// What files of the game's were made from, as edited (RomFS path without ".zs" to its bytes): kept with the mod, in
     /// its source folder, so it is edited again from them.
     sources: BTreeMap<String, Vec<u8>>,
+    /// Paths (relative to the mod root) the saved mod no longer has: dropped from it at the next save.
+    removed: BTreeSet<String>,
 }
 
 impl ModBuilder {
@@ -26,18 +28,41 @@ impl ModBuilder {
 
     /// Add or replace a file (`rel` is relative to the mod root, e.g. "romfs/...").
     pub fn set(&mut self, rel: impl Into<String>, bytes: Vec<u8>) {
-        self.files.insert(rel.into(), bytes);
+        let rel = rel.into();
+        self.removed.remove(&rel);
+        self.files.insert(rel, bytes);
+    }
+
+    /// Takes the file `rel` (relative to the mod root) out of the mod: it is dropped from the saved mod at the next save.
+    pub fn remove(&mut self, rel: impl Into<String>) {
+        let rel = rel.into();
+        self.files.remove(&rel);
+        self.removed.insert(rel);
+    }
+
+    /// Takes the source of the game's file `path` out of the mod.
+    pub fn remove_source(&mut self, path: &str) {
+        let name = source_name(path);
+        self.sources.remove(&name);
+        self.removed.insert(name);
+    }
+
+    /// The paths taken out of the mod.
+    pub fn removed(&self) -> impl Iterator<Item = &str> {
+        self.removed.iter().map(String::as_str)
     }
 
     pub fn clear(&mut self) {
         self.files.clear();
         self.sources.clear();
+        self.removed.clear();
     }
 
     /// Drops what `saved` holds unchanged: what was set again after that copy was taken stays to be saved.
     pub fn remove_saved(&mut self, saved: &ModBuilder) {
         self.files.retain(|k, v| saved.files.get(k) != Some(v));
         self.sources.retain(|k, v| saved.sources.get(k) != Some(v));
+        self.removed.retain(|k| !saved.removed.contains(k));
     }
 
     /// A file accumulated so far.
@@ -47,7 +72,9 @@ impl ModBuilder {
 
     /// Adds or replaces what the game's file `path` (RomFS-relative, without ".zs") is made from.
     pub fn set_source(&mut self, path: &str, bytes: Vec<u8>) {
-        self.sources.insert(source_name(path), bytes);
+        let name = source_name(path);
+        self.removed.remove(&name);
+        self.sources.insert(name, bytes);
     }
 
     pub fn source(&self, path: &str) -> Option<&[u8]> {
@@ -115,7 +142,45 @@ impl Project {
     /// mod has not changed it.
     pub fn saved_source(&self, staged: &ModBuilder, path: &str) -> Option<Vec<u8>> {
         let path = game_path(path);
-        staged.source(path).map(<[u8]>::to_vec).or_else(|| std::fs::read(self.newest()?.join(source_name(path))).ok())
+        if let Some(bytes) = staged.source(path) {
+            return Some(bytes.to_vec());
+        }
+        let name = source_name(path);
+        if staged.removed.contains(&name) {
+            return None;
+        }
+        std::fs::read(self.newest()?.join(name)).ok()
+    }
+
+    /// Every file the mod has, saved or staged, as paths relative to the mod root (sources under "source/"), in order.
+    pub fn mod_paths(&self, staged: &ModBuilder) -> Vec<String> {
+        let mut found: BTreeSet<String> = staged.files.keys().chain(staged.sources.keys()).cloned().collect();
+        if let Some(root) = self.newest() {
+            let mut folders = vec![root.clone()];
+            while let Some(at) = folders.pop() {
+                for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                    let path = e.path();
+                    if path.is_dir() {
+                        folders.push(path);
+                    } else if let Ok(rel) = path.strip_prefix(&root) {
+                        found.insert(rel.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+            }
+        }
+        found.retain(|p| !staged.removed.contains(p));
+        found.into_iter().collect()
+    }
+
+    /// A file of the mod (path relative to the mod root), staged or else saved.
+    pub fn mod_file(&self, staged: &ModBuilder, rel: &str) -> Option<Vec<u8>> {
+        if staged.removed.contains(rel) {
+            return None;
+        }
+        match staged.files.get(rel).or_else(|| staged.sources.get(rel)) {
+            Some(bytes) => Some(bytes.clone()),
+            None => std::fs::read(self.newest()?.join(rel)).ok(),
+        }
     }
 
     /// The mod as last saved.
@@ -130,6 +195,12 @@ impl Project {
         remove_dir(&building)?;
         std::fs::create_dir_all(building.join("romfs")).map_err(|e| format!("{}: {e}", building.display()))?;
         copy_dir(&from, &building)?;
+        for rel in &staged.removed {
+            match std::fs::remove_file(building.join(rel)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{rel}: {e}")),
+                _ => {}
+            }
+        }
         staged.add_to(&building)?;
         remove_dir(&next)?;
         rename(&building, &next)
@@ -313,6 +384,35 @@ mod tests {
         assert_eq!(sanitize("a/b:c"), "a_b_c");
         assert_eq!(sanitize("   "), "nxport-editor");
         assert_eq!(sanitize("My Mod-1.0"), "My Mod-1.0");
+    }
+
+    /// A file taken out is gone from the mod once saved, and from what is read before.
+    #[test]
+    fn removed_files_leave_the_mod() {
+        let root = std::env::temp_dir().join(format!("nxport-editor-removed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let project = Project { romfs: root.join("game"), dir: Some(root.join("edits")) };
+        let mut b = ModBuilder::default();
+        b.set("romfs/a", vec![1]);
+        b.set("romfs/b", vec![2]);
+        b.set_source("a", vec![1]);
+        project.save(&b).unwrap();
+
+        let mut gone = ModBuilder::default();
+        gone.remove("romfs/a");
+        gone.remove_source("a");
+        assert_eq!(project.saved_source(&gone, "a"), None);
+        assert_eq!(project.mod_file(&gone, "romfs/a"), None);
+        assert_eq!(project.mod_paths(&gone), vec!["romfs/b".to_string()]);
+        project.save(&gone).unwrap();
+        assert_eq!(project.mod_paths(&ModBuilder::default()), vec!["romfs/b".to_string()]);
+        assert_eq!(project.saved_source(&ModBuilder::default(), "a"), None);
+
+        // Set again after, the file stays.
+        gone.set("romfs/a", vec![3]);
+        assert_eq!(gone.removed().count(), 1);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

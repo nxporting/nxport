@@ -37,7 +37,7 @@ pub struct Item {
 pub type Fields = BTreeMap<String, Byml>;
 
 /// The fields that name an entry or place it.
-const NOT_FIELDS: [&str; 6] = ["Hash", "SRTHash", "Gyaml", "Translate", "Rotate", "Scale"];
+pub(super) const NOT_FIELDS: [&str; 6] = ["Hash", "SRTHash", "Gyaml", "Translate", "Rotate", "Scale"];
 
 /// What is known of a map entry's parameters: reading its map file takes a while.
 pub enum Parameters {
@@ -1245,7 +1245,7 @@ fn rename(b: &mut Byml, from: u64, to: u64) {
 
 /// Takes the entry `hash` out of a map file, with what refers to it: links to and from it, references to it in AI groups,
 /// and its place in groups of entries.
-fn remove_entry(doc: &mut Byml, hash: u64) {
+pub(super) fn remove_entry(doc: &mut Byml, hash: u64) {
     let Byml::Dict(root) = doc else { return };
     for (key, value) in root.iter_mut() {
         match value {
