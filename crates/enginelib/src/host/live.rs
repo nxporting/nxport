@@ -320,6 +320,9 @@ static SHAPE_REPORTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// macOS window (host/display.rs), the Vulkan window (vulkan/window.rs) and the iOS view (host/display_ios.rs). With
 /// the dynamic aspect ratio on, a game that renders at the screen's shape follows it. Whether it was passed on.
 pub fn screen_shape(aspect: f64) -> bool {
+    // One thread at a time: the present and the workspace's layout both report it.
+    static REPORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = REPORT.lock().unwrap();
     if !dynamic_aspect() || !aspect.is_finite() || aspect <= 0.0 {
         return false;
     }

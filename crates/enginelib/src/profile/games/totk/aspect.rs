@@ -80,6 +80,13 @@ pub fn installed() -> bool {
 const PROJECTION_SLOTS: usize = 64;
 static PROJECTIONS: [AtomicUsize; PROJECTION_SLOTS] = [const { AtomicUsize::new(0) }; PROJECTION_SLOTS];
 static VTABLES: [AtomicUsize; PROJECTION_SLOTS] = [const { AtomicUsize::new(0) }; PROJECTION_SLOTS];
+/// The cameras' projections by the same slots: each with the fovy the game gave it (radians, before Vert+), where it takes
+/// the screen's shape.
+static CAMERA_LENSES: std::sync::Mutex<[(usize, Option<f32>); PROJECTION_SLOTS]> = std::sync::Mutex::new([(0, None); PROJECTION_SLOTS]);
+
+fn slot(p: usize) -> usize {
+    (p >> 6) % PROJECTION_SLOTS
+}
 
 /// The aspect the game renders at, once one is set.
 pub fn rendered_aspect() -> Option<f64> {
@@ -136,7 +143,7 @@ fn factors() -> (f32, f32) {
 }
 
 fn record(p: usize) {
-    let i = (p >> 6) % PROJECTION_SLOTS;
+    let i = slot(p);
     // The vtable first: set_aspect pairs an entry with the vtable stored before it.
     VTABLES[i].store(unsafe { *(p as *const usize) }, Ordering::Relaxed);
     PROJECTIONS[i].store(p, Ordering::Relaxed);
@@ -191,16 +198,41 @@ pub unsafe extern "C" fn view_ratio(this: usize, proj: usize, w: f32, h: f32) ->
 pub unsafe extern "C" fn camera_aspect(proj: usize, cam_aspect: *const f32) {
     let mut v = *cam_aspect;
     let a = ASPECT.load(Ordering::Relaxed);
-    if a != 0 && v.to_bits() == LAUNCH.load(Ordering::Relaxed) {
+    let follows = a != 0 && v.to_bits() == LAUNCH.load(Ordering::Relaxed);
+    if follows {
         v = f32::from_bits(a);
     }
     let p = PerspectiveProjection(proj);
+    CAMERA_LENSES.lock().unwrap()[slot(proj)] = (proj, p.fovy().filter(|_| follows).map(|f| (*f)[0]));
     p.mark_dirty();
     if let Some(aspect) = p.aspect() {
         *aspect = v;
     }
     record(proj);
     vert_plus(proj);
+}
+
+/// The fovy the game gave the camera whose projection is `proj` (radians), where that camera takes the screen's shape.
+pub fn camera_fovy(proj: usize) -> Option<f32> {
+    let (p, fovy) = CAMERA_LENSES.lock().unwrap()[slot(proj)];
+    fovy.filter(|_| p == proj)
+}
+
+/// A camera's projection the game does not update takes the screen's shape, with the fovy `fovy` (radians) of the game's own.
+/// # Safety
+/// `proj` is a live projection, and this is on the thread that uses it.
+pub unsafe fn fit_camera(proj: usize, fovy: f32) {
+    let a = ASPECT.load(Ordering::Relaxed);
+    let p = PerspectiveProjection(proj);
+    let (Some(aspect), Some(f)) = (p.aspect(), p.fovy()) else { return };
+    if a == 0 || (*aspect).to_bits() == a {
+        return;
+    }
+    let half = fovy / 2.0;
+    *f = [fovy, half.sin(), half.cos(), half.tan()];
+    *aspect = f32::from_bits(a);
+    vert_plus(proj);
+    p.mark_dirty();
 }
 
 /// The end of setFovy_ (tan stored): the matrix marked dirty, then Vert+.
