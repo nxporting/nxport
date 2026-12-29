@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap", "storage_union_limit"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -1995,6 +1995,47 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
                 let x = -0.95 + (if index < 96 { index } else { index - 92 }) as f32 * 0.24;
                 e.draw(p, &quad_uv(x, -0.5, x + 0.22, 0.5, 0.0, 1.0));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Two storage bindings of one draw whose union is past what a shadow slot can be (Vulkan): the draw still resolves,
+        // and what the first writes reaches the memory a later draw reads.
+        "storage_union_limit" => {
+            const POINTS: i32 = 0;
+            const ORDER_PRIMITIVES: i32 = 0x2;
+            const R32F_FORMAT: i32 = 0x0A;
+            let texture = e.texture_with(4, 1, R32F_FORMAT, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(texture as *const nvn::NvnTexture)).storage;
+            std::ptr::copy_nonoverlapping([0.9f32; 4].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>().as_ptr(), storage as *mut u8, 16);
+            // Memory behind it for the bindings.
+            e.texture_with(32768, 1, R32F_FORMAT, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let mut code = vec![mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64), mx::ldc(12, 0, mx::sb_desc(0, 1), mx::B64), mx::ald(10, mx::VERTEX_ID, 1), mx::iscadd(11, 10, mx::ZERO, 2)];
+            code.extend(mx::iadd_wide(8, 8, 11));
+            code.extend(mx::iadd_wide(12, 12, 11));
+            code.extend([mx::stg(4, 8, 0, mx::B32), mx::stg(5, 12, 128, mx::B32), mx::ast(POSITION, 0, 4), mx::exit()]);
+            let writes = e.program(&mx::vertex(&code), &varying_fs());
+            let points: Vec<[f32; 8]> = [(0.25, 0.125), (0.5, 0.375), (0.75, 0.625), (1.0, 0.875)].iter().map(|&(v, w)| vtx(0.0, 0.0, 0.0, [v, w, 0.0, 1.0])).collect();
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, writes, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&points);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 1);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, storage as u64, 40960);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 1, storage as u64 + 32768, 65536);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, 4);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 0);
+            cmd::hle_typed_cb_Barrier(e.cmd, ORDER_PRIMITIVES);
+            let handle = e.sampled(texture);
+            for index in 0..4 {
+                let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8), mx::exit()], &[], 0xF));
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                let x = -0.95 + index as f32 * 0.5;
+                e.draw(p, &quad_uv(x, -0.5, x + 0.45, 0.5, 0.0, 1.0));
             }
             e.end();
             (t, vec![])

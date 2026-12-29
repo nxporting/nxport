@@ -783,24 +783,16 @@ impl Ctx {
             self.fb_dirty = None;
         }
         let mut j = self.rec.job();
-        // A binding that overlaps part of an earlier one merges their slots (shadow.rs): the ones resolved before it name
-        // a slot that was folded away, so the draw resolves again, now that every range is inside one slot.
-        loop {
-            let merges = self.shadows.merges;
-            j.w.buffers.clear();
-            j.w.images.clear();
-            j.w.texels.clear();
-            self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
+        let w = &mut j.w;
+        self.resolve_stable(w, |me, w| {
+            me.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, w);
             if let Some((gd, gc, k)) = gs {
-                self.stage_writes((gd, k), gd, gc, 4, &call, base_instance, &mut j.w);
+                me.stage_writes((gd, k), gd, gc, 4, &call, base_instance, w);
             }
             if let Some((fd, fc, k)) = fs {
-                self.stage_writes((fd, k), fd, fc, 1, &call, base_instance, &mut j.w);
+                me.stage_writes((fd, k), fd, fc, 1, &call, base_instance, w);
             }
-            if self.shadows.merges == merges {
-                break;
-            }
-        }
+        });
         let storage = j.w.buffers.iter().filter(|b| b.1 == vk::DescriptorType::STORAGE_BUFFER).count() as u64;
         // A feedback copy ended the pass: it resumes (loading what was rendered).
         if self.pass.is_none() && !self.begin_pass() {
@@ -995,16 +987,8 @@ impl Ctx {
             crate::gpu::history::journal_fmt(format_args!("vertex-only draw s_{:016x} {count} x{instances}", vstage.known.full));
         }
         let mut j = self.rec.job();
-        loop {
-            let merges = self.shadows.merges;
-            j.w.buffers.clear();
-            j.w.images.clear();
-            j.w.texels.clear();
-            self.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, &mut j.w);
-            if self.shadows.merges == merges {
-                break;
-            }
-        }
+        let w = &mut j.w;
+        self.resolve_stable(w, |me, w| me.stage_writes((vd, vkey), vd, vc, 0, &call, base_instance, w));
         self.barrier();
         let area = vk::Rect2D { offset: vk::Offset2D::default(), extent: vk::Extent2D { width: 1, height: 1 } };
         self.rec.cmd(move |d, cb| {
@@ -1170,16 +1154,8 @@ impl Ctx {
         let mut j = self.rec.job();
         self.dispatch_size = [x, y, z];
         self.dispatch_counts = counts.map(|i| (i.buffer, i.offset));
-        loop {
-            let merges = self.shadows.merges;
-            j.w.buffers.clear();
-            j.w.images.clear();
-            j.w.texels.clear();
-            self.stage_writes((data, content), data, control, 5, &Draw::Arrays { first: 0, count: 0 }, 0, &mut j.w);
-            if self.shadows.merges == merges {
-                break;
-            }
-        }
+        let w = &mut j.w;
+        self.resolve_stable(w, |me, w| me.stage_writes((data, content), data, control, 5, &Draw::Arrays { first: 0, count: 0 }, 0, w));
         let s = &self.stages[&(data, content)];
         let (set_layout, full) = (s.set_layout, s.known.full);
         self.rec.op(record::Op::Pipeline(vk::PipelineBindPoint::COMPUTE, pipe));
@@ -1418,6 +1394,22 @@ impl Ctx {
                 (a > 0x10000 && size > 0).then(|| (a as *const u8, size.min(0x10000)))
             }
             _ => None,
+        }
+    }
+
+    /// Runs `resolve` (which fills `w` with a draw's or dispatch's bindings) again while it merged shadow slots: a binding that
+    /// covers part of an earlier one's slot folds the slots together (shadow.rs), and the earlier binding was resolved to
+    /// the slot folded away. Every range is inside one slot after a run without a merge.
+    unsafe fn resolve_stable(&mut self, w: &mut DescWrites, mut resolve: impl FnMut(&mut Self, &mut DescWrites)) {
+        loop {
+            let merges = self.shadows.merges;
+            w.buffers.clear();
+            w.images.clear();
+            w.texels.clear();
+            resolve(self, w);
+            if self.shadows.merges == merges {
+                break;
+            }
         }
     }
 
