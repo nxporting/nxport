@@ -24,7 +24,13 @@ const ADD_W8_1: u32 = 0x1100_0508;
 const ADD_W9_1: u32 = 0x1100_0529;
 const SUB_W8_1: u32 = 0x5100_0508;
 
-static SITES: [Site; 8] = [
+// The goal line's crossing within the step (main+0x88072c, called from the kart checker's calc at main+0x87d89c): the first of 17
+// 0.06-step extrapolations of the kart's movement that is past the line, returned as `mov w0, w20`; the caller makes it a RaceTime
+// (milliseconds) added to the stopwatch's time.
+const MOV_W0_W20: u32 = 0x2a14_03e0;
+
+static SITES: [Site; 9] = [
+    Site { at: 0x880878, word: MOV_W0_W20, when: Word::Replaced, id: step::LAP_INTERVAL },
     Site { at: 0x878cc8, word: ADD_W8_1, when: Word::Replaced, id: step::CHECKER_FRAMES },
     Site { at: 0x878ce8, word: ADD_W9_1, when: Word::Replaced, id: step::CHECKER_RACE_FRAMES },
     Site { at: 0x87ab3c, word: ADD_W8_1, when: Word::Replaced, id: step::STOPWATCH_UP },

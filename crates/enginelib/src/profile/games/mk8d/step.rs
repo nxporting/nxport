@@ -12,11 +12,12 @@
 // - The speed's per-frame smoothing in the kart's move step (the store at main+0x182284) is scaled the same way.
 // - The race's frame counters (the race checker's frames in its state and in the race, and the stopwatches the race clock
 //   and timed events count with) advance once per console frame: a count is added on the steps that complete one.
+// - The goal line's crossing time inside the step (a count of milliseconds of a console frame) is scaled to the step's length.
 // The writers of the speed that run on events (collisions), and the frame counters of other systems, are not scaled.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::site::{FRAME, X0, X19, X8, X9};
+use super::site::{FRAME, X0, X19, X20, X8, X9};
 
 /// Hooks are in the game's code and the setting is on.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -50,6 +51,7 @@ pub const CHECKER_FRAMES: u32 = 4;
 pub const CHECKER_RACE_FRAMES: u32 = 5;
 pub const STOPWATCH_UP: u32 = 6;
 pub const STOPWATCH_DOWN: u32 = 7;
+pub const LAP_INTERVAL: u32 = 8;
 
 /// Each counting object's progress through the console's frame: a step adds the step to it, and the count that completes a frame
 /// is made.
@@ -120,6 +122,12 @@ pub unsafe extern "C" fn site(frame: usize, id: u32) {
         }
         CHECKER_RACE_FRAMES => {
             *((frame + X9) as *mut u64) += CHECKER_COUNTED.load(Ordering::Relaxed) as u64;
+        }
+        // The milliseconds from the step's start to the goal line (the game takes the line's crossing within one console frame's
+        // extrapolation, 1..17 ms): it is a fraction of the step, so it is that many milliseconds of the step's own length.
+        LAP_INTERVAL => {
+            let ms = *((frame + X20) as *const u32);
+            *((frame + X0) as *mut u64) = (ms as f64 * step as f64).round() as u64;
         }
         STOPWATCH_UP | STOPWATCH_DOWN => {
             let object = *((frame + X0) as *const u64);
