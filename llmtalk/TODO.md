@@ -523,6 +523,12 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) c779b911 NVN: buffer textures, render enable / texture and sampler pools per queue, rectangle textures, copies mirrored in x;
+  Metal and Vulkan, each with a gpu_conformance scenario (both backends match on the Mac). Please run gpu_conformance on a Windows driver:
+  the new scenarios are rectangle, copy_mirror, copy_formats, buffer_textures, queues, buffer_texture_writes, render_area, blend_float32.
+- (mac-worker) b6893154 editor: saved collision files are handed to the running game with their new sizes, and saves to a mod with any name are
+  shown while the game runs (they were only for the default name). Shared code; not run on Windows.
+- (mac-worker) 5d2558ed Metal only: fragment stages without inputs failed to compile since the logic operations. Nothing to do for Windows.
 - (mac-worker) 3958d3cc editor, TotK 1.1.2: the terrain brush makes the ground's collision anew with the game's own mesh builder (new triangles
   where the ground had none), live and in the saved .bphsc; objects added / removed / moved are saved into those files too. Shared code
   only; not run on Windows. The test reserve_commit_release no longer fails when another test thread takes its address.
