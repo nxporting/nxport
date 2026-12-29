@@ -1,4 +1,4 @@
-// The Assets window: the game's files as a folder tree beside a grid of icon cards, with the mods over them; folders are
+// The Files window: the game's files as a folder tree beside a grid of icon cards, with the mods over them; folders are
 // read when first opened. A file the project (a mod) provides is marked; the search box narrows the folder shown; a map
 // opens in the Map file window, a data file in the Asset view window. Packs are folders of the files they hold.
 
@@ -519,7 +519,7 @@ impl Panel {
             return;
         }
         let Some((path, parsed)) = &mut self.viewing else {
-            ui.text_disabled("Double-click a data file in Assets to look inside it.");
+            ui.text_disabled("Double-click a data file in Files to look inside it.");
             return;
         };
         ui.text(format!("{path}{}", if self.edited { "  (changed: Save keeps it in the project)" } else { "" }));

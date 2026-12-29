@@ -78,6 +78,41 @@ pub struct Project {
     pub dir: Option<PathBuf>,
 }
 
+/// Where the chosen mod's name is kept, for each game.
+fn chosen_file() -> Option<PathBuf> {
+    Some(crate::profile::data_dir()?.join("editor_mod.txt"))
+}
+
+/// The mod chosen to be edited the last time.
+pub fn chosen() -> Option<String> {
+    let name = std::fs::read_to_string(chosen_file()?).ok()?;
+    Some(name.trim().to_string()).filter(|n| !n.is_empty())
+}
+
+/// Keeps the mod chosen to be edited for the next time.
+pub fn choose(name: &str) -> Result<(), String> {
+    let file = chosen_file().ok_or(NO_MODS)?;
+    std::fs::write(&file, name).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The mods made here, by name: those with the files edits start from, or something saved for the next start.
+pub fn made_here() -> Vec<String> {
+    crate::horizon::fs::mod_roots().first().map(|r| made_in(r)).unwrap_or_default()
+}
+
+fn made_in(root: &Path) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten().filter(|e| e.path().is_dir()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        match name.strip_prefix('.') {
+            Some(saved) if e.path().join("next").is_dir() => names.insert(saved.to_string()),
+            None if e.path().join("source").is_dir() => names.insert(name),
+            _ => false,
+        };
+    }
+    names.into_iter().collect()
+}
+
 impl Project {
     /// The running game's, with the mod named `name`: in the first directory mods are loaded from, so it is loaded the
     /// next time.
@@ -229,7 +264,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// A file-system-safe folder name.
-fn sanitize(name: &str) -> String {
+pub fn sanitize(name: &str) -> String {
     let n: String = name
         .chars()
         .map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' })
@@ -264,6 +299,17 @@ mod tests {
     }
 
     /// What is saved is in the mod after the next start, not before.
+    #[test]
+    fn mods_made_here_are_found() {
+        let root = std::env::temp_dir().join(format!("nxport-editor-made-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["Mine/source", "Someone's/romfs", ".New/next", ".Mine/previous"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        assert_eq!(made_in(&root), ["Mine", "New"]);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn saves_are_in_the_mod_at_the_next_start() {
         let root = std::env::temp_dir().join(format!("nxport-editor-saves-{}", std::process::id()));

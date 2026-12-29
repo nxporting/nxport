@@ -1,4 +1,4 @@
-// The Selected window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields, links and
+// The Details window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields, links and
 // rails; or the selected rail's points.
 
 use dear_imgui_rs::Ui;
@@ -33,7 +33,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         return None;
     }
     let Some((hash, item)) = doc.selected() else {
-        ui.text_disabled("Click something in the game, or pick it in World.");
+        ui.text_disabled("Click something in the game, or pick it in the Outliner.");
         return None;
     };
     let id = item.id;

@@ -1,4 +1,4 @@
-// The New actor window: every actor type of the game's actor table, searched by name, as a grid of cards with the game's
+// The Add actor window: every actor type of the game's actor table, searched by name, as a grid of cards with the game's
 // icon for each where the UI has one, beside a list of the game's own categories. Dragging one over the Game window shows where it would go (where the game's ray cast from the cursor
 // through the view meets the world); letting go adds an entry of it there, in the Dynamic map file of the area, and selects
 // it. The button places it where the ray through the centre of the view meets the world.

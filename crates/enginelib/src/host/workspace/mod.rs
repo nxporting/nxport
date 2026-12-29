@@ -1,6 +1,6 @@
 // The workspace: while it has focus (F7 on macOS) the game's window becomes a docking workspace on the overlay's Dear ImGui
 // context, with the game's picture in a window of its own and around it the windows and menus a profile registers (its
-// tools). It receives the keyboard and mouse instead of the game: the game view queues input events on the main thread
+// tools), in tabs of a layout each. It receives the keyboard and mouse instead of the game: the game view queues input events on the main thread
 // (push_input), the overlay drains them into Dear ImGui and draws the workspace on the Presentation Thread (ui.rs).
 
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -37,24 +37,37 @@ pub struct Game {
 /// The name of the payload a tool's drag carries to the Game window (the tool keeps what it drags).
 pub const DRAG_PAYLOAD: &str = "nx_tool_drag";
 
-/// One window of a profile's tools: its id and title, where it goes, whether it is open at first, and its drawing.
+/// One window of a profile's tools: its id and title, where it goes in a tab that does not say, and its drawing.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub struct Window {
     pub id: &'static str,
     pub title: &'static str,
     pub side: Side,
-    pub open: bool,
     pub draw: fn(&dear_imgui_rs::Ui, &Game),
 }
 
-/// A profile's tools: its windows, its menus (drawn in the menu bar before View), what it adds to View, what it shows at the
-/// end of the menu bar, what it does each frame before the windows, and what it does when the workspace gets or loses focus.
+/// A tab: the windows laid out for one kind of work, each where it goes and whether it is open at first. Any other window can
+/// be opened in it too. The sides' sizes are parts of the workspace.
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+pub struct Tab {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub windows: &'static [(&'static str, Side, bool)],
+    pub left: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// A profile's tools: its windows, the tabs, its menus (drawn in the menu bar before View), what it adds to View, what it shows at the
+/// end of the menu bar, the row of tools over the game's picture, what it does each frame before the windows, and what it does when the workspace gets or loses focus.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub struct Tools {
     pub windows: &'static [Window],
+    pub tabs: &'static [Tab],
     pub menus: fn(&dear_imgui_rs::Ui),
     pub view: fn(&dear_imgui_rs::Ui),
     pub status: fn(&dear_imgui_rs::Ui),
+    pub toolbar: fn(&dear_imgui_rs::Ui),
     pub frame: fn(&dear_imgui_rs::Ui, &Game),
     pub focus: fn(bool),
 }
@@ -76,14 +89,16 @@ fn tools() -> Option<&'static Tools> {
 /// Windows to open at the next frame, by id, and whether they come forward.
 static TO_SHOW: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
-/// Opens a tools' window (by its id) at the next frame; one already open stays where it is, behind another tab too.
+/// Opens a tools' window (by its id) in the tab shown at the next frame; one already open stays where it is, behind another
+/// window too.
 pub fn open(id: &'static str) {
     if let Ok(mut s) = TO_SHOW.lock() {
         s.push((id, false));
     }
 }
 
-/// Opens a tools' window (by its id) at the next frame and brings it in front of the tabs beside it.
+/// Opens a tools' window (by its id) at the next frame and brings it in front of the windows beside it: in the tab shown if it
+/// is open there or the tab is laid out with it, else in the first tab that is.
 pub fn show(id: &'static str) {
     if let Ok(mut s) = TO_SHOW.lock() {
         s.push((id, true));

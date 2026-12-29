@@ -114,7 +114,7 @@ pub fn draw(ui: &Ui, actor: Option<u64>) {
         return;
     }
     let Some(actor) = actor else {
-        ui.text_disabled("Select an actor (World, or click it in the game).");
+        ui.text_disabled("Select an actor (in the Outliner, or click it in the game).");
         return;
     };
     if !STARTED.swap(true, Ordering::Relaxed) {

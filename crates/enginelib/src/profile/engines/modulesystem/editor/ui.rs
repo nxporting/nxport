@@ -1,7 +1,7 @@
-// The map editor's tools in the workspace (host/workspace): its windows (World, Map file, Map file entry, Selected, File
-// Override, Tools), its menus (File, Edit, and the camera's in View), and what it does each frame: the selection, the
+// The map editor's tools in the workspace (host/workspace): its windows and the tabs they are laid out in, its menus (the mod
+// being made, File, Edit, and the camera's in View), and what it does each frame: the selection, the
 // free camera, the handles and clicks in the game's picture. Map file and Map file entry edit a map file as a whole;
-// World lists the live objects (ModuleSystemEditor reads them), and Selected edits the one selected there or in the game (through
+// the Outliner lists the live objects (ModuleSystemEditor reads them), and Details edits the one selected there or in the game (through
 // the Document).
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use dear_imgui_rs as imgui;
 use imgui::{Key, MouseButton, Ui};
 
-use crate::host::workspace::{Game, Side, Tools, Window};
+use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
 use super::actor_panel;
 use super::objects::{self, FieldValue};
@@ -18,7 +18,7 @@ use super::document::Document;
 use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};
 use super::journal::Journal;
 use super::byml::Byml;
-use crate::horizon::fs::mod_writer::{ModBuilder, Project, DEFAULT_MOD};
+use crate::horizon::fs::mod_writer::{self, ModBuilder, Project, DEFAULT_MOD};
 
 
 struct State {
@@ -39,6 +39,13 @@ struct State {
     // Output mod.
     out: ModBuilder,
     mod_name: String,
+    /// The mod to be edited from the next start on, where another was chosen after changes were made.
+    next_mod: Option<String>,
+    /// Something was changed since the start: it is the present mod's.
+    edited: bool,
+    /// Whether the mod to edit is still to be asked for, and the name being typed for a new one.
+    ask_mod: bool,
+    new_mod: String,
     /// The name a stage is saved under as a new stage.
     new_stage: String,
     status: String,
@@ -65,7 +72,7 @@ struct State {
     /// The part of the Inspector the tree takes.
     insp_split: f32,
     document: Document,
-    /// The Selected window's.
+    /// The Details window's.
     selected_panel: actor_panel::Panel,
     /// What the game is doing for the Map file window (it loads and saves the map files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
@@ -76,9 +83,9 @@ struct State {
     camera: Camera,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
-    /// The Assets window.
+    /// The Files window.
     assets: super::assets_panel::Panel,
-    /// The New actor window.
+    /// The Add actor window.
     palette: super::palette::Panel,
     /// The Actor parameters window.
     params: super::actor_params::Panel,
@@ -103,7 +110,11 @@ impl Default for State {
             loaded_sel: None,
             srt: [[0.0; 3]; 3],
             out: ModBuilder::default(),
-            mod_name: DEFAULT_MOD.to_string(),
+            mod_name: mod_writer::chosen().unwrap_or_else(|| DEFAULT_MOD.to_string()),
+            next_mod: None,
+            edited: false,
+            ask_mod: mod_writer::chosen().is_none() && !crate::settings::get().display.headless,
+            new_mod: String::new(),
             new_stage: String::new(),
             status: String::new(),
             insp: Arc::default(),
@@ -144,27 +155,94 @@ fn state() -> &'static Mutex<State> {
 /// The map editor's tools, as the workspace shows them.
 static TOOLS: Tools = Tools {
     windows: &[
-        Window { id: "ed_world", title: "World", side: Side::Left, open: true, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
-        Window { id: "ed_map_file", title: "Map file", side: Side::Left, open: false, draw: |ui, _| with(|st| outliner(ui, st)) },
-        Window { id: "ed_palette", title: "New actor", side: Side::Left, open: false, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
-        Window { id: "ed_assets", title: "Assets", side: Side::Left, open: false, draw: |ui, _| with(|st| assets(ui, st)) },
-        Window { id: "ed_asset_view", title: "Asset", side: Side::Right, open: false, draw: |ui, _| with(|st| st.assets.view(ui)) },
-        Window { id: "ed_visibility", title: "Visibility", side: Side::Left, open: false, draw: |ui, _| with(|st| visibility(ui, st)) },
-        Window { id: "ed_collision", title: "Collision", side: Side::Left, open: false, draw: |ui, _| collision(ui) },
-        Window { id: "ed_terrain", title: "Terrain", side: Side::Left, open: false, draw: |ui, _| with(|st| terrain(ui, st)) },
-        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, open: false, draw: |ui, _| navmesh(ui) },
-        Window { id: "ed_systems", title: "Systems", side: Side::Left, open: false, draw: |ui, _| with(|st| st.systems.draw(ui)) },
-        Window { id: "ed_selected", title: "Selected", side: Side::Right, open: true, draw: |ui, _| with(|st| selected_window(ui, st)) },
-        Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, open: false, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
-        Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, open: false, draw: |ui, _| with(|st| properties(ui, st)) },
-        Window { id: AI_GRAPH, title: "AI graph", side: Side::Right, open: false, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
-        Window { id: "ed_event_flow", title: "Event flow", side: Side::Right, open: false, draw: |ui, _| super::event_flow::draw(ui) },
-        Window { id: "ed_fileov", title: "File Override", side: Side::Right, open: false, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
-        Window { id: "ed_tools", title: "Tools", side: Side::Bottom, open: true, draw: |ui, _| with(|st| tools(ui, st)) },
+        Window { id: "ed_world", title: "Outliner", side: Side::Left, draw: |ui, _| with(|st| inspector_panel(ui, st)) },
+        Window { id: "ed_map_file", title: "Map file", side: Side::Left, draw: |ui, _| with(|st| outliner(ui, st)) },
+        Window { id: "ed_visibility", title: "Visibility", side: Side::Left, draw: |ui, _| with(|st| visibility(ui, st)) },
+        Window { id: "ed_collision", title: "Collision", side: Side::Left, draw: |ui, _| collision(ui) },
+        Window { id: "ed_terrain", title: "Terrain", side: Side::Left, draw: |ui, _| with(|st| terrain(ui, st)) },
+        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| navmesh(ui) },
+        Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
+        Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
+        Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
+        Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, draw: |ui, _| with(|st| properties(ui, st)) },
+        Window { id: "ed_asset_view", title: "File", side: Side::Right, draw: |ui, _| with(|st| st.assets.view(ui)) },
+        Window { id: "ed_fileov", title: "Replace file", side: Side::Right, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
+        Window { id: "ed_palette", title: "Add actor", side: Side::Bottom, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
+        Window { id: "ed_assets", title: "Files", side: Side::Bottom, draw: |ui, _| with(|st| assets(ui, st)) },
+        Window { id: "ed_changes", title: "Changes", side: Side::Bottom, draw: |ui, _| with(|st| changes(ui, st)) },
+        Window { id: AI_GRAPH, title: "AI graph", side: Side::Bottom, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
+        Window { id: "ed_event_flow", title: "Event flow", side: Side::Bottom, draw: |ui, _| super::event_flow::draw(ui) },
+    ],
+    tabs: &[
+        Tab {
+            id: "map",
+            title: "Map",
+            windows: &[
+                ("ed_world", Side::Left, true),
+                ("ed_map_file", Side::Left, false),
+                ("ed_selected", Side::Right, true),
+                ("ed_actor_params", Side::Right, true),
+                ("ed_map_entry", Side::Right, false),
+                ("ed_palette", Side::Bottom, true),
+                ("ed_changes", Side::Bottom, true),
+            ],
+            left: 0.2,
+            right: 0.24,
+            bottom: 0.26,
+        },
+        Tab {
+            id: "terrain",
+            title: "Terrain",
+            windows: &[("ed_terrain", Side::Left, true), ("ed_changes", Side::Bottom, false)],
+            left: 0.26,
+            right: 0.22,
+            bottom: 0.2,
+        },
+        Tab {
+            id: "logic",
+            title: "Logic",
+            windows: &[
+                ("ed_world", Side::Left, true),
+                ("ed_selected", Side::Right, true),
+                (AI_GRAPH, Side::Bottom, true),
+                ("ed_event_flow", Side::Bottom, true),
+            ],
+            left: 0.18,
+            right: 0.2,
+            bottom: 0.5,
+        },
+        Tab {
+            id: "files",
+            title: "Files",
+            windows: &[
+                ("ed_assets", Side::Left, true),
+                ("ed_asset_view", Side::Right, true),
+                ("ed_fileov", Side::Right, true),
+                ("ed_changes", Side::Bottom, false),
+            ],
+            left: 0.4,
+            right: 0.28,
+            bottom: 0.22,
+        },
+        Tab {
+            id: "debug",
+            title: "Debug",
+            windows: &[
+                ("ed_systems", Side::Left, true),
+                ("ed_collision", Side::Left, true),
+                ("ed_navmesh", Side::Left, true),
+                ("ed_visibility", Side::Left, true),
+                ("ed_selected", Side::Right, true),
+            ],
+            left: 0.24,
+            right: 0.22,
+            bottom: 0.2,
+        },
     ],
     menus: |ui| with(|st| menus(ui, st)),
     view: |ui| with(|st| view(ui, st)),
     status: |ui| with(|st| status(ui, st)),
+    toolbar: |ui| with(|st| tools(ui, st)),
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
 };
@@ -176,7 +254,7 @@ fn terrain(ui: &Ui, st: &mut State) {
     }
 }
 
-/// The New actor window.
+/// The Add actor window.
 fn new_actor(ui: &Ui, st: &mut State, game: &crate::host::workspace::Game) {
     let project = Project::current(&st.mod_name);
     st.palette.draw(ui, &mut st.document, &project, game);
@@ -194,7 +272,7 @@ fn ai_graph_window(ui: &Ui, st: &mut State) {
     super::ai_graph::draw(ui, actor);
 }
 
-/// The Selected window; a link's entry it selects is selected in World too.
+/// The Details window; a link's entry it selects is selected in the Outliner too.
 fn selected_window(ui: &Ui, st: &mut State) {
     let project = Project::current(&st.mod_name);
     if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.document, &project) {
@@ -223,6 +301,8 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     }
     st.document.update();
     st.take_done();
+    st.edited |= st.unsaved() > 0;
+    ask_mod(ui, st);
     let project = Project::current(&st.mod_name);
     if let Err(e) = st.journal.update(&mut st.document, &project) {
         st.status = format!("Changes are not kept: {e}");
@@ -270,8 +350,77 @@ const SHORTCUTS: (&str, &str, &str) = ("Cmd+S", "Cmd+Z", "Shift+Cmd+Z");
 #[cfg(not(target_vendor = "apple"))]
 const SHORTCUTS: (&str, &str, &str) = ("Ctrl+S", "Ctrl+Z", "Ctrl+Shift+Z");
 
+/// The mods to choose from and a name for a new one. The one chosen.
+fn choose_mod(ui: &Ui, st: &mut State) -> Option<String> {
+    let mut chosen = None;
+    let mut names = mod_writer::made_here();
+    if !names.contains(&st.mod_name) && !st.ask_mod {
+        names.insert(0, st.mod_name.clone());
+    }
+    for name in names {
+        if ui.selectable_config(format!("{name}##mod")).selected(name == st.mod_name && !st.ask_mod).build() {
+            chosen = Some(name);
+        }
+    }
+    ui.separator();
+    ui.set_next_item_width(200.0);
+    let entered = ui.input_text("##new_mod", &mut st.new_mod).hint("name of a new mod").enter_returns_true(true).build();
+    ui.same_line();
+    let _off = ui.begin_disabled_with_cond(st.new_mod.trim().is_empty());
+    if (ui.button("Create") || entered) && !st.new_mod.trim().is_empty() {
+        chosen = Some(mod_writer::sanitize(&std::mem::take(&mut st.new_mod)));
+    }
+    chosen
+}
+
+/// Edits the mod `name`: now, or from the next start on where something was changed already (it is the present mod's, and stays
+/// in the running game).
+fn set_mod(st: &mut State, name: String) {
+    if let Err(e) = mod_writer::choose(&name) {
+        st.status = format!("The choice is not kept: {e}");
+    }
+    st.ask_mod = false;
+    st.next_mod = (st.edited && name != st.mod_name).then(|| name.clone());
+    if !st.edited {
+        st.mod_name = name;
+    }
+}
+
+/// Asks which mod is to be made, the first time the editor is opened.
+fn ask_mod(ui: &Ui, st: &mut State) {
+    if !st.ask_mod {
+        return;
+    }
+    const TITLE: &str = "Which mod are you making?";
+    if !ui.is_popup_open(TITLE) {
+        ui.open_popup(TITLE);
+    }
+    if let Some(_popup) = ui.begin_modal_popup(TITLE) {
+        ui.text("Everything you save goes into it. You can change it in the menu bar.");
+        ui.separator();
+        if let Some(name) = choose_mod(ui, st) {
+            set_mod(st, name);
+            ui.close_current_popup();
+        }
+    }
+}
+
+/// The mod being made, first in the menu bar.
+fn mod_menu(ui: &Ui, st: &mut State) {
+    ui.menu(format!("{}###mod", st.mod_name), || {
+        if let Some(name) = choose_mod(ui, st) {
+            set_mod(st, name);
+            ui.close_current_popup();
+        }
+        if let Some(next) = &st.next_mod {
+            ui.text_disabled(format!("{next} is opened at the next start: what you changed since this one is in {}.", st.mod_name));
+        }
+    });
+}
+
 fn menus(ui: &Ui, st: &mut State) {
     let (save, undo, redo) = SHORTCUTS;
+    mod_menu(ui, st);
     let project = Project::current(&st.mod_name);
     ui.menu("File", || {
         if ui.menu_item_enabled_selected_with_shortcut("Save", save, false, st.unsaved() > 0) {
@@ -424,7 +573,14 @@ fn rails_loaded(rails: &[super::byml::Byml]) -> bool {
 
 /// How much is unsaved, and what was done last, at the end of the menu bar.
 fn status(ui: &Ui, st: &mut State) {
-    match st.unsaved() {
+    let unsaved = st.unsaved();
+    {
+        let _off = ui.begin_disabled_with_cond(unsaved == 0 || st.pending.is_some());
+        if ui.small_button("Save") {
+            st.save();
+        }
+    }
+    match unsaved {
         0 => {}
         1 => ui.text_disabled("1 unsaved change"),
         n => ui.text_disabled(format!("{n} unsaved changes")),
@@ -715,7 +871,7 @@ fn handles(ui: &Ui, st: &mut State) {
     }
 }
 
-/// The Assets window; a map double-clicked there opens in the Map file window.
+/// The Files window; a map double-clicked there opens in the Map file window.
 /// The actor types shown as primitive models (things without a model of their own), each with how many are spawned and
 /// whether it is drawn; a search narrows the list.
 fn visibility(ui: &Ui, st: &mut State) {
@@ -1403,25 +1559,45 @@ fn tools(ui: &Ui, st: &mut State) {
     }
 }
 
+/// The Changes window: what the mod does not have yet; a click goes to it.
+fn changes(ui: &Ui, st: &mut State) {
+    let changed: Vec<(u64, String, &str)> = st
+        .document
+        .changed_items()
+        .map(|i| {
+            let what = match (i.exists_saved, i.exists_now) {
+                (false, _) => "added",
+                (true, false) => "removed",
+                _ if i.now != i.saved => "moved",
+                _ => "changed",
+            };
+            (i.id, i.label.clone(), what)
+        })
+        .collect();
+    let rest = st.unsaved().saturating_sub(changed.len());
+    if changed.is_empty() && rest == 0 {
+        ui.text_disabled("Everything is saved.");
+        return;
+    }
+    let project = Project::current(&st.mod_name);
+    for (id, label, what) in &changed {
+        if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
+            st.insp_sel = Some(*id);
+            st.document.select(*id, label, &project);
+            crate::host::workspace::show("ed_selected");
+        }
+        ui.same_line();
+        ui.text_disabled(what);
+    }
+    if rest > 0 {
+        ui.text_disabled(format!("{rest} more: terrain, rails, parameters or files"));
+    }
+}
+
 fn inspector_panel(ui: &Ui, st: &mut State) {
     if !super::is_installed() {
         ui.text_disabled("This game has no editor yet.");
         return;
-    }
-    // What was changed since the last save, to go back to.
-    let changed: Vec<(u64, String)> = st.document.changed_items().map(|i| (i.id, i.label.clone())).collect();
-    if !changed.is_empty() {
-        if let Some(_node) = ui.tree_node(format!("Changed ({})###changed", changed.len())) {
-            let project = Project::current(&st.mod_name);
-            for (id, label) in &changed {
-                if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
-                    st.insp_sel = Some(*id);
-                    st.document.select(*id, label, &project);
-                    crate::host::workspace::open("ed_selected");
-                }
-            }
-        }
-        ui.separator();
     }
     let live = objects::live_objects();
     if !Arc::ptr_eq(&live, &st.insp) {
@@ -1698,8 +1874,6 @@ fn fileoverride_panel(ui: &Ui, st: &mut State) {
             Err(e) => st.status = format!("could not read '{}': {e}", st.fo_source.trim()),
         }
     }
-    ui.separator();
-    ui.input_text("Mod name", &mut st.mod_name).build();
 }
 
 /// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
