@@ -1,10 +1,10 @@
 // The files open in the Documents window: each read from where the game finds it (loose, or in an archive), shown as what
-// it is (a BYML document, messages, or its bytes) and, changed, written back there with Save.
+// it is (a BYML document, messages, a texture, or its bytes) and, changed, written back there with Save.
 
 use std::sync::mpsc::Receiver;
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::libs::{msbt::Msbt, sarc_writer};
+use crate::profile::libs::{msbt::Msbt, sarc_writer, texture_files::TextureFile};
 
 use super::byml::{self, Byml};
 
@@ -26,6 +26,7 @@ impl Key {
 pub enum Form {
     Byml,
     Messages,
+    Texture,
     Bytes,
 }
 
@@ -34,6 +35,7 @@ impl Form {
         match self {
             Form::Byml => "BYML",
             Form::Messages => "Messages",
+            Form::Texture => "Texture",
             Form::Bytes => "Bytes",
         }
     }
@@ -43,6 +45,7 @@ impl Form {
         match game_path(path).rsplit('.').next().unwrap_or_default() {
             "byml" | "bgyml" | "byaml" => &[Form::Byml, Form::Bytes],
             "msbt" => &[Form::Messages, Form::Bytes],
+            "txtg" | "bntx" => &[Form::Texture, Form::Bytes],
             _ => &[Form::Bytes],
         }
     }
@@ -51,6 +54,7 @@ impl Form {
 pub enum Content {
     Byml(Byml),
     Messages(Msbt),
+    Texture(TextureFile),
     Bytes(Vec<u8>),
 }
 
@@ -59,6 +63,7 @@ impl Content {
         Ok(match form {
             Form::Byml => Content::Byml(byml::parse(&bytes)?),
             Form::Messages => Content::Messages(Msbt::read(&bytes)?),
+            Form::Texture => Content::Texture(TextureFile::read(bytes)?),
             Form::Bytes => Content::Bytes(bytes),
         })
     }
@@ -67,6 +72,7 @@ impl Content {
         match self {
             Content::Byml(d) => byml::write(d),
             Content::Messages(m) => m.write(),
+            Content::Texture(t) => t.write(),
             Content::Bytes(b) => b.clone(),
         }
     }
@@ -93,6 +99,11 @@ impl Document {
 
     pub fn changed(&self) -> bool {
         self.revision != self.saved
+    }
+
+    /// Changes with the content.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn touch(&mut self) {
@@ -133,6 +144,7 @@ impl Document {
     /// The file as it was read or last saved again.
     pub fn revert(&mut self) {
         self.content = Content::read(self.read.clone(), self.form);
+        self.revision += 1;
         self.saved = self.revision;
     }
 }

@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use dear_imgui_rs::{ListClipper, TabItemFlags, Ui};
 
 use crate::host::file_panel;
-use crate::profile::libs::msbt::{self, Msbt};
+use crate::host::workspace::images;
+use crate::profile::libs::{msbt::{self, Msbt}, png_file, texture_files::TextureFile};
 use crate::settings::edit::take_path;
 
 use super::byml::Byml;
@@ -30,6 +31,18 @@ pub struct Panel {
     /// The message shown (its index), the text typed for it, and why that is no message.
     message: Option<(Key, usize, String, Option<String>)>,
     links: Links,
+    picture: Picture,
+}
+
+/// The texture shown: which layer and level, its colours or one channel, and the workspace's picture of it.
+#[derive(Default)]
+struct Picture {
+    layer: i32,
+    level: i32,
+    /// 0 the colours, 1 to 4 red, green, blue and alpha.
+    channel: usize,
+    /// The picture's key, and its size (None: it could not be decoded).
+    shown: Option<(String, Option<[f32; 2]>)>,
 }
 
 /// Which texts name files: looked up once each, until the packs' catalog changes.
@@ -105,10 +118,10 @@ impl Panel {
         let (export, replace) = (take_path(EXPORT), take_path(REPLACE));
         let Some(d) = self.chosen_for.as_ref().and_then(|k| docs.open.iter_mut().find(|d| d.key == *k)) else { return };
         if let Some(to) = export {
-            self.note = export_to(d, &to);
+            self.note = export_to(d, &to, self.picture.layer, self.picture.level);
         }
         if let Some(from) = replace {
-            self.note = replace_by(d, &from);
+            self.note = replace_by(d, &from, self.picture.layer);
             self.message = None;
         }
     }
@@ -160,6 +173,7 @@ impl Panel {
             ui.text_wrapped(&self.note);
         }
         ui.separator();
+        let picture = format!("document/{}/{}/{}", d.key.archive.as_deref().unwrap_or(""), d.key.path, d.revision());
         let changed = match &mut d.content {
             Err(e) => {
                 ui.text_colored(ERROR, format!("Not readable as {}: {e}", d.form.label()));
@@ -172,6 +186,10 @@ impl Panel {
                 changed
             }
             Ok(Content::Messages(m)) => messages(ui, &d.key, m, &mut self.search, &mut self.message),
+            Ok(Content::Texture(t)) => {
+                self.picture.draw(ui, t, &picture);
+                false
+            }
             Ok(Content::Bytes(b)) => {
                 hex(ui, b);
                 false
@@ -185,7 +203,7 @@ impl Panel {
     fn ask(&mut self, ui: &Ui, d: &Document, export: bool) {
         self.chosen_for = Some(d.key.clone());
         self.note.clear();
-        let asked = if export { file_panel::save(EXPORT, d.key.name()) } else { file_panel::open(REPLACE) };
+        let asked = if export { file_panel::save(EXPORT, &export_name(d)) } else { file_panel::open(REPLACE) };
         if !asked {
             ui.open_popup(if export { "Export to" } else { "Replace by" });
         }
@@ -198,7 +216,7 @@ impl Panel {
             ui.input_text("Path", &mut self.typed).build();
             if ui.button(name) {
                 let path = std::path::PathBuf::from(self.typed.trim());
-                self.note = if export { export_to(d, &path) } else { replace_by(d, &path) };
+                self.note = if export { export_to(d, &path, self.picture.layer, self.picture.level) } else { replace_by(d, &path, self.picture.layer) };
                 self.message = None;
                 ui.close_current_popup();
             }
@@ -206,17 +224,96 @@ impl Panel {
     }
 }
 
-fn export_to(d: &Document, to: &std::path::Path) -> String {
-    match std::fs::write(to, d.bytes()) {
+/// The name proposed for a file written out: a texture's as the picture it is shown as.
+fn export_name(d: &Document) -> String {
+    match &d.content {
+        Ok(Content::Texture(_)) => format!("{}.png", d.key.name().rsplit_once('.').map_or(d.key.name(), |(n, _)| n)),
+        _ => d.key.name().to_string(),
+    }
+}
+
+/// Writes the file out; a texture to a ".png" as the picture of a layer's level.
+fn export_to(d: &Document, to: &std::path::Path, layer: i32, level: i32) -> String {
+    let bytes = match &d.content {
+        Ok(Content::Texture(t)) if to.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) => {
+            t.pixels(layer as usize, level as usize).ok_or_else(|| "the texture could not be decoded".to_string()).and_then(|(w, h, px)| png_file::write(w, h, &px))
+        }
+        _ => Ok(d.bytes()),
+    };
+    match bytes.and_then(|b| std::fs::write(to, b).map_err(|e| e.to_string())) {
         Ok(()) => format!("Written to {}", to.display()),
         Err(e) => format!("Not written: {}: {e}", to.display()),
     }
 }
 
-fn replace_by(d: &mut Document, from: &std::path::Path) -> String {
-    match std::fs::read(from).map_err(|e| e.to_string()).and_then(|b| d.replace(b)) {
+/// Puts a file from disk in the document's place, or a PNG in a texture's layer.
+fn replace_by(d: &mut Document, from: &std::path::Path, layer: i32) -> String {
+    let replaced = std::fs::read(from).map_err(|e| e.to_string()).and_then(|b| match &mut d.content {
+        Ok(Content::Texture(t)) if b.starts_with(b"\x89PNG") => {
+            let (w, h, px) = png_file::read(&b)?;
+            if (w, h) != (t.width, t.height) {
+                return Err(format!("it has {w} x {h} pixels, the texture {} x {}", t.width, t.height));
+            }
+            t.set_layer(layer as usize, &px)?;
+            d.touch();
+            Ok(())
+        }
+        _ => d.replace(b),
+    });
+    match replaced {
         Ok(()) => format!("Replaced by {}; Save keeps it", from.display()),
         Err(e) => format!("Not replaced: {}: {e}", from.display()),
+    }
+}
+
+impl Picture {
+    fn draw(&mut self, ui: &Ui, t: &TextureFile, name: &str) {
+        ui.text(format!("{} x {}, {} layers, {} levels, {:?} ({:#x})", t.width, t.height, t.layers, t.levels, t.codec, t.format));
+        self.layer = self.layer.clamp(0, t.layers as i32 - 1);
+        self.level = self.level.clamp(0, t.levels as i32 - 1);
+        for (label, value, count) in [("Layer", &mut self.layer, t.layers), ("Level", &mut self.level, t.levels)] {
+            if count > 1 {
+                ui.set_next_item_width(140.0);
+                ui.slider(label, 0, count as i32 - 1, value);
+                ui.same_line();
+            }
+        }
+        for (i, label) in ["RGBA", "R", "G", "B", "A"].into_iter().enumerate() {
+            if ui.radio_button_bool(label, self.channel == i) {
+                self.channel = i;
+            }
+            if i < 4 {
+                ui.same_line();
+            }
+        }
+        let key = format!("{name}/{}/{}/{}", self.layer, self.level, self.channel);
+        if self.shown.as_ref().is_none_or(|s| s.0 != key) {
+            if let Some((old, _)) = self.shown.take() {
+                images::remove(&old);
+            }
+            let size = t.pixels(self.layer as usize, self.level as usize).map(|(w, h, mut px)| {
+                if self.channel > 0 {
+                    px.chunks_exact_mut(4).for_each(|p| {
+                        let v = p[self.channel - 1];
+                        p.copy_from_slice(&[v, v, v, 255]);
+                    });
+                }
+                images::queue(key.clone(), w as u32, h as u32, px);
+                [w as f32, h as f32]
+            });
+            self.shown = Some((key.clone(), size));
+        }
+        let Some((_, Some([w, h]))) = self.shown else {
+            ui.text_colored(ERROR, "This texture could not be decoded.");
+            return;
+        };
+        let room = ui.content_region_avail();
+        // As large as the window lets it be; a small one by whole pixels.
+        let fit = (room[0] / w).min(room[1] / h).max(0.01);
+        let scale = if fit >= 1.0 { fit.floor() } else { fit };
+        if let Some(id) = images::get(&key) {
+            dear_imgui_rs::Image::new(ui, id, [w * scale, h * scale]).build();
+        }
     }
 }
 

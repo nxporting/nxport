@@ -30,6 +30,13 @@ pub fn queue(key: String, width: u32, height: u32, rgba: Vec<u8>) {
     images.pixels.push((key, width, height, rgba));
 }
 
+/// Lets go of the picture under `key`; each context does before its next frame.
+pub fn remove(key: &str) {
+    if let Some(images) = IMAGES.lock().unwrap().as_mut() {
+        images.pixels.retain(|p| p.0 != key);
+    }
+}
+
 /// The picture registered under `key` with the context of the frame this thread is building.
 pub fn get(key: &str) -> Option<ManagedTextureId> {
     let ctx = CURRENT.with(Cell::get);
@@ -44,6 +51,14 @@ pub fn register(ctx: &mut Context) {
     let mut g = IMAGES.lock().unwrap();
     let Some(images) = g.as_mut() else { return };
     let mine = images.registered.entry(key).or_default();
+    let kept: std::collections::HashSet<&str> = images.pixels.iter().map(|p| p.0.as_str()).collect();
+    mine.retain(|name, id| {
+        let keep = kept.contains(name.as_str());
+        if !keep {
+            let _ = ctx.remove_texture(*id);
+        }
+        keep
+    });
     for (name, w, h, rgba) in &images.pixels {
         if mine.contains_key(name) {
             continue;

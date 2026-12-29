@@ -19,6 +19,7 @@ pub mod agl_labels;
 pub mod agl_renderer;
 #[cfg(nx_runtime)]
 pub mod agl_vertex_buffer;
+pub mod block_codec;
 pub mod byaml;
 pub mod byaml_writer;
 pub mod evfl;
@@ -52,6 +53,7 @@ pub mod phive_rigid_body;
 pub mod phive_static_compound;
 #[cfg(nx_runtime)]
 pub mod phive_system;
+pub mod png_file;
 pub mod sarc_writer;
 #[cfg(nx_runtime)]
 pub mod sead_archive_res;
@@ -64,3 +66,4 @@ pub mod sead_projection_aspect;
 pub mod ui2d;
 #[cfg(nx_runtime)]
 pub mod ui2d_screen_shape;
+pub mod texture_files;
