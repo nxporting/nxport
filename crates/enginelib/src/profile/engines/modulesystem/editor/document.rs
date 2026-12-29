@@ -796,9 +796,50 @@ impl Document {
         files
     }
 
-    /// The entries the mod does not have as they are now.
-    pub fn changed_items(&self) -> impl Iterator<Item = &Item> {
-        self.items.values().filter(|i| i.changed())
+    /// The entries the mod does not have as they are now, by hash.
+    pub fn changed_entries(&self) -> impl Iterator<Item = (u64, &Item)> {
+        self.items.iter().filter(|(_, i)| i.changed()).map(|(&h, i)| (h, i))
+    }
+
+    /// The map files whose rails the mod does not have as they are now.
+    pub fn changed_rails(&self) -> impl Iterator<Item = &str> {
+        self.rails.iter().filter(|(_, r)| r.saved != r.now).map(|(f, _)| f.as_str())
+    }
+
+    pub fn holds(&self, hash: u64) -> bool {
+        self.items.contains_key(&hash)
+    }
+
+    /// Whether the entry was added here and not saved.
+    pub fn is_new(&self, hash: u64) -> bool {
+        self.items.get(&hash).is_some_and(|i| !i.exists_saved)
+    }
+
+    /// Whether the entry's fields are known.
+    pub fn fields_read(&self, hash: u64) -> bool {
+        self.items.get(&hash).is_some_and(|i| matches!(i.parameters, Parameters::Read { .. }))
+    }
+
+    /// Has the entry as the mod has it again: there, in its place and with its fields.
+    pub fn to_saved(&mut self, hash: u64) {
+        self.finish_drag();
+        let Some(item) = self.items.get(&hash).filter(|i| i.exists_saved) else { return };
+        let (exists, saved) = (item.exists_now, item.saved);
+        let fields: Vec<(String, Option<Byml>)> = match &item.parameters {
+            Parameters::Read { saved, now } => {
+                let names: std::collections::BTreeSet<&String> = saved.keys().chain(now.keys()).collect();
+                names.into_iter().filter(|n| saved.get(*n) != now.get(*n)).map(|n| (n.clone(), saved.get(n).cloned())).collect()
+            }
+            _ => Vec::new(),
+        };
+        if !exists {
+            self.changed(hash, What::Existence { after: true });
+            self.exist(hash, true);
+        }
+        self.set(hash, saved, false);
+        for (name, to) in fields {
+            self.set_field(hash, &name, to);
+        }
     }
 
     /// How many entries the mod does not have as they are now.

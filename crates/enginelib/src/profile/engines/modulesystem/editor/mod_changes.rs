@@ -488,7 +488,7 @@ pub fn revert_entry(project: &Project, staged: &mut ModBuilder, change: &EntryCh
 }
 
 /// The place an entry has in its file.
-fn transform_of(entry: &Byml) -> Transform {
+pub(super) fn transform_of(entry: &Byml) -> Transform {
     let get = |key: &str| {
         let list = place(entry, key);
         let v = list.as_array().unwrap_or_default();

@@ -68,6 +68,8 @@ mod journal;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod mod_changes;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod changes_panel;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;

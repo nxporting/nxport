@@ -12,6 +12,7 @@ use imgui::{Key, MouseButton, Ui};
 use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
 use super::actor_panel;
+use super::changes_panel;
 use super::objects::{self, FieldValue};
 use super::bcett;
 use super::document::Document;
@@ -90,6 +91,8 @@ struct State {
     /// The Actor parameters window.
     params: super::actor_params::Panel,
     systems: super::systems::Panel,
+    /// The Changes window.
+    changes: changes_panel::Panel,
     // File Override.
     fo_target: String,
     fo_source: String,
@@ -138,6 +141,7 @@ impl Default for State {
             palette: Default::default(),
             params: Default::default(),
             systems: Default::default(),
+            changes: Default::default(),
             camera: Camera::NEW,
             env_scenes: Vec::new(),
             fo_target: String::new(),
@@ -474,8 +478,9 @@ fn menus(ui: &Ui, st: &mut State) {
             }
             ui.separator();
         }
-        if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() > 0) {
+        if ui.menu_item_enabled_selected_no_shortcut("Discard unsaved files", false, st.out.len() + taken_out(&st.out).count() > 0) {
             st.out.clear();
+            st.changes.read_again();
         }
     });
     ui.menu("Edit", || {
@@ -1586,40 +1591,47 @@ fn tools(ui: &Ui, st: &mut State) {
     }
 }
 
-/// The Changes window: what the mod does not have yet; a click goes to it.
+/// The Changes window: what the mod changes.
 fn changes(ui: &Ui, st: &mut State) {
-    let changed: Vec<(u64, String, &str)> = st
-        .document
-        .changed_items()
-        .map(|i| {
-            let what = match (i.exists_saved, i.exists_now) {
-                (false, _) => "added",
-                (true, false) => "removed",
-                _ if i.now != i.saved => "moved",
-                _ => "changed",
-            };
-            (i.id, i.label.clone(), what)
-        })
-        .collect();
-    let rest = st.unsaved().saturating_sub(changed.len());
-    if changed.is_empty() && rest == 0 {
-        ui.text_disabled("Everything is saved.");
-        return;
-    }
     let project = Project::current(&st.mod_name);
-    for (id, label, what) in &changed {
-        if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
-            st.insp_sel = Some(*id);
-            st.document.select(*id, label, &project);
-            st.details = Details::Selection;
-            crate::host::workspace::show("ed_selected");
-        }
-        ui.same_line();
-        ui.text_disabled(what);
+    let mut files: Vec<String> = st.out.paths().map(|p| p.strip_prefix("romfs/").unwrap_or(p).to_string()).collect();
+    files.extend(taken_out(&st.out).map(|p| format!("{p}  (the game's own again)")));
+    files.extend(st.document.changed_rails().map(|f| format!("rails of {f}")));
+    files.extend(st.assets.changed().map(|(path, _)| path));
+    files.extend(st.doc_changed.then(|| st.doc_path.clone()));
+    let unsaved = changes_panel::Unsaved {
+        terrain: super::sculpt::unsaved(),
+        parameters: st.params.changed().into_iter().map(|(pack, file, _)| (pack, file)).collect(),
+        files,
+    };
+    match st.changes.draw(ui, &st.document, &project, &st.out, &unsaved) {
+        None => {}
+        Some(changes_panel::Ask::Select(hash)) => match st.document.select_entry(hash, &project) {
+            Some(id) => {
+                st.insp_sel = Some(id);
+                st.details = Details::Selection;
+                crate::host::workspace::show("ed_selected");
+            }
+            None => st.status = "It is not in the part of the world that is loaded now.".to_string(),
+        },
+        Some(changes_panel::Ask::Revert { hash, saved }) => match changes_panel::revert(&mut st.document, hash, &saved, &project) {
+            Ok(()) => {}
+            Err(Some(why)) => st.status = why,
+            Err(None) => st.take_out(move |project, out, placed| {
+                saved.iter().try_for_each(|c| {
+                    let placed = placed(c.hash).or((!matches!(c.what, super::mod_changes::What::Moved | super::mod_changes::What::Added)).then_some(objects::IDENTITY));
+                    let placed = placed.ok_or("go to where it is first: its map file is placed when it is loaded")?;
+                    super::mod_changes::revert_entry(project, out, c, &placed)
+                })
+            }),
+        },
+        Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| super::mod_changes::revert_file(project, out, &file)),
     }
-    if rest > 0 {
-        ui.text_disabled(format!("{rest} more: terrain, rails, parameters or files"));
-    }
+}
+
+/// The game's files that are to leave the mod.
+fn taken_out(out: &ModBuilder) -> impl Iterator<Item = &str> {
+    out.removed().filter_map(|p| p.strip_prefix("romfs/"))
 }
 
 fn inspector_panel(ui: &Ui, st: &mut State) {
@@ -2030,9 +2042,27 @@ enum Done {
     Saved(Result<(Document, Vec<String>), String>),
     /// A stage saved under a new name (its name).
     StageSaved(Result<String, String>),
+    /// A change taken out of the mod: what is to be saved now.
+    TakenOut(Result<ModBuilder, String>),
 }
 
 impl State {
+    /// Has `revert` take something out of the mod, on the game's thread; saved with the rest. It gets what is to be saved and
+    /// where an entry's map file is placed, by the entry's hash.
+    fn take_out(&mut self, revert: impl FnOnce(&Project, &mut ModBuilder, &dyn Fn(u64) -> Option<[f32; 12]>) -> Result<(), String> + Send + 'static) {
+        if self.pending.is_some() {
+            self.status = "Busy: the game has not answered the last request yet".to_string();
+            return;
+        }
+        let (mut out, project) = (self.out.clone(), Project::current(&self.mod_name));
+        let (done, answer) = std::sync::mpsc::channel();
+        crate::profile::game_thread::post(move || {
+            let placed = |hash| super::with(|b| b.map_entry(hash)).flatten().map(|e| e.placed);
+            let _ = done.send(Done::TakenOut(revert(&project, &mut out, &placed).map(|()| out)));
+        });
+        self.pending = Some(answer);
+    }
+
     fn load(&mut self) {
         self.read_map(self.path.clone());
     }
@@ -2095,6 +2125,7 @@ impl State {
                 self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
                 super::sculpt::mark_saved();
+                self.changes.read_again();
                 self.status = if missing.is_empty() {
                     "Saved.".to_string()
                 } else {
@@ -2104,7 +2135,13 @@ impl State {
                     self.read_map(self.doc_path.clone());
                 }
             }
+            Done::TakenOut(Ok(out)) => {
+                self.out = out;
+                self.changes.read_again();
+            }
+            Done::TakenOut(Err(e)) => self.status = format!("Not reverted: {e}"),
             Done::StageSaved(Ok(name)) => {
+                self.changes.read_again();
                 self.status = format!("Saved the stage {name}; it is in the game from the next start.");
             }
             Done::StageSaved(Err(e)) => self.status = format!("Stage not saved: {e}"),
@@ -2169,7 +2206,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + self.assets.changed().is_some() as usize + self.params.changed().len()
+        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + taken_out(&self.out).count() + self.assets.changed().is_some() as usize + self.params.changed().len()
     }
 
     /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made
