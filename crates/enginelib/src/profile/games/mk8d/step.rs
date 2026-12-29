@@ -13,11 +13,14 @@
 // - The race's frame counters (the race checker's frames in its state and in the race, and the stopwatches the race clock
 //   and timed events count with) advance once per console frame: a count is added on the steps that complete one.
 // - The goal line's crossing time inside the step (a count of milliseconds of a console frame) is scaled to the step's length.
+// - The vehicle's and its body's frame counters (the state machine's timers and the move step's) count on those steps too, and a
+//   model animation's frame advances by the step's share of a console frame.
+// - An item object's whole per-step calc (movement, state, timers) runs on those steps only; its owner's input is another object's.
 // The writers of the speed that run on events (collisions), and the frame counters of other systems, are not scaled.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::site::{FRAME, X0, X19, X20, X8, X9};
+use super::site::{FRAME, Q0, X0, X19, X20, X8, X9};
 
 /// Hooks are in the game's code and the setting is on.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -52,6 +55,58 @@ pub const CHECKER_RACE_FRAMES: u32 = 5;
 pub const STOPWATCH_UP: u32 = 6;
 pub const STOPWATCH_DOWN: u32 = 7;
 pub const LAP_INTERVAL: u32 = 8;
+pub const VEHICLE_MOVE: u32 = 9;
+pub const ANIMATION_RATE: u32 = 10;
+pub const ITEM_CALC: u32 = 11;
+/// Site ids from here are the entries of the profile's counter table.
+pub const COUNTER: u32 = 0x1000;
+
+/// Whether each vehicle and body counts on its current step.
+static COUNTING: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
+
+fn set_counting(object: u64, counts: bool) {
+    let mut all = COUNTING.lock().unwrap();
+    match all.iter_mut().find(|e| e.0 == object) {
+        Some(e) => e.1 = counts,
+        None => all.push((object, counts)),
+    }
+}
+
+fn counting(object: u64) -> bool {
+    COUNTING.lock().unwrap().iter().find(|e| e.0 == object).map_or(true, |e| e.1)
+}
+
+/// The offset in the site frame of general register `r`.
+fn reg_offset(r: u32) -> usize {
+    if r < 18 {
+        r as usize * 8
+    } else {
+        X19 + (r as usize - 19) * 8
+    }
+}
+
+/// The frame counter's `add / sub / subs w, w, #1` (`word`) on the steps of `object` that do not complete a console frame leaves the
+/// count as it was. A `subs` still takes the branches of a step: the flags are those of the step's decrement, and of a zero (or
+/// below) counter they are the negative ones, so a counter that has run out does not signal again on the steps in between.
+unsafe fn count(frame: usize, word: u32, object: u32) {
+    let counts = counting(*((frame + reg_offset(object)) as *const u64));
+    let rd = word & 31;
+    let rn = (word >> 5) & 31;
+    let old = *((frame + reg_offset(rn)) as *const u32) as i32;
+    let result = match word >> 24 {
+        0x11 => old.wrapping_add(counts as i32),
+        _ => old.wrapping_sub(counts as i32),
+    };
+    if rd != 31 {
+        *((frame + reg_offset(rd)) as *mut u64) = result as u32 as u64;
+    }
+    if word >> 24 == 0x71 {
+        let by = if old <= 0 || counts { 1 } else { 0 };
+        let (flag, overflow) = old.overflowing_sub(by);
+        let nzcv = ((flag < 0) as u64) << 31 | ((flag == 0) as u64) << 30 | ((old as u32 >= by as u32) as u64) << 29 | (overflow as u64) << 28;
+        *((frame + 0xc8) as *mut u64) = nzcv;
+    }
+}
 
 /// Each counting object's progress through the console's frame: a step adds the step to it, and the count that completes a frame
 /// is made.
@@ -83,7 +138,7 @@ fn completes_frame(object: u64) -> bool {
 static BEFORE: std::sync::Mutex<Vec<(u64, f32)>> = std::sync::Mutex::new(Vec::new());
 
 /// The hook of every site: `id` says which.
-pub unsafe extern "C" fn site(frame: usize, id: u32) {
+pub unsafe extern "C" fn site(frame: usize, id: u32) -> u64 {
     let step = step();
     let body = *((frame + X19) as *const u64);
     let speed = (body as usize + SPEED) as *mut f32;
@@ -136,8 +191,28 @@ pub unsafe extern "C" fn site(frame: usize, id: u32) {
                 *count = if id == STOPWATCH_UP { *count + 1 } else { *count - 1 };
             }
         }
+        VEHICLE_MOVE => {
+            let vehicle = *((frame + X0) as *const u64);
+            let counts = completes_frame(vehicle);
+            set_counting(vehicle, counts);
+            set_counting(*((vehicle as usize + 0x28) as *const u64), counts);
+        }
+        // The animation's rate, just loaded into s1.
+        ANIMATION_RATE => {
+            *((frame + Q0 + 0x10) as *mut f32) *= step;
+        }
+        // An item's calc is made on the steps that complete a console frame only.
+        ITEM_CALC => {
+            let skip = !completes_frame(*((frame + X0) as *const u64));
+            return skip as u64;
+        }
+        id if id >= COUNTER => {
+            let c = &super::v3_0_4::COUNTERS[(id - COUNTER) as usize];
+            count(frame, c.word, c.object);
+        }
         _ => {}
     }
+    0
 }
 
 /// The kart body's speed along its axis.

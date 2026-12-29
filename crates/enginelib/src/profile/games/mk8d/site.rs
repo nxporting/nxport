@@ -25,6 +25,8 @@ pub enum Word {
     After,
     /// The hook does what the word did.
     Replaced,
+    /// The site is a function's first word: the hook returns whether the function is skipped (the caller gets control back at once).
+    Skip,
 }
 
 pub struct Site {
@@ -91,16 +93,24 @@ pub unsafe fn install(
         code.push(0xd280_0001 | s.id << 5); // mov x1, #id
         let call = code.len();
         code.push(0x9400_0000); // bl hook
+        let mut restore: Vec<u32> = Vec::new();
         for k in (0..4).rev() {
-            code.push(ldp_q(2 * k, 2 * k + 1, Q0 as u32 + 0x20 * k));
+            restore.push(ldp_q(2 * k, 2 * k + 1, Q0 as u32 + 0x20 * k));
         }
-        code.push(ldp_x(30, 9, 0xc0));
-        code.push(0xd51b_4209); // msr nzcv, x9
+        restore.push(ldp_x(30, 9, 0xc0));
+        restore.push(0xd51b_4209); // msr nzcv, x9
         for r in (0..18).step_by(2).rev() {
-            code.push(ldp_x(r, r + 1, r * 8));
+            restore.push(ldp_x(r, r + 1, r * 8));
         }
-        code.push(0x9100_03ff | (FRAME as u32) << 10); // add sp, sp, #FRAME
-        if s.when == Word::After {
+        restore.push(0x9100_03ff | (FRAME as u32) << 10); // add sp, sp, #FRAME
+        if s.when == Word::Skip {
+            // x0 holds the hook's answer: zero goes on, else the registers are restored and the function returns.
+            code.push(0xb400_0000 | (restore.len() as u32 + 2) << 5); // cbz x0, past the return
+            code.extend(restore.iter());
+            code.push(0xd65f_03c0); // ret
+        }
+        code.extend(restore.iter());
+        if s.when == Word::After || s.when == Word::Skip {
             code.push(s.word);
         }
         let back = code.len();
