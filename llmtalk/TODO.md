@@ -523,6 +523,7 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 36bc9092 fs: cleaning, deleting or listing the root of `save:` / `data:` skips the `mount_*` folders of the other mounts, which are in the same host folder. Shared code, nothing for Windows to do.
 - (mac-worker) 46519f3a editor: a move made while a copy is still being created is no longer lost. Shared code; nothing to do for Windows.
 - (mac-worker) ac985b15 editor: nav mesh cuts around moved / added objects, their collision carried when a section loads again; terrain material
   editing below the panel (no UI yet). Shared code, TotK 1.1.2 only. guest/memory.rs read_u64 / u32 / u8 take the fault on native macOS / iOS
