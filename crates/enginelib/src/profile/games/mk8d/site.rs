@@ -1,13 +1,13 @@
 // Hook sites in the game's code that call an engine function with every register kept, for code that has no room for a
 // call (the changes are in the middle of a function that uses the registers around them).
 //
-// The block saves x0-x17, x19-x24, d8-d11, q0-q7, x30 and the flags in a frame of FRAME bytes, calls
+// The block saves x0-x17, x19-x24, d8-d11, q0-q7, q16-q31, x30 and the flags in a frame of FRAME bytes, calls
 // `hook(frame, id)` and restores them, so the hook reads and writes the registers through the frame. The word at the site
 // is replaced by a branch to the block, which runs the game's word before the hook, after it, or not at all.
 
 use crate::guest::loader::GuestMemorySpace;
 
-pub const FRAME: usize = 0x180;
+pub const FRAME: usize = 0x280;
 /// Offsets in the frame.
 pub const X0: usize = 0x0;
 pub const X8: usize = 0x40;
@@ -16,6 +16,7 @@ pub const X19: usize = 0x90;
 pub const X20: usize = 0x98;
 pub const D8: usize = 0xd0;
 pub const Q0: usize = 0x100;
+pub const Q16: usize = 0x180;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Word {
@@ -89,11 +90,17 @@ pub unsafe fn install(
         for k in 0..4 {
             code.push(stp_q(2 * k, 2 * k + 1, Q0 as u32 + 0x20 * k));
         }
+        for k in 0..8 {
+            code.push(stp_q(16 + 2 * k, 17 + 2 * k, Q16 as u32 + 0x20 * k));
+        }
         code.push(0x9100_03e0); // mov x0, sp
         code.push(0xd280_0001 | s.id << 5); // mov x1, #id
         let call = code.len();
         code.push(0x9400_0000); // bl hook
         let mut restore: Vec<u32> = Vec::new();
+        for k in (0..8).rev() {
+            restore.push(ldp_q(16 + 2 * k, 17 + 2 * k, Q16 as u32 + 0x20 * k));
+        }
         for k in (0..4).rev() {
             restore.push(ldp_q(2 * k, 2 * k + 1, Q0 as u32 + 0x20 * k));
         }
