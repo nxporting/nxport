@@ -303,9 +303,15 @@ impl Bphsc {
         let entry = work.entries[e];
         let count = entry.records();
         // The instances go first, from every compound shape they are in; the ids of the others in it follow.
+        let mut emptied = Vec::new();
         for k in 0..work.compounds.len() {
             let ids: Vec<usize> = placed.iter().filter(|p| p.body == k).map(|p| p.id).collect();
             if ids.is_empty() {
+                continue;
+            }
+            // Shipped files have no compound without an instance: its body is left out of the file.
+            if ids.len() == work.compounds[k].len() {
+                emptied.push(k);
                 continue;
             }
             let (map, _) = work.compounds[k].edit(&ids, &[], &[])?;
@@ -333,6 +339,7 @@ impl Bphsc {
         for r in work.records.iter_mut().filter(|r| r.owner() > e) {
             r.set_owner(r.owner() - 1);
         }
+        work.drop_compounds(&emptied)?;
         work.retag()?;
         work.store(self)?;
         Ok(true)
@@ -390,6 +397,8 @@ struct Work {
     records: Vec<Record>,
     compounds: Vec<CompoundData>,
     bodies: Vec<u8>,
+    /// The bodies (by their index when the file was read) taken out.
+    dropped: Vec<usize>,
 }
 
 impl Work {
@@ -397,7 +406,7 @@ impl Work {
         let bodies = file.raw(BODIES)?.to_vec();
         let count = (word(&bodies, ENTITY_BODIES) + word(&bodies, SENSOR_BODIES)) as usize;
         let compounds = (0..count).map(|k| file.compound(k)).collect::<Result<Vec<_>, _>>()?;
-        Ok(Work { entries: file.entries()?, records: file.records()?, compounds, bodies })
+        Ok(Work { entries: file.entries()?, records: file.records()?, compounds, bodies, dropped: Vec::new() })
     }
 
     fn body_of_raw(&self, entry: &Entry, record: &Record) -> Result<usize, String> {
@@ -413,6 +422,25 @@ impl Work {
             })
             .map(|k| first + k)
             .ok_or_else(|| "a record names a body the file has not".to_string())
+    }
+
+    /// Takes bodies out: their places in the lists of bodies, and their compound shapes. `bodies` are indices into the
+    /// compounds as they are now.
+    fn drop_compounds(&mut self, bodies: &[usize]) -> Result<(), String> {
+        for &k in bodies.iter().rev() {
+            let entities = word(&self.bodies, ENTITY_BODIES) as usize;
+            let (list, at, count_at) = if k < entities { (0, k, ENTITY_BODIES) } else { (SENSOR_LIST, k - entities, SENSOR_BODIES) };
+            let count = word(&self.bodies, count_at) as usize;
+            let base = list + 4 * at;
+            let end = list + 4 * count;
+            self.bodies.copy_within(base + 4..end, base);
+            self.bodies[end - 4..end].fill(0);
+            self.bodies[count_at..count_at + 4].copy_from_slice(&(count as u32 - 1).to_le_bytes());
+            self.compounds.remove(k);
+            let original = (0..).filter(|i| !self.dropped.contains(i)).nth(k).unwrap();
+            self.dropped.push(original);
+        }
+        Ok(())
     }
 
     /// Gives every record its index as its tag, and the instance it names.
@@ -462,8 +490,15 @@ impl Work {
             bodies[at..at + 4].copy_from_slice(&(v as u32).to_le_bytes());
         }
         let tags = file.tag_sections();
-        for (k, c) in self.compounds.into_iter().enumerate() {
+        let kept: Vec<usize> = (0..self.compounds.len() + self.dropped.len()).filter(|i| !self.dropped.contains(i)).collect();
+        for (c, &k) in self.compounds.into_iter().zip(&kept) {
             file.sections[tags[k]] = Section::Tag(c.into_file());
+        }
+        let mut gone: Vec<usize> = self.dropped.iter().map(|&k| tags[k]).collect();
+        gone.sort_unstable_by(|a, b| b.cmp(a));
+        // The compound shapes come after the tables, so the tables keep their places.
+        for g in gone {
+            file.sections.remove(g);
         }
         file.sections[BODIES] = Section::Raw(bodies);
         file.sections[ENTRIES] = Section::Raw(entries);
@@ -585,6 +620,95 @@ mod tests {
         }
         eprintln!("{same_fields} of {total} compounds have the same key bits and shape keys when made again");
         assert_eq!(same_fields, total);
+    }
+
+    /// Every record names an instance that has its tag, the entries' records follow each other, and the tables find every entry.
+    fn consistent(file: &Bphsc) -> Result<(), String> {
+        let (entries, records) = (file.entries()?, file.records()?);
+        let mut next = 0;
+        for (e, en) in entries.iter().enumerate() {
+            if en.records() == 0 {
+                continue;
+            }
+            if en.first as usize != next {
+                return Err(format!("entry {e} does not start where the last ended"));
+            }
+            next += en.records();
+            if file.entry_of(en.hash)? != Some(e) {
+                return Err(format!("entry {e} is not found by its hash"));
+            }
+            for p in file.placed(e)? {
+                let r = &records[p.record];
+                let c = file.compound(p.body)?;
+                if r.owner() != e || r.tag() as usize != p.record || c.instance(p.id).tag() as usize != p.record {
+                    return Err(format!("record {} does not match its instance", p.record));
+                }
+            }
+        }
+        if next != records.len() {
+            return Err("records no entry has".to_string());
+        }
+        let bodies = Work::load(file)?.compounds;
+        for (k, c) in bodies.iter().enumerate() {
+            let (nodes, boxes) = (c.tree(), c.boxes()?);
+            for (i, b) in boxes.iter().enumerate() {
+                if !find(&nodes, b).contains(&(i as u32)) {
+                    return Err(format!("body {k}: the tree does not find instance {i}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn edited_shipped_files_stay_consistent() {
+        let Some(files) = shipped() else { return };
+        let (mut removed, mut dropped, mut copied, mut moved) = (0, 0, 0, 0);
+        for path in files.iter().step_by(4) {
+            let bytes = std::fs::read(path).unwrap();
+            let file = Bphsc::parse(&bytes).unwrap();
+            let entries = file.entries().unwrap();
+            let with: Vec<usize> = (0..entries.len()).filter(|&e| entries[e].records() > 0).collect();
+            let Some(&first) = with.first() else { continue };
+            consistent(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let tag_sections = |f: &Bphsc| f.tag_sections().len();
+            // Removing the entries of the first, the middle and the last place with collision.
+            for e in [first, with[with.len() / 2], *with.last().unwrap()] {
+                let mut f = file.clone();
+                assert!(f.remove_entry(entries[e].hash).unwrap());
+                let f = Bphsc::parse(&f.write()).unwrap();
+                consistent(&f).unwrap_or_else(|er| panic!("{} remove {e}: {er}", path.display()));
+                assert_eq!(f.entries().unwrap().len(), entries.len() - 1);
+                assert_eq!(f.entry_of(entries[e].hash).unwrap(), None);
+                removed += 1;
+                dropped += (tag_sections(&f) < tag_sections(&file)) as usize;
+            }
+            let t = entries[first].hash;
+            let mut f = file.clone();
+            f.copy_entry(t, 0x1234_5678_9abc_def0, entries[first].second_hash, |_, i| {
+                let mut n = *i;
+                let p = i.translation();
+                n.set_place(i.rotation(), [p[0] + 1.0, p[1], p[2]], i.scale());
+                n
+            })
+            .unwrap();
+            let f = Bphsc::parse(&f.write()).unwrap();
+            consistent(&f).unwrap_or_else(|er| panic!("{} copy: {er}", path.display()));
+            assert_eq!(f.entry_of(0x1234_5678_9abc_def0).unwrap(), Some(entries.len()));
+            copied += 1;
+            let mut f = file.clone();
+            assert!(f.replace_placed(t, |_, i| {
+                let mut n = *i;
+                let p = i.translation();
+                n.set_place(i.rotation(), [p[0], p[1] + 2.0, p[2]], i.scale());
+                n
+            })
+            .unwrap());
+            let f = Bphsc::parse(&f.write()).unwrap();
+            consistent(&f).unwrap_or_else(|er| panic!("{} move: {er}", path.display()));
+            moved += 1;
+        }
+        eprintln!("{removed} removals ({dropped} dropped a body), {copied} copies, {moved} moves, all consistent");
     }
 
     trait TapShape {
