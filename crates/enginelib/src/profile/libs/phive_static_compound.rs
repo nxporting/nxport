@@ -230,6 +230,15 @@ impl StaticCompoundFile {
         }
     }
 
+    /// How many instance records entry `entry` has.
+    pub fn record_count(&self, entry: u64) -> Option<u32> {
+        let at = AT.get()?;
+        (entry < u64::from(read_u32(self.0 + at.entry_count)?)).then_some(())?;
+        let e = read_u64(self.0 + at.entries)? + entry * at.entry_size;
+        let (first, last, count) = (read_u32(e)?, read_u32(e + 4)?, read_u32(self.0 + at.instance_count)?);
+        Some(if first as i32 >= 0 { (last.min(count.saturating_sub(1)) + 1).saturating_sub(first) } else { 0 })
+    }
+
     // Added methods.
 
     /// The compound shapes the bodies of a set of it are made with. On the game's thread.

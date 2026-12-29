@@ -113,6 +113,23 @@ impl Transform {
     }
 }
 
+impl Transform {
+    /// This place of something placed at `placed` (a 3x4 matrix, by rows), in the world; what `relative_to` undoes.
+    pub fn in_world(&self, placed: &[f32; 12]) -> Transform {
+        if *placed == IDENTITY {
+            return *self;
+        }
+        let local = rotation_matrix(self.rotation);
+        let mut turned = [0.0; 9];
+        for r in 0..3 {
+            for c in 0..3 {
+                turned[r * 3 + c] = (0..3).map(|k| placed[r * 4 + k] * local[k * 3 + c]).sum();
+            }
+        }
+        Transform { position: placed_at(placed, self.position), rotation: rotation_angles(turned), scale: self.scale }
+    }
+}
+
 /// Where a place `p` in a map file placed at `placed` (a 3x4 matrix, by rows) is in the world.
 pub fn placed_at(placed: &[f32; 12], p: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|r| (0..3).map(|c| placed[r * 4 + c] * p[c]).sum::<f32>() + placed[r * 4 + 3])
@@ -293,6 +310,21 @@ mod tests {
         assert_eq!(t.relative_to(&IDENTITY), Some(t));
         placed[0] *= 2.0;
         assert_eq!(t.relative_to(&placed), None);
+    }
+
+    #[test]
+    fn a_place_in_a_file_is_in_the_world_again() {
+        let turn = rotation_matrix([0.4, -1.1, 2.0]);
+        let mut placed = [0.0; 12];
+        for r in 0..3 {
+            placed[r * 4..r * 4 + 3].copy_from_slice(&turn[r * 3..r * 3 + 3]);
+            placed[r * 4 + 3] = [100.0, -20.0, 3000.0][r];
+        }
+        let t = Transform { position: [103.0, -18.0, 3001.5], rotation: [-0.3, 0.2, 1.0], scale: [1.0, 2.0, 1.0] };
+        let back = t.relative_to(&placed).unwrap().in_world(&placed);
+        assert!(back.position.iter().zip(t.position).all(|(a, b)| (a - b).abs() < 1e-2), "{back:?}");
+        let (m, n) = (rotation_matrix(back.rotation), rotation_matrix(t.rotation));
+        assert!(m.iter().zip(n).all(|(a, b)| (a - b).abs() < 1e-3));
     }
 }
 

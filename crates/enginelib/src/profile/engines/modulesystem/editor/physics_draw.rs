@@ -1055,12 +1055,12 @@ fn place(shape: HknpShape, at: Where, surface_of: &mut dyn FnMut(HknpShape) -> A
 }
 
 /// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
-fn affine(rot: [f32; 9], pos: Vec3) -> [f32; 12] {
+pub(super) fn affine(rot: [f32; 9], pos: Vec3) -> [f32; 12] {
     std::array::from_fn(|k| if k % 4 == 3 { pos[k / 4] } else { rot[k / 4 * 3 + k % 4] })
 }
 
 /// An instance's transform as a matrix: scale, then the rotation (quaternion x, y, z, w), then the translation.
-fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
+pub(super) fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
     let [x, y, z, w] = q;
     let r = [
         1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
@@ -1070,14 +1070,14 @@ fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
     std::array::from_fn(|k| if k % 4 == 3 { t[k / 4] } else { r[k / 4 * 3 + k % 4] * s[k % 4] })
 }
 
-fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+pub(super) fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
     std::array::from_fn(|k| {
         let (r, c) = (k / 4, k % 4);
         (0..3).map(|j| a[r * 4 + j] * b[j * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
     })
 }
 
-fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
+pub(super) fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
     std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
 }
 
@@ -1315,6 +1315,11 @@ pub unsafe fn draw_line_sets(ctx: u64, owner: u8, wanted: impl Fn(u64) -> bool, 
             }
         }
     }
+}
+
+/// The level of detail surfaces are built at.
+pub(super) fn level_of_detail() -> Option<u32> {
+    AT.get().map(|at| at.level_of_detail)
 }
 
 /// What a version builds surfaces with.

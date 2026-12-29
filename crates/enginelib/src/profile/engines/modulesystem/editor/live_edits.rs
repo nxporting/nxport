@@ -5,7 +5,7 @@
 // reads the lists and the loader's delegate.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::banc_module::BancModule;
@@ -16,6 +16,7 @@ use crate::profile::libs::byaml::ByamlIter;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::pre_actor_renderer;
+use crate::profile::libs::phive_static_compound::StaticCompoundSet;
 use crate::profile::given::Given;
 
 /// An entry added: its PreActor and hash, and those of the entry it is a copy of.
@@ -43,6 +44,10 @@ struct Edit {
     added: bool,
     /// The entry it is a copy of.
     copy_of: Option<u64>,
+    /// Where the map file places it, once the editor has moved it.
+    original: Option<Transform>,
+    /// Where the map file the game last loaded it from places it: where its collision is when its section is loaded.
+    filed: Option<Transform>,
 }
 
 /// The name and document an entry made from a type points into (as a map file's entries point into the loaded file), kept
@@ -85,6 +90,91 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         Err(e) => println!("[!] Placing: main+{fill_in_slot:#x}: {e} (not the loader's)"),
     }
     crate::profile::game_thread::each_frame(update);
+    crate::profile::game_thread::between_frames(carry_collision);
+    crate::profile::game_thread::between_frames(super::nav_obstacles::update);
+}
+
+/// A loaded section (its set, and where its file is in memory) whose collision the entry `hash` was carried in.
+static CARRIED: Mutex<Vec<(u64, u64, u64)>> = Mutex::new(Vec::new());
+
+/// Whether the collision of `entry` is in the loaded section `set`: its instances (to be carried), none (the file has no
+/// records of it), or not yet (the section's bodies are made after the set is).
+enum Collision {
+    Instances,
+    None,
+    NotYet,
+}
+
+fn collision_of(set: StaticCompoundSet, entry: u64) -> Collision {
+    if !set.entry_instances(entry).is_empty() {
+        Collision::Instances
+    } else if set.file().and_then(|f| f.record_count(entry)) == Some(0) {
+        Collision::None
+    } else {
+        Collision::NotYet
+    }
+}
+
+/// The entry's collision stands where the entry was put, in the section the game has loaded now: it was moved there.
+fn carried_in_loaded_sections(pre_actor: PreActor, hash: u64) {
+    let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompoundSet::of) else { return };
+    let Some((base, _)) = set.loaded_file() else { return };
+    if !matches!(collision_of(set, entry), Collision::NotYet) {
+        let key = (set.0, base, hash);
+        let mut done = CARRIED.lock().unwrap();
+        if !done.contains(&key) {
+            done.push(key);
+        }
+    }
+}
+
+/// Each frame, between two: in each section the game has loaded since an entry was moved, its collision is carried from where
+/// the file has it to where the entry is (once for each load of the section). A section loaded again has its instances at the
+/// file's place, whatever they were before.
+fn carry_collision() {
+    let edits: BTreeMap<u64, Edit> = WORLD.lock().unwrap().edits.iter().map(|(&h, &e)| (h, e)).collect();
+    if edits.is_empty() {
+        CARRIED.lock().unwrap().clear();
+        return;
+    }
+    let loaded: Vec<(u64, u64)> = StaticCompoundSet::all().into_iter().filter_map(|(set, _)| Some((set.0, set.loaded_file()?.0))).collect();
+    CARRIED.lock().unwrap().retain(|(set, base, _)| loaded.contains(&(*set, *base)));
+    // Nothing to do while the edits and the loaded sets stand as they were at the last pass that left nothing waiting.
+    static SEEN: Mutex<Option<(u64, Vec<(u64, u64)>)>> = Mutex::new(None);
+    let now = (epoch(), loaded.clone());
+    if SEEN.lock().unwrap().as_ref() == Some(&now) {
+        return;
+    }
+    let mut waiting = false;
+    for (hash, from) in edits.iter().filter(|(_, e)| !e.out).filter_map(|(&h, e)| Some((h, e.filed.or(e.original)?))) {
+        let Some((pre_actor, (position, rotation, _))) = find(hash).and_then(|p| Some((p, p.matrices()?))) else { continue };
+        let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompoundSet::of) else { continue };
+        let Some(&(_, base)) = loaded.iter().find(|(s, _)| *s == set.0) else { continue };
+        if CARRIED.lock().unwrap().contains(&(set.0, base, hash)) {
+            continue;
+        }
+        match collision_of(set, entry) {
+            Collision::NotYet => {
+                waiting = true;
+                continue;
+            }
+            Collision::None => {}
+            Collision::Instances => pre_actor.carry_static_compound_from((from.position, rotation_matrix(from.rotation)), (position, rotation)),
+        }
+        CARRIED.lock().unwrap().push((set.0, base, hash));
+    }
+    *SEEN.lock().unwrap() = (!waiting).then_some(now);
+}
+
+/// The entries of `places` were saved where given, and the running game has the files (but for `missing`, RomFS paths): their
+/// collision is there when their section is loaded from now on.
+pub fn saved(places: impl Iterator<Item = (u64, Transform)>, missing: &[String]) {
+    for (hash, place) in places {
+        let file = find(hash).and_then(|p| StaticCompoundSet::of(p.static_compound()?)?.0.path());
+        if !file.is_some_and(|f| missing.iter().any(|m| m == crate::horizon::fs::mod_writer::game_path(&f))) {
+            edit(hash, |e| e.filed = Some(place));
+        }
+    }
 }
 
 /// The PreActor added as the entry `hash`.
@@ -97,6 +187,22 @@ pub fn added_with(actor: u64) -> Option<PreActor> {
     WORLD.lock().unwrap().added.iter().find(|a| a.lives() && a.pre_actor.actor() == Some(actor)).map(|a| a.pre_actor)
 }
 
+/// The entries of loaded map files that the editor moved from where the map files place them, and those it added (not those
+/// taken out): the PreActor, its hash and where it is.
+pub fn displaced() -> Vec<(PreActor, u64)> {
+    let edits: Vec<(u64, Edit)> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| !e.out).map(|(&h, &e)| (h, e)).collect();
+    edits
+        .into_iter()
+        .filter_map(|(hash, e)| {
+            let p = find(hash)?;
+            let now = p.transform()?;
+            let differs = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).any(|(a, b)| (a - b).abs() > f32::EPSILON.sqrt());
+            let moved = e.original.is_some_and(|o| differs(o.position, now.position) || differs(o.rotation, now.rotation));
+            (e.added || moved).then_some((p, hash))
+        })
+        .collect()
+}
+
 /// The PreActors added.
 pub fn all() -> Vec<PreActor> {
     WORLD.lock().unwrap().added.iter().filter(|a| a.lives()).map(|a| a.pre_actor).collect()
@@ -107,13 +213,21 @@ pub fn find(hash: u64) -> Option<PreActor> {
     added(hash).or_else(|| PlacementMgr::instance()?.find(hash))
 }
 
+/// Counts the changes to which entries are moved or added, and the loads of the entries that were changed.
+static EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Relaxed)
+}
+
 fn edit(hash: u64, change: impl FnOnce(&mut Edit)) {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
     change(WORLD.lock().unwrap().edits.entry(hash).or_default());
 }
 
 /// Adds the entry `hash`, a copy of the entry `from_hash`.
 pub fn add(from_hash: u64, hash: u64, t: &Transform) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: Some(from_hash) });
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: Some(from_hash), original: None, filed: None });
     make(from_hash, hash, t);
 }
 
@@ -132,7 +246,10 @@ fn make(from_hash: u64, hash: u64, t: &Transform) {
     let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform: *t };
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init` outlives the call.
     match unsafe { mgr.add(name, &raw const init as u64) } {
-        Some(pre_actor) => WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: Some((from, from_hash)) }),
+        Some(pre_actor) => {
+            EPOCH.fetch_add(1, Ordering::Relaxed);
+            WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: Some((from, from_hash)) });
+        }
         None => println!("[!] Editor: the game would not make a copy of {from_hash:#x}"),
     }
 }
@@ -170,7 +287,7 @@ unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _ex
 /// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
 /// fields besides its name, hash and place.
 pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<String, Byml>) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: None });
+    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: None, original: None, filed: None });
     let Some(mgr) = PlacementMgr::instance() else { return };
     if mgr.find(hash).is_some() {
         // Saved since, and loaded from its map file.
@@ -217,6 +334,7 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
     // outlive the call.
     match unsafe { mgr.add(name.as_ptr() as u64, init.as_ptr() as u64) } {
         Some(pre_actor) => {
+            EPOCH.fetch_add(1, Ordering::Relaxed);
             let mut w = WORLD.lock().unwrap();
             w.added.push(Added { pre_actor, hash, from: None });
             // The heap blocks do not move with the vectors / CString: the pointers handed over stay valid.
@@ -340,16 +458,24 @@ pub fn put_all_back() {
 
 /// Places an entry, now or once its map file is loaded.
 pub fn place(hash: u64, to: &Transform) {
-    edit(hash, |e| e.place = Some(*to));
+    let was = find(hash).and_then(|p| p.transform());
+    edit(hash, |e| {
+        e.place = Some(*to);
+        e.original = e.original.or(was);
+    });
     if let Some(pre_actor) = find(hash) {
         pre_actor.set_transform(to);
         freeze::moved(pre_actor.0);
     }
 }
 
-/// An entry was moved. Has it drawn where it is, should the world stand still.
-pub fn moved(pre_actor: PreActor, hash: u64, to: &Transform) {
-    edit(hash, |e| e.place = Some(*to));
+/// An entry was moved from `was`. Has it drawn where it is, should the world stand still.
+pub fn moved(pre_actor: PreActor, hash: u64, to: &Transform, was: Option<Transform>) {
+    edit(hash, |e| {
+        e.place = Some(*to);
+        e.original = e.original.or(was);
+    });
+    carried_in_loaded_sections(pre_actor, hash);
     freeze::moved(pre_actor.0);
 }
 
@@ -365,6 +491,19 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
         (w.edits.get(&hash).copied(), w.edits.values().any(|e| e.copy_of == Some(hash)))
     };
     let placed = *(*((delegate + at.delegate_placed) as *const u64) as *const [f32; 12]);
+    if edit.is_some_and(|e| e.place.is_some()) {
+        // Where the file has it, before this overrides it.
+        let file = Transform {
+            position: *((entry + at.entry_position) as *const [f32; 3]),
+            rotation: *((entry + at.entry_rotation) as *const [f32; 3]),
+            scale: *((entry + at.entry_scale) as *const [f32; 3]),
+        };
+        let filed = file.in_world(&placed);
+        self::edit(hash, |e| {
+            e.original = e.original.or(Some(filed));
+            e.filed = Some(filed);
+        });
+    }
     if let Some(t) = edit.and_then(|e| e.place).and_then(|t| t.relative_to(&placed)) {
         *((entry + at.entry_position) as *mut [f32; 3]) = t.position;
         *((entry + at.entry_rotation) as *mut [f32; 3]) = t.rotation;
@@ -393,6 +532,7 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
 
 /// An entry that was changed, or copied, was loaded.
 fn loaded(hash: u64) {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
     let Some(mgr) = PlacementMgr::instance() else { return };
     // One added, and saved since.
     if let Some(pre_actor) = added(hash) {

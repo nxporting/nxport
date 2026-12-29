@@ -93,9 +93,9 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     Ok(())
 }
 
-/// Gives the running game the map files in `staged`, and the collision files of their sections, for when it loads them again: an area come back to is as saved. `allow`
-/// has the game make room for a file of a size (the game's table of them is read at the start). Returns the files it
-/// did not.
+/// Gives the running game the map files in `staged`, and the collision files of their sections, for when it loads them again:
+/// an area come back to is as saved. `allow` has the game make room for a file of a size (the game's table of them is read at
+/// the start). Returns the files it did not.
 pub fn show(project: &Project, staged: &ModBuilder, allow: &dyn Fn(&str, u32) -> bool) -> Vec<String> {
     let sizes = resource_size_table::path(&project.romfs).and_then(|t| resource_size_table::ResourceSizeTable::parse(&base(staged, project, &t)?).ok());
     let dir = project.shown();

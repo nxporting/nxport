@@ -186,6 +186,12 @@ impl PreActor {
         }
     }
 
+    /// Moves its collision in its static compound set from where a placement `old` had it to where `new` has it (position, rotation by
+    /// rows): for a set loaded after the placement was moved, whose instances are where the file has them.
+    pub fn carry_static_compound_from(&self, old: ([f32; 3], [f32; 9]), new: ([f32; 3], [f32; 9])) {
+        self.move_static_compound(old, new);
+    }
+
     /// Has the game take its actor out (Actor::requestDelete), if it has one.
     pub fn delete_actor(&self) {
         if let Some(actor) = self.actor() {

@@ -103,15 +103,36 @@ pub(crate) fn all_readable(addr: u64, len: u64) -> bool {
 
 /// Read a u64 at a mapped guest address (any region); None if the page is unmapped/unreadable. Unaligned-safe.
 pub(crate) fn read_u64(addr: u64) -> Option<u64> {
-    readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
+    #[cfg(nx_native)]
+    {
+        (addr >= 0x10000).then(|| crate::guest::exec::crash_handler::probe_read(addr, 8)).flatten()
+    }
+    #[cfg(not(nx_native))]
+    {
+        readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
+    }
 }
 
 pub(crate) fn read_u32(addr: u64) -> Option<u32> {
-    readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
+    #[cfg(nx_native)]
+    {
+        (addr >= 0x10000).then(|| crate::guest::exec::crash_handler::probe_read(addr, 4)).flatten().map(|v| v as u32)
+    }
+    #[cfg(not(nx_native))]
+    {
+        readable(addr, 4).then(|| unsafe { (addr as *const u32).read_unaligned() })
+    }
 }
 
 pub(crate) fn read_u8(addr: u64) -> Option<u8> {
-    readable(addr, 1).then(|| unsafe { (addr as *const u8).read() })
+    #[cfg(nx_native)]
+    {
+        (addr >= 0x10000).then(|| crate::guest::exec::crash_handler::probe_read(addr, 1)).flatten().map(|v| v as u8)
+    }
+    #[cfg(not(nx_native))]
+    {
+        readable(addr, 1).then(|| unsafe { (addr as *const u8).read() })
+    }
 }
 
 pub(crate) fn read_f32(addr: u64) -> Option<f32> {
@@ -180,4 +201,50 @@ pub(crate) fn read_cstr(addr: u64, max: usize) -> Option<String> {
         s.push(c as char);
     }
     (!s.is_empty()).then_some(s)
+}
+
+#[cfg(all(test, nx_native))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_of_unmapped_memory_give_none_and_mapped_give_values() {
+        // SAFETY: installs the process's handlers, as the engine does at start.
+        unsafe { crate::guest::exec::crash_handler::install_signal_handlers() };
+        let page = unsafe { libc::mmap(std::ptr::null_mut(), 0x8000, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, -1, 0) } as u64;
+        assert_ne!(page, u64::MAX);
+        unsafe { ((page + 0x10) as *mut u64).write(0x1122_3344_5566_7788) };
+        assert_eq!(read_u64(page + 0x10), Some(0x1122_3344_5566_7788));
+        assert_eq!(read_u32(page + 0x10), Some(0x5566_7788));
+        assert_eq!(read_u8(page + 0x10), Some(0x88));
+        // The second 16 KiB page goes: a read of it fails, and one that crosses into it does too.
+        unsafe { libc::munmap((page + 0x4000) as *mut _, 0x4000) };
+        assert_eq!(read_u64(page + 0x4000), None);
+        assert_eq!(read_u64(page + 0x4000 - 4), None);
+        assert_eq!(read_u32(page + 0x4000 - 4), Some(0));
+        assert_eq!(read_u64(0), None);
+        // A page that cannot be read.
+        unsafe { libc::mprotect(page as *mut _, 0x4000, libc::PROT_NONE) };
+        assert_eq!(read_u32(page + 0x10), None);
+        // In a signal handler, where the fault could not be taken: the address is asked for.
+        crate::guest::exec::crash_handler::HANDLING.set(true);
+        assert_eq!(read_u32(page + 0x10), None);
+        crate::guest::exec::crash_handler::HANDLING.set(false);
+        // The read where there is a value is made in less time than the query of the address space took.
+        unsafe { libc::mprotect(page as *mut _, 0x4000, libc::PROT_READ) };
+        let n = 200_000;
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(read_u64(std::hint::black_box(page + 0x10)));
+        }
+        let probe = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(readable(std::hint::black_box(page + 0x10), 8));
+        }
+        let queried = t.elapsed();
+        println!("probe read {:?} per read, readable() {:?} per call", probe / n, queried / n);
+        assert!(probe < queried);
+        unsafe { libc::munmap(page as *mut _, 0x4000) };
+    }
 }

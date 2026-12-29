@@ -36,6 +36,7 @@ pub mod model_view;
 pub mod assets;
 pub mod objects;
 pub mod navmesh_draw;
+pub mod nav_obstacles;
 pub mod new_stage;
 pub mod pack_catalog;
 pub mod physics_draw;
@@ -496,8 +497,9 @@ impl ModuleSystemEditor {
             let ours = is_entry(id);
             let p = PreActor(id);
             if ours && p.hash() == Some(hash) {
+                let was = p.transform();
                 p.set_transform(&transform);
-                live_edits::moved(p, hash, &transform);
+                live_edits::moved(p, hash, &transform, was);
             }
         });
     }

@@ -368,14 +368,77 @@ unsafe fn fail_store_exclusive(ucontext: *mut libc::c_void) {
     }
 }
 
-unsafe extern "C" fn handle_signal(
-    sig: i32,
-    info: *mut libc::siginfo_t,
-    ucontext: *mut libc::c_void,
-) {
-    let fault_addr = (*info).si_addr as usize;
-    let base = crate::guest::loader::main_base();
+// Reads of memory that may be unmapped: one load, and a fault at it makes the routine return with its flag cleared (the
+// handler continues at `nxport_probe_failed`, with the arguments as they were). No query of the address space.
+std::arch::global_asm!(
+    ".text",
+    ".p2align 2",
+    ".globl _nxport_probe8",
+    "_nxport_probe8:",
+    "ldrb w2, [x0]",
+    "b Lnxport_probe_done",
+    ".p2align 2",
+    ".globl _nxport_probe32",
+    "_nxport_probe32:",
+    "ldr w2, [x0]",
+    "b Lnxport_probe_done",
+    ".p2align 2",
+    ".globl _nxport_probe64",
+    "_nxport_probe64:",
+    "ldr x2, [x0]",
+    "Lnxport_probe_done:",
+    "mov x3, #1",
+    "str x3, [x1]",
+    "mov x0, x2",
+    "ret",
+    ".p2align 2",
+    ".globl _nxport_probe_failed",
+    "_nxport_probe_failed:",
+    "str xzr, [x1]",
+    "mov x0, xzr",
+    "ret",
+);
 
+extern "C" {
+    fn nxport_probe8(addr: u64, ok: *mut u64) -> u64;
+    fn nxport_probe32(addr: u64, ok: *mut u64) -> u64;
+    fn nxport_probe64(addr: u64, ok: *mut u64) -> u64;
+    fn nxport_probe_failed();
+}
+
+/// The value of `size` (1, 4 or 8) bytes at `addr`, or None where the address is not mapped readable. The access is made and a
+/// fault at it is taken (the page is neither queried nor locked): for the game's live objects, whose pointers may still be stale.
+pub(crate) fn probe_read(addr: u64, size: usize) -> Option<u64> {
+    // A fault while a signal is handled ends the process (it is blocked then): asked for first there.
+    if HANDLING.get() && !crate::guest::memory::readable(addr, size as u64) {
+        return None;
+    }
+    let mut ok = 0u64;
+    // SAFETY: a single load; the signal handler returns from a fault at it with `ok` cleared.
+    let value = unsafe {
+        match size {
+            1 => nxport_probe8(addr, &mut ok),
+            4 => nxport_probe32(addr, &mut ok),
+            _ => nxport_probe64(addr, &mut ok),
+        }
+    };
+    (ok != 0).then_some(value)
+}
+
+thread_local! {
+    /// The thread is in handle_signal.
+    pub(crate) static HANDLING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+unsafe extern "C" fn handle_signal(sig: i32, info: *mut libc::siginfo_t, ucontext: *mut libc::c_void) {
+    // One signal's handler can be interrupted by another's.
+    let outer = HANDLING.replace(true);
+    handle_fault(sig, info, ucontext);
+    HANDLING.set(outer);
+}
+
+unsafe fn handle_fault(sig: i32, info: *mut libc::siginfo_t, ucontext: *mut libc::c_void) {
+    let fault_addr = (*info).si_addr as usize;
     // Pages the GPU backend protects to keep guest memory coherent with GPU work (before write tracking, which would
     // claim and unprotect pages it once tracked).
     let access = if (sig == libc::SIGSEGV || sig == libc::SIGBUS) && !ucontext.is_null() {
@@ -397,6 +460,19 @@ unsafe extern "C" fn handle_signal(
             return;
         }
     }
+    // A probe read (above) that faulted on a page no guard holds: it returns as failed.
+    if (sig == libc::SIGSEGV || sig == libc::SIGBUS) && !ucontext.is_null() {
+        let mc = (*(ucontext as *mut libc::ucontext_t)).uc_mcontext;
+        if !mc.is_null() {
+            let pc = (*mc).__ss.__pc as usize;
+            if [nxport_probe8 as usize, nxport_probe32 as usize, nxport_probe64 as usize].contains(&pc) {
+                (*mc).__ss.__pc = nxport_probe_failed as usize as u64;
+                return;
+            }
+        }
+    }
+    let base = crate::guest::loader::main_base();
+
     // --log-ubo-writers (RE probe): pages that held bound uniforms are made read-only after each frame
     // (gfx ubo_content_probe); the first write to one is logged with its instruction and the page made writable again.
     if (sig == libc::SIGSEGV || sig == libc::SIGBUS)

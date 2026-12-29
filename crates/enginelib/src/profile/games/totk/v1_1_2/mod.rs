@@ -1034,6 +1034,36 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         edge_b: 0x4,
         edge_opposite_face: 0xc,
     });
+    // Silhouette generators (TotK 1.1.2): the allocator pointer main+0x4615330, the physics-body generator's size 0xd0, its
+    // constructor main+0xd9ebc0, point setter main+0xd9ea40, orientation setter main+0xd9ed30, bounds main+0x101220; hkaiWorld add
+    // main+0xa65140 and remove main+0x23e8370, release main+0x7e3a50; main+0xd9e4ec gives a static obstacle's generator the
+    // extrusion 3.0, mask -1 and flags 0x101; the world's generators are an array at +0x200.
+    #[cfg(nx_runtime)]
+    crate::profile::libs::hkai_silhouette::AT.give(crate::profile::libs::hkai_silhouette::At {
+        allocator: 0x4615330,
+        size: 0xd0,
+        construct: 0xd9ebc0,
+        set_shape: 0xd9ea40,
+        set_transform: 0xd9ed30,
+        bounds_over: 0x101220,
+        shape_changed_slot: 0x30,
+        add: 0xa65140,
+        remove: 0x23e8370,
+        release: 0x7e3a50,
+        mask: 0x24,
+        flags: 0xa7,
+        bounds: 0x50,
+        fresh: 0xa6,
+        setting_flag: 0x90,
+        setting_value: 0x94,
+        setting_source: 0x20,
+        extrusion: 0xbc,
+        points: 0x70,
+        extrusion_value: 3.0,
+        mask_value: u32::MAX,
+        flags_value: 0x101,
+        generators: 0x200,
+    });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
     crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
@@ -1805,3 +1835,4 @@ const HUD_SCREENS: &[&std::ffi::CStr] = &[
     c"AttachTargetSelectCommand_00",
     c"Timer_00",
 ];
+
