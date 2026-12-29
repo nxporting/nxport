@@ -1,9 +1,11 @@
 // The Files window: the game's files as a folder tree beside a grid of icon cards, with the mods over them; folders are
 // read when first opened. A file the project (a mod) provides is marked; the search box narrows the folder shown; a map
-// opens in the Outliner, a data file in the Asset view window. Packs are folders of the files they hold.
+// opens in the Outliner, an actor's parameters in the Actor window, any other file in the Documents window, and each of them
+// there as a more general form of file too. Packs and other archives are folders of the files they hold.
 
 use super::assets::{self, Asset, Kind};
 use super::browse;
+use super::documents::{Form, Key};
 use dear_imgui_rs::{StyleColor, Ui};
 use std::collections::HashMap;
 use std::sync::Arc as Rc;
@@ -17,6 +19,8 @@ enum Loc {
     Packs,
     /// The files one pack holds.
     Pack(String),
+    /// The files another archive holds, read when it is opened.
+    Archive(String),
 }
 
 /// A card of the grid.
@@ -55,13 +59,11 @@ pub struct Panel {
     selected: Option<(String, Kind)>,
     /// The folders were read with the packs' files in them.
     with_packs: bool,
-    /// The file opened (its load path) and what it holds, and whether it was changed since it was opened or saved.
-    viewing: Option<(String, Result<super::byml::Byml, String>)>,
-    edited: bool,
     /// The catalog generation shown, its packs, each pack's files, and the paths several packs hold.
     held: Option<Held>,
-    /// A file asked of the game for viewing, answered on its thread.
-    asked: Option<std::sync::mpsc::Receiver<(String, Result<super::byml::Byml, String>)>>,
+    /// What the archives opened hold (not packs), by the archive; an answer still to come from the game.
+    archives: HashMap<String, Result<Vec<String>, String>>,
+    asked: Option<std::sync::mpsc::Receiver<(String, Result<Vec<String>, String>)>>,
 }
 
 struct Held {
@@ -90,9 +92,8 @@ impl Default for Panel {
             project_only: false,
             selected: None,
             with_packs: false,
-            viewing: None,
-            edited: false,
             held: None,
+            archives: HashMap::new(),
             asked: None,
         }
     }
@@ -102,6 +103,10 @@ impl Default for Panel {
 pub enum Ask {
     /// Open this map file (RomFS-relative) in the Outliner.
     OpenMap(String),
+    /// Open this actor type in the Actor window.
+    OpenActor(String),
+    /// Open this file in the Documents window, in this form or as what it is.
+    Open(Key, Option<Form>),
 }
 
 const DIM: [f32; 4] = [0.62, 0.62, 0.64, 1.0];
@@ -110,6 +115,11 @@ const TEXT: [f32; 4] = [0.92, 0.92, 0.92, 1.0];
 impl Panel {
     pub fn draw(&mut self, ui: &Ui) -> Option<Ask> {
         self.refresh_packs();
+        if let Some((path, files)) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
+            self.archives.insert(path, files);
+            self.asked = None;
+            self.epoch += 1;
+        }
         self.toolbar(ui);
         self.crumbs(ui);
         ui.separator();
@@ -148,6 +158,7 @@ impl Panel {
         let up = match &self.loc {
             Loc::Files(p) if !p.is_empty() => Some(Loc::Files(p.rsplit_once('/').map_or(String::new(), |(a, _)| a.to_string()))),
             Loc::Pack(_) => Some(Loc::Packs),
+            Loc::Archive(path) => Some(Loc::Files(path.rsplit_once('/').map_or(String::new(), |(f, _)| f.to_string()))),
             _ => None,
         };
         if go(ui, "^", up.is_some()) {
@@ -193,6 +204,11 @@ impl Panel {
             Loc::Pack(name) => {
                 steps.push(("Packs".into(), Loc::Packs));
                 steps.push((name.clone(), self.loc.clone()));
+            }
+            Loc::Archive(path) => {
+                let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
+                steps.push((if folder.is_empty() { "RomFS".into() } else { folder.to_string() }, Loc::Files(folder.to_string())));
+                steps.push((path.rsplit('/').next().unwrap_or(path).to_string(), self.loc.clone()));
             }
         }
         let flat = ui.push_style_color(StyleColor::Button, [0.0, 0.0, 0.0, 0.0]);
@@ -339,6 +355,13 @@ impl Panel {
                     }
                 }
             }
+            Loc::Archive(path) => {
+                if let Some(Ok(files)) = self.archives.get(path) {
+                    for f in files.iter().filter(|f| hit(f)) {
+                        out.push(Item { name: f.clone(), path: f.clone(), kind: Kind::of(f), size: 0, changed: false, packs: 0, loose: false, folder: false, count: None });
+                    }
+                }
+            }
         }
         self.items_key = key;
         self.items = Rc::new(out);
@@ -355,12 +378,24 @@ impl Panel {
                 ui.text_disabled(format!("{} packs could not be read", h.unreadable));
             }
         }
+        if let Loc::Archive(path) = &self.loc {
+            match self.archives.get(path) {
+                Some(Ok(_)) => {}
+                Some(Err(e)) => ui.text_colored([1.0, 0.5, 0.4, 1.0], format!("Not readable: {e}")),
+                None => ui.text_disabled("Reading the archive through the game..."),
+            }
+        }
         if items.is_empty() {
             ui.text_disabled(if self.filter.is_empty() { "Nothing here." } else { "Nothing matches the search." });
             return;
         }
         let chosen = self.selected.as_ref().map(|(p, _)| p.clone());
         let mut copy = None;
+        let mut asked = None;
+        let archive = match &self.loc {
+            Loc::Pack(a) | Loc::Archive(a) => Some(a.clone()),
+            _ => None,
+        };
         let click = browse::grid(
             ui,
             items.len(),
@@ -384,6 +419,18 @@ impl Panel {
                     ui.tooltip_text(describe(it));
                 }
                 if let Some(_p) = ui.begin_popup_context_item() {
+                    if !it.folder {
+                        if it.kind != Kind::Archive && ui.menu_item("Open") {
+                            asked = open(&it.path, archive.as_deref(), it.kind, None);
+                        }
+                        if let Some(_as) = ui.begin_menu("Open as") {
+                            for form in Form::of(&it.path) {
+                                if ui.menu_item(form.label()) {
+                                    asked = open(&it.path, archive.as_deref(), it.kind, Some(*form));
+                                }
+                            }
+                        }
+                    }
                     if ui.menu_item("Copy path") {
                         copy = Some(it.path.clone());
                     }
@@ -394,6 +441,9 @@ impl Panel {
             if let Ok(c) = std::ffi::CString::new(text) {
                 unsafe { dear_imgui_rs::sys::igSetClipboardText(c.as_ptr()) };
             }
+        }
+        if asked.is_some() {
+            *ask = asked;
         }
         let Some(click) = click else { return };
         let it = &items[click.index];
@@ -412,14 +462,20 @@ impl Panel {
             self.reveal = true;
             return;
         }
-        match it.kind {
-            Kind::Map => *ask = Some(Ask::OpenMap(it.path.clone())),
-            Kind::Byml => {
-                self.open(&it.path);
-                crate::host::workspace::show("ed_asset_view");
+        // An archive opens as a folder, except one inside another.
+        if it.kind == Kind::Archive && archive.is_none() {
+            let path = it.path.strip_suffix(".zs").unwrap_or(&it.path).to_string();
+            if self.held.as_ref().is_some_and(|h| h.packs.contains(&path)) {
+                self.go(Loc::Pack(path));
+            } else {
+                if !self.archives.contains_key(&path) {
+                    self.asked = Some(read_archive(path.clone()));
+                }
+                self.go(Loc::Archive(path));
             }
-            _ => {}
+            return;
         }
+        *ask = open(&it.path, archive.as_deref(), it.kind, None);
     }
 
     /// The line under the grid: the file selected, or what is shown.
@@ -479,115 +535,42 @@ fn describe(it: &Item) -> String {
     )
 }
 
-impl Panel {
-    /// Reads the file the game loads by `path` (loose or from its pack) for viewing.
-    fn open(&mut self, path: &str) {
-        let path = path.strip_suffix(".zs").unwrap_or(path).to_string();
-        let (done, answer) = std::sync::mpsc::channel();
-        crate::profile::game_thread::post(move || {
-            let unregistered = crate::profile::engines::modulesystem::ares::ParameterFile::of(&path).filter(|f| !f.registered());
-            let parsed = match &unregistered {
-                Some(f) => Err(format!("the game has no parameter type {} registered, so it cannot load this file", f.type_name())),
-                None => super::pack_catalog::read_file(&path).ok_or_else(|| "not found".to_string()),
-            }
-                .and_then(|bytes| super::byml::parse(&bytes).map_err(|e| format!("{e:?}")));
-            let _ = done.send((path, parsed));
-        });
-        self.asked = Some(answer);
-    }
-
-    /// The opened file, changed: (its load path, what it holds now), for Save.
-    pub fn changed(&self) -> Option<(String, super::byml::Byml)> {
-        let (path, doc) = self.viewing.as_ref().filter(|_| self.edited)?;
-        Some((path.clone(), doc.as_ref().ok()?.clone()))
-    }
-
-    /// Save took the change.
-    pub fn saved(&mut self) {
-        self.edited = false;
-    }
-
-    /// The opened file, as a tree whose values can be changed (Save writes it into the project).
-    pub fn view(&mut self, ui: &Ui) {
-        if let Some(got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
-            self.viewing = Some(got);
-            self.edited = false;
-            self.asked = None;
-        }
-        if self.asked.is_some() {
-            ui.text_disabled("Loading through the game...");
-            return;
-        }
-        let Some((path, parsed)) = &mut self.viewing else {
-            ui.text_disabled("Double-click a data file in Files to look inside it.");
-            return;
-        };
-        ui.text(format!("{path}{}", if self.edited { "  (changed: Save keeps it in the project)" } else { "" }));
-        ui.separator();
-        let mut changed = false;
-        match parsed {
-            Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], format!("Not readable: {e}")),
-            Ok(doc) => {
-                let id = path.clone();
-                ui.child_window("##asset_tree").build(ui, || changed = node(ui, "root", doc, &id));
-            }
-        }
-        self.edited |= changed;
-    }
+/// The actor type a file is the parameters of.
+fn actor_of(path: &str) -> Option<&str> {
+    path.strip_prefix("Actor/")?.strip_suffix(".engine__actor__ActorParam.bgyml").filter(|n| !n.contains('/'))
 }
 
-/// One node of a BYML document: containers as tree nodes, values as fields (numbers, booleans, text); whether it changed.
-fn node(ui: &Ui, key: &str, v: &mut super::byml::Byml, id: &str) -> bool {
-    use super::byml::Byml;
-    let id = format!("{id}/{key}");
-    let label = format!("{key}##{id}");
-    match v {
-        Byml::Dict(d) => {
-            let mut changed = false;
-            if let Some(_open) = ui.tree_node(format!("{key}  {{{}}}##{id}", d.len())) {
-                for (k, child) in d.iter_mut() {
-                    changed |= node(ui, k, child, &id);
-                }
-            }
-            changed
+/// What to do to open the file `path`, held by `archive` where it was found in one, in `form` or as what it is.
+fn open(path: &str, archive: Option<&str>, kind: Kind, form: Option<Form>) -> Option<Ask> {
+    if form.is_none() {
+        if kind == Kind::Map {
+            return Some(Ask::OpenMap(path.to_string()));
         }
-        Byml::Array(a) => {
-            let mut changed = false;
-            if let Some(_open) = ui.tree_node(format!("{key}  [{}]##{id}", a.len())) {
-                for (i, child) in a.iter_mut().enumerate() {
-                    changed |= node(ui, &i.to_string(), child, &id);
-                }
-            }
-            changed
-        }
-        Byml::F32(x) => ui.drag_config(&label).speed(0.01).build(ui, x),
-        Byml::I32(x) => ui.drag_config(&label).build(ui, x),
-        Byml::Bool(b) => ui.checkbox(&label, b),
-        Byml::String(s) => ui.input_text(&label, s).build(),
-        Byml::Binary(b) => {
-            ui.text(format!("{key}: {} bytes", b.len()));
-            false
-        }
-        other => {
-            ui.text(format!("{key}: {}", scalar(other)));
-            false
+        if let Some(actor) = actor_of(path) {
+            return Some(Ask::OpenActor(actor.to_string()));
         }
     }
+    let path = path.strip_suffix(".zs").unwrap_or(path);
+    let key = match archive {
+        // A map file is read and saved by its scene, wherever it lies.
+        Some(a) if kind != Kind::Map => Key { archive: Some(a.to_string()), path: path.to_string() },
+        _ if kind == Kind::Map => Key { archive: None, path: path.to_string() },
+        _ => super::documents_panel::find(path)?,
+    };
+    Some(Ask::Open(key, form))
 }
 
-fn scalar(v: &super::byml::Byml) -> String {
-    use super::byml::Byml;
-    match v {
-        Byml::Null => "null".into(),
-        Byml::Bool(b) => b.to_string(),
-        Byml::I32(x) => x.to_string(),
-        Byml::U32(x) => format!("{x} ({x:#x})"),
-        Byml::I64(x) => x.to_string(),
-        Byml::U64(x) => format!("{x} ({x:#x})"),
-        Byml::F32(x) => x.to_string(),
-        Byml::F64(x) => x.to_string(),
-        _ => String::new(),
-    }
+/// Has the game read what the archive `path` holds.
+fn read_archive(path: String) -> std::sync::mpsc::Receiver<(String, Result<Vec<String>, String>)> {
+    let (done, answer) = std::sync::mpsc::channel();
+    crate::profile::game_thread::post(move || {
+        let files = super::with(|b| b.file(&path))
+            .flatten()
+            .ok_or_else(|| "the game does not load it".to_string())
+            .and_then(|b| crate::profile::libs::sarc_writer::read(&b).map(|(files, _)| files.into_iter().map(|f| f.name).collect()));
+        let _ = done.send((path, files));
+    });
+    answer
 }
 
 fn size(bytes: u64) -> String {

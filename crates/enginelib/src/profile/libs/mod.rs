@@ -41,6 +41,7 @@ pub mod hknp_mesh_shape_file;
 pub mod hknp_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_world;
+pub mod msbt;
 #[cfg(nx_runtime)]
 pub mod phive_config;
 pub mod phive_nav_mesh_mgr;

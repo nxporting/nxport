@@ -86,6 +86,10 @@ struct State {
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     /// The Files window.
     assets: super::assets_panel::Panel,
+    documents: super::documents::Documents,
+    documents_panel: super::documents_panel::Panel,
+    /// The documents' changes a save on its way writes.
+    saving_documents: Vec<super::documents::Change>,
     /// The Add actor window.
     palette: super::palette::Panel,
     /// The Actor parameters window.
@@ -98,8 +102,6 @@ struct State {
     test_when_saved: bool,
     changes: changes_panel::Panel,
     // File Override.
-    fo_target: String,
-    fo_source: String,
 }
 
 impl Default for State {
@@ -142,6 +144,9 @@ impl Default for State {
             journal: Journal::default(),
             gizmo: Gizmo::default(),
             assets: Default::default(),
+            documents: Default::default(),
+            documents_panel: Default::default(),
+            saving_documents: Vec::new(),
             palette: Default::default(),
             params: Default::default(),
             systems: Default::default(),
@@ -150,8 +155,6 @@ impl Default for State {
             test_when_saved: false,
             camera: Camera::NEW,
             env_scenes: Vec::new(),
-            fo_target: String::new(),
-            fo_source: String::new(),
         }
     }
 }
@@ -173,8 +176,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui)) },
-        Window { id: "ed_asset_view", title: "File", side: Side::Right, draw: |ui, _| with(|st| st.assets.view(ui)) },
-        Window { id: "ed_fileov", title: "Replace file", side: Side::Right, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
+        Window { id: "ed_asset_view", title: "Documents", side: Side::Right, draw: |ui, _| with(|st| documents(ui, st)) },
         Window { id: "ed_palette", title: "Add actor", side: Side::Bottom, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
         Window { id: "ed_assets", title: "Files", side: Side::Bottom, draw: |ui, _| with(|st| assets(ui, st)) },
         Window { id: "ed_changes", title: "Changes", side: Side::Bottom, draw: |ui, _| with(|st| changes(ui, st)) },
@@ -225,7 +227,6 @@ static TOOLS: Tools = Tools {
                 ("ed_assets", Side::Left, true),
                 ("ed_actor", Side::Right, true),
                 ("ed_asset_view", Side::Right, true),
-                ("ed_fileov", Side::Right, true),
                 ("ed_changes", Side::Bottom, false),
             ],
             left: 0.4,
@@ -1146,11 +1147,32 @@ fn navmesh(ui: &Ui) {
 }
 
 fn assets(ui: &Ui, st: &mut State) {
-    if let Some(super::assets_panel::Ask::OpenMap(path)) = st.assets.draw(ui) {
-        st.path = path;
-        st.load();
-        st.show_map_file = true;
-        crate::host::workspace::show("ed_world");
+    use super::assets_panel::Ask;
+    match st.assets.draw(ui) {
+        Some(Ask::OpenMap(path)) => {
+            st.path = path;
+            st.load();
+            st.show_map_file = true;
+            crate::host::workspace::show("ed_world");
+        }
+        Some(Ask::OpenActor(name)) => {
+            st.params.open(&name);
+            crate::host::workspace::show("ed_actor");
+        }
+        Some(Ask::Open(key, form)) => open_document(st, key, form),
+        None => {}
+    }
+}
+
+fn open_document(st: &mut State, key: super::documents::Key, form: Option<super::documents::Form>) {
+    st.documents.open(key, form, &st.out, Project::current(&st.mod_name));
+    crate::host::workspace::show("ed_asset_view");
+}
+
+/// The Documents window: the files open, each in a tab.
+fn documents(ui: &Ui, st: &mut State) {
+    if let Some(key) = st.documents_panel.draw(ui, &mut st.documents) {
+        open_document(st, key, None);
     }
 }
 
@@ -1635,7 +1657,10 @@ fn changes(ui: &Ui, st: &mut State) {
     let mut files: Vec<String> = st.out.paths().map(|p| p.strip_prefix("romfs/").unwrap_or(p).to_string()).collect();
     files.extend(taken_out(&st.out).map(|p| format!("{p}  (the game's own again)")));
     files.extend(st.document.changed_rails().map(|f| format!("rails of {f}")));
-    files.extend(st.assets.changed().map(|(path, _)| path));
+    files.extend(st.documents.changes().into_iter().map(|c| match c.key.archive {
+        Some(archive) => format!("{}  (in {archive})", c.key.path),
+        None => c.key.path,
+    }));
     files.extend(st.doc_changed.then(|| st.doc_path.clone()));
     let unsaved = changes_panel::Unsaved {
         terrain: super::sculpt::unsaved(),
@@ -1939,28 +1964,6 @@ fn draw_icon(ui: &Ui, icon: &Option<String>, at: [f32; 2]) {
     }
 }
 
-fn fileoverride_panel(ui: &Ui, st: &mut State) {
-    ui.text_disabled("Replace a RomFS file with one from disk.");
-    ui.input_text("RomFS path", &mut st.fo_target).hint("Pack/Actor/…").build();
-    ui.input_text("Source file", &mut st.fo_source).hint("/absolute/path").build();
-    if ui.button("Stage override") {
-        let target = st.fo_target.trim().trim_start_matches('/').to_string();
-        if target.is_empty() {
-            st.status = "enter a RomFS path".to_string();
-            return;
-        }
-        match std::fs::read(st.fo_source.trim()) {
-            Ok(bytes) => {
-                let rel = format!("romfs/{target}");
-                let n = bytes.len();
-                st.out.set(rel.clone(), bytes);
-                st.status = format!("{rel}: {n} bytes, not saved yet");
-            }
-            Err(e) => st.status = format!("could not read '{}': {e}", st.fo_source.trim()),
-        }
-    }
-}
-
 /// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
 pub(super) fn byml_u64(b: &Byml) -> Option<u64> {
     match b {
@@ -2178,6 +2181,7 @@ impl State {
                 self.out.remove_saved(&taken);
                 self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
+                self.documents.saved(std::mem::take(&mut self.saving_documents));
                 super::sculpt::mark_saved();
                 self.changes.read_again();
                 self.status = if missing.is_empty() {
@@ -2261,7 +2265,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + taken_out(&self.out).count() + self.assets.changed().is_some() as usize + self.params.changed().len()
+        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + taken_out(&self.out).count() + self.documents.open.iter().filter(|d| d.changed()).count() + self.params.changed().len()
     }
 
     /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made
@@ -2326,8 +2330,8 @@ impl State {
             return;
         }
         let changed = self.doc.clone().filter(|_| self.doc_changed).map(|d| (self.doc_path.clone(), d));
-        let asset = self.assets.changed();
-        self.assets.saved();
+        let documents = self.documents.changes();
+        self.saving_documents = self.documents.changes();
         let params = self.params.changed();
         self.params.saved();
         self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
@@ -2339,11 +2343,11 @@ impl State {
                 if let Some((file, doc)) = &changed {
                     bcett::stage(&mut out, &project, file, doc)?;
                 }
-                if let Some((file, doc)) = &asset {
-                    super::asset_save::stage(&mut out, &project, file, doc)?;
+                for change in &documents {
+                    super::documents::stage(&mut out, &project, change)?;
                 }
                 for (pack, file, doc) in &params {
-                    super::asset_save::stage_in(&mut out, &project, Some(pack), file, doc)?;
+                    super::asset_save::stage_in(&mut out, &project, pack, file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;

@@ -52,7 +52,7 @@ extern "C" {
 
 type Job = Box<dyn FnOnce(MainThreadMarker) + Send>;
 
-fn on_main(f: impl FnOnce(MainThreadMarker) + Send + 'static) {
+pub(crate) fn on_main(f: impl FnOnce(MainThreadMarker) + Send + 'static) {
     extern "C" fn run(context: *mut c_void) {
         // SAFETY: made by Box::into_raw below.
         let job = unsafe { Box::from_raw(context as *mut Job) };

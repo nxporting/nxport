@@ -1,0 +1,310 @@
+// The files open in the Documents window: each read from where the game finds it (loose, or in an archive), shown as what
+// it is (a BYML document, messages, or its bytes) and, changed, written back there with Save.
+
+use std::sync::mpsc::Receiver;
+
+use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
+use crate::profile::libs::{msbt::Msbt, sarc_writer};
+
+use super::byml::{self, Byml};
+
+/// A file: the archive that holds it (a RomFS path without ".zs"; None: loose), and its path.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Key {
+    pub archive: Option<String>,
+    pub path: String,
+}
+
+impl Key {
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// How a file is shown.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Form {
+    Byml,
+    Messages,
+    Bytes,
+}
+
+impl Form {
+    pub fn label(self) -> &'static str {
+        match self {
+            Form::Byml => "BYML",
+            Form::Messages => "Messages",
+            Form::Bytes => "Bytes",
+        }
+    }
+
+    /// The forms a file of this name has, the most particular first.
+    pub fn of(path: &str) -> &'static [Form] {
+        match game_path(path).rsplit('.').next().unwrap_or_default() {
+            "byml" | "bgyml" | "byaml" => &[Form::Byml, Form::Bytes],
+            "msbt" => &[Form::Messages, Form::Bytes],
+            _ => &[Form::Bytes],
+        }
+    }
+}
+
+pub enum Content {
+    Byml(Byml),
+    Messages(Msbt),
+    Bytes(Vec<u8>),
+}
+
+impl Content {
+    pub fn read(bytes: Vec<u8>, form: Form) -> Result<Content, String> {
+        Ok(match form {
+            Form::Byml => Content::Byml(byml::parse(&bytes)?),
+            Form::Messages => Content::Messages(Msbt::read(&bytes)?),
+            Form::Bytes => Content::Bytes(bytes),
+        })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        match self {
+            Content::Byml(d) => byml::write(d),
+            Content::Messages(m) => m.write(),
+            Content::Bytes(b) => b.clone(),
+        }
+    }
+}
+
+pub struct Document {
+    pub key: Key,
+    pub form: Form,
+    /// The file as it was read or last saved.
+    pub read: Vec<u8>,
+    pub content: Result<Content, String>,
+    /// Counts the changes; `saved` is the count at the last save.
+    revision: u64,
+    saved: u64,
+    /// In a tab. A changed document whose tab was closed stays, to be saved.
+    pub shown: bool,
+}
+
+impl Document {
+    fn new(key: Key, form: Form, bytes: Vec<u8>) -> Document {
+        let content = Content::read(bytes.clone(), form);
+        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true }
+    }
+
+    pub fn changed(&self) -> bool {
+        self.revision != self.saved
+    }
+
+    pub fn touch(&mut self) {
+        self.revision += 1;
+    }
+
+    /// The file as it is now.
+    pub fn bytes(&self) -> Vec<u8> {
+        match &self.content {
+            Ok(c) if self.changed() => c.write(),
+            _ => self.read.clone(),
+        }
+    }
+
+    /// Shows the file as it is now in another form.
+    pub fn show_as(&mut self, form: Form) {
+        if form != self.form {
+            let now = self.bytes();
+            // A file that is not readable that way keeps the form it is in where it has changes.
+            match Content::read(now, form) {
+                Err(e) if !self.changed() => self.content = Err(e),
+                Err(_) => return,
+                Ok(c) => self.content = Ok(c),
+            }
+            self.form = form;
+        }
+    }
+
+    /// Puts `bytes` in the file's place, if they are such a file.
+    pub fn replace(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        // What it is by its name, whatever it is shown as.
+        Content::read(bytes.clone(), Form::of(&self.key.path)[0])?;
+        self.content = Ok(Content::read(bytes, self.form)?);
+        self.touch();
+        Ok(())
+    }
+
+    /// The file as it was read or last saved again.
+    pub fn revert(&mut self) {
+        self.content = Content::read(self.read.clone(), self.form);
+        self.saved = self.revision;
+    }
+}
+
+/// A changed file for Save, and the change it is.
+pub struct Change {
+    pub key: Key,
+    pub bytes: Vec<u8>,
+    revision: u64,
+}
+
+type Loaded = (Key, Form, Result<Vec<u8>, String>);
+
+#[derive(Default)]
+pub struct Documents {
+    pub open: Vec<Document>,
+    asked: Vec<Receiver<Loaded>>,
+    /// The document to bring to the front.
+    pub front: Option<Key>,
+    /// Why the file last asked for did not open.
+    pub error: Option<String>,
+}
+
+impl Documents {
+    /// Opens the file at `key` (or brings it to the front, open already), shown as `form` or as what it is.
+    pub fn open(&mut self, key: Key, form: Option<Form>, staged: &ModBuilder, project: Project) {
+        self.error = None;
+        if let Some(d) = self.open.iter_mut().find(|d| d.key == key) {
+            d.shown = true;
+            if let Some(form) = form {
+                d.show_as(form);
+            }
+            self.front = Some(key);
+            return;
+        }
+        let form = form.unwrap_or(Form::of(&key.path)[0]);
+        let staged = staged.clone();
+        let (done, answer) = std::sync::mpsc::channel();
+        crate::profile::game_thread::post(move || {
+            let bytes = load(&staged, &project, &key);
+            let _ = done.send((key, form, bytes));
+        });
+        self.asked.push(answer);
+    }
+
+    pub fn loading(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
+    /// Takes the files that were read.
+    pub fn update(&mut self) {
+        let (mut got, open, error, front) = (Vec::new(), &self.open, &mut self.error, &mut self.front);
+        self.asked.retain(|a| match a.try_recv() {
+            Ok((key, form, Ok(bytes))) => {
+                *front = Some(key.clone());
+                if !open.iter().chain(&got).any(|d: &Document| d.key == key) {
+                    got.push(Document::new(key, form, bytes));
+                }
+                false
+            }
+            Ok((key, _, Err(e))) => {
+                *error = Some(format!("{}: {e}", key.path));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        self.open.append(&mut got);
+        self.open.retain(|d| d.shown || d.changed());
+    }
+
+    pub fn changes(&self) -> Vec<Change> {
+        let of = |d: &Document| Change { key: d.key.clone(), bytes: d.bytes(), revision: d.revision };
+        self.open.iter().filter(|d| d.changed()).map(of).collect()
+    }
+
+    /// Save took `changes`; what was changed since stays to be saved.
+    pub fn saved(&mut self, changes: Vec<Change>) {
+        for c in changes {
+            if let Some(d) = self.open.iter_mut().find(|d| d.key == c.key) {
+                d.saved = c.revision;
+                d.read = c.bytes;
+            }
+        }
+    }
+
+    /// Closes the documents without changes that `gone` names: the files may be others now.
+    pub fn close_unchanged(&mut self, gone: impl Fn(&Key) -> bool) {
+        self.open.retain(|d| d.changed() || !gone(&d.key));
+    }
+}
+
+/// Whether the game ships the loose file `path` as it is, not compressed.
+pub fn ships_plain(project: &Project, path: &str) -> bool {
+    let at = |p: String| project.romfs.join(p).is_file();
+    at(path.to_string()) && !at(format!("{path}.zs"))
+}
+
+/// The file at `key` as an edit starts from it: as staged, as saved in the mod, else as the game finds it. On the game's
+/// main thread.
+fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
+    if let Some(archive) = &key.archive {
+        let held = super::bcett::base(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
+        return sarc_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));
+    }
+    if ships_plain(project, &key.path) {
+        if let Some(bytes) = project.mod_file(staged, &format!("romfs/{}", key.path)) {
+            return Ok(bytes);
+        }
+        let at = crate::horizon::fs::romfs::romfs_path(&key.path);
+        return std::fs::read(&at).map_err(|e| e.to_string());
+    }
+    super::bcett::base(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
+}
+
+/// Adds a changed file to `staged`, in its place. On the game's main thread.
+pub fn stage(staged: &mut ModBuilder, project: &Project, change: &Change) -> Result<(), String> {
+    let Key { archive, path } = &change.key;
+    if super::assets::Kind::of(path) == super::assets::Kind::Map {
+        return super::bcett::stage(staged, project, path, &byml::parse(&change.bytes)?);
+    }
+    super::asset_save::stage_bytes(staged, project, archive.as_deref(), path, change.bytes.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(path: &str, bytes: Vec<u8>) -> Document {
+        Document::new(Key { archive: None, path: path.to_string() }, Form::of(path)[0], bytes)
+    }
+
+    fn data(n: i32) -> Vec<u8> {
+        byml::write(&Byml::Dict([("N".to_string(), Byml::I32(n))].into()))
+    }
+
+    #[test]
+    fn a_change_made_while_saving_stays() {
+        let mut d = Documents { open: vec![document("A.byml", data(1))], ..Default::default() };
+        assert!(d.changes().is_empty());
+        d.open[0].replace(data(2)).unwrap();
+        let saving = d.changes();
+        d.open[0].replace(data(3)).unwrap();
+        d.saved(saving);
+        assert!(d.open[0].changed());
+        let saving = d.changes();
+        assert_eq!(saving[0].bytes, data(3));
+        d.saved(saving);
+        assert!(!d.open[0].changed());
+        assert_eq!(d.open[0].bytes(), data(3));
+    }
+
+    #[test]
+    fn replaced_only_by_such_a_file() {
+        let mut d = document("A.byml", data(1));
+        d.show_as(Form::Bytes);
+        assert!(d.replace(b"something else".to_vec()).is_err());
+        assert!(!d.changed());
+        d.replace(data(2)).unwrap();
+        d.show_as(Form::Byml);
+        assert!(matches!(&d.content, Ok(Content::Byml(b)) if b.get("N") == Some(&Byml::I32(2))));
+        d.revert();
+        assert_eq!((d.changed(), d.bytes()), (false, data(1)));
+    }
+
+    #[test]
+    fn a_closed_document_with_changes_stays() {
+        let mut d = Documents { open: vec![document("A.byml", data(1)), document("B.byml", data(1))], ..Default::default() };
+        d.open[0].replace(data(2)).unwrap();
+        d.open.iter_mut().for_each(|d| d.shown = false);
+        d.update();
+        assert_eq!(d.open.len(), 1);
+        assert_eq!(d.open[0].key.path, "A.byml");
+    }
+}

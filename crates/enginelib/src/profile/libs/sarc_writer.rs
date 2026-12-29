@@ -67,6 +67,11 @@ pub struct File {
     pub align: usize,
 }
 
+/// The file `path` of `archive`, if it has one of that name.
+pub fn file(archive: &[u8], path: &str) -> Result<Option<Vec<u8>>, String> {
+    Ok(read(archive)?.0.into_iter().find(|f| f.name == path).map(|f| f.data))
+}
+
 /// The files of a little-endian SARC, and the alignment of its data block.
 pub fn read(archive: &[u8]) -> Result<(Vec<File>, usize), String> {
     let u16_at = |o: usize| archive.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or("SARC truncated");

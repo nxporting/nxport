@@ -19,6 +19,7 @@ pub mod camera;
 pub mod component_view;
 pub mod debug_draw;
 pub mod depths_light;
+pub mod documents;
 pub mod drawn_object;
 pub mod freeze;
 pub mod ground_collision;
@@ -57,6 +58,8 @@ pub mod world_ray;
 pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod actor_panel;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
+mod documents_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod assets_panel;
 mod browse;
