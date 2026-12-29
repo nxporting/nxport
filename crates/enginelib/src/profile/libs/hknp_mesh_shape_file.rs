@@ -8,6 +8,9 @@ const ALIGN: usize = 16;
 /// The section's array of a byte for each of some primitives, beside its tree, primitives and vertices.
 const SECTION_ARRAYS: [(usize, usize); 4] = [(0x0, 28), (0x8, 4), (0x10, 1), (0x18, 1)];
 
+/// The members of a shape that mean something in memory only (its class, the size of its block and its references; its user data).
+const IN_MEMORY: [std::ops::Range<usize>; 2] = [0x0..0x18, 0x28..0x30];
+
 /// The tagfile `was`, of a mesh shape, with `shape` in place of its own.
 pub fn with_shape(was: &Tagfile, shape: &HknpMeshShape) -> Result<Tagfile, String> {
     let old = was.items()?;
@@ -20,6 +23,10 @@ pub fn with_shape(was: &Tagfile, shape: &HknpMeshShape) -> Result<Tagfile, Strin
     section_kinds.dedup();
     let [tree, primitives, bytes] = section_kinds[..] else { return Err("the collision mesh's file has other arrays".to_string()) };
     let mut data = shape.header()?.to_vec();
+    for member in IN_MEMORY {
+        let as_filed = was.data()?.get(member.clone()).ok_or("the collision mesh's file lacks its shape")?;
+        data[member].copy_from_slice(as_filed);
+    }
     let mut items = vec![old[0], Item { kind: kind(1)?, offset: 0, count: 1 }];
     let mut put = |data: &mut Vec<u8>, kind: u32, bytes: &[u8], count: usize| -> usize {
         data.resize(data.len().next_multiple_of(ALIGN), 0);
