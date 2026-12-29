@@ -43,6 +43,8 @@ pub(crate) struct Shadows {
     last: BTreeMap<usize, (u64, vk::Buffer, u64, usize)>,
     /// Copies (source, source offset, destination, destination offset, bytes) the commands recorded next must run first, in
     /// stream order: the contents of slots this submit already wrote, moved into the larger slot that replaced them.
+    /// How many merges happened (a binding resolved before one may name a slot that was folded into another).
+    pub(super) merges: u64,
     pub(super) pending: Vec<(vk::Buffer, u64, vk::Buffer, u64, u64)>,
 }
 
@@ -158,6 +160,7 @@ impl Shadows {
         completed: u64,
         upload: &mut dyn FnMut(vk::Buffer, u64, vk::Buffer, u64, u64),
     ) -> Option<(vk::Buffer, u64)> {
+        self.merges += 1;
         self.last.retain(|_, v| v.0 > completed);
         let (mut lo, mut hi) = (a, a + len);
         loop {
