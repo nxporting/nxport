@@ -486,7 +486,9 @@ impl Gfx {
         if ok {
             if let Some((tex_addr, view)) = pool {
                 // Only a resolution made without side effects on the cache can be replayed.
+                // Buffer textures are resolved at every bind: each one registers its read with the early-fence guard.
                 if super::tex_epoch() == epoch_before
+                    && resolved.as_ref().map_or(true, |t| t.textureType() != MTLTextureType::TypeTextureBuffer)
                     && crate::nvn::api::texture_dirty_gen() == dirty_before
                     && tca.with(|tc| tc.twin_uses) == twins_before
                 {

@@ -634,6 +634,7 @@ impl Ctx {
             self.warn("a buffer texture is in memory that cannot be imported: its bindings read zero");
             return null;
         };
+        crate::gpu::vulkan::guard::note_read(crate::nvn::api::translate_virtual(t.storage), bytes as usize);
         let align = self.dev.limits.min_texel_buffer_offset_alignment.max(1);
         if offset % align != 0 {
             self.warn("a buffer texture is not aligned for a texel buffer view: its bindings read zero");

@@ -33,6 +33,8 @@ impl Gfx {
         if tc.buffer_textures.0 != gen {
             tc.buffer_textures = (gen, HashMap::default());
         }
+        // The GPU reads the guest's memory itself: the early-fence guard keeps the game from overwriting it meanwhile.
+        super::fence_guard::note_read(crate::nvn::api::translate_virtual(t.storage), texels * info.bytes as usize);
         let key = (t.storage, texels, pf.0 as usize, triple);
         if let Some(x) = tc.buffer_textures.1.get(&key) {
             return Some(x.clone());
