@@ -43,9 +43,9 @@ pub(crate) struct Shadows {
     last: BTreeMap<usize, (u64, vk::Buffer, u64, usize)>,
     /// Copies (source, source offset, destination, destination offset, bytes) the commands recorded next must run first, in
     /// stream order: the contents of slots this submit already wrote, moved into the larger slot that replaced them.
+    pub(super) pending: Vec<(vk::Buffer, u64, vk::Buffer, u64, u64)>,
     /// How many merges happened (a binding resolved before one may name a slot that was folded into another).
     pub(super) merges: u64,
-    pub(super) pending: Vec<(vk::Buffer, u64, vk::Buffer, u64, u64)>,
 }
 
 impl Shadows {
@@ -148,7 +148,9 @@ impl Shadows {
 
     /// A range that covers part of a slot, or part of what an earlier submit wrote: one slot over the union of it and everything it
     /// touches. It starts as guest memory, then takes what earlier submits wrote (copied ahead of this submit's commands) and
-    /// what this submit's slots hold (copied in stream order: `pending`). None past MAX_SLOT.
+    /// what this submit's slots hold (copied in stream order: `pending`). None past MAX_SLOT, or when no memory is left: the
+    /// slots stay as they are and the caller binds guest memory, so what GPU work wrote through the slots the range overlaps
+    /// is not seen there until the submit completed.
     #[allow(clippy::too_many_arguments)]
     unsafe fn merged(
         &mut self,
@@ -160,7 +162,6 @@ impl Shadows {
         completed: u64,
         upload: &mut dyn FnMut(vk::Buffer, u64, vk::Buffer, u64, u64),
     ) -> Option<(vk::Buffer, u64)> {
-        self.merges += 1;
         self.last.retain(|_, v| v.0 > completed);
         let (mut lo, mut hi) = (a, a + len);
         loop {
@@ -205,6 +206,7 @@ impl Shadows {
             written |= old.written;
             self.pending.push((old.buffer, old.off, buffer, off + (s - lo) as u64, old.len as u64));
         }
+        self.merges += 1;
         self.slots.insert(lo, Slot { buffer, off, ptr, len: n, written });
         Some((buffer, off + (a - lo) as u64))
     }
