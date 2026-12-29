@@ -1,8 +1,8 @@
 // The ground's collision under edited heights: a map section's static compound file (.bphsc) has the ground as one mesh, whose
-// vertices lie on the heights the terrain had when it was made. Each goes up and down with the height under it, in the
-// files saved. In the sections the game has loaded the ground gets a mesh the game makes of finer triangles, so that it follows
-// the edit where the file's are large. On the game's main thread, between frames; the bodies get theirs before the physics
-// world's next step, or at once while the world is frozen and has none.
+// vertices lie on the heights the terrain had when it was made. An edited section gets a mesh the game's own builder makes of
+// it, with finer triangles where the file's are too large to follow the edit: in the files saved, and in the sections the
+// game has loaded. On the game's main thread, between frames; the bodies get theirs before the physics world's next step, or at
+// once while the world is frozen and has none.
 
 use super::bphsc;
 use super::height_edit::{Changed, HeightEdit};
@@ -10,9 +10,11 @@ use super::mesh_refine::Triangles;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp_mesh_shape_build;
+use crate::profile::libs::hknp_mesh_shape_file::shape_file_with;
 use crate::profile::libs::hknp_shape::HknpShape;
 use crate::profile::libs::hknp_world::HknpWorld;
 use crate::profile::libs::phive_static_compound::{self, ground_mesh, StaticCompoundSet};
+use crate::profile::libs::phive_static_compound_file::Bphsc;
 use crate::profile::libs::phive_system::PhiveSystem;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -94,49 +96,27 @@ fn edited(ground: &Triangles, corner: [f32; 2], changed: &Changed) -> Triangles 
     out
 }
 
-/// A shape the game makes of `ground`, in place of `was`.
-fn make(ground: &Triangles, was: HknpShape) -> Result<HknpShape, String> {
+/// A shape the game makes of `ground`.
+fn make(ground: &Triangles) -> Result<HknpShape, String> {
     let vertices: Vec<[f32; 4]> = ground.vertices.iter().map(|v| [v[0], v[1], v[2], 0.0]).collect();
     let triangles: Vec<[u32; 4]> = ground.triangles.iter().map(|&([a, b, c], tag)| [a, b, c, tag]).collect();
-    hknp_mesh_shape_build::build(&vertices, &triangles, was).ok_or_else(|| "the game made no collision mesh".to_string())
+    hknp_mesh_shape_build::build(&vertices, &triangles).ok_or_else(|| "the game made no collision mesh".to_string())
 }
-
-/// The heights the vertices of a section's ground have without the edits, by the mesh's sections.
-type Heights = Vec<Vec<f32>>;
 
 /// A set, its id, and where its file is in memory with its size, once it is.
 type Loaded = (u64, u32, Option<(u64, usize)>);
 
 #[derive(Default)]
 pub struct GroundCollision {
-    /// By the file (RomFS path, ".zs").
-    without: HashMap<String, Heights>,
-    /// The ground of the loaded files that have edits, as it is without them.
+    /// The ground of the files that have edits, as it is without them (by RomFS path, ".zs").
     grounds: HashMap<String, Triangles>,
+    /// Its part of those saved, as it was before.
+    parts: HashMap<String, Vec<u8>>,
     /// The loaded sections that have the edits (the set, its id, its file in memory), and the count of edits they have.
     done: Vec<Loaded>,
     edits: usize,
     /// What is wrong with a section's ground since the last change, by its file.
     problems: BTreeMap<String, String>,
-}
-
-/// Gives the ground of `file` its heights without the edits (`without`, read from it where not known) and what `edit` adds.
-/// Where in the file the ground's mesh is, if it changed, and how many of its sections are too steep for their heights.
-fn follow(file: &mut [u8], path: &str, field: &str, edit: &HeightEdit, without: &mut HashMap<String, Heights>) -> Result<Option<(usize, usize)>, String> {
-    let Some((at, corner, size)) = ground_mesh(file) else { return Ok(None) };
-    let area = [corner[0], corner[1], corner[0] + size[0], corner[1] + size[1]];
-    let changed = edit.changed_in(field, area)?;
-    let mut mesh = HknpMeshShape::new(file, at);
-    if !without.contains_key(path) {
-        if changed.is_empty() {
-            return Ok(None);
-        }
-        without.insert(path.to_string(), mesh.all_vertices()?.into_iter().map(|s| s.into_iter().map(|v| v[1]).collect()).collect());
-    }
-    let without = &without[path];
-    let height = |section: usize, i: usize, v: [f32; 3]| without[section][i] + changed.at(corner[0] + v[0], corner[1] + v[2]);
-    let fitted = mesh.set_heights(height)?;
-    Ok(fitted.map(|f| (at, f.limited)))
 }
 
 impl GroundCollision {
@@ -163,7 +143,7 @@ impl GroundCollision {
         let mut shapes = SHAPES.lock().unwrap();
         for id in ids.iter_mut().filter(|id| !done.contains(id)) {
             let Some((base, size)) = id.2 else { continue };
-            let Some(path) = StaticCompoundSet(id.0).path().filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
+            let Some(path) = StaticCompoundSet(id.0).path().map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
                 // Looked at again the next time.
                 id.2 = None;
                 continue;
@@ -192,21 +172,21 @@ impl GroundCollision {
         Ok(())
     }
 
-    /// The shape of a loaded file's ground with the edits (none where it has none now), and where the file has its own; None
-    /// where no edit has touched it.
+    /// The shape of a file's ground with the edits (none where it has none now), and where the file has its own; None where no
+    /// edit has touched it.
     fn shape(&mut self, file: &[u8], path: &str, field: &str, edit: &HeightEdit) -> Result<Option<(usize, Option<HknpShape>)>, String> {
         let Some((at, corner, size)) = ground_mesh(file) else { return Ok(None) };
         let changed = edit.changed_in(field, [corner[0], corner[1], corner[0] + size[0], corner[1] + size[1]])?;
-        if changed.is_empty() {
+        if changed.is_empty() && !self.grounds.contains_key(path) {
             return Ok(None);
         }
         if !self.grounds.contains_key(path) {
-            let (vertices, triangles) = HknpMeshShape::new(&mut file.to_vec(), at).triangles()?;
+            let (vertices, triangles) = HknpMeshShape::new(file, at).triangles()?;
             self.grounds.insert(path.to_string(), Triangles { vertices, triangles });
         }
         let ground = &self.grounds[path];
         let now = edited(ground, corner, &changed);
-        let made = (now != *ground).then(|| make(&now, HknpShape(file.as_ptr() as u64 + at as u64))).transpose()?;
+        let made = (now != *ground).then(|| make(&now)).transpose()?;
         Ok(Some((at, made)))
     }
 
@@ -224,10 +204,26 @@ impl GroundCollision {
         files.sort();
         files.dedup();
         for (field, path) in files {
-            let Some((mut file, dictionary)) = bphsc::source(staged, project, &path)? else { continue };
-            follow(&mut file, &path, &field, edit, &mut self.without)?;
-            // Also where it does not change now: an edit undone since the last save is taken out of the file.
-            if self.without.contains_key(&path) && bphsc::source(staged, project, &path)?.is_some_and(|(was, _)| was != file) {
+            let Some((was, dictionary)) = bphsc::source(staged, project, &path)? else { continue };
+            let Some((_, made)) = self.shape(&was, &path, &field, edit)? else { continue };
+            let mut file = Bphsc::parse(&was)?;
+            if !self.parts.contains_key(&path) {
+                self.parts.insert(path.clone(), file.ground().ok_or("a static compound file has no ground")?.to_vec());
+            }
+            let part = &self.parts[&path];
+            // The part as it was where no edit is left: one undone since the last save is taken out of the file.
+            let ground = match made {
+                Some(shape) => {
+                    let ground = hknp_mesh_shape_build::bytes(shape).ok_or_else(|| "the made collision mesh cannot be read".to_string());
+                    let ground = ground.and_then(|bytes| shape_file_with(part, &HknpMeshShape::new(bytes, 0)));
+                    shape.release();
+                    ground?
+                }
+                None => part.clone(),
+            };
+            file.set_ground(ground)?;
+            let file = file.write();
+            if file != was {
                 bphsc::put(staged, &path, file, &dictionary)?;
             }
         }

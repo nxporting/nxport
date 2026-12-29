@@ -111,29 +111,15 @@ impl HknpWorld {
         AT.get().and_then(|at| read_u32(self.0 + at.state?)) == Some(IDLE)
     }
 
-    /// Takes up that the shape of `body`, a static body, changed in place: its bounds are made again and what rests in them
-    /// is woken, then what the world keeps of its contacts goes. As the world does for a shape that tells it of a change,
-    /// which a mesh does not. Before a step (before_next_step).
-    pub fn static_shape_changed(&self, body: HknpBody) -> Option<()> {
-        let at = AT.get()?.shape_changed.as_ref()?;
-        let main = crate::guest::loader::main_base() as u64;
-        // SAFETY: the world's own functions, with a body that is in it.
-        unsafe {
-            crate::guest::call((main + at.update_bounds) as usize, &[self.0, body.0, 0, 1, 0]);
-            crate::guest::call((main + at.rebuild_caches) as usize, &[self.0, u64::from(body.index())]);
-        }
-        Some(())
-    }
-
     /// setBodyShape: `body` gets another shape, which the world holds from then on and lets go of the one before. On the thread
     /// that steps the world, before a step.
     pub fn set_body_shape(&self, body: HknpBody, shape: HknpShape) -> Option<()> {
         /// In an id: that the rest is the body's index.
         const BY_INDEX: u64 = 1 << 63;
-        let at = AT.get()?.shape_changed.as_ref()?;
+        let set_shape = AT.get()?.set_body_shape?;
         let main = crate::guest::loader::main_base() as u64;
         // SAFETY: the world's own function, with a body that is in it and a live shape.
-        unsafe { crate::guest::call((main + at.set_shape) as usize, &[self.0, BY_INDEX | u64::from(body.index()), shape.0, 0]) };
+        unsafe { crate::guest::call((main + set_shape) as usize, &[self.0, BY_INDEX | u64::from(body.index()), shape.0, 0]) };
         Some(())
     }
 
@@ -278,22 +264,13 @@ pub struct At {
     /// Taking up a static body's changed shape, where the version has it.
     /// In the world: how far its step is.
     pub state: Option<u64>,
-    pub shape_changed: Option<ShapeChangedAt>,
+    /// setBodyShape (world, body id, shape, 0). None: no shape of a body is replaced.
+    pub set_body_shape: Option<u64>,
     /// Casting a ray, where the version has it.
     pub ray: Option<RayAt>,
 }
 
 pub static AT: Given<At> = Given::new();
-
-/// Where a version keeps what takes up a static body's changed shape (main + offset).
-pub struct ShapeChangedAt {
-    /// (world, body, transform or null, 1, 0): a body's bounds and its place in the broad phase.
-    pub update_bounds: u64,
-    /// (world, body id): what is kept of a body's contacts.
-    pub rebuild_caches: u64,
-    /// setBodyShape (world, body id, shape, 0).
-    pub set_shape: u64,
-}
 
 /// Where a version keeps what a ray cast uses (main + offset), and the layout of its query and collector.
 pub struct RayAt {

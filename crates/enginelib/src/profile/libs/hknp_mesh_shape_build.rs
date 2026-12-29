@@ -13,9 +13,8 @@ struct Array {
     capacity: i32,
 }
 
-/// Makes a mesh shape of `triangles` (three of `vertices` and a material each: the shape's tag there), with the user
-/// data of `was`. It has one reference, the caller's (`release`). On a thread of the game.
-pub fn build(vertices: &[[f32; 4]], triangles: &[[u32; 4]], was: HknpShape) -> Option<HknpShape> {
+/// Makes a mesh shape of `triangles` (three of `vertices` and a material each: the shape's tag there). It has one reference, the caller's (`release`). On a thread of the game.
+pub fn build(vertices: &[[f32; 4]], triangles: &[[u32; 4]]) -> Option<HknpShape> {
     let at = AT.get()?;
     let main = crate::guest::loader::main_base() as u64;
     let of = |data: u64, count: usize| Some(Array { data, count: count.try_into().ok()?, capacity: count.try_into().ok()? });
@@ -41,23 +40,28 @@ pub fn build(vertices: &[[f32; 4]], triangles: &[[u32; 4]], was: HknpShape) -> O
         crate::guest::call((main + at.info_ctor) as usize, &[info.0.as_mut_ptr() as u64, geometry.as_ptr() as u64, WITH_MATERIALS]);
         crate::guest::call_into((main + at.build) as usize, &raw mut shape as u64, &[info.0.as_ptr() as u64, options.as_ptr() as u64]);
     }
-    if shape == 0 {
-        return None;
-    }
-    let data = read_u64(was.0 + at.user_data)?;
-    // SAFETY: a member of the shape just made, as main's caller sets it.
-    unsafe { ((shape + at.user_data) as *mut u64).write(data) };
-    Some(HknpShape(shape))
+    (shape != 0).then_some(HknpShape(shape))
 }
 
-/// Makes the Phive shape that holds `was`, its user data, hold `now`: by it contacts and rays get from a body to its triangles.
+/// The bytes of a shape that was built: it and its arrays are one block, whose size it has.
+pub fn bytes<'a>(shape: HknpShape) -> Option<&'a [u8]> {
+    let size = read_u64(shape.0 + AT.get()?.size)?;
+    // SAFETY: found readable; a shape does not change, and the caller has a reference to it.
+    crate::guest::memory::all_readable(shape.0, size).then(|| unsafe { std::slice::from_raw_parts(shape.0 as *const u8, size as usize) })
+}
+
+/// Makes the Phive shape that holds `was`, its user data, hold `now`, whose user data it becomes: by it contacts and rays get from a body to its triangles.
 /// False if it holds another. With the world between two steps.
 pub fn hold(was: HknpShape, now: HknpShape) -> bool {
     let Some(at) = AT.get() else { return false };
     let holder = read_u64(was.0 + at.user_data).filter(|&h| h != 0);
     let Some(holder) = holder.filter(|&h| read_u64(h + at.held_shape) == Some(was.0)) else { return false };
-    // SAFETY: the member that was just read; the shapes are alive.
-    unsafe { ((holder + at.held_shape) as *mut u64).write(now.0) };
+    // SAFETY: the member that was just read and the same one of `now`, as main's caller of the builder sets the two; the
+    // shapes are alive.
+    unsafe {
+        ((now.0 + at.user_data) as *mut u64).write(holder);
+        ((holder + at.held_shape) as *mut u64).write(now.0);
+    }
     true
 }
 
@@ -69,7 +73,8 @@ pub struct At {
     /// In an hkGeometry: its arrays.
     pub geometry_vertices: u64,
     pub geometry_triangles: u64,
-    /// In a shape.
+    /// In a shape: the size of its block, and its user data.
+    pub size: u64,
     pub user_data: u64,
     /// In the Phive shape that is a shape's user data.
     pub held_shape: u64,

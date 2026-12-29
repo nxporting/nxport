@@ -5,7 +5,6 @@
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
-use crate::profile::libs::hknp_world::HknpWorld;
 
 /// A handle with no entry.
 const NONE: u64 = u64::MAX;
@@ -101,14 +100,6 @@ impl StaticCompoundSet {
     }
 
     // Added methods.
-
-    /// Tells `world`, before a step, that the ground's shape changed: the mesh at `offset` in the loaded file.
-    pub fn ground_changed(&self, world: HknpWorld, offset: usize) -> Result<(), String> {
-        let shape = self.loaded_file().ok_or("a section's file is not loaded")?.0 + offset as u64;
-        let body = world.bodies().into_iter().find(|b| b.shape().is_some_and(|s| s.0 == shape)).ok_or("a section's ground is not in the physics world")?;
-        world.static_shape_changed(body).ok_or("the physics world cannot be told of a changed shape")?;
-        Ok(())
-    }
 
     /// The compound shapes and Havok instance ids of entry `entry`, as the game finds them when it switches the entry's
     /// collision on or off.

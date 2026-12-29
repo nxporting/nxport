@@ -924,7 +924,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         // What the world's step calls for a static body whose shape says its bounds changed (main+0x1da3c0).
         // Set to 1 by the step's functions when they are done (main+0x1cd8bc).
         state: Some(0x830),
-        shape_changed: Some(crate::profile::libs::hknp_world::ShapeChangedAt { update_bounds: 0x762b00, rebuild_caches: 0x1547d0, set_shape: 0x153b40 }),
+        set_body_shape: Some(0x153b40),
         ray: Some(crate::profile::libs::hknp_world::RayAt {
             // Phive's character controller casts a ray at main+0x2bb010 (its call at main+0x2bb178), and a node of the
             // game's logic graphs at main+0x1183c48; both build the collector and query as read here.
@@ -979,6 +979,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         build: 0xf355d0,
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
+        size: 0x8,
         user_data: 0x28,
         held_shape: 0x28,
     });

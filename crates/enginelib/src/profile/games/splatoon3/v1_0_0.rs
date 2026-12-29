@@ -597,7 +597,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         shape: 0x78,
         user_data: 0x98,
         state: None,
-        shape_changed: None,
+        set_body_shape: None,
         ray: None,
     });
     // As Phive's collision filters read them: bodies main+0x3b19798, sensors main+0x3b19970.
