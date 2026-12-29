@@ -2306,8 +2306,7 @@ fn mirrored_copy(flags: c_int, r: Region, texel: usize, row: isize, image: isize
     (pieces, row, image)
 }
 
-/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored. Only a copy into a texture mirrors in x (the
-/// header: MIRROR_X is for texture to texture copies and buffer to texture copies on the 2D engine).
+/// mirrored_copy for texture `tex`, or None for a copy that is not mirrored. Only a copy into a texture mirrors in x.
 unsafe fn mirrored(flags: c_int, tex: usize, r: Region, (row, image): (isize, isize), into_texture: bool) -> Option<(Vec<(u64, Region)>, isize, isize)> {
     let mut flags = flags;
     if !into_texture && flags & 0x4 != 0 {
