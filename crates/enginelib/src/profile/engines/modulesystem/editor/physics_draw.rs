@@ -250,6 +250,22 @@ impl Meshes {
         }
     }
 
+    /// Forgets what was made of `shapes`: returns their meshes, and the cells they were baked in.
+    fn forget(&mut self, shapes: &[HknpShape]) -> (Vec<Mesh>, FxHashSet<CellKey>) {
+        let keys: Vec<(HknpShape, Style)> = self.by_shape.keys().filter(|k| shapes.contains(&k.0)).copied().collect();
+        let meshes = keys.iter().filter_map(|k| self.by_shape.remove(k)).collect();
+        let mut cells = FxHashSet::default();
+        let placed: Vec<InstanceKey> = self.instances.keys().filter(|k| shapes.contains(&k.2)).copied().collect();
+        for key in placed {
+            let Some(was) = self.instances.remove(&key).filter(|w| w.baked) else { continue };
+            if let Some(members) = self.members.get_mut(&was.cell) {
+                members.remove(&key);
+            }
+            cells.insert(was.cell);
+        }
+        (meshes, cells)
+    }
+
     /// Everything made for collision, taken out of the drawing.
     fn retire_all(&mut self) {
         let (by_shape, by_cell) = (std::mem::take(&mut self.by_shape), std::mem::take(&mut self.by_cell));
@@ -305,6 +321,16 @@ impl Meshes {
 unsafe impl Send for Meshes {}
 
 static MESHES: Mutex<Option<Meshes>> = Mutex::new(None);
+
+/// Shapes that changed in place since their meshes were made.
+static CHANGED: Mutex<Vec<HknpShape>> = Mutex::new(Vec::new());
+
+/// `shape` changed in place: what is drawn of it is made again. From any thread, after the change.
+pub fn shape_changed(shape: HknpShape) {
+    if SHOW.load(Ordering::Relaxed) {
+        CHANGED.lock().unwrap().push(shape);
+    }
+}
 
 /// A shape of a body as drawn: its surface and where it is in the world (a 3x4 matrix by rows, scale included), whose
 /// it is, and, in a compound, the instance it is.
@@ -535,6 +561,7 @@ fn refresh() {
     if !SHOW.load(Ordering::Relaxed) {
         // The lists first, so nothing drawn from now on names a retired mesh.
         BODIES.lock().unwrap().clear();
+        CHANGED.lock().unwrap().clear();
         LINES.lock().unwrap().clear();
         let mut guard = MESHES.lock().unwrap();
         if let Some(meshes) = guard.as_mut() {
@@ -563,6 +590,8 @@ fn refresh() {
     let mut layers: [Vec<(Layer, usize)>; WORLDS] = [Vec::new(), Vec::new()];
     let mut guard = MESHES.lock().unwrap();
     let meshes = guard.get_or_insert_with(Meshes::default);
+    let changed = std::mem::take(&mut *CHANGED.lock().unwrap());
+    let (mut stale, mut dirty) = if changed.is_empty() { Default::default() } else { meshes.forget(&changed) };
     let level_of_detail = at.level_of_detail;
     for world in 0..WORLDS {
         layers[world] = layer_table(config, LAYER_TABLES[world]).into_iter().map(|l| (l, 0)).collect();
@@ -598,7 +627,6 @@ fn refresh() {
     // Static placements are baked by the cell of their sphere's middle; what has a motion is drawn by itself. A cell is
     // made again when a placement joins or leaves it.
     let mut baked = vec![false; placed.len()];
-    let mut dirty: FxHashSet<CellKey> = FxHashSet::default();
     let mut instances_seen = FxHashSet::default();
     if meshes_drawn {
         for (n, p) in placed.iter().enumerate() {
@@ -640,7 +668,6 @@ fn refresh() {
         }
     }
     let mut new: Vec<MeshKey> = Vec::new();
-    let mut stale: Vec<Mesh> = Vec::new();
     for key in dirty {
         let mut members: Vec<(InstanceKey, [f32; 12])> =
             meshes.members.get(&key).map_or(Vec::new(), |m| m.iter().map(|(k, m)| (*k, *m)).collect());

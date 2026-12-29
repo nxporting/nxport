@@ -2,22 +2,30 @@
 // archive of tiles the game loads it from (a zstd-compressed SARC, which holds the tiles of four neighbouring cells), the
 // archive as a file of the mod. On the game's main thread (the game's code encodes the tiles).
 
-use super::height_edit::HeightEdit;
+use super::height_edit::{HeightEdit, Place};
+use crate::horizon::fs::romfs::resolve_to_file;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use crate::profile::engines::modulesystem::terrain::tile_tree::Tile;
 use crate::profile::libs::sarc_writer;
 use std::collections::BTreeMap;
 
 /// The archive of a tile (RomFS path, ".zs") and the end of its name in the archive: the archive is named for its depth and
 /// the first of its four cells, the tile for its depth and its own cell.
-fn archive_of(field: &str, tile: &Tile) -> (String, String) {
-    (format!("TerrainArc/{field}/{}{:08X}.hght.ta.zs", tile.level, tile.index & !3), format!("{}{:08X}.hght", tile.level, tile.index))
+fn archive_of((field, level, index): &Place) -> (String, String) {
+    (format!("TerrainArc/{field}/{level}{:08X}.hght.ta.zs", index & !3), format!("{level}{index:08X}.hght"))
 }
 
 /// An archive as the mod last made it, else the game's.
 fn base_of(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
     project.saved_source(staged, path).or_else(|| zstd::stream::decode_all(&std::fs::read(project.romfs.join(path)).ok()?[..]).ok())
+}
+
+/// The file of a tile the running game loads, none where the terrain has no such tile.
+pub fn loaded_file(place: &Place) -> Option<Vec<u8>> {
+    let (path, name) = archive_of(place);
+    let archive = zstd::stream::decode_all(&std::fs::read(resolve_to_file(&path)?).ok()?[..]).ok()?;
+    let (files, _) = sarc_writer::read(&archive).ok()?;
+    files.iter().find(|f| f.name.ends_with(&name)).map(|f| f.data.to_vec())
 }
 
 /// `archive` compressed as small as zstd goes.
@@ -38,13 +46,12 @@ fn room_for(size: usize) -> u32 {
     (size.next_multiple_of(32) + 0x100) as u32
 }
 
-/// Adds to `staged` the archives of the tiles `edit` changed, with them as they are now.
+/// Adds to `staged` the archives of the tiles `edit` changed, with the heights they were given.
 pub fn stage(staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> Result<(), String> {
-    let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
     let mut archives: BTreeMap<String, Vec<(String, Vec<u8>)>> = BTreeMap::new();
-    for tile in edit.tiles() {
-        let (archive, name) = archive_of(&field, tile);
-        archives.entry(archive).or_default().push((name, HeightEdit::file_of(tile)?));
+    for (place, tile) in edit.tiles() {
+        let (archive, name) = archive_of(place);
+        archives.entry(archive).or_default().push((name, tile.file()?));
     }
     let mut rooms = Vec::new();
     for (path, tiles) in archives {

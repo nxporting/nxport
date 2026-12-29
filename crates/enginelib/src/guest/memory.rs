@@ -56,6 +56,51 @@ pub(crate) fn readable(addr: u64, len: u64) -> bool {
     len != 0 && addr.checked_add(len).is_some() && readable_len(addr, len) == len
 }
 
+/// Until dropped, this thread's accesses of the game's memory are made for the game: one of a page a GPU guard holds waits for
+/// that work and its write-back, as the game's own does. Not while holding a lock of the engine's.
+#[cfg(nx_native)]
+pub(crate) fn as_the_game() -> impl Drop {
+    crate::gpu::metal::rt_guard::guest_access_scope()
+}
+
+#[cfg(not(nx_native))]
+pub(crate) fn as_the_game() -> impl Drop {
+    struct Scope;
+    impl Drop for Scope {
+        fn drop(&mut self) {}
+    }
+    Scope
+}
+
+/// Whether [addr, addr+len) is mapped and readable once what the GPU still has of it is written back, which this waits for.
+pub(crate) fn readable_by_the_game(addr: u64, len: u64) -> bool {
+    #[cfg(nx_native)]
+    {
+        const PAGE: u64 = 0x4000;
+        let _game = as_the_game();
+        for page in (addr & !(PAGE - 1)..addr.saturating_add(len)).step_by(PAGE as usize) {
+            if crate::gpu::metal::rt_guard::engine_ptr(page as usize).is_some() {
+                // SAFETY: a page of the game's memory a guard holds: it is mapped, and the access waits for it to be opened.
+                unsafe { std::ptr::read_volatile(page as *const u8) };
+            }
+        }
+    }
+    all_readable(addr, len)
+}
+
+/// As `readable`, for a range that may span regions of different protection.
+pub(crate) fn all_readable(addr: u64, len: u64) -> bool {
+    let Some(end) = addr.checked_add(len) else { return false };
+    let mut at = addr;
+    while at < end {
+        match readable_len(at, end - at) {
+            0 => return false,
+            n => at += n,
+        }
+    }
+    len != 0
+}
+
 /// Read a u64 at a mapped guest address (any region); None if the page is unmapped/unreadable. Unaligned-safe.
 pub(crate) fn read_u64(addr: u64) -> Option<u64> {
     readable(addr, 8).then(|| unsafe { (addr as *const u64).read_unaligned() })
