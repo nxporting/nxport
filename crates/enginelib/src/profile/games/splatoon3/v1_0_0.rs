@@ -596,7 +596,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         flags_added: 0x3,
         shape: 0x78,
         user_data: 0x98,
-        shape_changed: None,
+        state: None,
+        set_body_shape: None,
         ray: None,
     });
     // As Phive's collision filters read them: bodies main+0x3b19798, sensors main+0x3b19970.
@@ -619,6 +620,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x8b2ac4,
+        add_reference: None,
     });
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {

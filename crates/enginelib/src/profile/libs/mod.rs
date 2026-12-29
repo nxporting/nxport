@@ -22,20 +22,27 @@ pub mod agl_vertex_buffer;
 pub mod byaml;
 pub mod byaml_writer;
 pub mod evfl;
+pub mod hk_tagfile;
 #[cfg(nx_runtime)]
 pub mod gsys;
 #[cfg(nx_runtime)]
 pub mod hkai_world;
+pub mod hknp_compound_data;
 #[cfg(nx_runtime)]
 pub mod hknp_compound_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_mesh_shape;
+#[cfg(nx_runtime)]
+pub mod hknp_mesh_shape_build;
+#[cfg(nx_runtime)]
+pub mod hknp_mesh_shape_file;
 pub mod hknp_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_world;
 #[cfg(nx_runtime)]
 pub mod phive_config;
 pub mod phive_nav_mesh_mgr;
+pub mod phive_static_compound_file;
 #[cfg(nx_runtime)]
 pub mod phive_rigid_body;
 #[cfg(nx_runtime)]

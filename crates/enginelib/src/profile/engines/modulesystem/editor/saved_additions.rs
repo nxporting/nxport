@@ -1,13 +1,15 @@
 // The entries the editor added to map files in earlier sessions. The game reads them as its own, but no map section's static
 // compound has their collision, so they need an actor with bodies of its own (PreActor::make_actor, make_own_bodies). An
 // entry is one of them when a map file saved here has it and the game's own file of that name has not. (That a section has
-// no shapes for an entry does not tell: the game has entries of its own without, the far ones.)
+// no shapes for an entry does not tell: the game has entries of its own without, the far ones.) Entries a saved section
+// collision file has collision for are not among them.
 
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use super::bcett;
 use super::byml::{self, Byml};
+use crate::profile::libs::phive_static_compound_file::Bphsc;
 
 static ADDED: OnceLock<HashSet<u64>> = OnceLock::new();
 
@@ -36,6 +38,15 @@ fn read() -> HashSet<u64> {
         };
         match entries {
             Ok(entries) => added.extend(entries.difference(&own)),
+            Err(e) => println!("[!] Editor: the source of {path}: {e}"),
+        }
+    }
+    // Entries the section's collision file has collision for (they were saved into it) need no bodies of their own.
+    for (path, source) in crate::horizon::fs::mod_writer::sources_under("Phive/StaticCompoundBody") {
+        match Bphsc::parse(&source).and_then(|f| f.entries()) {
+            Ok(entries) => entries.iter().filter(|e| e.records() > 0).for_each(|e| {
+                added.remove(&e.hash);
+            }),
             Err(e) => println!("[!] Editor: the source of {path}: {e}"),
         }
     }

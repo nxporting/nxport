@@ -390,9 +390,8 @@ pub fn step() {
         }
         Ok(())
     };
-    if let Err(e) = run() {
-        out.status = e;
-    }
+    let ran = run();
+    out.status = ran.err().or_else(|| g.collision.problem().map(str::to_string)).unwrap_or_default();
     out.tiles = g.edit.tiles().count();
     out.strokes = g.done.len();
     publish(out);

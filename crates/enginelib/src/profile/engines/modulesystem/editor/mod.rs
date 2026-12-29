@@ -29,6 +29,7 @@ pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
 mod model_bind_view;
+mod mesh_refine;
 pub mod model_view;
 pub mod assets;
 pub mod objects;
