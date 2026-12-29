@@ -1421,6 +1421,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             place: 0x38..0x5c,
             place_f64: 0x60..0x90,
             projection_of: 0x98..0xbc,
+            camera_fovy: aspect::camera_fovy,
+            fit_camera: aspect::fit_camera,
             manager: 0x462b9f0,
             priority: 0x112714c,
             camera_of: 0x245fd34,

@@ -16,6 +16,8 @@ const ACTOR_HAD: &CStr = c"RECCamera";
 /// Whether the camera has the view, and the camera that had it.
 static ON: AtomicBool = AtomicBool::new(false);
 static HAD_VIEW: AtomicU32 = AtomicU32::new(0);
+/// The field of view (radians) the camera took over from one that takes the screen's shape.
+static FOVY: std::sync::Mutex<Option<f32>> = std::sync::Mutex::new(None);
 
 // Hooks: the terrain module makes its camera of RECCamera (the actor's name in its code), and a terrain
 // component's check of whether its scene is edited answers yes for every scene while the camera has the view.
@@ -213,11 +215,12 @@ fn update() {
         // What it loads is around the player.
         return set(false);
     }
-    let Some((look_at, _)) = camera(a, a.camera) else {
+    let Some((look_at, projection)) = camera(a, a.camera) else {
         // It went with its actor, and the view with it.
         crate::profile::engines::modulesystem::editor::load_around::set(None);
         return ON.store(false, Ordering::Relaxed);
     };
+    fit(a, projection);
     // The debug camera, where it is on, is what the controller moves.
     if DevTools::held_as() == ControlType::Fly && Renderer::instance().and_then(|r| r.debug_camera_state()) != Some(true) {
         DevTools::control_camera(look_at, ControlType::Fly);
@@ -232,6 +235,16 @@ fn take_projection(a: &At) {
     unsafe {
         copy(from, to, l().projection_of.clone());
         *((to + l().projection_dirty) as *mut u8) = 1;
+    }
+    *FOVY.lock().unwrap() = (a.camera_fovy)(from as usize);
+    fit(a, to);
+}
+
+/// The game does not update this camera's lens: it follows the screen's shape here.
+fn fit(a: &At, projection: u64) {
+    if let Some(fovy) = *FOVY.lock().unwrap() {
+        // SAFETY: the game's live projection, between two frames.
+        unsafe { (a.fit_camera)(projection as usize, fovy) };
     }
 }
 
@@ -279,6 +292,10 @@ pub struct At {
     pub place: std::ops::Range<u64>,
     pub place_f64: std::ops::Range<u64>,
     pub projection_of: std::ops::Range<u64>,
+    /// The fovy the game gave the camera of a projection, where it takes the screen's shape; and a projection given the
+    /// screen's shape with such a fovy (radians).
+    pub camera_fovy: fn(usize) -> Option<f32>,
+    pub fit_camera: unsafe fn(usize, f32),
     /// Points at the static pointer to the camera manager.
     pub manager: usize,
     /// (int* out, priority): its place among the manager's.
