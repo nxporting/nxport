@@ -25,6 +25,14 @@ impl HknpShape {
 
     // Added methods.
 
+    /// Takes a reference to it (hkReferencedObject::addReference, which counts none for a shape in a file).
+    pub fn add_reference(self) {
+        if let Some(at) = AT.get().and_then(|at| at.add_reference) {
+            // SAFETY: a live shape.
+            unsafe { crate::guest::call(crate::guest::loader::main_base() + at as usize, &[self.0]) };
+        }
+    }
+
     /// Lets go of a reference to it (hkReferencedObject::removeReference).
     pub fn release(self) {
         if let Some(at) = AT.get() {
@@ -105,6 +113,7 @@ pub struct At {
     pub geometry_vertices: u64,
     pub geometry_triangles: u64,
     pub remove_reference: u64,
+    pub add_reference: Option<u64>,
 }
 
 pub static AT: Given<At> = Given::new();

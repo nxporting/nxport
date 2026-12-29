@@ -620,6 +620,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         geometry_vertices: 0x18,
         geometry_triangles: 0x28,
         remove_reference: 0x8b2ac4,
+        add_reference: None,
     });
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {

@@ -50,18 +50,23 @@ pub fn bytes<'a>(shape: HknpShape) -> Option<&'a [u8]> {
     crate::guest::memory::all_readable(shape.0, size).then(|| unsafe { std::slice::from_raw_parts(shape.0 as *const u8, size as usize) })
 }
 
-/// Makes the Phive shape that holds `was`, its user data, hold `now`, whose user data it becomes: by it contacts and rays get from a body to its triangles.
-/// False if it holds another. With the world between two steps.
+/// Makes the Phive shape that holds `was`, its user data, hold `now`, whose user data it becomes: by it contacts and rays get
+/// from a body to its triangles. It has the shape twice, once with a reference. False if it holds another. With the world
+/// between two steps.
 pub fn hold(was: HknpShape, now: HknpShape) -> bool {
     let Some(at) = AT.get() else { return false };
     let holder = read_u64(was.0 + at.user_data).filter(|&h| h != 0);
-    let Some(holder) = holder.filter(|&h| read_u64(h + at.held_shape) == Some(was.0)) else { return false };
-    // SAFETY: the member that was just read and the same one of `now`, as main's caller of the builder sets the two; the
+    let holds = |h: u64| [at.held_shape, at.referenced_shape].iter().all(|m| read_u64(h + m) == Some(was.0));
+    let Some(holder) = holder.filter(|&h| holds(h)) else { return false };
+    now.add_reference();
+    // SAFETY: the members that were just read and the same one of `now`, as main's caller of the builder sets the two; the
     // shapes are alive.
     unsafe {
         ((now.0 + at.user_data) as *mut u64).write(holder);
         ((holder + at.held_shape) as *mut u64).write(now.0);
+        ((holder + at.referenced_shape) as *mut u64).write(now.0);
     }
+    was.release();
     true
 }
 
@@ -76,8 +81,9 @@ pub struct At {
     /// In a shape: the size of its block, and its user data.
     pub size: u64,
     pub user_data: u64,
-    /// In the Phive shape that is a shape's user data.
+    /// In the Phive shape that is a shape's user data: the shape, and again in the member that has a reference to it.
     pub held_shape: u64,
+    pub referenced_shape: u64,
 }
 
 pub static AT: Given<At> = Given::new();
