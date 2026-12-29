@@ -39,6 +39,14 @@ pub struct Desc {
     pub gl_depth: bool,
     /// No fragments: only the vertex stage runs.
     pub rasterizer_discard: bool,
+    /// nvnCommandBufferSetSampleMask.
+    pub sample_mask: u32,
+    /// The colour state's logic operation (NVNlogicOp; 3 is COPY, none), where the device has logic operations.
+    pub logic_op: u32,
+    /// nvnCommandBufferSetDepthBounds enabled, where the device has the test (the bounds are dynamic).
+    pub depth_bounds: bool,
+    /// 16 viewports and scissors, where the game set more than the first and the device has them.
+    pub several_viewports: bool,
 }
 
 /// The parts of the blend state, blend enables, channel mask and depth-stencil state a pipeline for these targets
@@ -226,13 +234,15 @@ pub unsafe fn create(
     if !missing.is_empty() {
         vb.push(vk::VertexInputBindingDescription::default().binding(ZERO_STREAM).stride(0).input_rate(vk::VertexInputRate::VERTEX));
         for l in missing {
-            va.push(vk::VertexInputAttributeDescription::default().location(l).binding(ZERO_STREAM).format(vk::Format::R32G32B32A32_SFLOAT).offset(0));
+            // One component: the fetch gives the others 0, 0, 1.
+            va.push(vk::VertexInputAttributeDescription::default().location(l).binding(ZERO_STREAM).format(vk::Format::R32_SFLOAT).offset(0));
         }
     }
     let vi = vk::PipelineVertexInputStateCreateInfo::default().vertex_binding_descriptions(&vb).vertex_attribute_descriptions(&va);
     let ia = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::from_raw(d.topology)).primitive_restart_enable(d.restart);
     let mut dcc = vk::PipelineViewportDepthClipControlCreateInfoEXT::default().negative_one_to_one(true);
-    let mut vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
+    let viewports = if d.several_viewports { 16 } else { 1 };
+    let mut vp = vk::PipelineViewportStateCreateInfo::default().viewport_count(viewports).scissor_count(viewports);
     if d.gl_depth && dev.depth_clip_control {
         vp = vp.push_next(&mut dcc);
     }
@@ -250,11 +260,16 @@ pub unsafe fn create(
         rs = rs.push_next(&mut last);
     }
     let samples = vk::SampleCountFlags::from_raw(d.samples);
-    let ms = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(samples).alpha_to_coverage_enable(d.multisample >> 1 & 1 != 0);
+    let sample_mask = [d.sample_mask];
+    let ms = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(samples)
+        .alpha_to_coverage_enable(d.multisample >> 1 & 1 != 0)
+        .sample_mask(&sample_mask);
     let depth_fmt = vk::Format::from_raw(d.depth);
     let has_depth = depth_fmt != vk::Format::UNDEFINED && format::aspects(depth_fmt).contains(vk::ImageAspectFlags::DEPTH);
     let has_stencil = depth_fmt != vk::Format::UNDEFINED && format::aspects(depth_fmt).contains(vk::ImageAspectFlags::STENCIL);
-    let ds = state::depth_stencil(d.depth_stencil.unwrap_or_else(state::default_depth_stencil), has_depth, has_stencil);
+    let ds = state::depth_stencil(d.depth_stencil.unwrap_or_else(state::default_depth_stencil), has_depth, has_stencil)
+        .depth_bounds_test_enable(d.depth_bounds && has_depth);
     let mask = d.channel_mask.unwrap_or(u32::MAX);
     let color_fmts: Vec<vk::Format> = d.colors.iter().map(|&f| vk::Format::from_raw(f)).collect();
     // Targets the fragment stage does not write keep their contents (Apple GPUs store zeros there: write mask 0).
@@ -271,7 +286,11 @@ pub unsafe fn create(
             if blends { a } else { a.blend_enable(false) }
         })
         .collect();
-    let cbs = vk::PipelineColorBlendStateCreateInfo::default().attachments(&att);
+    // A logic operation other than COPY replaces blending (NVN: arithmetic blending has no effect then).
+    let cbs = vk::PipelineColorBlendStateCreateInfo::default()
+        .attachments(&att)
+        .logic_op_enable(d.logic_op != 3)
+        .logic_op(vk::LogicOp::from_raw(d.logic_op as i32));
     let mut dyns = vec![
         vk::DynamicState::VIEWPORT,
         vk::DynamicState::SCISSOR,
@@ -283,6 +302,9 @@ pub unsafe fn create(
     ];
     if dev.wide_lines {
         dyns.push(vk::DynamicState::LINE_WIDTH);
+    }
+    if d.depth_bounds {
+        dyns.push(vk::DynamicState::DEPTH_BOUNDS);
     }
     let dy = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyns);
     let mut ri = vk::PipelineRenderingCreateInfo::default()

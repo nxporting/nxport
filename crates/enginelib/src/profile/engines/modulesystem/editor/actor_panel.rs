@@ -204,6 +204,14 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
                 ui.tooltip_text(graphs.join("\n"));
             }
             if let Some(_open) = open {
+                for graph in &graphs {
+                    if ui.small_button(format!("Open graph###graph{graph}")) {
+                        super::ai_graph::open(graph);
+                    }
+                    if ui.is_item_hovered() {
+                        ui.tooltip_text(graph);
+                    }
+                }
                 for (j, (member, called)) in links::group_members(group).into_iter().enumerate() {
                     let what = doc.entry_label(member).unwrap_or_else(|| "in a map file not read".to_string());
                     let called = if called.is_empty() { String::new() } else { format!("{called}: ") };

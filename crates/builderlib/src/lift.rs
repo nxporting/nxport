@@ -394,6 +394,21 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     c
 }
 
+/// The lines a program prints. What is not UTF-8 is replaced: some print in the system's code page (curl's certificate
+/// errors on Windows), and ending there would close the pipe on everything else that writes to it.
+pub fn lines(from: impl std::io::Read) -> impl Iterator<Item = String> {
+    let mut from = std::io::BufReader::new(from);
+    std::iter::from_fn(move || {
+        let mut line = Vec::new();
+        if std::io::BufRead::read_until(&mut from, b'\n', &mut line).ok()? == 0 {
+            return None;
+        }
+        let text = line.strip_suffix(b"\n").unwrap_or(&line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        Some(String::from_utf8_lossy(text).into_owned())
+    })
+}
+
 /// The settings a game in `dump` is lifted with (and must later run with: patches and hooks depend on them): the
 /// platform's and the game's profiles, then `edits`, with the mods in `mods` (their ExeFS patches change the code it
 /// runs), none without.
@@ -581,6 +596,10 @@ fn lift_image(
         if d.init != 0 {
             seeds.insert(base + d.init as u64);
         }
+        // DT_FINI, which unloading a module calls.
+        if d.fini != 0 {
+            seeds.insert(base + d.fini as u64);
+        }
         for o in (d.init_array..d.init_array + d.init_arraysz).step_by(8) {
             match u64_at(o) {
                 Some(a) if text.contains(&a) => {
@@ -631,6 +650,13 @@ fn lift_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line in another encoding is read, and so are those after it.
+    #[test]
+    fn lines_go_on_past_bytes_that_are_not_utf8() {
+        let printed = b"one\r\ncurl: (35) best\xe4tigt\n\nlast";
+        assert_eq!(lines(&printed[..]).collect::<Vec<_>>(), ["one", "curl: (35) best\u{fffd}tigt", "", "last"]);
+    }
 
     /// An uncompressed NSO holding the lifter's sample module (no MOD0: no dynamic tables or .eh_frame_hdr).
     #[test]

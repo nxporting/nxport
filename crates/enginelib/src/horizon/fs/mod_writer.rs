@@ -161,6 +161,27 @@ fn source_name(path: &str) -> String {
     format!("source/{}", game_path(path))
 }
 
+/// The sources of the map files (or whatever else is under the RomFS folder `folder`) in the mods made here: each file's
+/// path as the game loads it, and what it was made from.
+pub fn sources_under(folder: &str) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    for (_, dir) in crate::horizon::fs::mods() {
+        let root = dir.join("source");
+        let mut folders = vec![root.join(folder)];
+        while let Some(at) = folders.pop() {
+            for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if let (Ok(rel), Ok(bytes)) = (path.strip_prefix(&root), std::fs::read(&path)) {
+                    found.push((rel.to_string_lossy().replace('\\', "/"), bytes));
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Puts what was saved into its mods under `root`, a directory mods are loaded from.
 pub fn start(root: &Path) {
     for e in std::fs::read_dir(root).into_iter().flatten().flatten() {

@@ -29,6 +29,7 @@ pub mod hkai_world;
 #[cfg(nx_runtime)]
 pub mod hknp_compound_shape;
 #[cfg(nx_runtime)]
+pub mod hknp_mesh_shape;
 pub mod hknp_shape;
 #[cfg(nx_runtime)]
 pub mod hknp_world;

@@ -28,10 +28,11 @@ pub(crate) struct State {
     pub(crate) color_dups: Vec<Option<usize>>,
     pub(crate) depth: Option<RtRef>,
     pub(crate) program: Option<usize>,
-    /// Program providing the vertex / fragment stage. NVN's BindProgram binds only the stages in its mask, so a game
+    /// Program providing the vertex / fragment / geometry stage. NVN's BindProgram binds only the stages in its mask, so a game
     /// may bind a fragment-only program while keeping the previously-bound vertex program (Smash does this).
     pub(crate) vertex_program: Option<usize>,
     pub(crate) fragment_program: Option<usize>,
+    pub(crate) geometry_program: Option<usize>,
     /// Bound compute program (NVN binds graphics and compute programs independently).
     pub(crate) compute_program: Option<usize>,
     pub(crate) compute_pipelines: HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -82,6 +83,10 @@ pub(crate) struct State {
     pub(crate) ts_pending: Vec<(u64, bool)>,
     /// nvnCommandBufferSetPointSize (used when the vertex shader does not write gl_PointSize).
     pub(super) point_size: f32,
+    /// nvnCommandBufferSetAlphaRef.
+    pub(super) alpha_ref: f32,
+    /// nvnCommandBufferSetSampleMask.
+    pub(crate) sample_mask: u32,
     /// nvnCommandBufferSetProvokingVertexMode: flat inputs from a primitive's last vertex (NVN's default).
     pub(super) provoking_last: bool,
     /// nvnCommandBufferSetLineWidth: width in pixels of line primitives.
@@ -95,6 +100,7 @@ pub(crate) struct State {
     pub(crate) depth_stencil: u64,
     pub(crate) polygon: u32,
     pub(crate) depth_range: (f32, f32),
+    pub(crate) viewports: Option<std::sync::Arc<crate::nvn::viewports::Viewports>>,
     /// Stencil reference, read (value) mask and write mask, [front, back] (defaults: ref 0, masks 0xff).
     pub(crate) stencil: [[u8; 2]; 3],
     /// Depth bounds test (enable, min, max): fragments whose stored depth is outside the range are discarded.
@@ -278,8 +284,6 @@ pub(crate) struct TexCache {
     pub(super) tex_sparse: HashMap<TexDesc, u64>,
     /// Texture views made for bindings (see translated::texture_for_binding).
     pub(super) view_cache: HashMap<(usize, usize, usize, [usize; 4], [isize; 4]), (Tex, u64)>,
-    /// Bytes hashed for change detection in the current frame (bounded per frame).
-    pub(super) tex_check_budget_used: usize,
     /// Storage identities (see `storage_id`) the GPU has rendered or cleared into: their content lives in Metal, so
     /// they are never refreshed from guest memory.
     pub(super) gpu_written: rustc_hash::FxHashSet<u64>,
@@ -342,7 +346,6 @@ impl Default for TexCache {
             tex_checked: HashMap::default(),
             tex_sparse: HashMap::default(),
             view_cache: HashMap::default(),
-            tex_check_budget_used: 0,
             gpu_written: Default::default(),
             gpu_write_seq: Default::default(),
             gpu_write_counter: 0,
@@ -458,7 +461,7 @@ pub(crate) struct SharedCaches {
     /// through argument buffers are a limited device resource, and pool slots repeat descriptors).
     pub(super) sampler_states: Vec<(crate::nvn::api::SamplerDesc, Retained<ProtocolObject<dyn MTLSamplerState>>)>,
     pub(super) samplers: HashMap<
-        (i32, bool),
+        (i32, bool, bool),
         (
             crate::nvn::api::SamplerDesc,
             Retained<ProtocolObject<dyn MTLSamplerState>>,
@@ -588,6 +591,7 @@ impl Default for State {
             program: None,
             vertex_program: None,
             fragment_program: None,
+            geometry_program: None,
             compute_program: None,
             compute_pipelines: HashMap::default(),
             viewport: None,
@@ -615,16 +619,20 @@ impl Default for State {
             main_depth: 0,
             main_viewport: None,
             point_size: 1.0,
+            alpha_ref: 0.0,
+            sample_mask: u32::MAX,
             provoking_last: true,
             line_width: 1.0,
             blend_states: [0; 8],
-            color_state: 1,
+            // Blend off except target 0 as before; logic operation COPY, alpha test ALWAYS.
+            color_state: 1 | 3 << 8 | 8 << 13,
             channel_mask: 0xF,
             stats: Stats::default(),
             // NVNdepthStencilState / NVNpolygonState defaults: depth write on, LESS; cull none, CCW, fill.
             depth_stencil: (1 << 1) | (2 << 2),
             polygon: (1 << 2) | (2 << 3),
             depth_range: (0.0, 1.0),
+            viewports: None,
             depth_bounds: None,
             stencil: [[0, 0], [0xff, 0xff], [0xff, 0xff]],
             depth_clamp: false,

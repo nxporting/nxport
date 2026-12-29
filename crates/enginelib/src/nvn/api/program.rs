@@ -100,6 +100,34 @@ unsafe fn control_copy_space(len: usize) -> Option<usize> {
     Some(p)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum StageKind {
+    Compute,
+    /// The shader header's stage: 1 vertex, 2 and 3 tessellation, 4 geometry, 5 fragment.
+    Graphics(u32),
+}
+
+/// What a shader is for, from its code's and control section's headers. None when they do not say.
+unsafe fn stage_kind(s: &crate::gpu::ShaderStage) -> Option<StageKind> {
+    if s.data < 0x1_0000_0000 {
+        return None;
+    }
+    let magic = *(s.data as *const u32);
+    if magic == 0x1234_5679 {
+        return Some(StageKind::Compute);
+    }
+    // Code without a preamble: a compute shader's control section has its workgroup size.
+    if magic != 0x1234_5678 {
+        let control = s.control >= 0x1_0000_0000 && *(s.control as *const u32) == 0x9876_1234;
+        return (control && *((s.control + 0x748) as *const u32) > 0).then_some(StageKind::Compute);
+    }
+    match std::ptr::read_unaligned((s.data + 0x30) as *const u32) >> 10 & 0xF {
+        k @ 1..=5 => Some(StageKind::Graphics(k)),
+        _ => None,
+    }
+}
+
+/// nvnProgramSetShaders: fails, as NVN does, for two shaders of one stage and for a compute shader beside graphics ones.
 pub(crate) unsafe fn program_set_shaders(
     p: *mut NvnProgram,
     count: i32,
@@ -109,7 +137,6 @@ pub(crate) unsafe fn program_set_shaders(
     if p.is_null() || (*p).initialized == 0 || count < 0 || (count > 0 && stages.is_null()) {
         return 0;
     }
-    (*p).stage_count = count as u32;
     // NVNshaderData is {data, control} (2 words); NVNshaderDataExt adds a debug-hash pointer (3 words).
     let list: Vec<crate::gpu::ShaderStage> = (0..count as usize)
         .map(|i| crate::gpu::ShaderStage {
@@ -117,6 +144,13 @@ pub(crate) unsafe fn program_set_shaders(
             control: retained_control(std::ptr::read_unaligned(stages.add(i * stride_words + 1))),
         })
         .collect();
+    let kinds: Vec<Option<StageKind>> = list.iter().map(|s| stage_kind(s)).collect();
+    let twice = kinds.iter().enumerate().any(|(i, k)| k.is_some() && kinds[..i].contains(k));
+    let compute = kinds.contains(&Some(StageKind::Compute));
+    if twice || (compute && kinds.iter().any(|k| matches!(k, Some(StageKind::Graphics(_))))) {
+        return 0;
+    }
+    (*p).stage_count = count as u32;
     if let Some(first) = list.first() {
         (*p).first_stage_data = first.data;
         (*p).first_stage_control = first.control;

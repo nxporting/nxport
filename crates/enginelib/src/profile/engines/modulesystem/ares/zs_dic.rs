@@ -10,6 +10,14 @@ pub fn compress_with_dict(data: &[u8], dict: &[u8], level: i32) -> Result<Vec<u8
     c.compress(data).map_err(|e| format!("zstd (dict) compress: {e}"))
 }
 
+/// Decompresses `data`, compressed with a dictionary of the game's.
+pub fn decompress_with_dict(data: &[u8], dict: &[u8]) -> Result<Vec<u8>, String> {
+    let mut d = zstd::stream::Decoder::with_dictionary(data, dict).map_err(|e| format!("zstd (dict) decompress: {e}"))?;
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut d, &mut out).map_err(|e| format!("zstd (dict) decompress: {e}"))?;
+    Ok(out)
+}
+
 /// Compresses `data` without a dictionary.
 pub fn compress(data: &[u8], level: i32) -> Result<Vec<u8>, String> {
     zstd::bulk::compress(data, level).map_err(|e| format!("zstd compress: {e}"))
@@ -18,6 +26,14 @@ pub fn compress(data: &[u8], level: i32) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictionary_round_trip() {
+        let dict = b"the quick brown fox jumps over the lazy dog".repeat(8);
+        let data = b"a lazy dog and a quick brown fox".repeat(20);
+        let z = compress_with_dict(&data, &dict, LEVEL).expect("compress");
+        assert_eq!(decompress_with_dict(&z, &dict).expect("decompress"), data);
+    }
 
     #[test]
     fn plain_round_trip() {

@@ -10,21 +10,32 @@ use crate::profile::given::{in_main, Given};
 /// The queue request the game makes for a tile's image of one type, as its scheduling reads it.
 const REQUEST_WORDS: usize = 16;
 
+/// What came of asking for a tile's normal map.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Queued {
+    Yes,
+    /// The game had it queued or did not take it.
+    No,
+    /// The tile's map is not loaded: there is nothing to render over.
+    NotLoaded,
+    /// The game has no record of its image.
+    NoRecord,
+}
+
 /// Makes the game render the normal map of `tile` again, from the tile's heights as they are now: the record of its
 /// image is marked as not rendered and the game's own scheduling is asked for it, as when the tile was loaded.
-/// Returns whether the map was queued (a tile whose map is not loaded has nothing to render over).
-pub fn render_again(tree: &TileTree, tile: &Tile) -> Result<bool, String> {
+pub fn render_again(tree: &TileTree, tile: &Tile) -> Result<Queued, String> {
     let at = AT.get().ok_or("normal maps: no addresses")?;
     let tree_at = super::tile_tree::AT.get().ok_or("normal maps: no tree addresses")?;
     let manager = manager().ok_or("normal maps: no image manager")?;
     let (kind, slot) = tree.resource_type(at.vtable).ok_or("the normal map resource type was not found")?;
-    let Some(entry) = tree.entry_of(tile.node, slot) else { return Ok(false) };
+    let Some(entry) = tree.entry_of(tile.node, slot) else { return Ok(Queued::NotLoaded) };
     let state = u16::from(read_u8(entry + tree_at.entry_state).ok_or("a tile's normal map state could not be read")?)
         | u16::from(read_u8(entry + tree_at.entry_state + 1).ok_or("a tile's normal map state could not be read")?) << 8;
     if state & at.entry_loaded == 0 {
-        return Ok(false);
+        return Ok(Queued::NotLoaded);
     }
-    let record = find_record(manager, tree.0, tile.node, kind).ok_or("the image record of a tile's normal map was not found")?;
+    let Some(record) = find_record(manager, tree.0, tile.node, kind) else { return Ok(Queued::NoRecord) };
     // SAFETY: the record is the game's, found in its cache; its flags are a u16 the game's threads read and write plain.
     unsafe {
         let flags = (record + at.record_flags) as *mut u16;
@@ -38,7 +49,7 @@ pub fn render_again(tree: &TileTree, tile: &Tile) -> Result<bool, String> {
     // SAFETY: the game's own scheduling, given what it reads of a request; it holds the manager's locks itself.
     unsafe { crate::guest::call(in_main(at.schedule as usize) as usize, &[manager, request.as_ptr() as u64]) };
     let linked = read_u64(record + at.record_link).unwrap_or(0) != 0 || read_u64(record + at.record_link + 8).unwrap_or(0) != 0;
-    Ok(linked)
+    Ok(if linked { Queued::Yes } else { Queued::No })
 }
 
 /// The game's manager of terrain images: the one the renderer's queue of images to render belongs to.

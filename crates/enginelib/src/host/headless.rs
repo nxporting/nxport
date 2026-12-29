@@ -9,6 +9,11 @@ pub mod audio;
 #[path = "display_sdl.rs"]
 pub mod display;
 
+// The workspace's windows outside the game window (host/workspace/viewports.rs), made with SDL3.
+#[cfg(windows)]
+#[path = "viewports_sdl.rs"]
+pub mod viewports_sdl;
+
 #[path = "input/mod.rs"]
 pub mod input;
 

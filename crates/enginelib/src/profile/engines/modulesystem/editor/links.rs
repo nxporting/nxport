@@ -74,6 +74,15 @@ pub fn group_graphs(group: &Byml) -> Vec<&str> {
     ["Logic", "Meta"].into_iter().filter_map(|k| group.get(k).and_then(Byml::as_str)).collect()
 }
 
+/// The file of a logic graph a map file names by its source: in binary, in the source's top folder without those below.
+pub fn graph_file(source: &str) -> String {
+    let name = source.rsplit('/').next().unwrap_or(source);
+    match source.split_once('/') {
+        Some((top, _)) => format!("{top}/{name}b"),
+        None => format!("{name}b"),
+    }
+}
+
 /// The entries a logic group works on, each with what its graph calls it.
 pub fn group_members(group: &Byml) -> Vec<(u64, &str)> {
     let references = group.get("References").and_then(Byml::as_array).unwrap_or_default();
@@ -160,6 +169,8 @@ mod tests {
             ("References".to_string(), Byml::Array(vec![member(7, "Door"), graph, member(8, "")])),
         ]));
         assert_eq!(group_graphs(&group), ["Logic/a.ain"]);
+        assert_eq!(graph_file("Logic/a.ain"), "Logic/a.ainb");
+        assert_eq!(graph_file("Logic/Module/Set/Set_1.logic.module.ain"), "Logic/Set_1.logic.module.ainb");
         assert_eq!(group_members(&group), [(7, "Door"), (8, "")]);
         let area = Area::of(&Byml::Dict(BTreeMap::from([(GROUPS.to_string(), Byml::Array(vec![group]))])));
         assert_eq!(area.groups.len(), 1);

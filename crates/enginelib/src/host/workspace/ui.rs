@@ -40,6 +40,11 @@ fn windows_file() -> Option<PathBuf> {
     Some(crate::config::support_dir()?.join("editor_windows2.txt"))
 }
 
+/// What the default layout gives each side, as parts of the workspace.
+const LEFT: f32 = 0.22;
+const RIGHT: f32 = 0.22;
+const BOTTOM: f32 = 0.06;
+
 /// Draws the workspace. Called from the overlay while it has focus.
 pub fn render(ui: &Ui) {
     let Some(tools) = super::tools() else { return };
@@ -60,9 +65,11 @@ pub fn render(ui: &Ui) {
     });
 
     (tools.frame)(ui, &st.game);
-    for id in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
+    let mut forward = Vec::new();
+    for (id, front) in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
         if let Some(i) = tools.windows.iter().position(|w| w.id == id) {
             st.open[i] = true;
+            forward.extend(front.then_some(i));
         }
     }
 
@@ -88,15 +95,27 @@ pub fn render(ui: &Ui) {
     let side = |s: Side| DockLayout::tabs(tools.windows.iter().zip(&keys[1..]).filter(|(w, _)| w.side == s).map(|(_, k)| k));
     let layout = DockLayout::split(
         DockSplit::Down,
-        0.06,
+        BOTTOM,
         side(Side::Bottom),
         DockLayout::split(
             DockSplit::Left,
-            0.22,
+            LEFT,
             side(Side::Left),
-            DockLayout::split(DockSplit::Right, 0.28, side(Side::Right), DockLayout::tabs([&keys[0]])),
+            DockLayout::split(DockSplit::Right, RIGHT / (1.0 - LEFT), side(Side::Right), DockLayout::tabs([&keys[0]])),
         ),
     );
+    for (i, (w, key)) in tools.windows.iter().zip(&keys[1..]).enumerate() {
+        if st.open[i] && !st.remembered[i] {
+            let others: Vec<&WindowKey> = tools.windows.iter().zip(&keys[1..]).filter(|(o, _)| o.side == w.side && o.id != w.id).map(|(_, k)| k).collect();
+            let (dir, part) = match w.side {
+                Side::Left => (imgui::sys::ImGuiDir_Left, LEFT),
+                Side::Right => (imgui::sys::ImGuiDir_Right, RIGHT),
+                Side::Bottom => (imgui::sys::ImGuiDir_Down, BOTTOM),
+            };
+            // SAFETY: the current context, on its thread, before the frame's dockspace.
+            unsafe { super::docking::dock_again(key, &others, &keys[0], dir, part) };
+        }
+    }
     // The dockspace paints the windows' background over all of it, leaving a hole only for an empty central node: with the
     // game's window there it would cover the picture. The windows draw their own backgrounds.
     let clear = ui.push_style_color(imgui::StyleColor::WindowBg, [0.0, 0.0, 0.0, 0.0]);
@@ -107,9 +126,9 @@ pub fn render(ui: &Ui) {
     style_editor(ui);
 
     let game = st.game;
-    for ((w, key), open) in tools.windows.iter().zip(&keys[1..]).zip(&st.open) {
+    for (i, ((w, key), open)) in tools.windows.iter().zip(&keys[1..]).zip(&st.open).enumerate() {
         if *open {
-            ui.window(key).build(|| (w.draw)(ui, &game));
+            ui.window(key).focused(forward.contains(&i)).build(|| (w.draw)(ui, &game));
         }
     }
     if st.open != st.remembered {
@@ -193,9 +212,9 @@ fn virtual_pos() -> &'static Mutex<[f32; 2]> {
 
 /// Where the game window's area starts in Dear ImGui's coordinates: its place on the desktop with viewports, else zero.
 fn origin() -> [f32; 2] {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     return super::viewports::main_origin();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     [0.0; 2]
 }
 

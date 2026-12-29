@@ -126,6 +126,9 @@ pub fn run_main_thread() -> ! {
     set_window_scale(window.display_scale());
     let mut pump = sdl.event_pump().unwrap_or_else(|e| fail("SDL events", &e));
     let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false };
+    if s.display.editor_viewports {
+        crate::host::viewports_sdl::install_main(video.clone(), &host.window);
+    }
     host.hold_mouse(input::mouse_look_on());
     // Mouse look can be switched in the menu: the window takes or gives back the mouse when it is.
     let mut mouse_look = input::mouse_look_on();
@@ -147,6 +150,7 @@ pub fn run_main_thread() -> ! {
             host.event(e);
         }
         host.poll_controllers();
+        crate::host::viewports_sdl::pump(&host.window);
         if input::mouse_look_on() != mouse_look {
             mouse_look = !mouse_look;
             host.hold_mouse(mouse_look);
@@ -159,12 +163,17 @@ pub fn run_main_thread() -> ! {
         if title_at.elapsed() >= Duration::from_millis(500) {
             title_at = Instant::now();
             host.update_title(&base_title);
+            // The window can also leave full screen without being asked to (a display that goes away).
+            crate::host::live::set_full_screen(host.window.fullscreen_state() != FullscreenType::Off);
             // The display's refresh rate, for the frame-rate limits vsync makes unreachable (the window may have moved).
             if let Ok(mode) = host.window.get_display().and_then(|d| d.get_mode()) {
                 crate::host::live::set_refresh_rate(mode.refresh_rate);
             }
             // And its scale setting, which can also change while the window stays.
             set_window_scale(host.window.display_scale());
+            if s.display.editor_viewports {
+                crate::host::viewports_sdl::refresh_monitors(&video);
+            }
         }
         // Debug: --debug-close-after=N closes the window after N seconds, as its close button does.
         if s.debug.debug_close_after.is_some_and(|secs| start.elapsed().as_secs_f64() >= secs) {
@@ -192,6 +201,22 @@ fn quit() -> ! {
 
 impl Host {
     fn event(&mut self, e: Event) {
+        // The workspace's windows outside the game window (host/viewports_sdl.rs): their window events are theirs alone (the
+        // close button is Dear ImGui's to answer; a window already closed may still report), the rest of their events are the
+        // workspace's, as the game window's while it has focus, and nothing otherwise.
+        if let Event::Window { window_id, ref win_event, .. } = e {
+            if window_id != self.window.id() {
+                if matches!(win_event, WindowEvent::CloseRequested) {
+                    crate::host::viewports_sdl::close_requested(window_id);
+                }
+                return;
+            }
+        } else if e.get_window_id().is_some_and(|id| id != self.window.id() && crate::host::viewports_sdl::owns(id)) {
+            let f7 = matches!(e, Event::KeyDown { scancode: Some(Scancode::F7), repeat: false, .. });
+            if !f7 && !crate::host::workspace::is_active() {
+                return;
+            }
+        }
         match e {
             Event::Quit { .. } => quit(),
             Event::Window { win_event, .. } => match win_event {
@@ -346,7 +371,10 @@ impl Host {
         match self.window.set_fullscreen(!full) {
             // Adaptive presentation (variable refresh) applies in full screen (live::present_mode).
             Ok(()) => crate::host::live::set_full_screen(!full),
-            Err(e) => println!("[!] Display: full screen: {e}"),
+            Err(e) => {
+                println!("[!] Display: full screen: {e}");
+                menu::show(hwnd(), !full);
+            }
         }
         // SDL's restored size does not allow for the menu bar coming back.
         if full {
@@ -376,6 +404,9 @@ impl Host {
     #[cfg(windows)]
     fn toggle_workspace(&mut self) {
         let on = crate::host::workspace::toggle();
+        // A click that brings one of the workspace's windows to the front is also a click in it (SDL drops it otherwise); one
+        // that brings the game to the front stays out of the game.
+        sdl3::hint::set("SDL_MOUSE_FOCUS_CLICKTHROUGH", if on { "1" } else { "0" });
         input::clear_keys();
         if on {
             self.hold_mouse(false);
@@ -384,6 +415,20 @@ impl Host {
             self.steer(false);
             self.text.stop(&self.window);
         }
+    }
+
+    /// A mouse position of the workspace: a fraction of the game window, or with viewports a point on the desktop, whichever
+    /// of the workspace's windows it is in.
+    #[cfg(windows)]
+    fn mouse_at(&self, window_id: u32, x: f32, y: f32) -> crate::host::workspace::InputEvent {
+        use crate::host::workspace::InputEvent;
+        if !crate::host::workspace::viewports::active() {
+            let (w, h) = self.window.size();
+            return InputEvent::MousePos(x / w.max(1) as f32, y / h.max(1) as f32);
+        }
+        let (ox, oy) = if window_id == self.window.id() { self.window.position() } else { crate::host::viewports_sdl::position_px(window_id).unwrap_or((0, 0)) };
+        let k = window_scale() as f32;
+        InputEvent::MouseScreen((ox as f32 + x) / k, (oy as f32 + y) / k)
     }
 
     /// While the workspace steers its view: the mouse hidden and moving relatively, its movement steering.
@@ -430,11 +475,11 @@ impl Host {
                 text.chars().filter(|c| !c.is_control()).for_each(|c| push_input(InputEvent::Char(c as u32)));
                 true
             }
-            Event::MouseMotion { x, y, xrel, yrel, .. } => {
-                push_input(if self.steering { InputEvent::MouseSteer(xrel / w, yrel / h) } else { InputEvent::MousePos(x / w, y / h) });
+            Event::MouseMotion { window_id, x, y, xrel, yrel, .. } => {
+                push_input(if self.steering { InputEvent::MouseSteer(xrel / w, yrel / h) } else { self.mouse_at(window_id, x, y) });
                 true
             }
-            Event::MouseButtonDown { mouse_btn, x, y, .. } | Event::MouseButtonUp { mouse_btn, x, y, .. } => {
+            Event::MouseButtonDown { window_id, mouse_btn, x, y, .. } | Event::MouseButtonUp { window_id, mouse_btn, x, y, .. } => {
                 let down = matches!(e, Event::MouseButtonDown { .. });
                 let b = match mouse_btn {
                     MouseButton::Left => 0u8,
@@ -442,7 +487,7 @@ impl Host {
                     _ => 2,
                 };
                 if !self.steering {
-                    push_input(InputEvent::MousePos(x / w, y / h));
+                    push_input(self.mouse_at(window_id, x, y));
                 }
                 push_input(InputEvent::MouseButton(b, down));
                 // The left button steers with Alt only (Option on the Mac).

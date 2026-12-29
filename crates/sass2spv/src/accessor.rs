@@ -64,6 +64,9 @@ pub struct Host {
     /// they take `length` consecutive bindings like other textures (MSL: an array<> parameter over that many texture /
     /// sampler slots; Vulkan: one binding of descriptor count `length` in the stage's set).
     pub array_sets: bool,
+    /// MSL: the array an indexed fragment input reads already holds the plane values (perspective varyings times
+    /// gl_FragCoord.w, others as they are), so IPA does not scale them again.
+    pub scaled_indexed_inputs: bool,
 }
 
 /// Driver constant buffer bytes used with Host::texture_heap: GPU addresses (u64) of one texture heap per
@@ -76,6 +79,13 @@ pub const TEXTURE_HEAP_HANDLES: i32 = 0xd60;
 /// 0..LOD_BIAS_SLOTS, which Metal sampler states cannot carry. Every sample adds its slot's value (msl/tex.rs).
 pub const LOD_BIAS_OFFSET: i32 = 0xf80;
 pub const LOD_BIAS_SLOTS: i32 = 32;
+/// The sampler border colors the shader applies itself (Metal has three fixed ones): per binding slot 0..LOD_BIAS_SLOTS,
+/// BORDER_STRIDE bytes at BORDER_OFFSET: the RGBA color (f32), then a mode word: bits 0..2 the axes with a border wrap mode,
+/// bit 3 minification and bit 4 magnification are linear, bits 5..6 the mip filter (0 none, 1 nearest, 2 linear).
+pub const BORDER_OFFSET: i32 = 0x1000;
+pub const BORDER_STRIDE: i32 = 32;
+/// Size of the driver constant buffer the engine writes.
+pub const DRIVER_CBUF_SIZE: i32 = BORDER_OFFSET + LOD_BIAS_SLOTS * BORDER_STRIDE;
 
 impl Default for Host {
     fn default() -> Self {
@@ -96,6 +106,7 @@ impl Default for Host {
             texture_heap: false,
             bindless_textures: false,
             array_sets: true,
+            scaled_indexed_inputs: false,
         }
     }
 }

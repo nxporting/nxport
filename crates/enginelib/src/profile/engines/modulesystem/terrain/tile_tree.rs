@@ -72,6 +72,11 @@ impl TileTree {
     /// The tile the game takes the ground height at the world point (x, z) from: the deepest node of the cell holding the
     /// point whose tile is loaded, else the nearest above. None where no tile is loaded.
     pub fn tile_at(&self, x: f32, z: f32) -> Option<Tile> {
+        self.tile_and_cell_at(x, z).map(|(tile, _)| tile)
+    }
+
+    /// As `tile_at`, with the square around the point the answer is the same in: [x0, z0, x1, z1], the last two outside it.
+    pub fn tile_and_cell_at(&self, x: f32, z: f32) -> Option<(Tile, [f32; 4])> {
         let at = AT.get()?;
         let dirs = read_u64(in_main(at.child_offsets as usize))?;
         let dir = |q: u32| Some([read_f32(dirs + u64::from(q) * 8)?, read_f32(dirs + u64::from(q) * 8 + 4)?]);
@@ -93,11 +98,16 @@ impl TileTree {
             center = [center[0] + size * d[0], center[1] + size * d[1]];
             node = child;
         }
+        // The quarter of that node the point is in, which has no node of its own.
+        let q = quadrant(center, x, z);
+        let from = |k: usize, high: bool| if high { center[k] } else { center[k] - size * 0.5 };
+        let (x0, z0) = (from(0, q & 1 != 0), from(1, q & 2 != 0));
+        let cell = [x0, z0, x0 + size * 0.5, z0 + size * 0.5];
         // Up, to the first node with a loaded tile.
         loop {
             if let Some((entry, resource)) = self.loaded_tile(node, slot) {
                 let level = u32::from(read_u8(node + at.node_level)? & at.node_level_mask);
-                return Some(Tile { resource, entry, node, level, index: read_u32(node + at.node_path)?, center, size });
+                return Some((Tile { resource, entry, node, level, index: read_u32(node + at.node_path)?, center, size }, cell));
             }
             let parent = read_u64(node + at.node_parent).filter(|&p| p != 0)?;
             let q = u32::from(read_u8(node)? >> 4 & 7);

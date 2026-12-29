@@ -74,7 +74,7 @@ impl Panel {
         let height = ui.content_region_avail()[1] - footer;
         let side = self.side;
         ui.child_window("##palette_groups").size([side, height]).build(ui, || {
-            let mut row = |ui: &Ui, label: &str, count: usize, on: bool| {
+            let row = |ui: &Ui, label: &str, count: usize, on: bool| {
                 let picked = ui.selectable_config(format!("{label}##group_{label}")).selected(on).build();
                 let text = count.to_string();
                 let w = ui.calc_text_size(&text)[0];

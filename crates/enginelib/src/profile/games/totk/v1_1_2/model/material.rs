@@ -182,7 +182,7 @@ pub(super) unsafe fn described(p: &Port, handle: u64, d: usize, w: usize, pass: 
             return Some(m);
         }
     }
-    let recording = crate::nvn::api::command_list_peek(handle)?;
+    let recording = crate::nvn::api::command_list(handle)?;
     let e = p.m.r64(d + 0x68) + pass * 0x60;
     let mut q = Port::new(super::mem::Mem::applying(), p.base, false);
     let mut r = Ok(());
@@ -199,7 +199,7 @@ pub(super) unsafe fn described(p: &Port, handle: u64, d: usize, w: usize, pass: 
     if prog != 0 && p.m.r8(prog + 0x50) & 1 != 0 {
         // The pass's program list: the model's vertex input as sub_764f4c binds it.
         let list = p.m.r64(prog + 0x48) as u64;
-        program = Some((list, std::sync::Arc::downgrade(&crate::nvn::api::command_list_peek(list)?)));
+        program = Some((list, std::sync::Arc::downgrade(&crate::nvn::api::command_list(list)?)));
         if let Some(v) = p.vertex_input(p.m.r64(d + 0x68)) {
             all.push(Cmd::VertexInput(Box::new(v)));
         }

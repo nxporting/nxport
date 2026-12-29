@@ -12,6 +12,7 @@ pub mod asset_save;
 pub mod bcett;
 pub mod ai_graph;
 pub mod node_graph;
+pub mod graph_layout;
 pub mod bphsc;
 pub mod byml;
 pub mod camera;
@@ -20,6 +21,7 @@ pub mod debug_draw;
 pub mod depths_light;
 pub mod drawn_object;
 pub mod freeze;
+pub mod ground_collision;
 pub mod height_edit;
 pub mod height_save;
 pub mod reset;
@@ -36,9 +38,11 @@ pub mod pack_catalog;
 pub mod physics_draw;
 mod physics_params;
 pub mod picking;
+pub mod saved_additions;
 pub mod sculpt;
 pub mod session;
 pub mod systems;
+mod tool_icon;
 pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
@@ -284,9 +288,9 @@ impl ModuleSystemEditor {
     pub fn fly_camera(&self, flight: Option<Flight>) {
         use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Held};
         crate::profile::game_thread::post_between_frames(move || match flight {
-            Some(Flight { turn, go, rise, speed, fast }) => {
+            Some(Flight { turn, go, rise, away, orbit, speed, fast }) => {
                 let speed = if fast { speed * FAST } else { speed };
-                DevTools::hold(ControlType::Fly, Held { turn, go, rise, away: 0.0, speed })
+                DevTools::hold(if orbit { ControlType::Orbit } else { ControlType::Fly }, Held { turn, go, rise, away, speed })
             }
             None => DevTools::hold(ControlType::Orbit, Held::default()),
         });

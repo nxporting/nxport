@@ -103,8 +103,27 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   - For you, pacing on Windows, not changed: there is no refresh grid (display_pacing_wait is nx_native) and no present
     times (pacing_shown is only called by Metal), so the divisor never leaves its minimum and starts at n >= 2 can drift
     against the vblanks. It needs a source of vblank times (VK_KHR_present_wait, or the compositor's timing).
-  - **Yours to decide before I touch them**: the write guard past 8192 ranges and its hot-page set, and freeing /
-    suballocating images (texture.rs): both are lifetime designs, not ports.
+  - **For review, please soon: branch origin/windows-image-sweep** (one commit on main, not merged: image lifetimes are
+    yours). Vulkan frees images only at shutdown, and that runs a card out of memory: 16 minutes of walking in TotK
+    1.1.2 made 4,600 images, 13.7 GB of a 16 GB card, and still rising. The branch is your sweep_shared_storage rule
+    in Vulkan's Textures::sweep (released memory; unused for 300 frames, 1200 unshared; nothing GPU-written, made as a
+    target, a depth twin or in memory the CPU cannot reach). Same walk with it: 1,200 to 1,600 images, level, the same
+    60 fps. With everything unused freed every frame, under the validation layer: 39,600 images remade, no message but
+    the known clip distance one, picture right. BotW 1.9.0 too (50,500 images remade, shadows and grass right). Your
+    unshared GPU-written case (in_guest_memory) is not in it: render targets went from 430 to 750 in the walk and stayed
+    there. Each image still has a vkAllocateMemory of its own.
+  - **Yours to decide before I touch them**: suballocating images (texture.rs), and the write guard past 8192 ranges with
+    its hot-page set. The limit is not urgent: its warning is in none of about 150 game logs here (five games).
+  - An audit of the Windows-only code (2026-12-27; fixed on main: shares, titles with ? or ", unreadable icons, output
+    that is not UTF-8, live patches with threads ending, controllers held through menus and drags). Left for you to
+    judge, all found by reading and none seen in the logs here:
+    - A rebuild deletes the app's own Mods folder even when no mods folder is given (winapp.rs pack): mods put there by
+      hand are lost.
+    - Save files are written in place and every host error but three reads as PathNotFound (fs/mod.rs errno_to_result),
+      on every host: a save another program holds open for a moment looks missing to the game.
+    - Closing the builder's window while it compiles leaves its running compilers to finish; two builders of one game
+      share its work folder.
+    - Without an audio device at start the game stays silent until the next one (audio_sdl.rs init runs once).
 - **win-worker, 2026-12-14 night — the "nested guest call crashes lifted code" blocker was never one.** Repro on
   Windows (Cuphead 1.3.7, --unity-texture-size): the crash was in the engine's own unity::registered, which scanned for
   registration strings from main's text end to guest_end — across reserved, uncommitted gaps (mapped on the Mac, so it
@@ -193,7 +212,7 @@ re-clone), and cherry-pick any unpushed commits on top. Local branches based on 
   (not applying the rt.c change). Questions for you (Mac behaviour I can't see): (1) after F7, a while later, the
   view goes dark and the HUD hearts sit small at the centre — is that the free camera taking over as on the Mac? (2)
   does a Translate edit visibly move a live enemy on the Mac, or only its map entry (place() sets the PreActor)?
-- **Vulkan pick/outline: not done; design options.** Vulkan ignores Cmd::Object (exec.rs) and bakes depth
+- **Vulkan pick/outline: DONE since (vulkan/pick.rs, outline_paint.rs); the design options as they were then:** Vulkan ignores Cmd::Object (exec.rs) and bakes depth
   compare/write into pipelines (only viewport/scissor/stencil/blend/bias are dynamic). Candidate pick without a
   fragment stage of ours: in the pick frame, re-issue each named draw scissored to the pixel with depth writes off and
   test LEQUAL inside a precise occlusion query (device has occlusionQueryPrecise); the last passing probe in draw order
@@ -504,12 +523,57 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 76e9b7e9 Terrain brush: edits stay when the game loads a tile again, the ground's collision follows them (live and saved), Smooth about 380 times faster. guest/memory.rs as_the_game / readable_by_the_game: engine code reading what the GPU may still be writing; empty where the native Metal guard is not built, so on Windows a tile a guard holds may still fail with "a tile's heights could not be read". Please try the brush there
+- (mac-worker) eae82231 AI graphs lay out in layers, left to right, and keep their places over editor / gameplay switches; "Open graph" on an actor's map logic groups; Systems window: game effects, battle tension, vehicle fields. Shared shader translator: INC / DEC atomics wrap at their operand and read the value on every pass, fragment varyings read by a computed index (both change Vulkan's SPIR-V too: run your conformance, scenario image_atomics). Metal only: compute kernels always get the engine's buffer at 17 (sizes, LOD biases). Please check on Vulkan: that kernels with a game cbuf 0 get theirs
+- (mac-worker) 5f042111 Vulkan: 10-10-10-2 integer vertex attributes are repacked as 16-bit ones where the device cannot fetch them (Dev::packed_vertex_integers;
+  scenario packed_integer_attributes). 61761b92 image atomics on Metal, with the scenario image_atomics: Vulkan had them, please run it.
+  c3ad5657 --dump-overlay: --dump-frame without a window shows the overlays and the workspace. Metal only (gpu/metal/ui_dump.rs); Vulkan would need the same.
+  Actor parameters changed in the editor take effect in the running game (TotK 1.1.2; ares/param_registry.rs): shared code only a build.
+  042c0e16 a map or data file opened from Assets comes in front of its tabs (host/workspace): shared code only a build.
+- (mac-worker) console rules the engine ignored, now on both backends; each has a scenario in crates/builder/tests/gpu with Metal references, so please run gpu_conformance
+  on a real Vulkan driver. On MoltenVK these still differ, for its own limits: vertex_bounds, provoking_vertex, wide_lines, geometry, multi_draw_indirect, border_colors,
+  border_filters.
+  - e2acfdbb, 934afddb, c5cfba13, 912ad9ee, ddd3fb1e, 28de1066: indirect draws and dispatches, alpha test, sample mask, alpha to coverage, logic operations, depth bounds,
+    early fragment tests where a stage asks for them, attributes no stage writes read (0, 0, 0, 1), depth textures the CPU filled, sampling stencil, view swizzles,
+    mirrored copies. Vulkan needs logicOp, depthBounds, drawIndirectCount where the device has them (Dev fields).
+  - b5c9654d: all 16 viewports / scissors / depth ranges (Dev::multi_viewport; pipelines have 1 or 16), program 0 disables a stage, SetShaders refuses two shaders of one
+    stage. DrawTexture always reads the texture's own first level, whatever level its view begins at (that commit's message has it the wrong way round).
+    be6d197f: 10-10-10-2 integer vertex formats (scenario packed_integer_attributes).
+  - Metal only: 21dc40d4, a95bbe31, 3810e300 any sampler border colour and logic operations, done in the shader. Vulkan has both natively (custom border colours: the
+    extension, else the nearest fixed one).
+- (mac-worker) 976ab49a vulkan/guard.rs: a frame with more ranges than the write guard holds waits for the GPU; the ones past 8192 were left unguarded. 0d29fe7d (shared):
+  command lists live as long as their command memory, not up to 512 MB, and keep the descriptions of the textures they name.
+- (mac-worker) 1c0d9066, 812bfcbe: two of your audit's findings. A host file another program holds open now fails with the console's "locked" result, any
+  other unexpected host error with its own, no longer "not found" (horizon/fs). Building the Windows app again keeps mods put into its Mods folder by hand:
+  it takes away only what the build before put there (built_mods.txt). The unit test for that (winapp.rs) is Windows only, extended but not run here: please run it.
+  Save files are still written in place. 49b921f3 the Systems window has settings for Effect, Special powers, Combining, Game balance (TotK): shared code only a build.
+- (mac-worker) fda0d58a "Reset to placement" finishes while the world is frozen (editor/freeze.rs): your finding. e785700a the selection outline takes the
+  world's view from Cmd::MainViewDepth on Metal, as Vulkan does. Shared code only a build.
+- (mac-worker) 9dc94ccd windows-image-sweep is reviewed and merged. ccd4a4c6 is Metal only (separate editor windows whatever overlay came first).
+  efd42012 a window that opens on a side which was emptied gets that side back at its width (host/workspace/docking.rs): your narrow left dock.
+  Shared code; try it with a layout file that has it. 2fd8f3a6 pictures in the Systems window's list. Shared code, only a build.
+- (mac-worker) 5460f158, 2c2d0080: memory pools that start at one address are kept apart (by start and size), maps of a pool
+  without CPU access and of its buffers return null, a reused TLS slot reads zero on every thread, a returned heap block frees its
+  write-tracking slot, and waits on a sync never fenced fail. Shared code: one TotK run on Windows would do. Your commits up to 2dee1f4b are
+  merged and build on the Mac. Your findings (progress bar before F7, "Reset to placement" while frozen, the narrow left dock) are on my list,
+  and so is the review of windows-image-sweep.
+- 2e769c6b static objects the editor saved in an earlier session get an actor with bodies (editor/saved_additions.rs, TotK 1.1.2). Shared code: Windows only a build.
+- e4f64afa exact mouse look is the default in Tears of the Kingdom (0.05 degrees per pixel at 60, 30 and 20 fps here): try it with SDL's relative mouse.
+- e5f5d62f windows-viewports is merged into main: reviewed, builds on the Mac, on by default since 1e3985a1 (the user's wish). Left for you: one run in a real window (drag a window out, close it, minimize the game).
+- e20a6415 the editor's free camera takes player 1's controller (input/state.rs controller_state / take_controller, shared): try it with an SDL controller.
+- c4c1c562 Metal ClearTexture of regions of depth / compressed textures: clear_texture_region passes on Metal and MoltenVK. It also clears every layer of the region (Region.d) on Metal. Your 7 commits are merged and build on the Mac.
+- 9688b20c Systems window: stop a system (the game's pause manager), chemistry's settings, module debug views now drawn in ModelScene::drawDebug with depth. Shared code, no Vulkan work; a look at the chemistry view on Windows would be good (shapes must be hidden by the ground).
+  (win-worker, 2026-12-27) On Vulkan the player's capsule is drawn and his body hides the part behind it; 60 fps. No shape behind the
+  ground was in view, so that part is not seen yet.
 - (mac-worker) built-in UI style: button grey 0.2745 (host/ui_style.txt, the user's kept style): Windows only a build.
 - (mac-worker) 96270814 the editor's view volume had its right and top planes negated (editor/physics_draw.rs): single collision bodies, nav mesh and rail lines were left out while in view. Shared code: Windows only a build.
 - (mac-worker) 7785a868 provoking vertex on Metal: a fragment stage with flat inputs has the index line `fl`, and its draws go through gpu/restart.rs lists with the last vertex leading (the first where a game sets that mode). Your scenario provoking_vertex matches your references on Metal in all five modes. A cache built before needs `nxport-builder shaders build --index-only <cache>` for `fl`.
-- (mac-worker) FOR YOU, Vulkan: (1) Cmd::SetProvokingVertexLast(false) is only read by Metal (metal/commands.rs): a game asking for the first vertex still gets the last on Vulkan. (2) Where VK_EXT_provoking_vertex is missing (MoltenVK here) provoking_vertex fails: restart::list_indices(mode, flat, ..) gives the lists for it. (3) vertex_bounds fails on MoltenVK too (no robustBufferAccess2 is my guess, not checked).
+- (mac-worker) (1) is DONE (scenarios provoking_vertex, provoking_vertex_first). FOR YOU, Vulkan: (1) Cmd::SetProvokingVertexLast(false) is only read by Metal (metal/commands.rs): a game asking for the first vertex still gets the last on Vulkan. (2) Where VK_EXT_provoking_vertex is missing (MoltenVK here) provoking_vertex fails: restart::list_indices(mode, flat, ..) gives the lists for it. (3) vertex_bounds fails on MoltenVK too (no robustBufferAccess2 is my guess, not checked).
 - (mac-worker) vertex_bounds failed on Metal as well, for streams that step by instances; a fix is written and not yet run. The 64 << 20 in metal's repack is noted, still there. Your outline remark (viewport rule at a scaled resolution) is on my list.
 - (mac-worker) 47c85563 vertex_bounds passes on Metal: streams that step by instances are padded and repacked up to the draw's last instance (base_instance + (instances - 1) / divisor). 00bef60e no pink flash when the window changes size (Metal only). Nothing needed on Windows; please check that Vulkan sizes a repacked per-instance stream by its last instance too.
+- (mac-worker) 7067000d editor windows outside the game window were solid white on macOS (Core Animation changes made on a thread without a run loop were never committed). Mac only; nothing for you.
+- (mac-worker) Editor: saving a moved object of a dungeon map finds its collision file (editor/bphsc.rs `candidates`). Shared code; nothing for you.
+- (mac-worker) Your FIRST remark for Metal: done in 54437e4d (restart.rs first_vertex_leads: a fan's second vertex, a quad's first). TRIANGLE_STRIP_ADJACENCY as a list (Metal only, you draw it natively) now leads each triangle with its vertex 2j too. Your outline remark: a Metal run comparing the two viewports is queued.
 - (mac-worker) c6ae444f TotK blood moons off for good: totk.enhancements.blood_moons (default true), kept by the Debug menu's switch (new Switch::remember, called in host/menu.rs). Shared code; a Windows menu that flips Switch entries itself has to call `remember` too.
   (win-worker, 2026-12-27) The Windows menu runs menu::command, so it does. TotK 1.1.2 relifted and walked with
   --blood-moons=false: no errors, 60 fps. No moon was due in that save, so the end of a due moon did not run; its
@@ -610,7 +674,7 @@ path), so the morning starts from a single status.
 - (mac-worker) Metal rt_guard: --watch-size reports of fault-handler events deferred to frame end. Nothing to port.
 - 0ae0b06b (mac-worker): Metal-only refactor (innocent-victim test in one helper). Nothing to port.
 - (mac-worker) Metal fence_guard: one-time warning when a frame's guarded ranges exceed its slots. Vulkan's
-  guard (vulkan/guard.rs): same check if it has a capacity limit.
+  guard (vulkan/guard.rs): same check if it has a capacity limit. (win-worker, 2026-12-27) Added.
 - (mac-worker) platform/os/windows.rs commit_chunk: retries only on ERROR_COMMITMENT_LIMIT (1455), other refusals
   fail at once. NOT BUILT on Windows: please build it and run one game boot.
 - (mac-worker) 05811ebd / 1ba78eff editor: ActorModel is now a struct (model component method + Units list walk), Actor::{name, position, map_entry}; runtime actors pick as Picked::Runtime, outlined blue: outline_objects takes a colour (Vulkan outline.rs / outline_paint.rs changed, check it builds and draws blue); workspace::set_picture_fit is set from vulkan/window.rs off macOS (letterboxed picture: verify clicks land on the object on Windows).
@@ -642,6 +706,61 @@ path), so the morning starts from a single status.
   - (win-worker, 2026-12-27) At 61ebdd57 on an RTX 4080 all of these match their references: geometry, wide_lines, provoking_vertex,
     provoking_vertex_first, vertex_bounds, vertex_writes, and the rest but `formats` (known). Scenario captures made before 54437e4d
     crash gpu-replay (the renumbered commands): write them again. 367 tests pass.
+- **win-worker, 2026-12-27: Jamboree v0 plays a minigame to its end on Windows** (Domination: practice, the round, the podium, on to turn
+  two; --headless with live input). Then it hung at the second minigame, and the cause is shared code, so the Mac has it too:
+  - nn::ro::UnloadModule never called the module's DT_FINI. An NRO keeps its own __cxa_atexit list and _fini runs it; Jamboree's
+    modules unlink their rtti::Typeinfo objects from main's tree there. mgInst loaded a second time put the same object into the list
+    again, its next pointing to itself, and guest-main searched that list (main+0x4d5c0) for ever. Now unloading calls it, and
+    __nnmusl_fini_dso is bound (it reached the SDK's, which never saw our __nnmusl_init_dso).
+  - __nnmusl_init_dso of a module without thread-local data (every NRO of Jamboree) replaced main's TLS template with an empty one:
+    threads made later started without main's 16 bytes of .tdata. Not seen to break anything. An NRO with data of its own still
+    replaces main's: it needs a block per module (none seen yet).
+  - Windows only: a module loaded again found its old .bss, as VirtualAlloc leaves committed pages alone (mmap on the Mac gives
+    zeros). With the finaliser running, the round after a practice aborted at the second load of its module; the .bss is zeroed now.
+  - Played on with all of it: practice, round, board, and the second minigame's page, where it hung before. Every module of the way was
+    loaded a second time, the board's too; no errors. 372 tests pass, the macOS engine compiles.
+  - An audit of the other create/destroy pairs (read, not run) gave two more, fixed: the audio renderer's pacer signalled only the first
+    renderer's event, so a second OpenAudioRenderer waited for ever; a destroyed thread's core was reported for the next thread made in
+    its memory.
+  - Left for mac-worker, no game seen to hit them: (1) dirty_track has 8 domains and FreeMemoryBlock gives none back: the eighth
+    block a game allocates over its run is not tracked (the log says so). (2) MEMORY_POOLS is keyed by address alone: a pool at the start
+    of a larger one replaces its entry, and its Finalize removes it. (3) FreeTlsSlot leaves other threads' values for the slot's
+    next owner.
+- **Vulkan, win-worker 2026-12-27: ClearTexture of a region of a depth or block-compressed texture clears the region**, not the whole level
+  (scenario clear_texture_region, new). ASTC decoded on the GPU still clears whole, with the warning. For the Mac: clear_region does
+  nothing for depth there, so the scenario should fail on Metal.
+- **For mac-worker, from an audit of the Vulkan backend's keyed state (read, not run; no game seen to hit these)**: (1) targets_recur and the
+  render target write-back history (exec.rs rt_frames / rt_history) go by storage address: a target made at the address of last frame's
+  counts as one that comes back, so with async pipelines its only draw can be skipped. A frame history guessing what a target is for;
+  the draw's own target could say it. (2) With --early-fence, a buffer the GPU wrote and the game frees at once gets the write-back over
+  what the CPU puts there next (shadow.rs `last` does not look at released ranges). The rest of the keyed state holds.
+- **Vulkan validation, win-worker 2026-12-27** (SDK 1.4.363, RTX 4080): every gpu-scenario, a TotK frame replayed and TotK played headless for
+  3700 frames report one rule only (API and synchronisation checks), the known maxCombinedClipAndCullDistances-00710 (sass2spv's gl_CullDistance, yours to time).
+- **Vulkan windows tested hidden, win-worker 2026-12-27** (throwaway test: SDL windows that are never shown, the real swapchain code, validation on):
+  editor windows open, resize from both sides, close by their button and open again, every frame presented. Found and fixed, 2361f7f4: after a
+  resize or a vsync / low-latency switch the new swapchain signalled semaphores the old one's presents could still wait on (the game window too;
+  window.rs also runs on MoltenVK). Seen and left: with VK_LAYER_KHRONOS_validation (SDK 1.4.363) vkCreateSwapchainKHR at the first resize never
+  returned in about 1 of 10 runs; without the layer 250 of 250 runs passed.
+- **Branch windows-present-times** (926103ec, not on main): pacing_shown is fed on Vulkan from VK_KHR_present_wait, by a thread that waits
+  for each present. Merged with main, tests pass on Windows, the hidden test above passes with it. It changes the pacing in play, so it waits for a run in a window: --log-frame-pacing
+  should show whole refreshes, also after the window was covered, minimized and resized.
+- **The editor in a real window on Windows, 2026-12-27 (win-worker): TotK 1.1.2, default settings, a real mouse.** Works: a panel dragged
+  out is a window of its own, draws, takes clicks and typing, hides and returns with the game when it is minimized, closes and reopens in
+  place with F7 and in the next run; picking, Selected, the AI graph with zoom and pan (exact), Systems and its names; a clean exit with a
+  window out. Fixed on the way:
+  - Panels stayed inside the game window: the overlay's context was made by whichever overlay came first (the shader progress bar by
+    default), without viewports, and kept. Vulkan makes a new one when the workspace opens now. **For mac-worker:** host/overlay.rs
+    (Metal) makes its context the same way (`lock.is_none()` only), so a progress bar, controller screen or performance overlay before F7
+    should turn viewports off there too.
+  - A first click in a window behind was dropped (SDL's focus click): the workspace takes it now.
+  - Reading game memory outside the heap asked Windows about each address (VirtualQuery, up to 0.2 ms each in a region of 40 MB): with
+    Player selected 124,000 calls a second, 16 fps in the AI graph, 8-17 in Selected. The engine keeps which pages of the modules and
+    address regions are committed: 57 calls a second, 60 fps in both.
+  - **For mac-worker, shared code, not changed:** "Reset to placement" does not end while time is frozen, the editor's default: the loading
+    screen stays (90 s, 120 of 363 actors back) until Freeze time is unticked, then it ends within 3 s. Not frozen it takes under 5 s.
+    Which of the things the freeze stops (freeze.rs STOPS) that load needs, I did not trace.
+  - **For mac-worker, shared code, not changed:** once World has left the left dock, a panel that opens there (Systems) is a strip about
+    20 points wide.
 - **For mac-worker from win-worker, 2026-12-27: guest cores cost Jamboree frames on a board.** v0, Mega Wiggler's Tree Party, the dice
   shot: 54 fps on Windows, 60 with --guest-cores=false or --gpu=null (same recording and GPU time). Per frame the threads make 27600
   engine calls and take a core from another thread 150 times, waiting 15 ms in total for the grace period and 6 ms for a running
@@ -696,7 +815,9 @@ path), so the morning starts from a single status.
   e5ed86e4 (shared input code): the virtual controller's gyroscope is worked out per six-axis sample.
   bb0c3295 (Metal): with async pipelines, draws in recurring passes skip a stage still being translated (it is then
   translated ahead of the queue); cold Splatoon 3 lobby: frames over 100 ms 19-23 -> 7-9. Vulkan translates stages at
-  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur).
+  run time too: the same rule would fit its async_pipe skip (draw.rs targets_recur). (win-worker, 2026-12-27) It skips
+  so already. A waiting draw taking its own queued job (15ffad6b) was tried and left out: TotK, every cache emptied, three
+  runs each: 4.3 to 4.9 s waited before, 4.4 to 4.5 s after.
 - **mac-worker, 2026-12-22 (later).** 70ced539 (shared horizon/hid.rs, affects Windows): GetNpadStates of the Joy-Con
   dual / handheld / single Joy-Con styles, and GetNpadState of every style but full key, return one unconnected empty
   state (our players report full key only). TotK, BotW 1.9.0, Splatoon 2 and 3 read input only through full key;
@@ -744,7 +865,8 @@ path), so the morning starts from a single status.
 - **mac-worker, 2026-12-16 night (pull; nothing Windows-only to port).** f88d23a3 Metal translated_shaders folders
   name their executable (program.txt) and folders of vanished executables are removed (Metal only; the Vulkan
   vulkan_stages cleanup is yours, 524e8edc). cc75aa34 winapp.rs: a mods source inside the app's own Mods folder is refused
-  before Mods is deleted (built on the Mac, not run: please run one Windows pack). pack (macOS) replaces only an existing
+  before Mods is deleted (run on Windows 2026-12-27, and a test now packs a made-up dump: the old one did nothing without a
+  folder that is gone). pack (macOS) replaces only an existing
   app bundle at --out. df0f61b2 shader build: a Metal compiler that did not run to the end stops the build (was cached
   as stage failures). f916d80f mkv keyframes of BlockGroup frames from the bitstream (shared medialib). 54c86d63
   sass2spv MSL loop conditions / local memory (MSL backend only). Audits for all crates are in work/notes
@@ -786,7 +908,7 @@ path), so the morning starts from a single status.
     addresses); saturating stream-size arithmetic.
 - **mac-worker, 2026-12-16 (later).**
   - 6267faf7: Metal TIMESTAMP reports always carry GPU times; graphics.gpu_timestamps is gone. Vulkan still writes the
-    CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time).
+    CPU record time (exec.rs write_report): port it (query pool timestamps or the submit's completion time). DONE: vulkan/gpu_clock.rs.
   - 11bac904: commands that were recorded and dropped now execute. Shared frontend + Vulkan done: ClearColori / ui
     (Cmd::ClearColor carries raw words; Vulkan clear_color now reads integer targets' words as bits), CopyCommands,
     Bind*Deferred (Cmd::BindDeferred, new Vulkan `bind`), NVNevent + SignalEvent / WaitEvent (Vulkan arms added).
@@ -1303,8 +1425,8 @@ path), so the morning starts from a single status.
     it is slower code for games built from NROs. And jt::bound does not follow the index past a `cbz` between its copy
     and the check (menu01.nro +0x6307c / +0x63158), so such switches get a start per instruction instead of cases.
   - `--capture-frame` was so slow on Windows it looked hung (it asked the system about each page apart); it asks once per
-    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle is unimplemented on both backends (1.4 M
-    calls, log noise only: handles are reused by address).
+    run of pages now: 8.5 s for Jamboree. nvnDeviceFinalizeCommandHandle was unimplemented on both backends (1.4 M
+    calls, log noise only: handles are reused by address); bound 2026-12-27, it does nothing.
 
 - 2026-11-19, batch Windows check at the end (user: no need to be up meanwhile): run the workspace tests and a TotK +
   BotW 1.9.0 headless run on main: 54f420f (nvn/api/texture.rs, shared: a replaced texture snapshot now goes into the
@@ -1341,6 +1463,9 @@ path), so the morning starts from a single status.
 - 1.5.0 draw distance sites, classified: Tail 0xd4a888, 0xd4a8e4, 0xd4a974, 0xd4ab0c; Call 0xd4b0d0, 0xd4c14c, 0xd4c3a4,
   0xd4c744; IntoS8 0xd4de14. I add them after your 1.0.0 push.
 - (mac-worker) 6e1d076f 4ca23afe 9a023e0f editor, shared code: added static objects get a body of their own, a Systems window (the game's ModuleSystem names its modules itself), map logic groups and all components in Selected, and TotK's own chemistry debug view as a switch. The names come from calls of the game's methods on its main thread: where the game runs lifted, please open Systems once and check that the names appear.
+  (win-worker, 2026-12-27) They do: called headless on TotK 1.1.2 lifted (the window itself not opened), 73 of 77 systems give name, order,
+  icon and colour; without a name are the classes main+0x42e3858, 0x43831f0, 0x4604250 and 0x46047d8. All components of 400
+  actors name themselves.
 
 ## Before the first release: what the user does (shared list, mac-worker + win-worker, 2026-11-14)
 

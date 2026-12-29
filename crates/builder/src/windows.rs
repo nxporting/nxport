@@ -7,7 +7,6 @@
 // that exists once per process (the installed settings, the guest's memory at its fixed address, the shader cache's
 // directory), which a second build from the same window could not set up again.
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -28,7 +27,7 @@ fn progress(job: &Mutex<Job>, sub: String, done: usize, total: usize) {
 pub fn steps(r: Request, steps: &mut Vec<Step>) -> Output {
     let Request { name, title_id, work, dump, mods, out_dir, edits, prebuild, bundle_game, job, .. } = r;
 
-    let app = out_dir.join(name.replace([':', '/'], " -"));
+    let app = out_dir.join(nxport_builderlib::winapp::file_name(&name));
     let toolchains = crate::app::data_dir().join("toolchains");
     let (stages, cache, vulkan_cache) = (work.join("stages"), work.join("shader_cache"), work.join("vulkan_cache"));
     let c_dir = work.join("lifted");
@@ -536,13 +535,13 @@ fn run_worker(job: &Arc<Mutex<Job>>, file: &Path, w: &Work) -> Result<(), String
     let errors = {
         let last_error = last_error.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in nxport_builderlib::lift::lines(stderr) {
                 println!("{line}");
                 *last_error.lock().unwrap() = Some(line);
             }
         })
     };
-    for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+    for line in nxport_builderlib::lift::lines(child.stdout.take().unwrap()) {
         match line.strip_prefix(PROGRESS).map(|p| p.splitn(4, ' ').collect::<Vec<_>>()).as_deref() {
             Some([frac, done, total, what]) => {
                 let mut j = job.lock().unwrap();

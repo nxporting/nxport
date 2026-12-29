@@ -27,6 +27,7 @@ extern "system" {
 const WM_COMMAND: u32 = 0x0111;
 const WM_INITMENUPOPUP: u32 = 0x0117;
 const WM_ENTERMENULOOP: u32 = 0x0211;
+const WM_ENTERSIZEMOVE: u32 = 0x0231;
 const GWLP_WNDPROC: i32 = -4;
 const MF_POPUP: u32 = 0x10;
 const MF_SEPARATOR: u32 = 0x800;
@@ -194,7 +195,11 @@ unsafe extern "system" fn window_proc(hwnd: usize, msg: u32, wparam: usize, lpar
         WM_ENTERMENULOOP => {
             crate::host::input::clear_keys();
             crate::host::input::touch_ended(0);
+            crate::host::input::release_pads();
         }
+        // Windows runs a loop of its own while a menu is open or the window is dragged or sized: the controllers are not
+        // read until it ends.
+        WM_ENTERSIZEMOVE => crate::host::input::release_pads(),
         _ => {}
     }
     CallWindowProcW(PREVIOUS.load(Ordering::Acquire), hwnd, msg, wparam, lparam)

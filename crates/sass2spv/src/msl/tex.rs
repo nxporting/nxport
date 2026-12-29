@@ -58,7 +58,7 @@ pub fn operation(c: &mut Ctx, o: &AstOperation) -> Res {
         }
         I::IMAGE_LOAD => image_load(c, o, tex),
         I::IMAGE_STORE => image_store(c, o, tex),
-        I::IMAGE_ATOMIC => unsupported!("image atomics"),
+        I::IMAGE_ATOMIC => image_atomic(c, o, tex),
         _ => unsupported!("texture operation {}", o.inst.name()),
     }
 }
@@ -115,6 +115,7 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
 
     let mut srcs = Srcs { sources: &o.sources, index: 0 };
     let (img, smp, slot) = sampled_image(c, tex, &mut srcs)?;
+    let smp_for_lod = smp.clone();
 
     let dims = tex.ty.dimensions();
     let coord_type = if int_coords { A::S32 } else { A::FP32 };
@@ -256,6 +257,7 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
             _ => format!("uint3({})", vector("int", offsets[0].clone())),
         });
     }
+    let coord_for_lod = tc.clone();
     args.push(tc);
     if let Some(l) = layer_expr {
         args.push(l);
@@ -316,6 +318,19 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
             }
         }
     }
+    // The LOD the sample uses, for the border color's share of the filter footprint (see Helper::Border). Not for comparisons,
+    // gathers, fetches, multisample reads or other than 2D / 3D textures.
+    let border_lod = if !dref && !int_coords && !is_ms && !is_gather && !one_d && !is_shadow && matches!(base, SamplerType::TEXTURE_2D | SamplerType::TEXTURE_3D) {
+        Some(if let Some(l) = &lod_out {
+            format!("float({l})")
+        } else if let Some((dx, dy, _)) = &derivs {
+            format!("spvBorderGradLod({img}, {dx}, {dy})")
+        } else {
+            format!("({img}.calculate_unclamped_lod({smp_for_lod}, {coord_for_lod}) + {})", lod_bias.as_deref().unwrap_or("0.0"))
+        })
+    } else {
+        None
+    };
     if let Some(b) = lod_bias {
         if !one_d {
             args.push(format!("bias({b})"));
@@ -366,7 +381,26 @@ fn sample(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     }
     let color_is_vector = is_gather || !is_shadow;
     let refs: Vec<&str> = operand_exprs.iter().map(|s| s.as_str()).collect();
-    let e = c.inst(if color_is_vector { A::VECTOR4 | A::FP32 } else { A::FP32 }, format!("{fname}({})", args.join(", ")), &refs)?;
+    let mut e = c.inst(if color_is_vector { A::VECTOR4 | A::FP32 } else { A::FP32 }, format!("{fname}({})", args.join(", ")), &refs)?;
+    if let (Some(l), true) = (border_lod, crate::accessor::LOD_BIAS_SLOTS > 0) {
+        let n = crate::accessor::LOD_BIAS_SLOTS;
+        let test = match slot.parse::<i32>() {
+            Ok(s) if s < n => Some(format!("(nx_border & {}u) != 0u", 1u32 << s)),
+            Ok(_) => None,
+            Err(_) => Some(format!("uint({slot}) < {n}u && ((nx_border >> uint({slot})) & 1u) != 0u")),
+        };
+        if let Some(test) = test {
+            c.uses_global(Global::Border);
+            c.helper(Helper::Border);
+            let t = c.temp();
+            let sl = format!("uint({slot})");
+            c.pre.push(format!("float4 {t} = {e};"));
+            c.pre.push(format!(
+                "if ({test}) {t} += (1.0 - spvBorderCover({img}, {coord_for_lod}, {l}, spvBorderMode(nx_border_data, {sl}))) * spvBorderColor(nx_border_data, {sl});"
+            ));
+            e = c.leaf(t);
+        }
+    }
     if color_is_vector {
         let t = o.vector_type(A::FP32);
         let vec = t.count() != A::SCALAR;
@@ -509,4 +543,50 @@ fn image_store(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
     }
     let tn = type_name(ct)?;
     Ok((A::INVALID, Some(format!("{name}.write({tn}4({}), {})", elems.join(", "), coords.join(", ")))))
+}
+
+/// Texture atomics (Metal 3.1): the member functions of a read_write texture of a 32-bit integer format, each returning
+/// the value the texel held before.
+fn image_atomic(c: &mut Ctx, o: &AstOperation, tex: AstTexture) -> Res {
+    let key = tex.texture_set_and_binding();
+    let def = c.image(key)?;
+    if def.array_length != 1 {
+        unsupported!("image arrays");
+    }
+    let name = def.name.clone();
+    c.note_image(key);
+    let mut srcs = Srcs { sources: &o.sources, index: 0 };
+    let coords = image_coords(c, &mut srcs, tex)?.join(", ");
+    let ct = tex.format.component_type();
+    if !matches!(ct, A::S32 | A::U32) {
+        unsupported!("image atomics on a non-integer image");
+    }
+    let tn = type_name(ct)?;
+    let op = TextureFlags(tex.flags.0 & TextureFlags::ATOMIC_MASK.0);
+    let value = srcs.next(c, ct)?;
+    let fetch = |f: &str, operand: &str| format!("{name}.{f}({coords}, {tn}4({operand})).x");
+    let e = match op {
+        TextureFlags::MINIMUM => fetch("atomic_fetch_min", &value),
+        TextureFlags::MAXIMUM => fetch("atomic_fetch_max", &value),
+        TextureFlags::INCREMENT => fetch("atomic_fetch_add", "1"),
+        TextureFlags::DECREMENT => fetch("atomic_fetch_sub", "1"),
+        TextureFlags::BITWISE_AND => fetch("atomic_fetch_and", &value),
+        TextureFlags::BITWISE_OR => fetch("atomic_fetch_or", &value),
+        TextureFlags::BITWISE_XOR => fetch("atomic_fetch_xor", &value),
+        TextureFlags::SWAP => fetch("atomic_exchange", &value),
+        TextureFlags::CAS => {
+            // The first source is the comparator, the second the new value; the old value is the result, a weak
+            // exchange retried while it fails spuriously.
+            let desired = srcs.next(c, ct)?;
+            let r = c.temp();
+            c.pre.push(format!("{tn}4 {r};"));
+            c.pre.push(format!(
+                "do {{ {r} = {tn}4({value}); }} while (!{name}.atomic_compare_exchange_weak({coords}, &{r}, {tn}4({desired})) && {r}.x == {value});"
+            ));
+            c.deps.insert(r.clone(), 0);
+            format!("{r}.x")
+        }
+        _ => fetch("atomic_fetch_add", &value),
+    };
+    Ok((ct, Some(e)))
 }

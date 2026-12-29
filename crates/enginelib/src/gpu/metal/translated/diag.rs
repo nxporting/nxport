@@ -135,6 +135,7 @@ pub(crate) fn register_batchable(
         depth_pf,
         depth_gl,
         point_size,
+        alpha_ref: p.alpha_ref,
         blends: *blends,
         color_state: p.color_state,
         channel_mask: p.channel_mask,
@@ -142,6 +143,7 @@ pub(crate) fn register_batchable(
         blend_color: p.blend_color,
         batched: true,
         args: false,
+        borders: [0, 0],
     };
     super::batch::register(pipe, vtb, ftb, key, job);
 }

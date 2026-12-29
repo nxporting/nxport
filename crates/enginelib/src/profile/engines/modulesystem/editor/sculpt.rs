@@ -3,7 +3,8 @@
 // the brush to the loaded tiles' heights (height_edit) along the stroke, and keeps what each stroke overwrote to undo it.
 // What it is doing is shared with the panel in INPUT and OUTPUT; the edited tiles are saved into the mod with the rest.
 
-use super::height_edit::{height_at, HeightEdit, Undo};
+use super::ground_collision::GroundCollision;
+use super::height_edit::{HeightEdit, Heights, Undo};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::engines::modulesystem::terrain::tile_tree::TileTree;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -104,9 +105,12 @@ pub fn mark_saved() {
 
 /// Adds the edited tiles to `staged`, where the save puts the other changes. On the game's thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
-    let game = game();
+    let mut game = game();
     if game.edit.tiles().next().is_some() {
+        let game = &mut *game;
         super::height_save::stage(staged, project, &game.edit)?;
+        game.collision.stage(staged, project, &game.edit)?;
+        game.edit.staged();
     }
     STAGED.store(CHANGES.load(Ordering::Relaxed), Ordering::Relaxed);
     Ok(())
@@ -125,12 +129,12 @@ struct Stroke {
 #[derive(Default)]
 pub struct Game {
     pub edit: HeightEdit,
+    collision: GroundCollision,
     stroke: Option<Stroke>,
     done: Vec<Undo>,
     undos_answered: usize,
     was_on: bool,
 }
-
 
 fn game() -> std::sync::MutexGuard<'static, Game> {
     static G: std::sync::OnceLock<Mutex<Game>> = std::sync::OnceLock::new();
@@ -152,10 +156,9 @@ const SPACING: f32 = 0.1;
 const SIDES: usize = 64;
 
 /// Where the ray meets the ground the tiles hold: marched in steps of the texel spacing, then narrowed down.
-fn ground_under(tree: &TileTree, eye: [f32; 3], way: [f32; 3], far: f32) -> Option<[f32; 3]> {
+fn ground_under(heights: &Heights, high: f32, eye: [f32; 3], way: [f32; 3], far: f32) -> Option<[f32; 3]> {
     let at = |t: f32| [eye[0] + way[0] * t, eye[1] + way[1] * t, eye[2] + way[2] * t];
-    let mut spacing = height_at(tree, eye[0], eye[2])?.1;
-    let high = tree.range()?.1;
+    let mut spacing = heights.at(eye[0], eye[2])?.1;
     let (mut t, mut above) = (0.0f32, None);
     while t <= far {
         let p = at(t);
@@ -163,7 +166,7 @@ fn ground_under(tree: &TileTree, eye: [f32; 3], way: [f32; 3], far: f32) -> Opti
         if p[1] > high && way[1] >= 0.0 {
             return None;
         }
-        match height_at(tree, p[0], p[2]) {
+        match heights.at(p[0], p[2]) {
             Some((h, s)) => {
                 spacing = s;
                 if p[1] <= h {
@@ -172,13 +175,13 @@ fn ground_under(tree: &TileTree, eye: [f32; 3], way: [f32; 3], far: f32) -> Opti
                     for _ in 0..24 {
                         let mid = (lo + hi) * 0.5;
                         let m = at(mid);
-                        match height_at(tree, m[0], m[2]) {
+                        match heights.at(m[0], m[2]) {
                             Some((h, _)) if m[1] <= h => hi = mid,
                             _ => lo = mid,
                         }
                     }
                     let p = at(hi);
-                    return Some([p[0], height_at(tree, p[0], p[2])?.0, p[2]]);
+                    return Some([p[0], heights.at(p[0], p[2])?.0, p[2]]);
                 }
                 above = Some(t);
             }
@@ -190,30 +193,30 @@ fn ground_under(tree: &TileTree, eye: [f32; 3], way: [f32; 3], far: f32) -> Opti
 }
 
 /// The circle of `radius` metres around `c` on the ground.
-fn ring(tree: &TileTree, c: [f32; 3], radius: f32) -> Vec<[f32; 3]> {
+fn ring(heights: &Heights, c: [f32; 3], radius: f32) -> Vec<[f32; 3]> {
     (0..=SIDES)
         .map(|i| {
             let a = i as f32 / SIDES as f32 * std::f32::consts::TAU;
             let (x, z) = (c[0] + radius * a.cos(), c[2] + radius * a.sin());
-            [x, height_at(tree, x, z).map_or(c[1], |h| h.0), z]
+            [x, heights.at(x, z).map_or(c[1], |h| h.0), z]
         })
         .collect()
 }
 
 /// The height Flatten brings the ground to when the stroke starts at `c`: under the press, with Ctrl, else the average
 /// over the brush's circle (Blender's area plane).
-fn plane_at(tree: &TileTree, c: [f32; 3], radius: f32, under_press: bool) -> f32 {
+fn plane_at(heights: &Heights, c: [f32; 3], radius: f32, under_press: bool) -> f32 {
     if under_press {
         return c[1];
     }
-    let step = height_at(tree, c[0], c[2]).map_or(radius, |h| h.1).max(radius / 16.0);
+    let step = heights.at(c[0], c[2]).map_or(radius, |h| h.1).max(radius / 16.0);
     let (mut sum, mut n) = (0.0, 0);
     let mut z = -radius;
     while z <= radius {
         let mut x = -radius;
         while x <= radius {
             if x * x + z * z <= radius * radius {
-                if let Some((h, _)) = height_at(tree, c[0] + x, c[2] + z) {
+                if let Some((h, _)) = heights.at(c[0] + x, c[2] + z) {
                     sum += h;
                     n += 1;
                 }
@@ -225,11 +228,61 @@ fn plane_at(tree: &TileTree, c: [f32; 3], radius: f32, under_press: bool) -> f32
     if n == 0 { c[1] } else { sum / n as f32 }
 }
 
+/// The ground around a dab: for each point of a grid as fine as the texels, the mean height of the eight points next to it.
+struct Around {
+    /// The first point, their spacing, and how many there are to a side.
+    origin: [f32; 2],
+    spacing: f32,
+    side: usize,
+    mean: Vec<Option<f32>>,
+}
+
+impl Around {
+    fn new(heights: &Heights, c: [f32; 3], radius: f32, spacing: f32) -> Self {
+        // Two points past the brush: one to average, one for a point between the last two.
+        let reach = (radius / spacing).ceil() as usize + 2;
+        let side = 2 * reach + 1;
+        // On the texels, whose places are whole multiples of the spacing.
+        let origin = [c[0], c[2]].map(|v| ((v / spacing).round() - reach as f32) * spacing);
+        let ground: Vec<Option<f32>> =
+            (0..side * side).map(|i| heights.at(origin[0] + (i % side) as f32 * spacing, origin[1] + (i / side) as f32 * spacing).map(|h| h.0)).collect();
+        let mean = (0..side * side)
+            .map(|i| {
+                let (col, row) = (i % side, i / side);
+                let (mut sum, mut n) = (0.0, 0);
+                for r in row.saturating_sub(1)..(row + 2).min(side) {
+                    for k in col.saturating_sub(1)..(col + 2).min(side) {
+                        if let Some(h) = ground[r * side + k].filter(|_| (k, r) != (col, row)) {
+                            sum += h;
+                            n += 1;
+                        }
+                    }
+                }
+                (n > 0).then(|| sum / n as f32)
+            })
+            .collect();
+        Around { origin, spacing, side, mean }
+    }
+
+    /// The mean at (x, z), between the grid's points.
+    fn at(&self, x: f32, z: f32) -> Option<f32> {
+        let of = |v: f32, from: f32| ((v - from) / self.spacing).clamp(0.0, (self.side - 1) as f32);
+        let (u, v) = (of(x, self.origin[0]), of(z, self.origin[1]));
+        let (col, row) = ((u as usize).min(self.side - 2), (v as usize).min(self.side - 2));
+        let (fu, fv) = (u - col as f32, v - row as f32);
+        let point = |k: usize, r: usize| self.mean[r * self.side + k];
+        let top = point(col, row)? * (1.0 - fu) + point(col + 1, row)? * fu;
+        let bottom = point(col, row + 1)? * (1.0 - fu) + point(col + 1, row + 1)? * fu;
+        Some(top * (1.0 - fv) + bottom * fv)
+    }
+}
+
 /// One dab of the brush at `c`.
-fn dab(g: &mut Game, tree: &TileTree, c: [f32; 3], s: &Settings, brush: Brush, plane: f32, undo: &mut Undo) -> Result<usize, String> {
+fn dab(g: &mut Game, tree: &TileTree, heights: &Heights, c: [f32; 3], s: &Settings, brush: Brush, plane: f32, undo: &mut Undo) -> Result<usize, String> {
     let (low, high) = tree.range().ok_or("the terrain's height range could not be read")?;
     let r = s.radius;
-    let neighbour = height_at(tree, c[0], c[2]).map_or(1.0, |h| h.1);
+    let neighbour = heights.at(c[0], c[2]).map_or(1.0, |h| h.1);
+    let around = (brush == Brush::Smooth).then(|| Around::new(heights, c, r, neighbour));
     let shape = |x: f32, z: f32| {
         let d = ((x - c[0]).powi(2) + (z - c[2]).powi(2)).sqrt();
         (d < r).then(|| falloff(s.falloff, 1.0 - d / r) * s.strength)
@@ -241,17 +294,11 @@ fn dab(g: &mut Game, tree: &TileTree, c: [f32; 3], s: &Settings, brush: Brush, p
             Brush::Raise => now + w * r * SPACING,
             Brush::Lower => now - w * r * SPACING,
             Brush::Flatten => now + (plane - now) * w,
-            Brush::Smooth => {
-                let around: Vec<f32> = [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)]
-                    .iter()
-                    .filter_map(|(dx, dz)| height_at(tree, x + dx * neighbour, z + dz * neighbour).map(|h| h.0))
-                    .collect();
-                if around.is_empty() { now } else { now + (around.iter().sum::<f32>() / around.len() as f32 - now) * w }
-            }
+            Brush::Smooth => around.as_ref().and_then(|a| a.at(x, z)).map_or(now, |mean| now + (mean - now) * w),
         };
         h.clamp(low, high)
     };
-    g.edit.set_region_undoable([c[0] - r, c[2] - r, c[0] + r, c[2] + r], new, Some(undo))
+    g.edit.set_region([c[0] - r, c[2] - r, c[0] + r, c[2] + r], new, undo)
 }
 
 fn publish(out: Output) {
@@ -264,7 +311,7 @@ fn end_stroke(g: &mut Game) -> Result<(), String> {
     if stroke.undo.is_empty() {
         return Ok(());
     }
-    g.edit.refresh_tiles(&HeightEdit::tiles_of(&stroke.undo))?;
+    g.edit.refresh_tiles(&stroke.undo)?;
     g.done.push(stroke.undo);
     CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(())
@@ -278,6 +325,14 @@ pub fn step() {
     let mut out = output();
     out.status.clear();
     let mut run = || -> Result<(), String> {
+        let tree = TileTree::current();
+        if let Some(tree) = &tree {
+            g.edit.keep(tree)?;
+            // Once a stroke is done: its dabs come faster than the collision is made.
+            if g.stroke.is_none() {
+                g.collision.keep(&g.edit)?;
+            }
+        }
         if !input.on {
             if g.was_on {
                 g.was_on = false;
@@ -287,27 +342,27 @@ pub fn step() {
             return Ok(());
         }
         g.was_on = true;
-        let tree = TileTree::current().ok_or("No terrain is loaded.")?;
+        let tree = tree.ok_or("No terrain is loaded.")?;
         // An undo asked for while no stroke is under way.
         let asked = UNDOS.load(Ordering::Relaxed);
         if asked != g.undos_answered {
-            g.undos_answered = asked;
-            if g.stroke.is_none() {
-                if let Some(undo) = g.done.pop() {
-                    g.edit.restore(&undo)?;
-                    g.edit.refresh_tiles(&HeightEdit::tiles_of(&undo))?;
-                    CHANGES.fetch_add(1, Ordering::Relaxed);
-                }
+            let count = asked - std::mem::replace(&mut g.undos_answered, asked);
+            for _ in 0..if g.stroke.is_none() { count } else { 0 } {
+                let Some(undo) = g.done.pop() else { break };
+                g.edit.restore(&undo)?;
+                g.edit.refresh_tiles(&undo)?;
+                CHANGES.fetch_add(1, Ordering::Relaxed);
             }
         }
+        let heights = Heights::new(&tree).ok_or("the terrain's height range could not be read")?;
         if let Some((eye, way)) = input.ray {
             let far = super::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
-            out.ground = ground_under(&tree, eye, way, far);
+            out.ground = ground_under(&heights, tree.range().map_or(f32::MAX, |r| r.1), eye, way, far);
         }
         let s = input.settings;
         if let Some(c) = out.ground {
-            out.outer = ring(&tree, c, s.radius);
-            out.inner = ring(&tree, c, s.radius * s.strength);
+            out.outer = ring(&heights, c, s.radius);
+            out.inner = ring(&heights, c, s.radius * s.strength);
         } else {
             out.outer.clear();
             out.inner.clear();
@@ -325,9 +380,9 @@ pub fn step() {
                         (_, Brush::Lower, true) => Brush::Raise,
                         (_, b, _) => b,
                     };
-                    Stroke { undo: Undo::default(), last: c, plane: plane_at(&tree, c, s.radius, input.ctrl), brush }
+                    Stroke { undo: Undo::default(), last: c, plane: plane_at(&heights, c, s.radius, input.ctrl), brush }
                 });
-                let written = dab(g, &tree, c, &s, stroke.brush, stroke.plane, &mut stroke.undo);
+                let written = dab(g, &tree, &heights, c, &s, stroke.brush, stroke.plane, &mut stroke.undo);
                 stroke.last = c;
                 g.stroke = Some(stroke);
                 written?;

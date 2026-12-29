@@ -19,7 +19,7 @@
 // The cache is derived from the game's code: keep it out of version control.
 
 use crate::extract_shaders::fnv1a64;
-use crate::msl_specialize::{early_fragment_tests, specialize, uses_cbuf_limits};
+use crate::msl_specialize::{early_variant, EARLY_MARKER, specialize, uses_cbuf_limits};
 use nxport_metalshaderlib::flat_inputs::has_flat_inputs;
 use regex::Regex;
 use sass2spv::ShaderStage;
@@ -204,7 +204,7 @@ struct Output {
     stderr: String,
 }
 
-/// Runs `cmd` with captured output, killing it if its resident set exceeds `max_rss_mb` or timeout.
+/// Runs `cmd` with captured output, killing it if its resident set exceeds `max_rss_mb` or it works longer than the limit.
 fn run(cmd: Command, max_rss_mb: u64) -> Result<Output, String> {
     run_timeout(cmd, max_rss_mb, 60)
 }
@@ -218,11 +218,11 @@ impl Drop for ChildGuard {
     }
 }
 
-/// Ends process `pid` at once.
+/// Ends process `pid` at once (the leader of a group: with the processes it started).
 fn kill_pid(pid: u32) {
     #[cfg(unix)]
     unsafe {
-        libc::kill(pid as i32, libc::SIGKILL);
+        libc::kill(-(pid as i32), libc::SIGKILL);
     }
     #[cfg(windows)]
     unsafe {
@@ -240,22 +240,41 @@ fn kill_pid(pid: u32) {
     }
 }
 
-/// Resident set of process `pid` in KB (0 where it is not read: on Windows only the timeout applies).
-fn rss_kb(pid: u32) -> u64 {
+/// What the process group of `leader` uses: its resident set in KB and the processor time of its live processes. None where it is
+/// not read (on Windows only the time since the start applies).
+fn group_usage(leader: u32) -> Option<(u64, std::time::Duration)> {
     #[cfg(unix)]
     {
-        let rss = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output().ok();
-        rss.and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok()).unwrap_or(0)
+        let list = Command::new("ps").args(["-A", "-o", "pgid=,rss=,time="]).output().ok()?;
+        Some(usage_in(&String::from_utf8_lossy(&list.stdout), leader))
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        0
+        let _ = leader;
+        None
     }
+}
+
+/// `group_usage` from lines of group, resident set and time ([hours:]minutes:seconds).
+#[cfg(any(unix, test))]
+fn usage_in(list: &str, group: u32) -> (u64, std::time::Duration) {
+    let mut sum = (0, 0.0);
+    for line in list.lines() {
+        let mut fields = line.split_whitespace();
+        if fields.next().and_then(|g| g.parse().ok()) != Some(group) {
+            continue;
+        }
+        sum.0 += fields.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        sum.1 += fields.next().unwrap_or("").split(':').fold(0.0, |t, part| t * 60.0 + part.parse::<f64>().unwrap_or(0.0));
+    }
+    (sum.0, std::time::Duration::from_secs_f64(sum.1))
 }
 
 fn run_timeout(mut cmd: Command, max_rss_mb: u64, timeout_secs: u64) -> Result<Output, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
+    // A group of its own: a compiler starts processes that do its work.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -280,12 +299,13 @@ fn run_timeout(mut cmd: Command, max_rss_mb: u64, timeout_secs: u64) -> Result<O
                 if *finished {
                     return;
                 }
-                if start.elapsed().as_secs() >= timeout_secs {
+                // The time it worked: on a busy or sleeping machine it may take far longer.
+                let (kb, worked) = group_usage(pid).unwrap_or_else(|| (0, start.elapsed()));
+                if worked.as_secs() >= timeout_secs {
                     *timed_out.lock().unwrap() = true;
                     kill_pid(pid);
                     return;
                 }
-                let kb = rss_kb(pid);
                 if kb / 1024 > max_rss_mb {
                     *killed.lock().unwrap() = Some(kb / 1024);
                     kill_pid(pid);
@@ -442,7 +462,7 @@ pub fn cbuf_extents(msl: &str) -> BTreeMap<u32, usize> {
     // Only the stage's own code: the tiny-pass kernels appended after it (tiny_kernels::COMMON onwards) pass every
     // buffer whole to a copy of the body, which would read as a whole-buffer use.
     let body = &msl[m.end()..];
-    let body = [crate::tiny_kernels::MARKER, crate::batch_kernels::MARKER, crate::arg_kernels::MARKER].iter().filter_map(|m| body.find(m)).min().map_or(body, |e| &body[..e]);
+    let body = [EARLY_MARKER, crate::tiny_kernels::MARKER, crate::batch_kernels::MARKER, crate::arg_kernels::MARKER].iter().filter_map(|m| body.find(m)).min().map_or(body, |e| &body[..e]);
     for c in param.captures_iter(m.as_str()) {
         let use_re = Regex::new(&format!(r"\b{}\b", regex::escape(&c[1]))).unwrap();
         let mut top = Some(0usize);
@@ -523,11 +543,8 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         raw
     };
     let (mut text, attrs, colors, varyings) = specialize(&raw);
-    // --early-tests: honour the early-fragment-tests flag. Off by default: with it TotK's tile classification
-    // (fragment shaders marking tiles in a storage buffer) loses marks and most of the screen goes unlit.
-    if stage == ShaderStage::Fragment && crate::translation::get().early_tests && early_tests_flag(code, o.ctrl_dir.as_deref()) {
-        text = early_fragment_tests(&text); // last: earlier passes insert declarations before the entry point
-    }
+    // The early-fragment-tests variant, where the game asks for one.
+    let early = (stage == ShaderStage::Fragment && early_tests_flag(code, o.ctrl_dir.as_deref())).then(|| early_variant(&text)).flatten();
     // Compute versions of the stage for the engine's tiny-pass path: appended, the stage itself is
     // unchanged. --no-tiny-kernels: none.
     let tiny = if crate::translation::get().no_tiny_kernels {
@@ -560,6 +577,10 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
             _ => None,
         }
     };
+    // First: the other variants may be cut off the text again.
+    if let Some(k) = &early {
+        text.push_str(k);
+    }
     if let Some(k) = &tiny {
         text.push('\n');
         text.push_str(k);
@@ -606,9 +627,12 @@ fn prepare_stage(code: &Path, work: &Path, spv_dir: &Path, stage: ShaderStage, s
         cbext,
         sbro: readonly_sbuffers(&text),
         cl: uses_cbuf_limits(&text),
+        nb: text.contains("nx_border_fc"),
+        nl: text.contains("logic_op_fc"),
         fl: has_flat_inputs(&text),
         th: text.contains("nx_heaps["),
         tks: tiny.as_deref().is_some_and(crate::tiny_kernels::kernels_bind_samplers),
+        et: early.is_some(),
         tk: tiny.is_some(),
         tkl: tiny.as_deref().and_then(crate::tiny_kernels::implicit_tag),
         tkc: tiny.as_deref().is_some_and(crate::tiny_kernels::applies_clears),
@@ -642,6 +666,11 @@ pub struct StageRecord {
     pub sbro: Vec<u32>,
     #[serde(default)]
     pub cl: bool,
+    /// The stage has the sampler border emulation / the colour logic operation (index lines `nb`, `nl`).
+    #[serde(default)]
+    pub nb: bool,
+    #[serde(default)]
+    pub nl: bool,
     /// A fragment stage with flat inputs (their value comes from the primitive's provoking vertex).
     #[serde(default)]
     pub fl: bool,
@@ -651,6 +680,9 @@ pub struct StageRecord {
     /// Its tiny kernels take their samplers as parameters (tiny_kernels::kernels_bind_samplers).
     #[serde(default)]
     pub tks: bool,
+    /// Has an early-fragment-tests variant ft_<entry> (msl_specialize::early_variant).
+    #[serde(default)]
+    pub et: bool,
     #[serde(default)]
     pub tk: bool,
     #[serde(default)]
@@ -834,8 +866,17 @@ fn write_index(path: &Path, records: &[&StageRecord]) -> std::io::Result<()> {
         if r.cl {
             f.push_str("cl\n");
         }
+        if r.nb {
+            f.push_str("nb\n");
+        }
+        if r.nl {
+            f.push_str("nl\n");
+        }
         if r.fl {
             f.push_str("fl\n");
+        }
+        if r.et {
+            f.push_str("et\n");
         }
         if r.th {
             f.push_str("th\n");
@@ -1521,4 +1562,16 @@ pub fn build_ios(
         println!("    {f}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::usage_in;
+
+    #[test]
+    fn a_group_and_nothing_else() {
+        let list = "  10   100   0:01.50\n  11  9000  50:00.00\n  10    20   1:02.25\n  10     1 1:00:00.00\nx\n";
+        assert_eq!(usage_in(list, 10), (121, std::time::Duration::from_secs_f64(3663.75)));
+        assert_eq!(usage_in(list, 12), (0, std::time::Duration::ZERO));
+    }
 }

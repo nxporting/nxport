@@ -14,17 +14,23 @@ use std::collections::BTreeMap;
 const DICTIONARIES: &str = "Pack/ZsDic.pack";
 const DICTIONARY: &str = "zs.zsdic";
 
-/// The files a map file's section may have its collision in (RomFS paths, ".zs"): the loader names them by field, the
-/// section's letter and number, and a quarter of it in each direction. Used for entries whose section has no set loaded:
-/// the game has no record of the file then.
+/// The files a map file may have its collision in (RomFS paths, ".zs"), as the loader names them: for a section of a field,
+/// by the field, the section's letter and number, and a quarter of it in each direction; for any other map (a dungeon), the
+/// one of its name. Used for entries with no set loaded: the game has no record of the file then.
 fn candidates(map_file: &str) -> Vec<String> {
-    // Banc/<field>/<section>_<Static|Dynamic>.bcett.byml
-    let mut parts = map_file.trim_start_matches('/').split('/');
-    let (Some("Banc"), Some(field), Some(name)) = (parts.next(), parts.next(), parts.next()) else { return Vec::new() };
-    let Some(section) = name.split('_').next().filter(|s| s.contains('-')) else { return Vec::new() };
+    // Banc/<field>/<section>_<Static|Dynamic>.bcett.byml, Banc/<folders>/<map>_<Static|Dynamic>.bcett.byml
+    let Some((folder, name)) = map_file.trim_start_matches('/').strip_prefix("Banc/").and_then(|p| p.rsplit_once('/')) else { return Vec::new() };
+    let stem = name.split('.').next().unwrap_or(name);
+    let Some(map) = stem.strip_suffix("_Static").or_else(|| stem.strip_suffix("_Dynamic")) else { return Vec::new() };
+    let section = map.split_once('-').is_some_and(|(letter, number)| {
+        letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    if !section {
+        return vec![format!("Phive/StaticCompoundBody/{folder}/{map}.Nin_NX_NVN.bphsc.zs")];
+    }
     (0..4)
         .flat_map(|x| (0..4).map(move |z| (x, z)))
-        .map(|(x, z)| format!("Phive/StaticCompoundBody/{field}/{field}_{section}_X{x}_Z{z}.Nin_NX_NVN.bphsc.zs"))
+        .map(|(x, z)| format!("Phive/StaticCompoundBody/{folder}/{folder}_{map}_X{x}_Z{z}.Nin_NX_NVN.bphsc.zs"))
         .collect()
 }
 
@@ -49,6 +55,23 @@ fn base_of(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8]
             zstd::bulk::Decompressor::with_dictionary(dictionary).ok()?.decompress(&z, size).ok()
         })
         .filter(|f| f.len() == size)
+}
+
+/// The static compound file `path` (RomFS, ".zs") as an edit starts from it (the mod's as last made, else the game's), and the
+/// dictionary it is compressed with. None if there is none.
+pub fn source(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
+    let dictionary = dictionary()?;
+    if let Some(file) = project.saved_source(staged, path) {
+        return Ok(Some((file, dictionary)));
+    }
+    let Ok(z) = std::fs::read(project.romfs.join(path)) else { return Ok(None) };
+    let size = zstd::zstd_safe::get_frame_content_size(&z).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))?;
+    let file = zstd::bulk::Decompressor::with_dictionary(&dictionary).and_then(|mut d| d.decompress(&z, size as usize)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Some((file, dictionary)))
+}
+
+fn dictionary() -> Result<Vec<u8>, String> {
+    super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY)).flatten().ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
 }
 
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
@@ -90,9 +113,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     if sets.is_empty() && unloaded.is_empty() {
         return Ok(());
     }
-    let dictionary = super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
-        .flatten()
-        .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
+    let dictionary = dictionary()?;
     for ((base, size), path, records) in sets.into_values() {
         let mut file = base_of(staged, project, &path, &dictionary, size)
             .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
@@ -110,7 +131,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
 }
 
 /// The compressed file and what it is made from, into `staged`.
-fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
+pub fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
     staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&file, dictionary, zs_dic::LEVEL)?);
     staged.set_source(path, file);
     Ok(())
@@ -231,6 +252,16 @@ mod tests {
         let c = candidates("Banc/MainField/I-7_Static.bcett.byml");
         assert_eq!(c.len(), 16);
         assert!(c.contains(&"Phive/StaticCompoundBody/MainField/MainField_I-7_X1_Z0.Nin_NX_NVN.bphsc.zs".to_string()));
-        assert!(candidates("Banc/SmallDungeon/DgnSmall_001.bcett.byml").is_empty());
+    }
+
+    #[test]
+    fn a_dungeons_collision_file() {
+        for (map, file) in [
+            ("Banc/SmallDungeon/Dungeon001_Dynamic.bcett.byml", "SmallDungeon/Dungeon001"),
+            ("Banc/MainField/LargeDungeon/LargeDungeonWater_AllinArea_Static.bcett.byml.zs", "MainField/LargeDungeon/LargeDungeonWater_AllinArea"),
+        ] {
+            assert_eq!(candidates(map), [format!("Phive/StaticCompoundBody/{file}.Nin_NX_NVN.bphsc.zs")]);
+        }
+        assert!(candidates("Banc/Other.byml").is_empty());
     }
 }

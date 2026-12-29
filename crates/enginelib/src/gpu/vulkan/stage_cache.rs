@@ -85,12 +85,13 @@ impl Known {
         let p = &self.prep;
         let cf = p.compute_fields.map_or("-".into(), |c| c.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(","));
         let inputs = if self.inputs.is_empty() { ".".into() } else { self.inputs.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",") };
-        format!("s {:016x} {} {:016x} {} {} {} {} {cf} {inputs}", self.weak, self.size, self.full, p.hint, p.cb1, p.code_len, p.compute as u8)
+        format!("s {:016x} {} {:016x} {} {} {} {} {cf} {inputs}", self.weak, self.size, self.full, p.hint, p.cb1, p.code_len, p.compute as u8 | (p.early_tests as u8) << 1)
     }
 
     fn parse(l: &str) -> Option<Known> {
         let f: Vec<&str> = l.split_whitespace().collect();
-        let ["s", weak, size, full, hint, cb1, code_len, compute, cf, inputs] = f.as_slice() else { return None };
+        let ["s", weak, size, full, hint, cb1, code_len, flags, cf, inputs] = f.as_slice() else { return None };
+        let flags: u8 = flags.parse().ok()?;
         let compute_fields = if *cf == "-" {
             None
         } else {
@@ -101,7 +102,7 @@ impl Known {
             weak: u64::from_str_radix(weak, 16).ok()?,
             size: size.parse().ok()?,
             full: u64::from_str_radix(full, 16).ok()?,
-            prep: Prep { hint: hint.parse().ok()?, cb1: cb1.parse().ok()?, code_len: code_len.parse().ok()?, compute: *compute == "1", compute_fields },
+            prep: Prep { hint: hint.parse().ok()?, cb1: cb1.parse().ok()?, code_len: code_len.parse().ok()?, compute: flags & 1 != 0, compute_fields, early_tests: flags & 2 != 0 },
             inputs: if *inputs == "." { Vec::new() } else { inputs.split(',').filter_map(|v| v.parse().ok()).collect() },
         })
     }

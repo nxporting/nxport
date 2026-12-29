@@ -169,17 +169,26 @@ pub fn sleep_ns(ns: u64) {
                 resume: i32,
             ) -> i32;
             fn WaitForSingleObject(handle: *mut c_void, ms: u32) -> u32;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        struct Timer(*mut c_void);
+        impl Drop for Timer {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { CloseHandle(self.0) };
+                }
+            }
         }
         thread_local! {
             // One timer per thread, for the thread's lifetime.
-            static TIMER: *mut c_void = unsafe {
+            static TIMER: Timer = Timer(unsafe {
                 CreateWaitableTimerExW(
                     std::ptr::null_mut(),
                     std::ptr::null(),
                     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                     TIMER_ALL_ACCESS,
                 )
-            };
+            });
         }
         // The timer wakes up to about half a millisecond late, so it covers all but the last TIMER_SLACK and the thread
         // yields its core until the deadline. Games sleep tens of microseconds while polling for other threads' work
@@ -187,7 +196,8 @@ pub fn sleep_ns(ns: u64) {
         const TIMER_SLACK: u64 = 700_000;
         let deadline = ticks().saturating_add(ns_to_ticks(ns));
         if ns > TIMER_SLACK {
-            let timer = TIMER.with(|t| *t);
+            // None while the thread ends, its timer already closed.
+            let timer = TIMER.try_with(|t| t.0).unwrap_or(std::ptr::null_mut());
             // A negative due time is relative, in 100 ns units.
             let due = -(((ns - TIMER_SLACK) / 100).max(1) as i64);
             if timer.is_null() || unsafe { SetWaitableTimer(timer, &due, 0, std::ptr::null_mut(), std::ptr::null_mut(), 0) } == 0 {

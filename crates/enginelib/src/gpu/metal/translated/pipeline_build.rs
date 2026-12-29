@@ -16,6 +16,7 @@ impl Gfx {
         depth_pf: MTLPixelFormat,
         depth_gl: bool,
         point_size: f32,
+        alpha_ref: f32,
         blends: &[u64; 8],
         color_state: u32,
         channel_mask: u32,
@@ -23,6 +24,7 @@ impl Gfx {
         _blend_color: [f32; 4],
         batched: bool,
         args: bool,
+        borders: [u32; 2],
     ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
         let desc = pipeline_descriptor(
             &self.device,
@@ -37,12 +39,14 @@ impl Gfx {
             depth_gl,
             y_negate(),
             point_size,
+            alpha_ref,
             blends,
             color_state,
             channel_mask,
             samples,
             batched,
             args,
+            borders,
         )?;
         super::pipeline_archive::create(&self.device, &desc, &vs.entry, fs.map_or("-", |f| f.entry.as_str()))
     }

@@ -73,7 +73,8 @@ thread_local! {
         initial_fiber: std::ptr::null_mut(),
         _tail: [0; 0x140],
     });
-    pub(crate) static THREAD_TLS_VALUES: RefCell<[u64; 64]> = const { RefCell::new([0; 64]) };
+    /// Each TLS slot's value on this thread, with the slot's allocation (TLS_ALLOCATIONS) it was set in.
+    static THREAD_TLS_VALUES: RefCell<[(u64, u32); 64]> = const { RefCell::new([(0, 0); 64]) };
 }
 
 /// Snapshot the Darwin-owned TSD slots for this thread (no-op after the first call).
@@ -276,6 +277,10 @@ pub(crate) unsafe extern "C" fn is_mutex_locked_by_current_thread(mutex: *const 
 /// Each TLS slot's destructor (guest code; 0: none), run for a thread's non-null values when it exits.
 static TLS_DESTRUCTORS: [std::sync::atomic::AtomicUsize; 64] = [const { std::sync::atomic::AtomicUsize::new(0) }; 64];
 
+/// How often each slot was allocated: a value set before the slot's last allocation is not its owner's, which finds 0 on
+/// every thread.
+static TLS_ALLOCATIONS: [std::sync::atomic::AtomicU32; 64] = [const { std::sync::atomic::AtomicU32::new(0) }; 64];
+
 /// nn::os::AllocateTlsSlot: the lowest free slot (freed slots are reused), or ResultOutOfResource when all are taken.
 pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, dtor: *const ()) -> i32 {
     use std::sync::atomic::Ordering::SeqCst;
@@ -291,6 +296,7 @@ pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, dtor: *con
             Err(now) => used = now,
         }
     };
+    TLS_ALLOCATIONS[slot as usize].fetch_add(1, SeqCst);
     if !out_slot.is_null() {
         *out_slot = slot;
     }
@@ -302,16 +308,17 @@ pub(crate) unsafe extern "C" fn allocate_tls_slot(out_slot: *mut u32, dtor: *con
 }
 
 pub(crate) unsafe extern "C" fn set_tls_value(slot: u32, val: u64) {
-    if (slot as usize) < 64 {
-        THREAD_TLS_VALUES.with(|cell| {
-            cell.borrow_mut()[slot as usize] = val;
-        });
+    if let Some(n) = TLS_ALLOCATIONS.get(slot as usize) {
+        let n = n.load(std::sync::atomic::Ordering::Acquire);
+        THREAD_TLS_VALUES.with(|cell| cell.borrow_mut()[slot as usize] = (val, n));
     }
 }
 
 pub(crate) unsafe extern "C" fn get_tls_value(slot: u32) -> u64 {
-    if (slot as usize) < 64 {
-        THREAD_TLS_VALUES.with(|cell| cell.borrow()[slot as usize])
+    let Some(n) = TLS_ALLOCATIONS.get(slot as usize) else { return 0 };
+    let (val, set_in) = THREAD_TLS_VALUES.with(|cell| cell.borrow()[slot as usize]);
+    if set_in == n.load(std::sync::atomic::Ordering::Acquire) {
+        val
     } else {
         0
     }
@@ -334,7 +341,8 @@ unsafe fn run_tls_destructors(stack: (usize, usize)) {
         let mut ran = false;
         for slot in 0..64 {
             let d = TLS_DESTRUCTORS[slot].load(std::sync::atomic::Ordering::Acquire);
-            let v = THREAD_TLS_VALUES.with(|c| std::mem::take(&mut c.borrow_mut()[slot]));
+            let v = get_tls_value(slot as u32);
+            THREAD_TLS_VALUES.with(|c| c.borrow_mut()[slot] = (0, 0));
             if d != 0 && v != 0 {
                 println!("[+] HLE: TLS slot {slot} destructor {d:#x}({v:#x}) at thread exit");
                 crate::horizon::thread_stack::run(stack.0, stack.1, d, v as usize);
@@ -583,6 +591,9 @@ pub(crate) unsafe extern "C" fn destroy_thread(thread: *mut NnThreadType) {
             .unwrap_or_else(|e| e.into_inner())
             .get_or_insert_with(std::collections::HashMap::new)
             .remove(&(thread as usize));
+        // The next thread made in this object has the default core until it is given one.
+        thread_cores().lock().unwrap().remove(&(thread as usize));
+        CORES_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         (*thread).state = THREAD_STATE_NOT_INITIALIZED;
     }
 }
@@ -717,4 +728,29 @@ pub(crate) fn on_guest_main() -> bool {
         static MAIN: bool = std::thread::current().name() == Some("guest-main");
     }
     MAIN.with(|m| *m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_allocated_again_reads_zero_on_every_thread() {
+        unsafe {
+            let mut slot = 0;
+            assert_eq!(allocate_tls_slot(&mut slot, std::ptr::null()), 0);
+            set_tls_value(slot, 5);
+            assert_eq!(get_tls_value(slot), 5);
+            // Freed and allocated by another thread.
+            let again = std::thread::spawn(move || {
+                free_tls_slot(slot);
+                let mut again = 0;
+                allocate_tls_slot(&mut again, std::ptr::null());
+                again
+            });
+            assert_eq!(again.join().unwrap(), slot);
+            assert_eq!(get_tls_value(slot), 0);
+            free_tls_slot(slot);
+        }
+    }
 }
