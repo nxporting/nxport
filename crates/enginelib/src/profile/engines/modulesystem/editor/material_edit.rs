@@ -6,6 +6,7 @@
 
 use super::height_edit::{Grid, Kind, Place, TileEdit, TileUndo};
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
+use crate::profile::engines::modulesystem::terrain::material_table::{Material, MaterialTable};
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
 
 /// The material maps.
@@ -78,17 +79,29 @@ pub fn painted(texel: Texel, id: u8, t: f32) -> Texel {
     if has <= had { texel } else { [first, second, to, rest] }
 }
 
+/// Whether `id` is a material of `table`, else the error to give.
+fn known(table: &MaterialTable, id: u8) -> Result<(), String> {
+    if usize::from(id) < table.materials.len() {
+        Ok(())
+    } else {
+        Err(format!("material {id} is not in the field's table of {}", table.materials.len()))
+    }
+}
+
 impl MaterialEdit {
     /// Paints material `id` into the rectangle [x0, z0, x1, z1] (world units): at each sample the dab has the weight
-    /// `weight(x, z)` (0 to 1). See `set_with` for which samples. Returns how many texels were written.
+    /// `weight(x, z)` (0 to 1). See `set_with` for which samples. Returns how many texels were written. An error where the
+    /// field's table has no such material.
     pub fn paint(&mut self, area: [f32; 4], id: u8, weight: impl Fn(f32, f32) -> f32, undo: &mut MaterialUndo) -> Result<usize, String> {
+        let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
+        known(&MaterialTable::of_field(&field)?, id)?;
         self.set_with(area, |grid, texel| grid.changes_with(area, texel, |x, z, was| Ok(painted(was, id, weight(x, z)))), undo)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::painted;
+    use super::{known, painted, Material, MaterialTable};
 
     #[test]
     fn a_dab_of_the_first_material_lowers_the_blend() {
@@ -116,5 +129,12 @@ mod tests {
     fn a_dab_too_light_to_move_a_step_leaves_the_texel() {
         assert_eq!(painted([5, 9, 60, 0], 3, 0.001), [5, 9, 60, 0]);
         assert_eq!(painted([5, 9, 100, 0], 9, 0.001), [5, 9, 100, 0]);
+    }
+
+    #[test]
+    fn ids_outside_the_table_are_refused() {
+        let table = MaterialTable { materials: vec![Material { layer: 0, scale: [0.0; 2], color: [0.0; 3] }; 3] };
+        assert!(known(&table, 2).is_ok());
+        assert!(known(&table, 3).unwrap_err().contains("not in"));
     }
 }
