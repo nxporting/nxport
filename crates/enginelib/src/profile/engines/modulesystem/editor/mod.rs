@@ -22,6 +22,7 @@ pub mod depths_light;
 pub mod drawn_object;
 pub mod freeze;
 pub mod ground_collision;
+pub mod ground_materials;
 pub mod height_edit;
 pub mod material_edit;
 pub mod material_save;

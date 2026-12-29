@@ -4,7 +4,8 @@
 // levels above, kept when the game loads a tile again, undone from what a stroke overwrote. On the game's main thread,
 // between frames.
 
-use super::height_edit::{Grid, Kind, Place, TileEdit, TileUndo};
+use super::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
+use std::collections::HashMap;
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
 use crate::profile::engines::modulesystem::terrain::material_table::{Material, MaterialTable};
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
@@ -99,9 +100,169 @@ impl MaterialEdit {
     }
 }
 
+/// A painted tile: its texels now and as the game ships them.
+struct PaintedTile {
+    grid: Grid,
+    now: Vec<Texel>,
+    shipped: Vec<Texel>,
+}
+
+/// The tiles painted in a rectangle, and what physics material each terrain material index has.
+pub struct Painted {
+    /// The finest first.
+    tiles: Vec<PaintedTile>,
+    classes: Vec<u32>,
+}
+
+/// The material that has more of a texel.
+fn dominant(texel: Texel) -> u8 {
+    if texel[2] >= 128 { texel[1] } else { texel[0] }
+}
+
+impl Painted {
+    /// The finest tile that holds the point, and the texel nearest to it.
+    fn at(&self, x: f32, z: f32) -> Option<(&PaintedTile, usize)> {
+        let tile = self.tiles.iter().find(|t| {
+            let g = &t.grid;
+            (x - g.center[0]).abs() <= g.size * 0.5 && (z - g.center[1]).abs() <= g.size * 0.5
+        })?;
+        let g = &tile.grid;
+        let [x0, z0] = g.position(0, 0);
+        let last = (g.side() - 1) as f32;
+        let (col, row) = (((x - x0) / g.spacing()).round().clamp(0.0, last) as u32, ((z - z0) / g.spacing()).round().clamp(0.0, last) as u32);
+        Some((tile, (row * g.side() + col) as usize))
+    }
+
+    /// The physics material at the point, where it is not the one the ground was shipped with; None where no painted tile has
+    /// the point.
+    pub fn target(&self, x: f32, z: f32) -> Option<Option<u32>> {
+        let (tile, i) = self.at(x, z)?;
+        let class = |t: Texel| self.classes.get(usize::from(dominant(t))).copied();
+        let (now, was) = (class(tile.now[i])?, class(tile.shipped[i])?);
+        Some((now != was).then_some(now))
+    }
+
+    /// The spacing of the finest tile's texels.
+    pub fn spacing(&self) -> f32 {
+        self.tiles.first().map_or(f32::MAX, |t| t.grid.spacing())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tiles.is_empty()
+    }
+
+    /// Whether the physics material the paint gives is not the same all over the triangle (x, z of its corners): its border is
+    /// where the paint's is.
+    pub fn mixed(&self, corners: [[f32; 2]; 3]) -> bool {
+        let [a, b, c] = corners;
+        let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if twice == 0.0 {
+            return false;
+        }
+        let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
+        let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
+        let area = [low[0], low[1], high[0], high[1]];
+        let mut first: Option<Option<Option<u32>>> = None;
+        self.tiles.iter().filter(|t| t.grid.meets(area)).any(|t| {
+            let g = &t.grid;
+            let [from, end] = g.texels_in(area);
+            (from[1]..end[1]).any(|row| {
+                (from[0]..end[0]).any(|col| {
+                    let p = g.position(col, row);
+                    let v = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / twice;
+                    let w = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / twice;
+                    if !(v >= 0.0 && w >= 0.0 && v + w <= 1.0) {
+                        return false;
+                    }
+                    let here = self.target(p[0], p[1]);
+                    *first.get_or_insert(here) != here
+                })
+            })
+        })
+    }
+}
+
+impl MaterialEdit {
+    /// The tiles of `field` painted that have texels in the rectangle, with the texels as the game ships them (read through
+    /// `shipped`, which keeps them) and the physics material the game gives each terrain material index.
+    pub fn painted_in(&self, field: &str, area: [f32; 4], shipped: &mut HashMap<Place, Vec<Texel>>) -> Result<Painted, String> {
+        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let mut tiles: Vec<(&Place, &Edited<Texel>)> = self.tiles().filter(|(p, e)| p.0 == field && e.grid.meets(area)).collect();
+        tiles.sort_by(|a, b| a.1.grid.size.total_cmp(&b.1.grid.size));
+        let mut out = Vec::new();
+        for (place, edited) in tiles {
+            if !shipped.contains_key(place) {
+                let file = super::height_save::game_file(crate::game::romfs(), "mate", place).ok_or("a material tile of the game's was not found")?;
+                shipped.insert(place.clone(), MaterialKind::decode(&tree, &file, &edited.grid)?);
+            }
+            out.push(PaintedTile { grid: edited.grid, now: edited.texels.clone(), shipped: shipped[place].clone() });
+        }
+        let classes = if out.is_empty() { Vec::new() } else { tree.physics_materials().ok_or("the game's physics materials were not found")? };
+        Ok(Painted { tiles: out, classes })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{known, painted, Material, MaterialTable};
+    use super::{dominant, known, painted, Material, MaterialTable, Painted, PaintedTile};
+    use crate::profile::engines::modulesystem::editor::height_edit::Grid;
+
+    /// A tile of 8 m, a texel each 0.5 m, with material 5 (class 2) everywhere shipped and the left half painted 9 (class 3).
+    fn tile() -> Painted {
+        let grid = Grid { center: [4.0, 4.0], size: 8.0, inner: 16, border: 2 };
+        let shipped = vec![[5, 5, 0, 0]; 400];
+        let mut now = shipped.clone();
+        for row in 0..20 {
+            for col in 0..10 {
+                now[row * 20 + col] = [9, 5, 0, 0];
+            }
+        }
+        let mut classes = vec![0; 10];
+        classes[5] = 2;
+        classes[9] = 3;
+        Painted { tiles: vec![PaintedTile { grid, now, shipped }], classes }
+    }
+
+    #[test]
+    fn the_dominant_material_follows_the_blend() {
+        assert_eq!((dominant([5, 9, 127, 0]), dominant([5, 9, 128, 0])), (5, 9));
+    }
+
+    #[test]
+    fn the_target_is_where_the_physics_material_changed() {
+        let p = tile();
+        assert_eq!(p.target(0.5, 4.0), Some(Some(3)));
+        assert_eq!(p.target(7.0, 4.0), Some(None));
+        assert_eq!(p.target(30.0, 4.0), None);
+    }
+
+    #[test]
+    fn ground_is_split_along_the_paint_border_and_keeps_its_tags() {
+        use crate::profile::engines::modulesystem::editor::mesh_refine::Triangles;
+        let p = tile();
+        let mut ground = Triangles { vertices: vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 0.0, 8.0], [0.0, 0.0, 8.0]], triangles: vec![([0, 1, 2], 3), ([0, 2, 3], 3)] };
+        ground.refine(|t| Triangles::longest_side(t) > p.spacing() && p.mixed(t.map(|v| [v[0], v[2]])));
+        assert!(ground.triangles.len() > 2);
+        assert!(ground.triangles.iter().all(|t| t.1 == 3));
+        // None longer than a texel is left across the border; the split ones cover the square as before.
+        let area: f32 = ground.triangles.iter().map(|(t, _)| {
+            let [a, b, c] = t.map(|v| ground.vertices[v as usize]);
+            ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])).abs() / 2.0
+        }).sum();
+        assert!((area - 64.0).abs() < 1e-3);
+        for (t, _) in &ground.triangles {
+            let c = t.map(|v| ground.vertices[v as usize]);
+            assert!(!p.mixed(c.map(|v| [v[0], v[2]])) || Triangles::longest_side(c) <= p.spacing());
+        }
+    }
+
+    #[test]
+    fn a_triangle_across_the_paint_border_is_mixed() {
+        let p = tile();
+        assert!(p.mixed([[0.0, 0.0], [8.0, 0.0], [0.0, 8.0]]));
+        assert!(!p.mixed([[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]]));
+        assert!(!p.mixed([[6.0, 6.0], [7.0, 6.0], [6.0, 7.0]]));
+    }
 
     #[test]
     fn a_dab_of_the_first_material_lowers_the_blend() {

@@ -5,6 +5,7 @@
 
 use super::ground_collision::GroundCollision;
 use super::height_edit::{HeightEdit, Heights, Undo};
+use super::material_edit::MaterialEdit;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::engines::modulesystem::terrain::tile_tree::TileTree;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,11 +107,13 @@ pub fn mark_saved() {
 /// Adds the edited tiles to `staged`, where the save puts the other changes. On the game's thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
     let mut game = game();
-    if game.edit.tiles().next().is_some() {
+    if game.edit.tiles().next().is_some() || game.paint.tiles().next().is_some() {
         let game = &mut *game;
         super::height_save::stage(staged, project, &game.edit)?;
-        game.collision.stage(staged, project, &game.edit)?;
+        super::material_save::stage(staged, project, &game.paint)?;
+        game.collision.stage(staged, project, &game.edit, &game.paint)?;
         game.edit.staged();
+        game.paint.staged();
     }
     STAGED.store(CHANGES.load(Ordering::Relaxed), Ordering::Relaxed);
     Ok(())
@@ -129,6 +132,7 @@ struct Stroke {
 #[derive(Default)]
 pub struct Game {
     pub edit: HeightEdit,
+    pub paint: MaterialEdit,
     collision: GroundCollision,
     stroke: Option<Stroke>,
     done: Vec<Undo>,
@@ -328,9 +332,10 @@ pub fn step() {
         let tree = TileTree::current();
         if let Some(tree) = &tree {
             g.edit.keep(tree)?;
+            g.paint.keep(tree)?;
             // Once a stroke is done: its dabs come faster than the collision is made.
             if g.stroke.is_none() {
-                g.collision.keep(&g.edit)?;
+                g.collision.keep(&g.edit, &g.paint)?;
             }
         }
         if !input.on {

@@ -29,6 +29,14 @@ pub fn loaded_file(ext: &str, place: &Place) -> Option<Vec<u8>> {
     files.iter().find(|f| f.name.ends_with(&name)).map(|f| f.data.to_vec())
 }
 
+/// The file of a tile of the kind `ext` in the game's own RomFS at `romfs`, as shipped (not as a mod has it).
+pub fn game_file(romfs: &std::path::Path, ext: &str, place: &Place) -> Option<Vec<u8>> {
+    let (path, name) = archive_of(ext, place);
+    let archive = zstd::stream::decode_all(&std::fs::read(romfs.join(path)).ok()?[..]).ok()?;
+    let (files, _) = sarc_writer::read(&archive).ok()?;
+    files.iter().find(|f| f.name.ends_with(&name)).map(|f| f.data.to_vec())
+}
+
 /// `archive` compressed as small as zstd goes.
 fn compress(archive: &[u8]) -> Result<Vec<u8>, String> {
     let mut best: Option<Vec<u8>> = None;

@@ -1305,6 +1305,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         entry_ready: 6,
         entry_changed_byte: 1,
         entry_changed: 0x10,
+        materials: 0x70,
+        materials_count: 0x57c,
+        materials_table: 0x580,
     });
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::terrain::height_map_resource::AT.give(crate::profile::engines::modulesystem::terrain::height_map_resource::At {

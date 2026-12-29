@@ -344,22 +344,22 @@ impl Grid {
     }
 
     /// The texels to a side.
-    fn side(&self) -> u32 {
+    pub(super) fn side(&self) -> u32 {
         self.inner + 2 * self.border
     }
 
-    fn spacing(&self) -> f32 {
+    pub(super) fn spacing(&self) -> f32 {
         self.size / self.inner as f32
     }
 
     /// x and z of the point the texel at (column, row) holds.
-    fn position(&self, col: u32, row: u32) -> [f32; 2] {
+    pub(super) fn position(&self, col: u32, row: u32) -> [f32; 2] {
         let from = |center: f32, i: u32| center - self.size * 0.5 + (i as f32 - self.border as f32) * self.spacing();
         [from(self.center[0], col), from(self.center[1], row)]
     }
 
     /// The texels that can be in the rectangle: the first column and row, and those after the last.
-    fn texels_in(&self, area: [f32; 4]) -> [[u32; 2]; 2] {
+    pub(super) fn texels_in(&self, area: [f32; 4]) -> [[u32; 2]; 2] {
         let origin = self.position(0, 0);
         let of = |at: f32, from: f32| (at - from) / self.spacing();
         let end = |at: f32, from: f32| ((of(at, from).ceil() + 1.0).max(0.0) as u32).min(self.side());
@@ -370,7 +370,7 @@ impl Grid {
     }
 
     /// Whether some texel, the border's too, is in the rectangle.
-    fn meets(&self, area: [f32; 4]) -> bool {
+    pub(super) fn meets(&self, area: [f32; 4]) -> bool {
         let reach = self.size * 0.5 + self.border as f32 * self.spacing();
         (0..2).all(|k| self.center[k] - reach <= area[k + 2] && area[k] <= self.center[k] + reach)
     }

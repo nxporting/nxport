@@ -65,6 +65,15 @@ impl TileTree {
         })
     }
 
+    /// The physics material of each terrain material index: the game's own table the CPU readers of the ground index.
+    pub fn physics_materials(&self) -> Option<Vec<u32>> {
+        let at = AT.get()?;
+        let owner = read_u64(read_u64(self.0 + at.materials)?)?;
+        let count = read_u32(owner + at.materials_count)? as u64;
+        let table = read_u64(owner + at.materials_table)?;
+        (0..count).map(|i| read_u32(table + i * 8)).collect()
+    }
+
     /// The record `node` has for the resource type in `slot`: the resource, its state and so on.
     pub fn entry_of(&self, node: u64, slot: u32) -> Option<u64> {
         let at = AT.get()?;
@@ -246,6 +255,12 @@ pub struct At {
     /// The bit of the state (in which byte of it) the game sets when the tile's memory was written by the CPU.
     pub entry_changed_byte: u64,
     pub entry_changed: u8,
+    /// The tree's pointer to the holder of the materials' table (the holder's first word points to the table's owner), and in
+    /// that owner: the count of the table's entries and the table, an entry for each terrain material index of two words: the
+    /// physics material, then another.
+    pub materials: u64,
+    pub materials_count: u64,
+    pub materials_table: u64,
 }
 
 pub static AT: Given<At> = Given::new();

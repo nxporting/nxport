@@ -570,6 +570,32 @@ mod tests {
     }
 
     #[test]
+    fn shipped_grounds_keep_their_materials() {
+        use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
+        use crate::profile::libs::hknp_mesh_shape_file::{materials, shape_file_with};
+        use crate::profile::libs::phive_static_compound::ground_mesh;
+        let Some(files) = shipped() else { return };
+        let mut grounds = 0;
+        for path in &files {
+            let bytes = std::fs::read(path).unwrap();
+            let Some((at, ..)) = ground_mesh(&bytes) else { continue };
+            let part = Bphsc::parse(&bytes).unwrap().ground().unwrap().to_vec();
+            let entries = materials(&part).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let shape = HknpMeshShape::new(&bytes, at);
+            let (with, without) = (shape_file_with(&part, &shape, Some(&entries)).unwrap(), shape_file_with(&part, &shape, None).unwrap());
+            assert!(with == without, "{}: the materials are not written as read", path.display());
+            // One entry more: read back, with the rest as it was.
+            let mut more = entries.clone();
+            more.push([9; 16]);
+            let longer = shape_file_with(&part, &shape, Some(&more)).unwrap();
+            assert_eq!(materials(&longer).unwrap(), more, "{}", path.display());
+            assert!(shape_file_with(&longer, &shape, Some(&entries)).unwrap() == without, "{}: the entry is not taken back", path.display());
+            grounds += 1;
+        }
+        eprintln!("{grounds} grounds");
+    }
+
+    #[test]
     fn shipped_trees_find_their_instances() {
         let Some(files) = shipped() else { return };
         let (mut compounds, mut instances, mut contained, mut exact, mut loose) = (0, 0, 0, 0, 0.0f32);
