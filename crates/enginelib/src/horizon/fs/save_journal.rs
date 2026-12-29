@@ -4,6 +4,8 @@
 //
 // The folder has a list and the kept files. A line is added to the list, and the kept file is whole, before the change it
 // stands for is made; a commit removes the list first. So whatever is cut short, the list tells what to put back.
+//
+// What putting back replaces is not deleted: the last lot is in <mount>.taken_back beside the mount's journal.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -13,6 +15,8 @@ use std::path::{Component, Path, PathBuf};
 /// The folder in the save that holds the journals, one per mount. The game does not see it.
 pub(super) const FOLDER: &str = ".uncommitted";
 const LIST: &str = "list";
+/// The folder in a journal that what is taken back is moved to.
+const TAKEN: &str = "taken";
 
 /// The changes of one mount since its last commit.
 pub(super) struct Journal {
@@ -33,11 +37,31 @@ enum Was {
 
 impl Journal {
     /// The journal of `mount`, whose files are in `root`. Puts back what is not committed; returns how many paths that were.
+    /// A journal that cannot be put back is moved to <mount>.unread: left in place, a later run would put its old files over
+    /// what was saved since.
     pub fn open(root: &Path, mount: &str) -> io::Result<(Self, usize)> {
         let dir = root.join(FOLDER).join(mount);
-        let journal = Journal { root: root.to_path_buf(), dir, list: None, seen: HashSet::new() };
-        let n = journal.put_back()?;
-        Ok((journal, n))
+        let mut journal = Journal { root: root.to_path_buf(), dir, list: None, seen: HashSet::new() };
+        match journal.discard() {
+            Ok(n) => Ok((journal, n)),
+            Err(e) => {
+                let unread = journal.beside("unread");
+                remove(&unread)?;
+                fs::rename(&journal.dir, unread)?;
+                Err(e)
+            }
+        }
+    }
+
+    /// Puts back what is not committed; returns how many paths that were.
+    pub fn discard(&mut self) -> io::Result<usize> {
+        self.list = None;
+        self.seen.clear();
+        self.put_back()
+    }
+
+    fn beside(&self, ending: &str) -> PathBuf {
+        self.dir.with_extension(ending)
     }
 
     /// To be called before anything at `path` is made, written, resized, removed or renamed (both names of a rename).
@@ -88,11 +112,17 @@ impl Journal {
         self.clear()
     }
 
-    /// Removes the list, then the kept files.
+    /// Removes the list, then the kept files. What was taken back stays, in place of the lot before.
     fn clear(&self) -> io::Result<()> {
         match fs::remove_file(self.dir.join(LIST)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
             _ => {}
+        }
+        let taken = self.dir.join(TAKEN);
+        if taken.exists() {
+            let last = self.beside("taken_back");
+            remove(&last)?;
+            fs::rename(taken, last)?;
         }
         match fs::remove_dir_all(&self.dir) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -121,11 +151,16 @@ impl Journal {
                 Some(b'f') => Was::File,
                 _ => return Err(bad()),
             };
-            lines.push((was, head[1..].to_string(), self.root.join(name)));
+            lines.push((was, head[1..].to_string(), self.root.join(name), self.dir.join(TAKEN).join(name)));
         }
         // Folders before what was in them: all that was is listed.
         lines.sort_by_key(|l| l.2.components().count());
-        for (was, kept, path) in &lines {
+        for (was, kept, path, taken) in &lines {
+            // Taken already: this was cut short before, and what is at the path is part of the file put back.
+            if fs::symlink_metadata(path).is_ok() && fs::symlink_metadata(taken).is_err() {
+                fs::create_dir_all(taken.parent().expect("in the journal"))?;
+                fs::rename(path, taken)?;
+            }
             remove(path)?;
             match was {
                 Was::Nothing => {}
@@ -220,6 +255,36 @@ mod tests {
         assert_eq!(s.open().1, 2);
         assert_eq!(s.all(), was);
         assert_eq!(s.open().1, 0);
+    }
+
+    #[test]
+    fn what_is_taken_back_is_kept_beside() {
+        let s = Save::new("taken");
+        let (mut j, _) = s.open();
+        s.write(&mut j, "slot/a", "a2");
+        s.write(&mut j, "slot/new", "n");
+        assert_eq!(j.discard().unwrap(), 2);
+        let taken = s.0.join(FOLDER).join("save.taken_back/slot");
+        assert_eq!(fs::read_to_string(taken.join("a")).unwrap(), "a2");
+        assert_eq!(fs::read_to_string(taken.join("new")).unwrap(), "n");
+        // The journal goes on after it.
+        s.write(&mut j, "slot/a", "a3");
+        j.commit().unwrap();
+        assert_eq!(s.open().1, 0);
+        assert_eq!(s.all()["slot/a"].as_deref(), Some("a3"));
+    }
+
+    #[test]
+    fn a_journal_that_cannot_be_read_never_comes_back() {
+        let s = Save::new("unread");
+        let (mut j, _) = s.open();
+        s.write(&mut j, "slot/a", "a2");
+        drop(j);
+        fs::write(s.0.join(FOLDER).join("save").join(LIST), "?\n").unwrap();
+        assert!(Journal::open(&s.0, "save").is_err());
+        assert_eq!(s.open().1, 0);
+        assert_eq!(s.all()["slot/a"].as_deref(), Some("a2"));
+        assert!(s.0.join(FOLDER).join("save.unread/0").exists());
     }
 
     #[test]

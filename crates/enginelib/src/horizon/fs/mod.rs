@@ -153,8 +153,30 @@ pub(crate) unsafe fn register_writable_mount(kind: &str, name: *const c_char) {
 /// The journals of the mounts whose changes last only once they are committed, by mount name.
 static JOURNALS: Mutex<std::collections::BTreeMap<String, save_journal::Journal>> = Mutex::new(std::collections::BTreeMap::new());
 
+/// The name a mount's journal goes by: "save:" and "data:" are one folder and have one.
+fn journal_of(mount: &str) -> &str {
+    if mount == "data" {
+        "save"
+    } else {
+        mount
+    }
+}
+
+/// An unmount drops what the game did not commit, unless the folder is still mounted by its other name.
+fn discard_uncommitted(name: &str) {
+    if MOUNTED.lock().unwrap().iter().any(|m| journal_of(m) == journal_of(name)) {
+        return;
+    }
+    match JOURNALS.lock().unwrap().get_mut(journal_of(name)).map(|j| j.discard()) {
+        Some(Ok(n)) if n > 0 => println!("[+] Save data '{name}': unmounted with {n} changes not committed, taken back"),
+        Some(Err(e)) => println!("[!] Save data '{name}': its changes that are not committed cannot be taken back: {e}"),
+        _ => {}
+    }
+}
+
 /// Starts the journal of a mount, putting back what an earlier run changed and never committed. A mount that has one keeps it.
 fn open_journal(name: &str) {
+    let name = journal_of(name);
     let mut journals = JOURNALS.lock().unwrap();
     if journals.contains_key(name) {
         return;
@@ -175,7 +197,7 @@ fn open_journal(name: &str) {
 fn before_change(guest: &str, host: &Path) -> Result<(), i32> {
     let mount = guest.trim_start_matches('/').split(':').next().unwrap_or("");
     let mut journals = JOURNALS.lock().unwrap();
-    let Some(journal) = journals.get_mut(mount) else { return Ok(()) };
+    let Some(journal) = journals.get_mut(journal_of(mount)) else { return Ok(()) };
     journal.before_change(host).map_err(|e| {
         println!("[!] Save data: '{guest}' cannot be kept before a change: {e}");
         errno_to_result(&e)
@@ -710,7 +732,7 @@ pub unsafe extern "C" fn commit(name: *const c_char) -> i32 {
         return 0;
     }
     let name = CStr::from_ptr(name).to_string_lossy();
-    match JOURNALS.lock().unwrap().get_mut(&*name).map(|j| j.commit()) {
+    match JOURNALS.lock().unwrap().get_mut(journal_of(&name)).map(|j| j.commit()) {
         Some(Err(e)) => {
             println!("[!] Save data '{name}': commit: {e}");
             errno_to_result(&e)
@@ -736,6 +758,7 @@ pub unsafe extern "C" fn unmount(name: *const c_char) -> i32 {
     if !name.is_null() {
         let name = CStr::from_ptr(name).to_string_lossy();
         MOUNTED.lock().unwrap().retain(|n| *n != name);
+        discard_uncommitted(&name);
     }
     0
 }
