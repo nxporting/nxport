@@ -539,9 +539,20 @@ impl Ctx {
         }
         let serial = super::guard::RECORDING.load(std::sync::atomic::Ordering::Relaxed);
         let (dev, tex) = (&self.dev, &mut self.tex);
-        self.shadows.get(dev, a, len, write, serial, done, &mut |src, src_off, dst, dst_off, n| {
+        let r = self.shadows.get(dev, a, len, write, serial, done, &mut |src, src_off, dst, dst_off, n| {
             tex.record_copy(dev, src, src_off, dst, dst_off, n)
-        })
+        });
+        if !self.shadows.pending.is_empty() {
+            let copies = std::mem::take(&mut self.shadows.pending);
+            self.end_pass();
+            self.barrier();
+            for (src, src_off, dst, dst_off, n) in copies {
+                let region = vk::BufferCopy { src_offset: src_off, dst_offset: dst_off, size: n };
+                self.rec.cmd(move |d, cb| d.device.cmd_copy_buffer(cb, src, dst, &[region]));
+            }
+            self.barrier();
+        }
+        r
     }
 
     /// The device copy of vertex or index data at guest [a, a + len) (vcache.rs); None for memory GPU work writes (its

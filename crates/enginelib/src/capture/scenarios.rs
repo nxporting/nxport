@@ -1756,9 +1756,9 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             const POINTS: i32 = 0;
             const ORDER_PRIMITIVES: i32 = 0x2;
             const R32F_FORMAT: i32 = 0x0A;
-            let texture = e.texture_with(4, 1, R32F_FORMAT, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let texture = e.texture_with(8, 1, R32F_FORMAT, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
             let storage = (*(texture as *const nvn::NvnTexture)).storage;
-            std::ptr::copy_nonoverlapping([0.9f32; 4].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>().as_ptr(), storage as *mut u8, 16);
+            std::ptr::copy_nonoverlapping([0.9f32; 8].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>().as_ptr(), storage as *mut u8, 32);
             let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
             let mut code = vec![mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64), mx::ald(10, mx::VERTEX_ID, 1), mx::iscadd(11, 10, mx::ZERO, 2)];
             code.extend(mx::iadd_wide(8, 8, 11));
@@ -1775,14 +1775,19 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
             cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 1);
             cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, storage as u64, 16);
             cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, 4);
+            // The second half through a binding of its own: the fetch below spans both bindings' ranges.
+            let second: Vec<[f32; 8]> = [0.125, 0.375, 0.625, 0.875].iter().map(|&v| vtx(0.0, 0.0, 0.0, [v, 0.0, 0.0, 1.0])).collect();
+            e.vertices(&second);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, storage as u64 + 16, 16);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, 4);
             cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 0);
             cmd::hle_typed_cb_Barrier(e.cmd, ORDER_PRIMITIVES);
             let handle = e.sampled(texture);
-            for index in 0..4 {
+            for index in 0..8 {
                 let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8), mx::exit()], &[], 0xF));
                 cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
-                let x = -0.95 + index as f32 * 0.5;
-                e.draw(p, &quad_uv(x, -0.5, x + 0.45, 0.5, 0.0, 1.0));
+                let x = -0.95 + index as f32 * 0.24;
+                e.draw(p, &quad_uv(x, -0.5, x + 0.22, 0.5, 0.0, 1.0));
             }
             e.end();
             (t, vec![])
