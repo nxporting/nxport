@@ -1,9 +1,13 @@
-// The Terrain window and the mouse in the game's picture while sculpting (sculpt does the work on the game's thread): the
+// The Terrain window and the mouse in the game's picture while sculpting or painting the ground (sculpt does the work on the game's thread): the
 // brush, its radius, strength and falloff, the circle drawn on the ground under the cursor, and Blender's keys: F drags the
 // radius, Shift+F the strength (the circle's edge follows the mouse; a click or Enter keeps it, Esc or the right button puts
-// it back), Shift is the opposite brush, Ctrl flattens to the height under the press.
+// it back), Shift is the opposite brush, Ctrl flattens to the height under the press. Painting puts the material chosen on
+// the ground; Alt+click chooses the one under the cursor.
 
-use super::sculpt::{self, Brush, Falloff, Input, Settings};
+use super::browse;
+use super::ground_palette::{self, GroundMaterial};
+use super::material_edit::dominant;
+use super::sculpt::{self, Brush, Falloff, Input, Mode, Output, Settings};
 use dear_imgui_rs::{Key, MouseButton, Ui};
 
 /// The radius or the strength being dragged: what it was, and where the circle's centre is in the picture and its radius in
@@ -24,6 +28,8 @@ struct Panel {
     stroking: bool,
     /// The click that ended a drag is not a stroke.
     locked: bool,
+    /// Only the materials used in the tile under the cursor are listed.
+    nearby: bool,
 }
 
 fn panel() -> std::sync::MutexGuard<'static, Panel> {
@@ -40,12 +46,22 @@ pub fn active() -> bool {
 pub fn draw(ui: &Ui) -> bool {
     let mut p = panel();
     let out = sculpt::output();
-    ui.checkbox("Sculpt mode", &mut p.on);
-    let s = &mut p.settings;
-    ui.text("Brush");
-    for (label, brush) in [("Raise", Brush::Raise), ("Lower", Brush::Lower), ("Smooth", Brush::Smooth), ("Flatten", Brush::Flatten)] {
+    ui.checkbox("Edit terrain", &mut p.on);
+    let Panel { settings: s, nearby, .. } = &mut *p;
+    ui.text("Mode");
+    for (label, mode) in [("Sculpt", Mode::Sculpt), ("Paint", Mode::Paint)] {
         ui.same_line();
-        if ui.radio_button_bool(label, s.brush == brush) {
+        if ui.radio_button_bool(label, s.mode == mode) {
+            s.mode = mode;
+        }
+    }
+    if s.mode == Mode::Sculpt {
+        ui.text("Brush");
+    }
+    let brushes: &[_] = if s.mode == Mode::Sculpt { &BRUSHES } else { &[] };
+    for &(label, brush) in brushes {
+        ui.same_line();
+        if ui.radio_button_bool(format!("{label}##brush"), s.brush == brush) {
             s.brush = brush;
         }
     }
@@ -57,6 +73,10 @@ pub fn draw(ui: &Ui) -> bool {
         if ui.radio_button_bool(format!("{label}##falloff"), s.falloff == falloff) {
             s.falloff = falloff;
         }
+    }
+    let painting = s.mode == Mode::Paint;
+    if painting {
+        materials(ui, s, nearby, &out);
     }
     ui.separator();
     ui.text(format!("Tiles edited: {}", out.tiles));
@@ -73,9 +93,81 @@ pub fn draw(ui: &Ui) -> bool {
     if !out.status.is_empty() {
         ui.text_wrapped(&out.status);
     }
-    ui.text_disabled("Left drag paints; Shift is the opposite brush; Ctrl flattens to the height under the press.");
+    ui.text_disabled(if painting {
+        "Left drag paints; Alt+click picks the material under the cursor."
+    } else {
+        "Left drag sculpts; Shift is the opposite brush; Ctrl flattens to the height under the press."
+    });
     ui.text_disabled("The ground's collision follows when a stroke ends.");
     save
+}
+
+const BRUSHES: [(&str, Brush); 4] = [("Raise", Brush::Raise), ("Lower", Brush::Lower), ("Smooth", Brush::Smooth), ("Flatten", Brush::Flatten)];
+/// The sides of a material's picture in the grid, and beside its name.
+const PICTURE: f32 = 64.0;
+const SMALL: f32 = 24.0;
+/// The rows of pictures shown at once.
+const ROWS: f32 = 3.0;
+
+/// A material's picture, or its average colour until that is read.
+fn swatch(ui: &Ui, m: &GroundMaterial, at: [f32; 2], side: f32) {
+    let draw = ui.get_window_draw_list();
+    let end = [at[0] + side, at[1] + side];
+    match ground_palette::picture(m.layer) {
+        Some(picture) => draw.add_image(picture, at, end, [0.0, 0.0], [1.0, 1.0], [1.0, 1.0, 1.0, 1.0]),
+        None => {
+            let [r, g, b] = m.color;
+            draw.add_rect(at, end, [r, g, b, 1.0]).filled(true).build();
+        }
+    }
+}
+
+/// The material to paint with, and those of the ground under the cursor.
+fn materials(ui: &Ui, s: &mut Settings, nearby: &mut bool, out: &Output) {
+    let all = ground_palette::materials();
+    ui.text("Material");
+    for (label, only) in [("All", false), ("Used nearby", true)] {
+        ui.same_line();
+        if ui.radio_button_bool(label, *nearby == only) {
+            *nearby = only;
+        }
+    }
+    let shown: Vec<&GroundMaterial> = all.iter().filter(|m| !*nearby || out.nearby.contains(&m.id)).collect();
+    let height = ROWS * (PICTURE + ui.text_line_height_with_spacing() + 4.0);
+    ui.child_window("##ground_materials").size([0.0, height]).build(ui, || {
+        let click = browse::grid(
+            ui,
+            shown.len(),
+            PICTURE,
+            &|i| s.material == Some(shown[i].id),
+            &mut |ui, i, card| {
+                swatch(ui, shown[i], [card.min[0] + (card.size[0] - card.icon) / 2.0, card.min[1]], card.icon);
+                browse::name(ui, card, &shown[i].name, [0.92, 0.92, 0.92, 1.0]);
+            },
+            &mut |ui, i| {
+                if ui.is_item_hovered() {
+                    ui.tooltip_text(format!("{} ({})", shown[i].name, shown[i].id));
+                }
+            },
+        );
+        if let Some(click) = click {
+            s.material = Some(shown[click.index].id);
+        }
+    });
+    let row = |label: &str, id: Option<u8>, share: Option<f32>| {
+        ui.text(label);
+        let Some(m) = id.and_then(|id| all.get(usize::from(id))) else { return };
+        ui.same_line();
+        swatch(ui, m, ui.cursor_screen_pos(), SMALL);
+        ui.dummy([SMALL, SMALL]);
+        ui.same_line();
+        ui.text(share.map_or(m.name.clone(), |p| format!("{}  {:.0}%", m.name, p * 100.0)));
+    };
+    row("Painting with", s.material, None);
+    ui.text("Under the cursor");
+    let blend = out.texel.map(|t| f32::from(t[2]) / 255.0);
+    row("A", out.texel.map(|t| t[0]), blend.map(|b| 1.0 - b));
+    row("B", out.texel.map(|t| t[1]), blend);
 }
 
 const OUTER: [f32; 4] = [1.0, 1.0, 1.0, 0.9];
@@ -130,6 +222,9 @@ pub fn frame(ui: &Ui, picture: [f32; 4], hovered: bool) -> bool {
             p.locked = false;
         } else if ui.is_mouse_clicked(MouseButton::Left) && hovered && !io.key_alt() && p.drag.is_none() && !p.locked {
             p.stroking = true;
+        }
+        if p.settings.mode == Mode::Paint && hovered && io.key_alt() && ui.is_mouse_clicked(MouseButton::Left) {
+            p.settings.material = out.texel.map(dominant).or(p.settings.material);
         }
         input.settings = p.settings;
         input.down = p.stroking && p.drag.is_none() && !p.locked;

@@ -311,6 +311,37 @@ fn loaded_at<K: Kind>(tree: &TileTree, center: [f32; 2], at: (u32, u32)) -> Opti
     std::iter::once(found).chain(tree.tiles_above(&found)).find(|t| (t.level, t.index) == at).and_then(|t| K::of(tree, &t))
 }
 
+/// The finest loaded tile of the kind that holds the world point (x, z), and its texels.
+pub struct Under<T> {
+    tile: Tile,
+    texels: Texels<T>,
+    nearest: (u32, u32),
+}
+
+impl<T: Texel> Under<T> {
+    pub fn find<K: Kind<Texel = T>>(tree: &TileTree, x: f32, z: f32) -> Option<Self> {
+        let found = tree.tile_at(x, z)?;
+        let tile = std::iter::once(found).chain(tree.tiles_above(&found)).filter_map(|t| K::of(tree, &t)).max_by_key(|t| t.level)?;
+        let texels = Texels::of(&tile).ok()?;
+        let nearest = Grid::of(&tile, &texels.view).nearest(x, z);
+        Some(Under { tile, texels, nearest })
+    }
+
+    /// The texel nearest to the point.
+    pub fn texel(&self) -> T {
+        self.texels.get(self.nearest.0, self.nearest.1)
+    }
+
+    pub fn all(&self) -> Vec<T> {
+        self.texels.all()
+    }
+
+    /// The tile's depth and cell.
+    pub fn at(&self) -> (u32, u32) {
+        (self.tile.level, self.tile.index)
+    }
+}
+
 /// The place of a loaded tile.
 fn place_of(tile: &Tile) -> Result<Place, String> {
     let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
@@ -356,6 +387,13 @@ impl Grid {
     pub(super) fn position(&self, col: u32, row: u32) -> [f32; 2] {
         let from = |center: f32, i: u32| center - self.size * 0.5 + (i as f32 - self.border as f32) * self.spacing();
         [from(self.center[0], col), from(self.center[1], row)]
+    }
+
+    /// The column and row of the texel nearest to the point.
+    pub(super) fn nearest(&self, x: f32, z: f32) -> (u32, u32) {
+        let [x0, z0] = self.position(0, 0);
+        let of = |at: f32, from: f32| ((at - from) / self.spacing()).round().clamp(0.0, (self.side() - 1) as f32) as u32;
+        (of(x, x0), of(z, z0))
     }
 
     /// The texels that can be in the rectangle: the first column and row, and those after the last.

@@ -1,15 +1,22 @@
-// Sculpting the terrain with brushes, as Blender's sculpt mode does: the panel and the mouse (sculpt_panel) give the brush, its
+// Sculpting and painting the terrain with brushes, as Blender's sculpt mode does: the panel and the mouse (sculpt_panel) give the brush, its
 // settings and the ray under the cursor; on the game's thread, between frames, this finds the ground the ray meets, applies
-// the brush to the loaded tiles' heights (height_edit) along the stroke, and keeps what each stroke overwrote to undo it.
+// the brush to the loaded tiles' heights (height_edit) or materials (material_edit) along the stroke, and keeps what each stroke overwrote to undo it.
 // What it is doing is shared with the panel in INPUT and OUTPUT; the edited tiles are saved into the mod with the rest.
 
 use super::ground_collision::GroundCollision;
-use super::height_edit::{HeightEdit, Heights, Undo};
-use super::material_edit::MaterialEdit;
+use super::height_edit::{HeightEdit, Heights, Under, Undo};
+use super::material_edit::{self, MaterialEdit, MaterialKind, MaterialUndo};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::engines::modulesystem::terrain::tile_tree::TileTree;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+/// What the brush changes: the ground's shape, or its material.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Sculpt,
+    Paint,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Brush {
@@ -29,7 +36,10 @@ pub enum Falloff {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Settings {
+    pub mode: Mode,
     pub brush: Brush,
+    /// The material painted.
+    pub material: Option<u8>,
     /// Metres.
     pub radius: f32,
     /// 0 to 1: Blender's default is 0.5.
@@ -39,7 +49,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { brush: Brush::Raise, radius: 12.0, strength: 0.5, falloff: Falloff::Smooth }
+        Settings { mode: Mode::Sculpt, brush: Brush::Raise, material: None, radius: 12.0, strength: 0.5, falloff: Falloff::Smooth }
     }
 }
 
@@ -66,6 +76,9 @@ pub struct Output {
     pub ground: Option<[f32; 3]>,
     pub outer: Vec<[f32; 3]>,
     pub inner: Vec<[f32; 3]>,
+    /// While painting: the ground's texel under the cursor, and the materials used in its tile.
+    pub texel: Option<[u8; 4]>,
+    pub nearby: Arc<Vec<u8>>,
     /// The tiles edited, the strokes that can be undone, and what went wrong.
     pub tiles: usize,
     pub strokes: usize,
@@ -119,9 +132,24 @@ pub fn stage(staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
     Ok(())
 }
 
+/// What a stroke overwrote.
+enum Overwritten {
+    Heights(Undo),
+    Ground(MaterialUndo),
+}
+
+impl Overwritten {
+    fn is_empty(&self) -> bool {
+        match self {
+            Overwritten::Heights(u) => u.is_empty(),
+            Overwritten::Ground(u) => u.is_empty(),
+        }
+    }
+}
+
 /// The stroke under way.
 struct Stroke {
-    undo: Undo,
+    undo: Overwritten,
     /// Where the last dab was.
     last: [f32; 3],
     /// The height Flatten brings the ground to.
@@ -135,7 +163,9 @@ pub struct Game {
     pub paint: MaterialEdit,
     collision: GroundCollision,
     stroke: Option<Stroke>,
-    done: Vec<Undo>,
+    done: Vec<Overwritten>,
+    /// The tile `nearby` is of (its depth and cell), and the changes there were then.
+    nearby_of: Option<((u32, u32), usize)>,
     undos_answered: usize,
     was_on: bool,
 }
@@ -281,18 +311,20 @@ impl Around {
     }
 }
 
+/// The weight of a dab at `c` at the point (x, z); none outside the brush.
+fn weight(s: &Settings, c: [f32; 3], x: f32, z: f32) -> Option<f32> {
+    let d = ((x - c[0]).powi(2) + (z - c[2]).powi(2)).sqrt();
+    (d < s.radius).then(|| falloff(s.falloff, 1.0 - d / s.radius) * s.strength)
+}
+
 /// One dab of the brush at `c`.
 fn dab(g: &mut Game, tree: &TileTree, heights: &Heights, c: [f32; 3], s: &Settings, brush: Brush, plane: f32, undo: &mut Undo) -> Result<usize, String> {
     let (low, high) = tree.range().ok_or("the terrain's height range could not be read")?;
     let r = s.radius;
     let neighbour = heights.at(c[0], c[2]).map_or(1.0, |h| h.1);
     let around = (brush == Brush::Smooth).then(|| Around::new(heights, c, r, neighbour));
-    let shape = |x: f32, z: f32| {
-        let d = ((x - c[0]).powi(2) + (z - c[2]).powi(2)).sqrt();
-        (d < r).then(|| falloff(s.falloff, 1.0 - d / r) * s.strength)
-    };
     let new = |x: f32, z: f32, now: f32| {
-        let Some(w) = shape(x, z) else { return now };
+        let Some(w) = weight(s, c, x, z) else { return now };
         let h = match brush {
             // As Blender's draw brush: the offset scales with the radius, and a dab is a SPACING of it.
             Brush::Raise => now + w * r * SPACING,
@@ -315,7 +347,9 @@ fn end_stroke(g: &mut Game) -> Result<(), String> {
     if stroke.undo.is_empty() {
         return Ok(());
     }
-    g.edit.refresh_tiles(&stroke.undo)?;
+    if let Overwritten::Heights(undo) = &stroke.undo {
+        g.edit.refresh_tiles(undo)?;
+    }
     g.done.push(stroke.undo);
     CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(())
@@ -354,8 +388,13 @@ pub fn step() {
             let count = asked - std::mem::replace(&mut g.undos_answered, asked);
             for _ in 0..if g.stroke.is_none() { count } else { 0 } {
                 let Some(undo) = g.done.pop() else { break };
-                g.edit.restore(&undo)?;
-                g.edit.refresh_tiles(&undo)?;
+                match &undo {
+                    Overwritten::Heights(undo) => {
+                        g.edit.restore(undo)?;
+                        g.edit.refresh_tiles(undo)?;
+                    }
+                    Overwritten::Ground(undo) => g.paint.restore(undo)?,
+                }
                 CHANGES.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -372,7 +411,19 @@ pub fn step() {
             out.outer.clear();
             out.inner.clear();
         }
-        if !input.down {
+        out.texel = None;
+        if s.mode == Mode::Paint {
+            super::ground_palette::load(&crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?)?;
+            if let Some(under) = out.ground.and_then(|c| Under::find::<MaterialKind>(&tree, c[0], c[2])) {
+                out.texel = Some(under.texel());
+                let of = Some((under.at(), g.paint.edits()));
+                if g.nearby_of != of {
+                    g.nearby_of = of;
+                    out.nearby = Arc::new(material_edit::used(&under.all()).into_iter().collect());
+                }
+            }
+        }
+        if !input.down || (s.mode == Mode::Paint && s.material.is_none()) {
             end_stroke(g)?;
         } else if let Some(c) = out.ground {
             let moved = g.stroke.as_ref().is_none_or(|k| ((c[0] - k.last[0]).powi(2) + (c[2] - k.last[2]).powi(2)).sqrt() >= s.radius * 2.0 * SPACING);
@@ -385,9 +436,20 @@ pub fn step() {
                         (_, Brush::Lower, true) => Brush::Raise,
                         (_, b, _) => b,
                     };
-                    Stroke { undo: Undo::default(), last: c, plane: plane_at(&heights, c, s.radius, input.ctrl), brush }
+                    let undo = match s.mode {
+                        Mode::Sculpt => Overwritten::Heights(Undo::default()),
+                        Mode::Paint => Overwritten::Ground(MaterialUndo::default()),
+                    };
+                    Stroke { undo, last: c, plane: plane_at(&heights, c, s.radius, input.ctrl), brush }
                 });
-                let written = dab(g, &tree, &heights, c, &s, stroke.brush, stroke.plane, &mut stroke.undo);
+                let written = match (&mut stroke.undo, s.material) {
+                    (Overwritten::Heights(undo), _) => dab(g, &tree, &heights, c, &s, stroke.brush, stroke.plane, undo),
+                    (Overwritten::Ground(undo), Some(id)) => {
+                        let r = s.radius;
+                        g.paint.paint([c[0] - r, c[2] - r, c[0] + r, c[2] + r], id, |x, z| weight(&s, c, x, z).unwrap_or(0.0), undo)
+                    }
+                    (Overwritten::Ground(_), None) => Ok(0),
+                };
                 stroke.last = c;
                 g.stroke = Some(stroke);
                 written?;
@@ -397,7 +459,7 @@ pub fn step() {
     };
     let ran = run();
     out.status = ran.err().or_else(|| g.collision.problem().map(str::to_string)).unwrap_or_default();
-    out.tiles = g.edit.tiles().count();
+    out.tiles = g.edit.tiles().map(|t| t.0).chain(g.paint.tiles().map(|t| t.0)).collect::<std::collections::BTreeSet<_>>().len();
     out.strokes = g.done.len();
     publish(out);
 }

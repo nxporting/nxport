@@ -5,7 +5,7 @@
 // between frames.
 
 use super::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
 use crate::profile::engines::modulesystem::terrain::material_table::{Material, MaterialTable};
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
@@ -95,9 +95,15 @@ impl MaterialEdit {
     /// field's table has no such material.
     pub fn paint(&mut self, area: [f32; 4], id: u8, weight: impl Fn(f32, f32) -> f32, undo: &mut MaterialUndo) -> Result<usize, String> {
         let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
-        known(&MaterialTable::of_field(&field)?, id)?;
+        let table = MaterialTable::of_field(&field)?;
+        known(&table, id)?;
         self.set_with(area, |grid, texel| grid.changes_with(area, texel, |x, z, was| Ok(painted(was, id, weight(x, z)))), undo)
     }
+}
+
+/// The materials that show somewhere in `texels`.
+pub fn used(texels: &[Texel]) -> BTreeSet<u8> {
+    texels.iter().flat_map(|&[first, second, blend, _]| [(blend < 255).then_some(first), (blend > 0).then_some(second)]).flatten().collect()
 }
 
 /// A painted tile: its texels now and as the game ships them.
@@ -115,7 +121,7 @@ pub struct Painted {
 }
 
 /// The material that has more of a texel.
-fn dominant(texel: Texel) -> u8 {
+pub fn dominant(texel: Texel) -> u8 {
     if texel[2] >= 128 { texel[1] } else { texel[0] }
 }
 
@@ -127,9 +133,7 @@ impl Painted {
             (x - g.center[0]).abs() <= g.size * 0.5 && (z - g.center[1]).abs() <= g.size * 0.5
         })?;
         let g = &tile.grid;
-        let [x0, z0] = g.position(0, 0);
-        let last = (g.side() - 1) as f32;
-        let (col, row) = (((x - x0) / g.spacing()).round().clamp(0.0, last) as u32, ((z - z0) / g.spacing()).round().clamp(0.0, last) as u32);
+        let (col, row) = g.nearest(x, z);
         Some((tile, (row * g.side() + col) as usize))
     }
 
@@ -290,6 +294,11 @@ mod tests {
     fn a_dab_too_light_to_move_a_step_leaves_the_texel() {
         assert_eq!(painted([5, 9, 60, 0], 3, 0.001), [5, 9, 60, 0]);
         assert_eq!(painted([5, 9, 100, 0], 9, 0.001), [5, 9, 100, 0]);
+    }
+
+    #[test]
+    fn a_material_of_no_weight_is_not_used() {
+        assert_eq!(super::used(&[[5, 9, 0, 0], [7, 3, 255, 0], [1, 2, 9, 0]]).into_iter().collect::<Vec<_>>(), [1, 2, 3, 5]);
     }
 
     #[test]
