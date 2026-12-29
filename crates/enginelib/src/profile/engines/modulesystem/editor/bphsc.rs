@@ -47,15 +47,15 @@ fn bytes(addr: u64, len: usize) -> Option<Vec<u8>> {
 
 /// A static compound file (RomFS path, ".zs") as an edit starts from it: as the mod last made it, else the game's,
 /// decompressed with `dictionary` (the resource system has the loaded file in place and does not hand it out again).
-/// None unless it is `size` bytes.
-fn base_of(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], size: usize) -> Option<Vec<u8>> {
+/// None unless its sections are where the file loaded at `at`, of `size` bytes, has them.
+fn base_of(staged: &ModBuilder, project: &Project, path: &str, dictionary: &[u8], (at, size): (u64, usize)) -> Option<Vec<u8>> {
     project
         .saved_source(staged, path)
         .or_else(|| {
             let z = std::fs::read(project.romfs.join(path)).ok()?;
             zstd::bulk::Decompressor::with_dictionary(dictionary).ok()?.decompress(&z, size).ok()
         })
-        .filter(|f| f.len() == size)
+        .filter(|f| f.len() == size && Bphsc::head(f).is_some_and(|head| bytes(at, head.len()).as_deref() == Some(head)))
 }
 
 /// The static compound file `path` (RomFS, ".zs") as an edit starts from it (the mod's as last made, else the game's), and the
@@ -105,7 +105,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         let instances = set.entry_instances(index);
         let path = set.path().ok_or_else(|| format!("the game has no record of the file of entry {hash:#x}'s collision"))?;
         let path = format!("{path}.zs");
-        if base_of(staged, project, &path, &dictionary()?, file.1).is_none() {
+        if base_of(staged, project, &path, &dictionary()?, file).is_none() {
             later.push(m);
             continue;
         }
@@ -123,7 +123,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     }
     let dictionary = dictionary()?;
     for ((base, size), path, records) in sets.into_values() {
-        let mut file = base_of(staged, project, &path, &dictionary, size)
+        let mut file = base_of(staged, project, &path, &dictionary, (base, size))
             .ok_or_else(|| format!("{path}: the file the game loaded is not the one the mod or the game has"))?;
         for r in records {
             let offset = (r - base) as usize;
@@ -299,18 +299,21 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
     Ok(left)
 }
 
-/// Gives the file `path` (RomFS, ".zs") as much room in the resource size table as it had beyond the game's own, now that it is
-/// `size` bytes: the game makes the buffer it loads a file into as large as the table says (keyed by the name without ".zs"),
+/// Gives the file `path` (RomFS, ".zs") as much room beyond its size in the resource size table as the game gives its own, now
+/// that it is `size` bytes: the game makes the buffer it loads a file into as large as the table says (keyed by the name without ".zs"),
 /// and fails the load of a larger one. A file the table does not name is left as it is.
-fn raise_room(staged: &mut ModBuilder, project: &Project, path: &str, size: usize) -> Result<(), String> {
+pub fn raise_room(staged: &mut ModBuilder, project: &Project, path: &str, size: usize) -> Result<(), String> {
     let key = path.trim_end_matches(".zs");
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
     let bytes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
     let Some(have) = sizes.get(key) else { return Ok(()) };
+    // From the game's own table: the mod's may have been raised before.
+    let own = std::fs::read(project.romfs.join(&table)).and_then(|z| zstd::stream::decode_all(&z[..])).map_err(|e| format!("{table}: {e}"))?;
+    let own = resource_size_table::ResourceSizeTable::parse(&own)?.get(key).unwrap_or(have);
     let game = std::fs::read(project.romfs.join(path)).map_err(|e| format!("{path}: {e}"))?;
     let game_size = zstd::zstd_safe::get_frame_content_size(&game).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))? as u32;
-    let room = have.max((size as u32).saturating_add(have.saturating_sub(game_size)));
+    let room = have.max((size as u32).saturating_add(own.saturating_sub(game_size)));
     if room == have {
         return Ok(());
     }
@@ -366,7 +369,7 @@ fn stage_unloaded<'a>(staged: &mut ModBuilder, project: &Project, dictionary: &[
     for (path, entries) in by_file {
         let Some(Loaded { file, .. }) = loaded[&path].as_ref() else { continue };
         let (at, size) = file.loaded_file().ok_or_else(|| format!("{path} is not in memory"))?;
-        let Some(mut out) = base_of(staged, project, &path, dictionary, size) else {
+        let Some(mut out) = base_of(staged, project, &path, dictionary, (at, size)) else {
             later.extend(entries.iter().map(|(m, _)| *m));
             continue;
         };

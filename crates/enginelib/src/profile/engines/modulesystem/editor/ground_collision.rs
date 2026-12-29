@@ -224,7 +224,9 @@ impl GroundCollision {
             file.set_ground(ground)?;
             let file = file.write();
             if file != was {
+                let size = file.len();
                 bphsc::put(staged, &path, file, &dictionary)?;
+                bphsc::raise_room(staged, project, &path, size)?;
             }
         }
         Ok(())

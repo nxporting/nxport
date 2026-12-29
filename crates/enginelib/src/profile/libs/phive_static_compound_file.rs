@@ -185,6 +185,11 @@ impl Bphsc {
         Ok(Bphsc { head: file[..first].to_vec(), sections })
     }
 
+    /// The part of a file before its sections, which says where they are.
+    pub fn head(file: &[u8]) -> Option<&[u8]> {
+        file.get(..word(file.get(..OFFSETS + 4)?, OFFSETS) as usize)
+    }
+
     pub fn write(&self) -> Vec<u8> {
         let mut head = self.head.clone();
         head[OFFSETS..SIZES].fill(0);
