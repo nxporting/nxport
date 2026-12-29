@@ -2043,7 +2043,6 @@ impl State {
                 let missing = bcett::show(&project, &out, &|file, size| {
                     super::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
                 });
-                super::bphsc::show(&project, &out);
                 Ok((document, missing))
             })();
             let _ = done.send(Done::Saved(saved));
