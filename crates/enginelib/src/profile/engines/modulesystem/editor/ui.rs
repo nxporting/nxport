@@ -69,8 +69,8 @@ struct State {
     pick_from: Option<[f32; 2]>,
     /// The Visibility window's search.
     vis_filter: String,
-    /// The part of the Inspector the tree takes.
-    insp_split: f32,
+    /// What the Details window shows.
+    details: Details,
     document: Document,
     /// The Details window's.
     selected_panel: actor_panel::Panel,
@@ -127,7 +127,7 @@ impl Default for State {
             modal_click: false,
             pick_from: None,
             vis_filter: String::new(),
-            insp_split: 0.6,
+            details: Details::Selection,
             document: Document::default(),
             selected_panel: Default::default(),
             pending: None,
@@ -163,8 +163,6 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| navmesh(ui) },
         Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
-        Window { id: "ed_actor_params", title: "Actor parameters", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui, &st.document)) },
-        Window { id: "ed_map_entry", title: "Map file entry", side: Side::Right, draw: |ui, _| with(|st| properties(ui, st)) },
         Window { id: "ed_asset_view", title: "File", side: Side::Right, draw: |ui, _| with(|st| st.assets.view(ui)) },
         Window { id: "ed_fileov", title: "Replace file", side: Side::Right, draw: |ui, _| with(|st| fileoverride_panel(ui, st)) },
         Window { id: "ed_palette", title: "Add actor", side: Side::Bottom, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
@@ -181,8 +179,6 @@ static TOOLS: Tools = Tools {
                 ("ed_world", Side::Left, true),
                 ("ed_map_file", Side::Left, false),
                 ("ed_selected", Side::Right, true),
-                ("ed_actor_params", Side::Right, true),
-                ("ed_map_entry", Side::Right, false),
                 ("ed_palette", Side::Bottom, true),
                 ("ed_changes", Side::Bottom, true),
             ],
@@ -274,10 +270,38 @@ fn ai_graph_window(ui: &Ui, st: &mut State) {
 
 /// The Details window; a link's entry it selects is selected in the Outliner too.
 fn selected_window(ui: &Ui, st: &mut State) {
+    match st.details {
+        Details::Selection => {}
+        // Read only while the game has it.
+        Details::Object(id) => match objects::live_objects().iter().find(|o| o.id == id) {
+            Some(o) => {
+                ui.text(&o.label);
+                ui.separator();
+                return inspector_fields(ui, id);
+            }
+            None => st.details = Details::Selection,
+        },
+        Details::Entry => return properties(ui, st),
+    }
     let project = Project::current(&st.mod_name);
-    if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.document, &project) {
+    if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.params, &mut st.document, &project) {
         st.insp_sel = Some(id);
     }
+}
+
+/// What the Details window shows: the selection, an object of the Outliner that is not an actor, or the entry chosen in the
+/// Map file window.
+#[derive(Clone, Copy)]
+enum Details {
+    Selection,
+    Object(u64),
+    Entry,
+}
+
+/// Has the Details window show `what`, and opens it.
+fn show_details(st: &mut State, what: Details) {
+    st.details = what;
+    crate::host::workspace::open("ed_selected");
 }
 
 /// Puts the map editor's tools in the workspace.
@@ -1288,17 +1312,18 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         Some(objects::Picked::Runtime(actor)) => {
             st.document.select_runtime(actor);
             st.insp_sel = None;
-            crate::host::workspace::open("ed_selected");
+            show_details(st, Details::Selection);
         }
         Some(objects::Picked::Entry(id)) => {
             let live = objects::live_objects();
             let label = live.iter().find(|o| o.id == id).and_then(|o| o.path.last()).map_or("", |f| f.name.as_str());
             st.document.select(id, label, project);
             st.insp_sel = Some(id);
-            crate::host::workspace::open("ed_selected");
+            show_details(st, Details::Selection);
         }
         None => {
             st.document.deselect();
+            st.details = Details::Selection;
             st.insp_sel = None;
         }
     }
@@ -1310,7 +1335,7 @@ fn select_point(st: &mut State) {
     st.document.select_rail(&file, rail, Some(i));
     st.document.set_rail_handle(end);
     st.insp_sel = None;
-    crate::host::workspace::open("ed_selected");
+    show_details(st, Details::Selection);
 }
 
 /// Whether point `i` of a rail is seen where it was clicked, in a picture `height` high: nothing drawn there is in front of
@@ -1481,6 +1506,8 @@ fn outliner(ui: &Ui, st: &mut State) {
         }
         if ui.selectable_config(format!("{name}##{i}")).selected(st.selected == Some(i)).build() {
             st.selected = Some(i);
+            st.details = Details::Entry;
+            crate::host::workspace::open("ed_selected");
         }
     }
 }
@@ -1584,6 +1611,7 @@ fn changes(ui: &Ui, st: &mut State) {
         if ui.selectable_config(format!("{label}###ch{id:x}")).selected(st.insp_sel == Some(*id)).build() {
             st.insp_sel = Some(*id);
             st.document.select(*id, label, &project);
+            st.details = Details::Selection;
             crate::host::workspace::show("ed_selected");
         }
         ui.same_line();
@@ -1646,11 +1674,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
             || o.path.iter().flat_map(|f| f.known_as.iter().chain([&f.name])).any(|n| n.to_lowercase().contains(&needle))
     };
     let shown: Vec<&objects::EditorObject> = st.insp.iter().filter(named).collect();
-    let before = st.insp_sel;
-    // The selected object's fields sit under the tree, past a bar that can be dragged; an actor's are in its own window.
-    let details = st.insp.iter().any(|o| Some(o.id) == before && o.kind != "Actor" && o.kind != "Runtime");
-    let height = ui.content_region_avail()[1];
-    let tree = if details { (height * st.insp_split).max(60.0) } else { 0.0 };
+    let mut picked = None;
     // Objects a component links to another listed one are shown under it.
     let listed: std::collections::BTreeSet<u64> = shown.iter().map(|o| o.id).collect();
     let mut children: std::collections::BTreeMap<u64, Vec<&objects::EditorObject>> = std::collections::BTreeMap::new();
@@ -1658,41 +1682,31 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         children.entry(o.under.unwrap_or_default()).or_default().push(o);
     }
     let top: Vec<&objects::EditorObject> = shown.iter().copied().filter(|o| !o.under.is_some_and(|u| listed.contains(&u))).collect();
-    ui.child_window("insp_tree").size([0.0, tree]).build(ui, || {
+    ui.child_window("insp_tree").build(ui, || {
         // Rows packed close, as in a scene tree.
         let _tight = ui.push_style_var(dear_imgui_rs::StyleVar::ItemSpacing([6.0, 1.0]));
-        object_tree(ui, &top, &children, 0, !needle.is_empty(), &mut st.insp_sel)
+        object_tree(ui, &top, &children, 0, !needle.is_empty(), st.insp_sel, &mut picked)
     });
-    let selected = st.insp.iter().find(|o| Some(o.id) == st.insp_sel);
-    if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Actor") {
-        let kind = selected.path.last().map_or("", |f| f.name.as_str());
-        st.document.select(selected.id, kind, &Project::current(&st.mod_name));
-        crate::host::workspace::open("ed_selected");
-    }
-    // An actor the game spawned: selected as a click on it in the world selects it.
-    if let Some(selected) = selected.filter(|o| st.insp_sel != before && o.kind == "Runtime") {
-        st.document.select_runtime(selected.id);
-        crate::host::workspace::open("ed_selected");
-    }
-    if !details {
-        return;
-    }
-    ui.invisible_button("insp_bar", [ui.content_region_avail()[0].max(1.0), 8.0]);
-    if ui.is_item_active() && height > 0.0 {
-        st.insp_split = (st.insp_split + ui.io().mouse_delta()[1] / height).clamp(0.1, 0.9);
-    }
-    if ui.is_item_hovered() || ui.is_item_active() {
-        ui.set_mouse_cursor(Some(imgui::MouseCursor::ResizeNS));
-    }
-    ui.child_window("insp_fields").size([0.0, 0.0]).build(ui, || {
-        if let Some(id) = before {
-            inspector_fields(ui, id);
+    let Some(o) = picked else { return };
+    let (id, kind) = (o.id, o.kind);
+    st.insp_sel = Some(id);
+    let details = match kind {
+        "Actor" => {
+            st.document.select(id, o.path.last().map_or("", |f| f.name.as_str()), &Project::current(&st.mod_name));
+            Details::Selection
         }
-    });
+        // An actor the game spawned: selected as a click on it in the world selects it.
+        "Runtime" => {
+            st.document.select_runtime(id);
+            Details::Selection
+        }
+        _ => Details::Object(id),
+    };
+    show_details(st, details);
 }
 
+/// The fields of an object of the Outliner that is not an actor.
 fn inspector_fields(ui: &Ui, id: u64) {
-    ui.separator();
     for f in super::with(|b| b.fields(id)).unwrap_or_default() {
         // The game editor's label where known, with the parameter's own name after it.
         let title = match &f.label {
@@ -1759,18 +1773,19 @@ fn inspector_fields(ui: &Ui, id: u64) {
 
 /// The objects as a tree of their folders. `objs` is a run of objects sharing their first `depth` folders; `open`
 /// has them all open; `sel` is the selected object's id.
-fn object_tree(
+fn object_tree<'a>(
     ui: &Ui,
-    objs: &[&objects::EditorObject],
-    children: &std::collections::BTreeMap<u64, Vec<&objects::EditorObject>>,
+    objs: &[&'a objects::EditorObject],
+    children: &std::collections::BTreeMap<u64, Vec<&'a objects::EditorObject>>,
     depth: usize,
     open: bool,
-    sel: &mut Option<u64>,
+    sel: Option<u64>,
+    picked: &mut Option<&'a objects::EditorObject>,
 ) {
     let mut i = 0;
     while i < objs.len() {
         let Some(folder) = objs[i].path.get(depth) else {
-            object_leaf(ui, objs[i], children, &objs[i].label, sel);
+            object_leaf(ui, objs[i], children, &objs[i].label, sel, picked);
             i += 1;
             continue;
         };
@@ -1788,33 +1803,40 @@ fn object_tree(
         let node = ui.tree_node(format!("{pad}{name} ({})###{}", end - i, folder.name));
         draw_icon(ui, &folder.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
         if let Some(_node) = node {
-            object_tree(ui, &objs[i..end], children, depth + 1, open, sel);
+            object_tree(ui, &objs[i..end], children, depth + 1, open, sel, picked);
         }
         i = end;
     }
 }
 
 /// An object of the tree, and under it those linked to it (named by their kind, as they sit outside their folders).
-fn object_leaf(ui: &Ui, o: &objects::EditorObject, children: &std::collections::BTreeMap<u64, Vec<&objects::EditorObject>>, label: &str, sel: &mut Option<u64>) {
+fn object_leaf<'a>(
+    ui: &Ui,
+    o: &'a objects::EditorObject,
+    children: &std::collections::BTreeMap<u64, Vec<&'a objects::EditorObject>>,
+    label: &str,
+    sel: Option<u64>,
+    picked: &mut Option<&'a objects::EditorObject>,
+) {
     let at = ui.cursor_screen_pos();
     let text = format!("{}{label}###{:x}", icon_pad(ui, &o.icon), o.id);
     match children.get(&o.id) {
         None => {
-            if ui.selectable_config(text).selected(*sel == Some(o.id)).build() {
-                *sel = Some(o.id);
+            if ui.selectable_config(text).selected(sel == Some(o.id)).build() {
+                *picked = Some(o);
             }
             draw_icon(ui, &o.icon, at);
         }
         Some(under) => {
-            let node = ui.tree_node_config(text).open_on_arrow(true).span_avail_width(true).selected(*sel == Some(o.id)).push();
+            let node = ui.tree_node_config(text).open_on_arrow(true).span_avail_width(true).selected(sel == Some(o.id)).push();
             if ui.is_item_clicked() && !ui.is_item_toggled_open() {
-                *sel = Some(o.id);
+                *picked = Some(o);
             }
             draw_icon(ui, &o.icon, [at[0] + ui.tree_node_to_label_spacing(), at[1]]);
             if let Some(_node) = node {
                 for c in under {
                     let kind = c.path.last().map_or("", |f| f.name.as_str());
-                    object_leaf(ui, c, children, &format!("{kind}  {}", c.label), sel);
+                    object_leaf(ui, c, children, &format!("{kind}  {}", c.label), sel, picked);
                 }
             }
         }

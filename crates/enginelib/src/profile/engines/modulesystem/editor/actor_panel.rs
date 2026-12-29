@@ -1,5 +1,5 @@
-// The Details window: moves, turns and scales the selected actor, copies it, removes it, and edits its fields, links and
-// rails; or the selected rail's points.
+// The Details window: the selected actor, to copy, remove, and edit: its placement, its fields, its links and rails, the
+// parameters of its type and its logic; or the selected rail's points.
 
 use dear_imgui_rs::Ui;
 
@@ -9,6 +9,8 @@ use super::links::{self, Kind};
 use super::rails;
 use super::ui::field_widget;
 use crate::horizon::fs::mod_writer::Project;
+use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+use crate::profile::engines::modulesystem::pre_actor::PreActor;
 
 /// What the window keeps between frames: the link and the rail reference being made, and the search of the entries and
 /// rails they can name.
@@ -22,12 +24,28 @@ pub struct Panel {
 }
 
 /// Returns the object it selected, if it selected one (a link's entry, an entry naming a rail).
-pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -> Option<u64> {
+pub fn draw(ui: &Ui, panel: &mut Panel, params: &mut super::actor_params::Panel, doc: &mut Document, project: &Project) -> Option<u64> {
     if doc.selected_rail().is_some() {
         return rail(ui, doc, project);
     }
     if let Some(actor) = doc.runtime() {
-        if let Some(go) = runtime(ui, actor) {
+        let mut go = None;
+        ui.text(Actor(actor).name().unwrap_or_else(|| "Actor".to_string()));
+        if let Some(_tabs) = ui.tab_bar("details") {
+            if let Some(_tab) = ui.tab_item("Placement") {
+                runtime(ui, actor);
+            }
+            if let Some(_tab) = ui.tab_item("Properties") {
+                go = components(ui, actor);
+            }
+            if let Some(_tab) = ui.tab_item("Parameters") {
+                params.draw(ui, doc);
+            }
+            if let Some(_tab) = ui.tab_item("Logic") {
+                ai_graph_button(ui);
+            }
+        }
+        if let Some(go) = go {
             doc.select_runtime(go);
         }
         return None;
@@ -41,7 +59,9 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     let new = !item.exists_saved;
     ui.text(&item.label);
     ui.text_disabled(format!("Map file  {}", item.entry.as_ref().map_or("not found", |e| e.file.as_str())));
-    ui.text_disabled(format!("Hash  {hash:#018x}"));
+    if ui.is_item_hovered() {
+        ui.tooltip_text(format!("Hash {hash:#018x}"));
+    }
     if !item.exists_now {
         ui.text_disabled("Removed: Save takes it out of its map file.");
         return None;
@@ -62,32 +82,63 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         doc.remove(hash);
         return None;
     }
-    ui.separator();
-    let (mut t, original) = (item.now, item.original);
-    {
-        let _off = ui.begin_disabled_with_cond(actor.is_none() && !new);
-        let _width = ui.push_item_width(-90.0);
-        let mut degrees = t.rotation.map(f32::to_degrees);
-        let mut changed = ui.drag_config("Translate").speed(0.05).build_array(ui, &mut t.position);
-        if ui.drag_config("Rotate").speed(0.5).build_array(ui, &mut degrees) {
-            t.rotation = degrees.map(f32::to_radians);
-            changed = true;
-        }
-        changed |= ui.drag_config("Scale").speed(0.01).range(0.01, 100.0).build_array(ui, &mut t.scale);
-        t.scale = t.scale.map(|s| s.max(0.01));
-        if changed {
-            doc.set(hash, t, true);
-        }
-        if ui.button("Reset to original") {
-            doc.set(hash, original, false);
+    let spawned = PreActor(id).actor().filter(|_| actor.as_ref().is_some_and(|a| a.spawned));
+    let mut selected = None;
+    let Some(_tabs) = ui.tab_bar("details") else { return None };
+    if let Some(_tab) = ui.tab_item("Placement") {
+        placement(ui, doc, hash, actor.is_some() || new);
+    }
+    if let Some(_tab) = ui.tab_item("Properties") {
+        fields(ui, doc, hash);
+        if let Some(go) = spawned.and_then(|a| components(ui, a)) {
+            doc.select_runtime(go);
+            return None;
         }
     }
-    ui.separator();
-    let selected = links_section(ui, panel, doc, hash, project);
-    ui.separator();
-    rails_section(ui, panel, doc, hash);
-    ui.separator();
-    let Some((_, item)) = doc.selected() else { return selected };
+    if let Some(_tab) = ui.tab_item("Links") {
+        selected = links_section(ui, panel, doc, hash, project);
+        ui.separator();
+        rails_section(ui, panel, doc, hash);
+    }
+    if let Some(_tab) = ui.tab_item("Parameters") {
+        params.draw(ui, doc);
+    }
+    if let Some(_tab) = ui.tab_item("Logic") {
+        match spawned {
+            Some(_) => ai_graph_button(ui),
+            None => ui.text_disabled("Its AI graph can be opened while it is spawned."),
+        }
+        ui.separator();
+        selected = logic_section(ui, doc, hash).and_then(|h| doc.select_entry(h, project)).or(selected);
+    }
+    selected
+}
+
+/// Where the entry is, to edit where it can be.
+fn placement(ui: &Ui, doc: &mut Document, hash: u64, editable: bool) {
+    let Some((_, item)) = doc.selected() else { return };
+    let (mut t, original) = (item.now, item.original);
+    let _off = ui.begin_disabled_with_cond(!editable);
+    let _width = ui.push_item_width(-90.0);
+    let mut degrees = t.rotation.map(f32::to_degrees);
+    let mut changed = ui.drag_config("Translate").speed(0.05).build_array(ui, &mut t.position);
+    if ui.drag_config("Rotate").speed(0.5).build_array(ui, &mut degrees) {
+        t.rotation = degrees.map(f32::to_radians);
+        changed = true;
+    }
+    changed |= ui.drag_config("Scale").speed(0.01).range(0.01, 100.0).build_array(ui, &mut t.scale);
+    t.scale = t.scale.map(|s| s.max(0.01));
+    if changed {
+        doc.set(hash, t, true);
+    }
+    if ui.button("Revert") {
+        doc.set(hash, original, false);
+    }
+}
+
+/// The entry's own fields, to edit.
+fn fields(ui: &Ui, doc: &mut Document, hash: u64) {
+    let Some((_, item)) = doc.selected() else { return };
     let mut edited = None;
     match &item.parameters {
         Parameters::Reading(_) => ui.text_disabled("Reading its map file..."),
@@ -106,12 +157,13 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     if let Some((name, to)) = edited {
         doc.set_parameter(hash, &name, to);
     }
-    if let Some(a) = crate::profile::engines::modulesystem::pre_actor::PreActor(id).actor().filter(|_| actor.as_ref().is_some_and(|a| a.spawned)) {
-        if let Some(go) = components(ui, a) {
-            doc.select_runtime(go);
-        }
+}
+
+/// Opens the graph the selected actor runs.
+fn ai_graph_button(ui: &Ui) {
+    if ui.button("Open AI graph") {
+        crate::host::workspace::show(super::ui::AI_GRAPH);
     }
-    selected
 }
 
 /// The entry's links and the links to it from its map file: each by its kind and the entry at its other end, which a
@@ -192,8 +244,16 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
             }
         }
     }
+    go.and_then(|h| doc.select_entry(h, project))
+}
+
+/// The map logic the entry takes part in: each group's graphs, and its members, which a click selects.
+fn logic_section(ui: &Ui, doc: &Document, hash: u64) -> Option<u64> {
+    let mut go = None;
     let groups = doc.logic_groups(hash);
-    if !groups.is_empty() {
+    if groups.is_empty() {
+        ui.text_disabled("In no map logic of the map files read.");
+    } else {
         ui.text_disabled(format!("Map logic ({})", groups.len()));
         for (i, group) in groups.into_iter().enumerate() {
             let graphs = links::group_graphs(group);
@@ -222,7 +282,7 @@ fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash: u64, proj
             }
         }
     }
-    go.and_then(|h| doc.select_entry(h, project))
+    go
 }
 
 /// The rails the entry names, each by the kind of reference and the rail, which a click selects. They can be named another
@@ -402,29 +462,25 @@ fn entry_combo(ui: &Ui, label: &str, entries: &[(u64, String)], now: Option<u64>
     chosen
 }
 
-/// An actor the game spawned at run time: what it is and where, to look at (it has no map entry to edit).
-fn runtime(ui: &Ui, actor: u64) -> Option<u64> {
-    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-    let a = Actor(actor);
-    ui.text(a.name().unwrap_or_else(|| "Actor".to_string()));
+/// Where an actor the game spawned at run time is, to look at (it has no map entry to edit).
+fn runtime(ui: &Ui, actor: u64) {
     let placed = super::with(|b| b.runtime_placed(actor)).flatten();
+    let _wrap = ui.push_text_wrap_pos(0.0);
     ui.text_disabled(match placed {
         Some(p) if p.set_by_game => "Spawned by the game, and placed anew by it every frame (worn, carried, ...): move what it follows.",
         Some(_) => "Spawned by the game: not in a map file. It can be moved while the game runs; that is not saved.",
         None => "Spawned by the game: not in a map file, and not made from a placement, so it can be looked at, not edited.",
     });
-    match a.position() {
+    match Actor(actor).position() {
         Some([x, y, z]) => ui.text_disabled(format!("Position  {x:.2}, {y:.2}, {z:.2}")),
         None => ui.text_disabled("Position  unknown"),
     }
-    components(ui, actor)
 }
 
 /// The actor's components the editor knows, with their fields (shown, not edited yet), and the actors whose components
 /// hold it or are held by it (a phone whose ModelBind names its owner); a click on one the game spawned selects it.
 fn components(ui: &Ui, actor: u64) -> Option<u64> {
     use super::component_view::Value;
-    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
     super::model_panel::section(ui, actor);
     let names = super::component_view::names(actor);
     if !names.is_empty() {

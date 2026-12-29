@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use super::bcett::{self, Storage};
 use super::byml::{self, Byml};
-use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
+use crate::horizon::fs::mod_writer::{self, game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::profile::given::Given;
 use crate::profile::libs::sarc_writer;
@@ -33,6 +33,24 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+
+/// The stages made here that the running game has: the rows of the table `table` in the mods loaded, whose scene pack is the
+/// mod's and not the game's.
+pub fn made_here(table: &str) -> Vec<String> {
+    let Some(&Storage::ScenePack(before, after)) = bcett::STORAGE.get() else { return Vec::new() };
+    let romfs = crate::game::romfs();
+    let mut names = std::collections::BTreeSet::new();
+    for (_, dir) in crate::horizon::fs::mods() {
+        let Some(Ok(Byml::Array(rows))) = mod_writer::source_in(dir, table).map(|s| byml::parse(&s)) else { continue };
+        for name in rows.iter().filter_map(|r| r.get(ROW_ID).and_then(Byml::as_str)) {
+            let pack = format!("{before}{name}{after}.zs");
+            if dir.join("romfs").join(&pack).is_file() && !romfs.join(&pack).is_file() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
 
 const ROW_ID: &str = "__RowId";
 

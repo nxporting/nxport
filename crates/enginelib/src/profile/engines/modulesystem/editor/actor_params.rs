@@ -2,7 +2,7 @@
 // (ActorParam) and each of its components', each with the files it takes values from ($parent), editable; Save writes
 // the changed files into that pack in the project.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Mutex;
 
@@ -60,24 +60,34 @@ pub struct Params {
     pub physics: Option<Physics>,
 }
 
+impl Params {
+    /// The files with unsaved changes.
+    fn edited(&self) -> impl Iterator<Item = &ParamFile> {
+        self.actor.iter().chain(self.components.iter().flat_map(|(_, _, f)| f.iter())).filter(|f| f.edited)
+    }
+}
+
 #[derive(Default)]
 pub struct Panel {
     /// The selection the window shows (map entry hash or runtime actor).
     shown: Option<u64>,
     asked: Option<Receiver<Result<Params, String>>>,
     params: Option<Result<Params, String>>,
+    /// The other actor types with unsaved changes, by their pack.
+    kept: BTreeMap<String, Params>,
 }
 
 impl Panel {
     /// The changed files: (pack, file path, what it holds now), for Save.
     pub fn changed(&self) -> Vec<(String, String, Byml)> {
-        let Some(Ok(p)) = &self.params else { return Vec::new() };
-        let files = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter()));
-        files.filter(|f| f.edited).filter_map(|f| Some((p.pack.clone(), f.path.clone(), f.doc.as_ref().ok()?.clone()))).collect()
+        let shown = self.params.iter().flatten();
+        let of = |p: &Params| p.edited().filter_map(|f| Some((p.pack.clone(), f.path.clone(), f.doc.as_ref().ok()?.clone()))).collect::<Vec<_>>();
+        shown.chain(self.kept.values()).flat_map(of).collect()
     }
 
     /// Save took the changes.
     pub fn saved(&mut self) {
+        self.kept.clear();
         if let Some(Ok(p)) = &mut self.params {
             for f in p.actor.iter_mut().chain(p.components.iter_mut().flat_map(|(_, _, f)| f.iter_mut())) {
                 f.edited = false;
@@ -88,14 +98,16 @@ impl Panel {
     pub fn draw(&mut self, ui: &Ui, doc: &Document) {
         let selection = doc.selected().map(|(hash, item)| (hash, Source::Entry(item.id))).or_else(|| doc.runtime().map(|a| (a, Source::Actor(a))));
         let key = selection.as_ref().map(|(k, _)| *k);
-        // A change of selection reads the other actor type, unless this one has unsaved changes.
-        if key.is_some() && key != self.shown && self.changed().is_empty() {
+        // A change of selection reads the other actor type; the unsaved changes to this one are kept.
+        if key.is_some() && key != self.shown {
             self.shown = key;
-            self.params = None;
+            if let Some(Ok(p)) = self.params.take().filter(|p| p.as_ref().is_ok_and(|p| p.edited().next().is_some())) {
+                self.kept.insert(p.pack.clone(), p);
+            }
             self.asked = selection.map(|(_, s)| read(s));
         }
         if let Some(got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
-            self.params = Some(got);
+            self.params = Some(got.map(|p| self.kept.remove(&p.pack).unwrap_or(p)));
             self.asked = None;
         }
         if self.asked.is_some() {
@@ -113,7 +125,7 @@ impl Panel {
                 return;
             }
         };
-        let unsaved = p.actor.iter().chain(p.components.iter().flat_map(|(_, _, f)| f.iter())).filter(|f| f.edited).count();
+        let unsaved = p.edited().count();
         ui.text(&p.name);
         ui.text_disabled(&p.pack);
         if param_registry::ParamFile::can_read_again() {

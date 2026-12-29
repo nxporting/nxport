@@ -445,6 +445,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         turf_war: 0,
         walk_time: 3600,
         stages: &["Vss_Yunohana", "Vss_District00", "Vss_Yagara", "Vss_Temple00", "Vss_Scrap00", "Vss_Kaisou03", "Vss_Upland03", "Vss_Carousel"],
+        stage_table: "RSDB/VersusSceneInfo.Product.100.rstbl.byml",
     });
     // A scene's files for a stage saved under a new name: its parameter file in the scene pack (whose StartupMap names the
     // map file), and the RSDB tables that have a row per scene (a versus stage's id and place in the list are numbered).

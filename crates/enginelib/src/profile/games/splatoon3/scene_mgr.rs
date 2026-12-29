@@ -31,15 +31,25 @@ pub struct At {
     pub walk_single: u32,
     pub turf_war: u32,
     pub walk_time: u32,
-    /// The versus stages' scene names.
+    /// The versus stages' scene names, and the table with a row for each (RomFS path, without ".zs").
     pub stages: &'static [&'static str],
+    pub stage_table: &'static str,
 }
 
 pub static AT: Given<At> = Given::new();
 
-/// The versus stages a walk-through can load.
+/// The versus stages a walk-through can load: the game's, then those made in the editor.
 pub fn stages() -> &'static [&'static str] {
-    AT.get().map_or(&[], |a| a.stages)
+    static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let Some(a) = AT.get() else { return &[] };
+    // Not known yet while the game's profile is being set up.
+    if crate::profile::engines::modulesystem::editor::bcett::STORAGE.get().is_none() {
+        return a.stages;
+    }
+    ALL.get_or_init(|| {
+        let made = crate::profile::engines::modulesystem::editor::new_stage::made_here(a.stage_table);
+        a.stages.iter().copied().chain(made.into_iter().map(|n| &*n.leak())).collect()
+    })
 }
 
 /// Walks the versus stage `scene` alone, as the Plaza's Recon does. On the game's thread. False if a change is under way
