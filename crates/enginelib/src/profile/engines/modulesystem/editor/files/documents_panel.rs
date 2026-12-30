@@ -11,7 +11,7 @@ use crate::profile::libs::agl::{texture_data::TextureFile, utl::texture_data_png
 use crate::profile::libs::lms::message::{self as msbt, Msbt};
 
 use crate::profile::libs::byaml::byml::Byml;
-use super::documents::{Content, Document, Documents, Form, Key};
+use crate::profile::engines::modulesystem::editor::files::documents::{Content, Document, Documents, Form, Key};
 use crate::profile::libs::byaml::message::dynamic_widget;
 
 const EXPORT: &str = "editor_export";

@@ -265,10 +265,10 @@ fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, St
 /// Adds a changed file to `staged`, in its place. On the game's main thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project, change: &Change) -> Result<(), String> {
     let Key { archive, path } = &change.key;
-    if super::assets::Kind::of(path) == super::assets::Kind::Map {
+    if crate::profile::engines::modulesystem::editor::files::assets::Kind::of(path) == crate::profile::engines::modulesystem::editor::files::assets::Kind::Map {
         return crate::profile::engines::modulesystem::engine::banc::bcett::stage(staged, project, path, &byml::parse(&change.bytes)?);
     }
-    super::asset_save::stage_bytes(staged, project, archive.as_deref(), path, change.bytes.clone())
+    crate::profile::engines::modulesystem::editor::files::asset_save::stage_bytes(staged, project, archive.as_deref(), path, change.bytes.clone())
 }
 
 #[cfg(test)]

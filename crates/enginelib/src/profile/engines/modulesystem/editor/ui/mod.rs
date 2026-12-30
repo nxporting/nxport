@@ -14,12 +14,12 @@ use imgui::{Key, MouseButton, TabItemFlags, Ui};
 use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
 use super::actor_panel;
-use super::changes_panel;
+use crate::profile::engines::modulesystem::editor::changes::changes_panel;
 use super::objects::{self, FieldValue};
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};
-use super::journal::Journal;
+use crate::profile::engines::modulesystem::editor::changes::journal::Journal;
 use crate::profile::libs::byaml::byml::Byml;
 use crate::horizon::fs::mod_writer::{self, ModBuilder, Project, DEFAULT_MOD};
 
@@ -110,11 +110,11 @@ struct State {
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
     env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
     /// The Files window.
-    assets: super::assets_panel::Panel,
-    documents: super::documents::Documents,
-    documents_panel: super::documents_panel::Panel,
+    assets: crate::profile::engines::modulesystem::editor::files::assets_panel::Panel,
+    documents: crate::profile::engines::modulesystem::editor::files::documents::Documents,
+    documents_panel: crate::profile::engines::modulesystem::editor::files::documents_panel::Panel,
     /// The documents' changes a save on its way writes.
-    saving_documents: Vec<super::documents::Change>,
+    saving_documents: Vec<crate::profile::engines::modulesystem::editor::files::documents::Change>,
     /// The actors' parameter files being saved, as they are written.
     saving_params: Vec<(String, String, Byml)>,
     /// The Add actor window.
@@ -422,7 +422,7 @@ fn rails_loaded(rails: &[crate::profile::libs::byaml::byml::Byml]) -> bool {
 }
 
 fn assets(ui: &Ui, st: &mut State) {
-    use super::assets_panel::Ask;
+    use crate::profile::engines::modulesystem::editor::files::assets_panel::Ask;
     match st.assets.draw(ui) {
         Some(Ask::OpenMap(path)) => {
             st.path = path;
@@ -439,7 +439,7 @@ fn assets(ui: &Ui, st: &mut State) {
     }
 }
 
-fn open_document(st: &mut State, key: super::documents::Key, form: Option<super::documents::Form>) {
+fn open_document(st: &mut State, key: crate::profile::engines::modulesystem::editor::files::documents::Key, form: Option<crate::profile::engines::modulesystem::editor::files::documents::Form>) {
     st.documents.open(key, form, &st.out, Project::current(&st.mod_name));
     crate::host::workspace::show("ed_asset_view");
 }
@@ -475,13 +475,13 @@ fn changes(ui: &Ui, st: &mut State) {
             Err(Some(why)) => st.status = why,
             Err(None) => st.take_out(move |project, out, placed| {
                 saved.iter().try_for_each(|c| {
-                    let placed = placed(c.hash).or((!matches!(c.what, super::mod_changes::What::Moved | super::mod_changes::What::Added)).then_some(transform::IDENTITY));
+                    let placed = placed(c.hash).or((!matches!(c.what, crate::profile::engines::modulesystem::editor::changes::mod_changes::What::Moved | crate::profile::engines::modulesystem::editor::changes::mod_changes::What::Added)).then_some(transform::IDENTITY));
                     let placed = placed.ok_or("go to where it is first: its map file is placed when it is loaded")?;
-                    super::mod_changes::revert_entry(project, out, c, &placed)
+                    crate::profile::engines::modulesystem::editor::changes::mod_changes::revert_entry(project, out, c, &placed)
                 })
             }),
         },
-        Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| super::mod_changes::revert_file(project, out, &file)),
+        Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| crate::profile::engines::modulesystem::editor::changes::mod_changes::revert_file(project, out, &file)),
     }
 }
 

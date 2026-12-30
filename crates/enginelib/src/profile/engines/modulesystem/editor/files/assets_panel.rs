@@ -3,9 +3,9 @@
 // opens in the Outliner, an actor's parameters in the Actor window, any other file in the Documents window, and each of them
 // there as a more general form of file too. Packs and other archives are folders of the files they hold.
 
-use super::assets::{self, Asset, Kind};
+use crate::profile::engines::modulesystem::editor::files::assets::{self, Asset, Kind};
 use crate::host::ui::cards;
-use super::documents::{Form, Key};
+use crate::profile::engines::modulesystem::editor::files::documents::{Form, Key};
 use dear_imgui_rs::{StyleColor, Ui};
 use std::collections::HashMap;
 use std::sync::Arc as Rc;
@@ -403,7 +403,7 @@ impl Panel {
             &|i| chosen.as_deref() == Some(items[i].path.as_str()) && !items[i].folder,
             &mut |ui, i, card| {
                 let it = &items[i];
-                super::kind_icon::kind_icon(ui, card.min, card.icon, it.kind);
+                crate::profile::engines::modulesystem::editor::files::kind_icon::kind_icon(ui, card.min, card.icon, it.kind);
                 if it.changed {
                     cards::changed_mark(ui, card);
                 }
@@ -555,7 +555,7 @@ fn open(path: &str, archive: Option<&str>, kind: Kind, form: Option<Form>) -> Op
         // A map file is read and saved by its scene, wherever it lies.
         Some(a) if kind != Kind::Map => Key { archive: Some(a.to_string()), path: path.to_string() },
         _ if kind == Kind::Map => Key { archive: None, path: path.to_string() },
-        _ => super::documents_panel::find(path)?,
+        _ => crate::profile::engines::modulesystem::editor::files::documents_panel::find(path)?,
     };
     Some(Ask::Open(key, form))
 }

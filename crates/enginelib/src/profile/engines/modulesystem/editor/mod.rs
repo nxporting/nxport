@@ -4,21 +4,17 @@
 // windows (ui, host/workspace). What it does with one of the engine's classes is with that class. Each game's profile gives
 // the addresses (`Addrs`).
 
-pub mod asset_save;
 pub mod debug_draw;
 pub mod depths_light;
-pub mod documents;
+pub mod files;
 pub mod reset;
 pub mod main_view;
-pub mod assets;
 pub mod objects;
 pub mod new_stage;
 pub mod picking;
 pub mod session;
 pub mod systems;
 pub mod test_run;
-mod tool_icon;
-pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -26,22 +22,11 @@ pub mod ui;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod actor_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod documents_panel;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod assets_panel;
-mod kind_icon;
+pub mod changes;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod gizmo;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod journal;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-pub mod mod_changes;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod changes_panel;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod mod_problems;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
 
@@ -306,7 +291,7 @@ impl ModuleSystemEditor {
                         (view, way)
                     }
                 };
-                let at = world_ray::along(&view, way)?.point;
+                let at = crate::profile::engines::modulesystem::engine::physics::world_ray::along(&view, way)?.point;
                 Ok((at, banc_module::map_file_near(at)?))
             })();
             let _ = reply.send(answer);

@@ -1,6 +1,6 @@
 // The pictures drawn for folders and files, by kind.
 
-use super::assets::Kind;
+use crate::profile::engines::modulesystem::editor::files::assets::Kind;
 use dear_imgui_rs::Ui;
 
 /// The colour and the short tag a kind of file is drawn with.

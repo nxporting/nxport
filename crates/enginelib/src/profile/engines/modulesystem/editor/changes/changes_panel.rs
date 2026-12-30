@@ -7,8 +7,8 @@ use std::sync::mpsc::{channel, Receiver};
 use dear_imgui_rs::Ui;
 
 use crate::profile::libs::byaml::byml::Byml;
-use super::document::{self, Document};
-use super::mod_changes::{self, Changes, EntryChange, FileChange, Kind, RailChange, What};
+use crate::profile::engines::modulesystem::editor::document::{self, Document};
+use crate::profile::engines::modulesystem::editor::changes::mod_changes::{self, Changes, EntryChange, FileChange, Kind, RailChange, What};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// What was clicked, for the editor to do.

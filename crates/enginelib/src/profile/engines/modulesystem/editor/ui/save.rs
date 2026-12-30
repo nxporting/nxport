@@ -181,10 +181,10 @@ impl State {
                     bcett::stage(&mut out, &project, file, doc)?;
                 }
                 for change in &documents {
-                    super::super::documents::stage(&mut out, &project, change)?;
+                    crate::profile::engines::modulesystem::editor::files::documents::stage(&mut out, &project, change)?;
                 }
                 for (pack, file, doc) in &params {
-                    super::super::asset_save::stage_in(&mut out, &project, pack, file, doc)?;
+                    crate::profile::engines::modulesystem::editor::files::asset_save::stage_in(&mut out, &project, pack, file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;

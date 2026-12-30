@@ -35,7 +35,7 @@ pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&
         let archive_zs = format!("{archive}.zs");
         let was = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &archive_zs).ok_or_else(|| format!("{archive_zs} not found"))?;
         let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
-        if super::documents::ships_plain(project, archive) {
+        if crate::profile::engines::modulesystem::editor::files::documents::ships_plain(project, archive) {
             staged.set(format!("romfs/{archive}"), now.clone());
         } else {
             let dictionary = if archive.ends_with(".pack") { PACK_DICTIONARY } else { FILE_DICTIONARY };
@@ -47,7 +47,7 @@ pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&
         }
         // Other archives may hold a file of this path too: only the archive is what was saved.
         staged.set_source(&archive_zs, now);
-    } else if super::documents::ships_plain(project, file) {
+    } else if crate::profile::engines::modulesystem::editor::files::documents::ships_plain(project, file) {
         let was = std::fs::metadata(project.romfs.join(file)).map_or(0, |m| m.len() as usize);
         if let Some(given) = sizes.get(file) {
             sizes.set(file, given + source.len().saturating_sub(was) as u32);

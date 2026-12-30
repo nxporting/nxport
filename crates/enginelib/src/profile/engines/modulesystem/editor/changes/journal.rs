@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::document::Document;
+use crate::profile::engines::modulesystem::editor::document::Document;
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::horizon::fs::mod_writer::Project;
 

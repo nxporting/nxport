@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
 use crate::profile::libs::byaml::byml::{self, Byml};
-use super::document::{remove_entry, NOT_FIELDS};
+use crate::profile::engines::modulesystem::editor::document::{remove_entry, NOT_FIELDS};
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::rails;
@@ -82,7 +82,7 @@ pub struct Changes {
     pub entries: Vec<EntryChange>,
     pub files: Vec<FileChange>,
     /// What would not work.
-    pub problems: Vec<super::mod_problems::Problem>,
+    pub problems: Vec<crate::profile::engines::modulesystem::editor::changes::mod_problems::Problem>,
 }
 
 /// What the mod at `project` changes. Reads files only; on any thread.
@@ -111,9 +111,9 @@ pub fn read_with(project: &Project, staged: &ModBuilder, shipped: &dyn Fn(&str) 
         let removed = removed_in_area(file, &docs);
         changes.entries.extend(diff(file, shipped.as_ref(), mine, &removed));
     }
-    changes.problems = super::mod_problems::of_maps(&docs, &|file| shipped(file).ok().flatten());
+    changes.problems = crate::profile::engines::modulesystem::editor::changes::mod_problems::of_maps(&docs, &|file| shipped(file).ok().flatten());
     let others: Vec<_> = crate::horizon::fs::mods().iter().filter(|(_, dir)| project.dir.as_ref() != Some(dir)).cloned().collect();
-    changes.problems.extend(super::mod_problems::of_other_mods(&paths, &others));
+    changes.problems.extend(crate::profile::engines::modulesystem::editor::changes::mod_problems::of_other_mods(&paths, &others));
     let table = resource_size_table::path(&project.romfs);
     for path in &paths {
         if let Some((kind, consequence)) = classify(path, table.as_deref(), &maps) {
@@ -135,7 +135,7 @@ fn classify(path: &str, table: Option<&str>, maps: &BTreeSet<String>) -> Option<
     if is_map(game) {
         return None;
     }
-    if table == Some(rest) || super::new_stage::AT.get().is_some_and(|at| at.tables.iter().map(|t| t.path).chain(at.tags).any(|t| t == game)) {
+    if table == Some(rest) || crate::profile::engines::modulesystem::editor::new_stage::AT.get().is_some_and(|at| at.tables.iter().map(|t| t.path).chain(at.tags).any(|t| t == game)) {
         return Some((Kind::Table, true));
     }
     if game.ends_with(".bphsc") {
@@ -215,7 +215,7 @@ fn mine(project: &Project, staged: &ModBuilder, file: &str) -> Result<Option<Bym
 }
 
 /// The other file of a map file's area, as in the document.
-pub(super) fn other_half(file: &str) -> Option<String> {
+pub(in crate::profile::engines::modulesystem::editor) fn other_half(file: &str) -> Option<String> {
     if let Some(area) = file.strip_suffix("_Static.bcett.byml") {
         return Some(format!("{area}_Dynamic.bcett.byml"));
     }
@@ -226,15 +226,15 @@ fn hash_of(b: &Byml) -> Option<u64> {
     b.get("Hash").and_then(Byml::as_u64)
 }
 
-pub(super) fn actors(doc: &Byml) -> Vec<(u64, &Byml)> {
+pub(in crate::profile::engines::modulesystem::editor) fn actors(doc: &Byml) -> Vec<(u64, &Byml)> {
     doc.get("Actors").and_then(Byml::as_array).unwrap_or_default().iter().filter_map(|a| Some((hash_of(a)?, a))).collect()
 }
 
-pub(super) fn rails_of(doc: &Byml) -> Vec<(u64, &Byml)> {
+pub(in crate::profile::engines::modulesystem::editor) fn rails_of(doc: &Byml) -> Vec<(u64, &Byml)> {
     doc.get(rails::FIELD).and_then(Byml::as_array).unwrap_or_default().iter().filter_map(|a| Some((hash_of(a)?, a))).collect()
 }
 
-pub(super) fn gyaml(b: &Byml) -> String {
+pub(in crate::profile::engines::modulesystem::editor) fn gyaml(b: &Byml) -> String {
     b.get("Gyaml").and_then(Byml::as_str).unwrap_or_default().to_string()
 }
 
@@ -493,7 +493,7 @@ pub fn revert_entry(project: &Project, staged: &mut ModBuilder, change: &EntryCh
 }
 
 /// The place an entry has in its file.
-pub(super) fn transform_of(entry: &Byml) -> Transform {
+pub(in crate::profile::engines::modulesystem::editor) fn transform_of(entry: &Byml) -> Transform {
     let get = |key: &str| {
         let list = place(entry, key);
         let v = list.as_array().unwrap_or_default();

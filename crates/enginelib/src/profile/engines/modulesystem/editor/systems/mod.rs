@@ -1,6 +1,8 @@
 // The Systems window: the game's systems (the modules of its ModuleSystem), each by the name, the colour and the order it
 // gives the developers' tools itself.
 
+mod tool_icon;
+
 use std::collections::BTreeSet;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -384,7 +386,7 @@ impl Panel {
                 if !filter.is_empty() && !label.to_lowercase().contains(&filter) {
                     continue;
                 }
-                if !super::tool_icon::draw(ui, &s.icon) {
+                if !tool_icon::draw(ui, &s.icon) {
                     super::ui::widgets::swatch(ui, s.color.unwrap_or([0.75, 0.75, 0.75, 1.0]));
                 }
                 if ui.selectable_config(format!("{label}##system{:x}", s.module)).selected(self.selected == Some(s.module)).build() {
