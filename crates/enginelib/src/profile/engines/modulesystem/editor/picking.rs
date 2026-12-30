@@ -200,12 +200,7 @@ fn set_named(on: bool) {
 /// Whose model it is, as the game's data names it: of a model drawn for many objects at once (stones, pots, fences), the
 /// copy whose own uniform block that draw bound; of a model drawn for one PreActor, the one whose slot it is drawn from; of
 /// an actor's own model, that actor's PreActor. None for the ground, for what no PreActor draws (the player, effects), and
-/// where the draw does not say which one.
-fn of_drawn(unit: u64, blocks: &[u64]) -> Option<super::objects::Picked> {
-    of_drawn_by(unit, blocks).map(|(p, _)| p)
-}
-
-/// As of_drawn, with which of the game's records answered (for --log-picks).
+/// where the draw does not say which one. With which of the game's records answered (for --log-picks).
 fn of_drawn_by(unit: u64, blocks: &[u64]) -> Option<(super::objects::Picked, &'static str)> {
     use super::objects::Picked;
     if let Some(found) = of_entry(unit, blocks) {

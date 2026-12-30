@@ -185,7 +185,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_collision", title: "Collision", side: Side::Left, draw: |ui, _| hostio::show(ui, &mut PhysicsDraw) },
         Window { id: "ed_terrain", title: "Terrain", side: Side::Left, draw: |ui, _| with(|st| terrain(ui, st)) },
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| hostio::show(ui, &mut NavMeshDraw) },
-        Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
+        Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui, &mut st.documents, &st.out, || Project::current(&st.mod_name))) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui, &mut st.documents)) },
         Window { id: "ed_asset_view", title: "Documents", side: Side::Right, draw: |ui, _| with(|st| documents(ui, st)) },

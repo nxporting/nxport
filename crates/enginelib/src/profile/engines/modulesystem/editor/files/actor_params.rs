@@ -6,21 +6,13 @@ use std::sync::mpsc::Receiver;
 
 use dear_imgui_rs::Ui;
 
-use super::documents::{self, Content, Documents, Key};
+use super::documents::{self, Documents, Holder, Key};
+use super::parameter_files::{chain, ParamFile};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::param_registry;
 use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
 use crate::profile::engines::modulesystem::engine::physics::physics_params::Physics;
+use crate::profile::engines::modulesystem::pp::typed_param::TypedParam;
 use crate::profile::libs::byaml::byml::Byml;
-use crate::profile::libs::byaml::message::field_widget;
-
-/// One parameter file.
-enum ParamFile {
-    /// In the actor type's pack: a document.
-    Own(Key),
-    /// Not in it (its path): in one of the packs the game keeps loaded, or nowhere. Shown, not edited.
-    Resident(String, Result<Byml, String>),
-}
 
 /// What was read of an actor type's pack.
 struct Params {
@@ -63,7 +55,7 @@ impl Panel {
 
     pub fn draw(&mut self, ui: &Ui, docs: &mut Documents) {
         if let Some(mut got) = self.asked.as_ref().and_then(|a| a.try_recv().ok()) {
-            docs.hold(got.as_mut().map_or_else(|_| Vec::new(), |p| std::mem::take(&mut p.files)));
+            docs.hold(Holder::Actor, got.as_mut().map_or_else(|_| Vec::new(), |p| std::mem::take(&mut p.files)));
             self.params = Some(got);
             self.asked = None;
         }
@@ -86,8 +78,8 @@ impl Panel {
         let unsaved = docs.open.iter().filter(of_pack).count();
         ui.text(&p.name);
         ui.text_disabled(&p.pack);
-        if param_registry::ParamFile::can_read_again() {
-            ui.text_disabled("The game gets changed values at once, for every actor that shares the file. Lists, files named by a file, and what an actor took when it was made come with the next load: Save first.");
+        if TypedParam::can_read_again() {
+            ui.text_disabled("The game gets changed values at once, for every actor that shares the file. Lists that got longer or shorter, files named by a file, and what an actor took when it was made come with the next load: Save first.");
         } else {
             ui.text_disabled("Not shown live: Save, and the game uses the changes when it loads this actor type again.");
         }
@@ -102,7 +94,7 @@ impl Panel {
                 }
             }
             if let Some(_open) = ui.tree_node_config("Actor").default_open(true).push() {
-                chain(ui, &p.actor, docs);
+                chain(ui, &p.actor, &[], docs);
             }
             if let Some(_open) = ui.tree_node_config(format!("Components ({})###components", p.components.len())).default_open(true).push() {
                 for (name, from, files) in &p.components {
@@ -112,77 +104,12 @@ impl Panel {
                         ui.tooltip_text(format!("Named in {from}"));
                     }
                     if open.is_some() {
-                        chain(ui, files, docs);
+                        chain(ui, files, &[], docs);
                     }
                 }
             }
         });
     }
-}
-
-/// A file and the files it takes values from: each a node with its fields.
-fn chain(ui: &Ui, files: &[ParamFile], docs: &mut Documents) {
-    for (i, f) in files.iter().enumerate() {
-        let mut document = match f {
-            ParamFile::Own(key) => docs.open.iter_mut().find(|d| d.key == *key),
-            ParamFile::Resident(..) => None,
-        };
-        let path = match f {
-            ParamFile::Own(key) => &key.path,
-            ParamFile::Resident(path, _) => path,
-        };
-        let _id = ui.push_id(path.as_str());
-        let edited = document.as_ref().is_some_and(|d| d.changed());
-        let label = format!("{}{path}{}", if i == 0 { "" } else { "$parent: " }, if edited { " *" } else { "" });
-        let Some(_open) = ui.tree_node_config(&label).default_open(i == 0).push() else { continue };
-        let packs = crate::profile::engines::modulesystem::ares::pack_catalog::with(|c| c.files.get(path).map_or(0, Vec::len));
-        if packs > 1 {
-            let reading = if crate::profile::engines::modulesystem::ares::pack_catalog::complete() { "" } else { " so far" };
-            ui.text_disabled(format!("In {packs} packs{reading}"));
-            if ui.is_item_hovered() {
-                ui.tooltip_text("Other actor types' packs hold this file too. Save changes the copy in this actor type's pack.");
-            }
-        }
-        if let ParamFile::Resident(_, doc) = f {
-            ui.text_disabled("From a pack the game keeps loaded, shared by other actor types: read only here.");
-            let _off = ui.begin_disabled_with_cond(true);
-            match doc {
-                Ok(doc) => drop(fields(ui, &mut doc.clone())),
-                Err(e) => ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str()),
-            }
-            continue;
-        }
-        if edited && param_registry::not_shown(path) {
-            ui.text_disabled("The game takes changes to this file with the next load only: Save first.");
-        }
-        let changed = match document.as_mut().map(|d| &mut d.content) {
-            Some(Ok(Content::Byml(doc))) => fields(ui, doc),
-            Some(Ok(_)) => {
-                ui.text_disabled("Shown in another form in Documents.");
-                false
-            }
-            Some(Err(e)) => {
-                ui.text_colored([1.0, 0.5, 0.4, 1.0], e.as_str());
-                false
-            }
-            None => false,
-        };
-        if let Some(d) = document.filter(|_| changed) {
-            d.touch();
-        }
-    }
-}
-
-/// A file's fields. Whether one was changed.
-fn fields(ui: &Ui, doc: &mut Byml) -> bool {
-    let Byml::Dict(d) = doc else {
-        let to = field_widget(ui, "root", doc);
-        return to.map(|v| *doc = v).is_some();
-    };
-    let to: Vec<(String, Byml)> = d.iter().filter_map(|(k, v)| Some((k.clone(), field_widget(ui, k, v)?))).collect();
-    let changed = !to.is_empty();
-    d.extend(to);
-    changed
 }
 
 /// Reads the actor type's parameter files on the game's thread.
@@ -204,16 +131,13 @@ fn params(name: &str, staged: &ModBuilder, project: &Project) -> Result<Params, 
     // place of one of the same name further up.
     let mut components: Vec<(String, String, Vec<ParamFile>)> = Vec::new();
     for f in &actor {
-        let path = match f {
-            ParamFile::Own(key) => &key.path,
-            ParamFile::Resident(path, _) => path,
-        };
+        let path = f.path();
         let Some(Byml::Dict(named)) = pack.any_doc(path).and_then(|d| d.get("Components").cloned()) else { continue };
         for (component, reference) in named {
             let Byml::String(reference) = reference else { continue };
             if !components.iter().any(|(c, _, _)| *c == component) {
                 let chain = files(&reference);
-                components.push((component, path.clone(), chain));
+                components.push((component, path.to_string(), chain));
             }
         }
     }

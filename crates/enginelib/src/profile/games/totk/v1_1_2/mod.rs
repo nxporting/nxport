@@ -6,6 +6,7 @@
 mod actor;
 #[cfg(nx_runtime)]
 mod ares;
+mod copied_params;
 #[cfg(nx_runtime)]
 mod banc;
 #[cfg(nx_runtime)]

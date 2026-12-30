@@ -11,4 +11,6 @@ pub mod engine;
 #[cfg(nx_runtime)]
 pub mod gmd;
 #[cfg(nx_runtime)]
+pub mod pp;
+#[cfg(nx_runtime)]
 pub mod terrain;

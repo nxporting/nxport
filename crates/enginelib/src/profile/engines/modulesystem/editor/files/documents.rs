@@ -1,6 +1,7 @@
 // The files open in the Documents window: each read from where the game finds it (loose, or in an archive), shown as what
 // it is (a BYML document, messages, a texture, or its bytes) and, changed, written back there with Save.
 
+use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
@@ -79,6 +80,13 @@ impl Content {
     }
 }
 
+/// A window that has documents of its own beside the Documents window's tabs.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Holder {
+    Actor,
+    Systems,
+}
+
 pub struct Document {
     pub key: Key,
     pub form: Form,
@@ -90,8 +98,8 @@ pub struct Document {
     saved: u64,
     /// In a tab. A changed document whose tab was closed stays, to be saved.
     pub shown: bool,
-    /// The Actor window has it.
-    held: bool,
+    /// The windows that have it.
+    held: BTreeSet<Holder>,
     /// The change the game was last shown.
     told: u64,
     /// The number of the last change.
@@ -106,7 +114,7 @@ pub struct Document {
 impl Document {
     fn new(key: Key, form: Form, bytes: Vec<u8>) -> Document {
         let content = Content::read(bytes.clone(), form);
-        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true, held: false, told: 0, last: 0, states: Vec::new(), at: 0, changing: false }
+        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true, held: BTreeSet::new(), told: 0, last: 0, states: Vec::new(), at: 0, changing: false }
     }
 
     pub fn changed(&self) -> bool {
@@ -238,16 +246,16 @@ impl Documents {
         self.asked.push(answer);
     }
 
-    /// Has these files (each with what an edit of it starts from) for the Actor window, instead of those it had before.
-    pub fn hold(&mut self, files: Vec<(Key, Vec<u8>)>) {
-        self.open.iter_mut().for_each(|d| d.held = false);
+    /// Has these files (each with what an edit of it starts from) for a window, instead of those it had before.
+    pub fn hold(&mut self, holder: Holder, files: Vec<(Key, Vec<u8>)>) {
+        self.open.iter_mut().for_each(|d| drop(d.held.remove(&holder)));
         for (key, bytes) in files {
             if let Some(d) = self.open.iter_mut().find(|d| d.key == key) {
-                d.held = true;
+                d.held.insert(holder);
                 continue;
             }
             let form = Form::of(&key.path)[0];
-            self.open.push(Document { shown: false, held: true, ..Document::new(key, form, bytes) });
+            self.open.push(Document { shown: false, held: [holder].into(), ..Document::new(key, form, bytes) });
         }
     }
 
@@ -274,7 +282,7 @@ impl Documents {
             Err(_) => false,
         });
         self.open.append(&mut got);
-        self.open.retain(|d| d.shown || d.held || d.changed() || !d.states.is_empty());
+        self.open.retain(|d| d.shown || !d.held.is_empty() || d.changed() || !d.states.is_empty());
         self.open.iter_mut().for_each(Document::tell_game);
     }
 
@@ -327,7 +335,7 @@ pub fn ships_plain(project: &Project, path: &str) -> bool {
 
 /// The file at `key` as an edit starts from it: as staged, as saved in the mod, else as the game finds it. On the game's
 /// main thread.
-fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
+pub fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
     if let Some(archive) = &key.archive {
         let held = crate::profile::engines::modulesystem::ares::file_to_edit(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
         return archive_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));

@@ -1,13 +1,15 @@
 // The fields of a BYML value, to be edited.
 
-use dear_imgui_rs::Ui;
+use dear_imgui_rs::{ColorEditFlags, Ui};
 
 use super::byml::Byml;
 
-/// An editable widget for one value of a document: a branch for a dictionary or a list (other than a 3-float vector),
+/// An editable widget for one value of a document: a branch for a dictionary or a list (other than a vector or a colour),
 /// holding a widget for each of its values; returns the field's new value iff the user changed something in it.
 pub fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
-    let vector = |a: &[Byml]| a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_)));
+    if numbers(val).is_some() {
+        return dynamic_widget(ui, key, val);
+    }
     match val {
         Byml::Dict(d) => {
             let _id = ui.push_id(key);
@@ -22,7 +24,7 @@ pub fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
             }
             out
         }
-        Byml::Array(a) if !vector(a) => {
+        Byml::Array(a) => {
             let _id = ui.push_id(key);
             let _open = ui.tree_node(format!("{key} [{}]", a.len()))?;
             let mut out = None;
@@ -37,6 +39,18 @@ pub fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
             out
         }
         _ => dynamic_widget(ui, key, val),
+    }
+}
+
+/// The numbers of a vector or a colour, which one widget shows: three floats in a list, or by the names X Y Z or R G B A.
+pub fn numbers(val: &Byml) -> Option<Vec<f32>> {
+    match val {
+        Byml::Array(a) if a.len() == 3 => a.iter().map(Byml::as_f32).collect(),
+        Byml::Dict(d) => {
+            let names: &[&str] = if d.len() == 3 { &["X", "Y", "Z"] } else { &["R", "G", "B", "A"] };
+            (d.len() == names.len()).then(|| names.iter().map(|&n| d.get(n)?.as_f32()).collect())?
+        }
+        _ => None,
     }
 }
 
@@ -77,12 +91,31 @@ pub fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
             let mut v = s.clone();
             ui.input_text(id(key), &mut v).build().then(|| Byml::String(v))
         }
-        // A 3-float array (an offset / colour / euler triple): a three-number input. It shows the label verbatim, so pass the
-        // bare key (collisions with the SRT inputs above would need a Dynamic param literally named Translate/Rotate/Scale).
-        Byml::Array(a) if a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_))) => {
-            let mut v = [a[0].as_f32()?, a[1].as_f32()?, a[2].as_f32()?];
-            ui.drag_float3(key, &mut v)
-                .then(|| Byml::Array(vec![Byml::F32(v[0]), Byml::F32(v[1]), Byml::F32(v[2])]))
+        // The label is the bare key: a vector's or a colour's name is its own.
+        Byml::Array(_) | Byml::Dict(_) if numbers(val).is_some() => {
+            let mut v = numbers(val)?;
+            let changed = match v.as_mut_slice() {
+                [x, y, z] => {
+                    let mut to = [*x, *y, *z];
+                    let changed = ui.drag_float3(key, &mut to);
+                    [*x, *y, *z] = to;
+                    changed
+                }
+                [r, g, b, a] => {
+                    let mut to = [*r, *g, *b, *a];
+                    let changed = ui.color_edit4_config(key, &mut to).flags(ColorEditFlags::HDR).build();
+                    [*r, *g, *b, *a] = to;
+                    changed
+                }
+                _ => false,
+            };
+            changed.then(|| match val {
+                Byml::Dict(d) => {
+                    let names: &[&str] = if d.len() == 3 { &["X", "Y", "Z"] } else { &["R", "G", "B", "A"] };
+                    Byml::Dict(names.iter().zip(v).map(|(n, v)| (n.to_string(), Byml::F32(v))).collect())
+                }
+                _ => Byml::Array(v.into_iter().map(Byml::F32).collect()),
+            })
         }
         other => {
             ui.bullet_text(format!("{key} = {}", fmt_scalar(other)));

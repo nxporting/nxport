@@ -9,3 +9,4 @@ pub mod documents;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod documents_panel;
 pub mod kind_icon;
+pub mod parameter_files;

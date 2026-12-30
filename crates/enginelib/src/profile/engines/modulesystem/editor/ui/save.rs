@@ -56,6 +56,7 @@ impl State {
                 let other = |file: &str| was.source(file) != self.out.source(file) || was.changes(file) != self.out.changes(file);
                 self.documents.close_unchanged(|key| other(key.archive.as_deref().unwrap_or(&key.path)));
                 self.params.read_again(&self.out, Project::current(&self.mod_name));
+                self.systems.read_again();
                 self.changes.read_again();
             }
             Done::TakenOut(Err(e)) => self.status = format!("Not reverted: {e}"),

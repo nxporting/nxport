@@ -12,7 +12,7 @@ use crate::profile::libs::lms::message::{self as msbt, Msbt};
 
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::editor::files::documents::{Content, Document, Documents, Form, Key};
-use crate::profile::libs::byaml::message::dynamic_widget;
+use crate::profile::libs::byaml::message::{dynamic_widget, numbers};
 
 const EXPORT: &str = "editor_export";
 const REPLACE: &str = "editor_replace";
@@ -340,14 +340,14 @@ fn entry_name(v: &Byml) -> Option<&str> {
 
 /// One node: containers as tree nodes, values as fields; whether it changed.
 fn node(ui: &Ui, key: &str, v: &mut Byml, links: &mut Links, follow: &mut Option<Key>) -> bool {
-    let vector = |a: &[Byml]| a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_)));
+    let in_one = numbers(v).is_some();
     let name = entry_name(v).map(|n| format!("  {n}")).unwrap_or_default();
     match v {
-        Byml::Dict(d) => {
+        Byml::Dict(d) if !in_one => {
             let Some(_open) = ui.tree_node(format!("{key}{name}###{key}")) else { return false };
             d.iter_mut().fold(false, |c, (k, v)| node(ui, k, v, links, follow) | c)
         }
-        Byml::Array(a) if !vector(a) => {
+        Byml::Array(a) if !in_one => {
             let Some(_open) = ui.tree_node(format!("{key} [{}]###{key}", a.len())) else { return false };
             rows(ui, a, links, follow)
         }

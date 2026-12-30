@@ -16,7 +16,6 @@ pub(super) fn give() {
         path_of: modulesystem::ares::param_registry::PathOf::Parts { name: 0x40, type_slot: 0x60 },
         content: 0x158,
         parent: 0x10,
-        fields: None,
     });
     modulesystem::engine::rsdb::actor_table::AT
         .give(modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.100.rstbl.byml" });
