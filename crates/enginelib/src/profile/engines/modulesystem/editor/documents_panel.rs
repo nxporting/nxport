@@ -12,7 +12,7 @@ use crate::settings::edit::take_path;
 
 use crate::profile::libs::byaml::byml::Byml;
 use super::documents::{Content, Document, Documents, Form, Key};
-use super::ui::dynamic_widget;
+use super::ui::widgets::dynamic_widget;
 
 const EXPORT: &str = "editor_export";
 const REPLACE: &str = "editor_replace";

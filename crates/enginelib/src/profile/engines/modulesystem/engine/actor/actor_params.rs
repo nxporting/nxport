@@ -13,7 +13,7 @@ use crate::profile::engines::modulesystem::ares::param_registry;
 use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::engine::physics::physics_params::Physics;
-use crate::profile::engines::modulesystem::editor::ui::field_widget;
+use crate::profile::engines::modulesystem::editor::ui::widgets::field_widget;
 
 /// The changed files the game did not take at once: it has none of that name loaded, or its class reads itself.
 static NOT_LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
