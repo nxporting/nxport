@@ -560,7 +560,8 @@ fn open(path: &str, archive: Option<&str>, kind: Kind, form: Option<Form>) -> Op
     Some(Ask::Open(key, form))
 }
 
-/// Has the game read what the archive `path` holds.
+/// Has the game load the archive `path`, and reads what it holds. (Not with the game's archive class, which refuses the layout and
+/// font archives: TotK 1.1.2 has other classes for those.)
 fn read_archive(path: String) -> std::sync::mpsc::Receiver<(String, Result<Vec<String>, String>)> {
     let (done, answer) = std::sync::mpsc::channel();
     crate::profile::game_thread::post(move || {

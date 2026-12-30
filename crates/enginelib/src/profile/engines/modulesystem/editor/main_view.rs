@@ -74,9 +74,8 @@ unsafe extern "C" fn step_bind(step: u64, ctx: u64) -> u64 {
             // SAFETY: the NVNmemoryPool the game placed the texture in.
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
             DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
-            // The world is drawn into this buffer right after: the texture at that memory is the world's depth.
-            // SAFETY: into the command buffer this thread records.
-            unsafe { crate::nvn::api::record_main_view_depth() };
+            // SAFETY: on the thread that records the frame.
+            unsafe { recorded() };
         }
     }
     crate::guest::call(BIND.load(Ordering::Relaxed), &[step, ctx])
@@ -109,6 +108,25 @@ pub fn viewport() -> Option<(i32, i32, i32, i32)> {
     (size != 0).then(|| (f(at), f(at >> 32), f(size), f(size >> 32)))
 }
 
+/// The main view of the frame being recorded is known: what is drawn over the picture and the renderer follow it.
+/// # Safety
+/// On the thread that records the frame's commands, where the world is drawn into the view's depth target.
+#[cfg(nx_runtime)]
+unsafe fn recorded() {
+    if let Some(v) = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.view)()) {
+        *DRAWN_VIEW.lock().unwrap() = Some(v);
+    }
+    // The renderer learns the main view of the frame being recorded before that frame is submitted: the viewport
+    // changes from frame to frame with the game's dynamic resolution, so one read at another time of the frame is
+    // another frame's (the selected one's outline then marked nothing in every scaled frame).
+    if let Some(b) = crate::gpu::try_backend() {
+        b.main_depth(depth_storage().unwrap_or(0), viewport());
+    }
+    // The texture last drawn into at that memory is the world's depth (others are made over the same memory at other times
+    // of the frame).
+    crate::nvn::api::record_main_view_depth();
+}
+
 #[cfg(nx_runtime)]
 unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
     if view as u32 == 0 {
@@ -130,19 +148,8 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
             DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
         }
-        if let Some(v) = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.view)()) {
-            *DRAWN_VIEW.lock().unwrap() = Some(v);
-        }
-        // The renderer learns the main view of the frame being recorded before that frame is submitted: the viewport
-        // changes from frame to frame with the game's dynamic resolution, so one read at another time of the frame is
-        // another frame's (the selected one's outline then marked nothing in every scaled frame).
-        if let Some(b) = crate::gpu::try_backend() {
-            b.main_depth(depth_storage().unwrap_or(0), viewport());
-        }
-        // The world's depth is drawn by now: the texture last drawn into at that memory is the world's (others are made
-        // over the same memory at other times of the frame).
-        // SAFETY: into the command buffer this thread records (the one this pass records into).
-        unsafe { crate::nvn::api::record_main_view_depth() };
+        // SAFETY: on the thread that records the frame.
+        unsafe { recorded() };
     }
     crate::guest::call(PASS.load(Ordering::Relaxed), &[this, w, view, ctx])
 }

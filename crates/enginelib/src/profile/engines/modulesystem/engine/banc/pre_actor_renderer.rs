@@ -48,9 +48,9 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
     let mut out = Vec::new();
     for instance in instances {
         let Some(block) = read_u64(instance + l().instance_block).filter(|&b| b != 0) else { continue };
-        let Some(method) = read_u64(block).and_then(|vt| read_u64(vt + l().block_method_alignment)).filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { continue };
+        let Some(method) = crate::guest::memory::method(block, l().block_method_alignment) else { continue };
         // SAFETY: a live uniform block's own method.
-        let align = unsafe { crate::guest::call(method as usize, &[block]) }.max(1);
+        let align = unsafe { crate::guest::call(method, &[block]) }.max(1);
         let (Some(memory), Some(size), Some(slots), Some(buffers)) = (
             read_u64(block + l().block_memory),
             read_u32(block + l().block_slot_size),
