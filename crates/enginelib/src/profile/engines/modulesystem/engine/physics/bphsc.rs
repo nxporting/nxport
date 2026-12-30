@@ -7,7 +7,8 @@ use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic::ZsDic};
 use crate::profile::libs::hknp::compound_shape;
-use crate::profile::libs::phive::static_compound::{section_files, StaticCompoundSet};
+use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::{section_files, StaticCompoundBodyMgr};
+use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::BTreeMap;
 
@@ -159,7 +160,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
 /// Moves the collision of entry `hash` in the set the game has loaded from `path`, if it has one, to where `file` has it.
 fn move_loaded(path: &str, file: &Bphsc, hash: u64) -> Result<(), String> {
     let name = path.trim_end_matches(".zs");
-    let Some((set, _)) = StaticCompoundSet::all().into_iter().find(|(set, _)| set.path().as_deref() == Some(name)) else { return Ok(()) };
+    let mgr = StaticCompoundBodyMgr::instance();
+    let Some((set, _)) = StaticCompoundSet::all().into_iter().find(|&(set, _)| mgr.and_then(|m| m.path_of(set)).as_deref() == Some(name)) else { return Ok(()) };
     let (Some(entry), Some(index)) = (file.entry_of(hash)?, set.file().and_then(|f| f.entry_of(hash))) else { return Ok(()) };
     let (placed, live) = (file.placed(entry)?, set.entry_instances(index));
     if placed.len() != live.len() {

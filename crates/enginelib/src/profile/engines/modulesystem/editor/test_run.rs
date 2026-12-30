@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::engine::system::warp;
+use crate::profile::engines::modulesystem::scene::warp_mgr;
 use crate::profile::engines::modulesystem::engine::actor::reference_position::ReferencePositions;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +48,7 @@ pub fn here(stage: Option<String>) -> Option<Spot> {
     if let Some(name) = stage.filter(|s| crate::profile::debug_scenes().contains(&s.as_str())) {
         return Some(Spot::Stage(name));
     }
-    warp::AT.get()?;
+    warp_mgr::AT.get()?;
     crate::profile::engines::modulesystem::engine::actor::load_around::player_place().map(Spot::Place)
 }
 
@@ -82,7 +82,7 @@ fn update() {
         Some(_) if crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() => return,
         Some(Spot::Place(place)) => {
             let playing = ReferencePositions::instance().and_then(|p| p.try_get(0)).is_some_and(|p| p != [0.0; 3]);
-            playing && warp::to(*place)
+            playing && warp_mgr::to(*place)
         }
         Some(Spot::Stage(name)) => crate::profile::walk_stage(name),
     };

@@ -13,4 +13,6 @@ pub mod gmd;
 #[cfg(nx_runtime)]
 pub mod pp;
 #[cfg(nx_runtime)]
+pub mod scene;
+#[cfg(nx_runtime)]
 pub mod terrain;

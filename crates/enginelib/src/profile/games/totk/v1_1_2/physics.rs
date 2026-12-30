@@ -2,7 +2,7 @@
 
 use crate::guest::loader::GuestMemorySpace;
 use crate::profile::engines::modulesystem;
-use crate::profile::engines::modulesystem::engine::system::system_registry;
+use crate::profile::engines::modulesystem::scene::system_registry;
 use crate::profile::libs;
 
 pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
@@ -20,9 +20,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         vtable: 0x41f31f0,
     });
     libs::phive::static_compound::AT.give(libs::phive::static_compound::At {
-        field_corner: [-5000.0, -4000.0],
-        field_sections: [10, 8],
-        section_size: 1000.0,
         instance: 0x462ac90,
         sets_owner: 200,
         sets: 0x208,
@@ -48,19 +45,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         part_count: 0xa0,
         parts: 0xa8,
         body_of: 0x748060,
-        // The section loader's records (system 9, by its getter main+0x11af654; main+0x99b634 walks 16 in each of two banks, 0x48 bytes apiece): the handle on the
-        // file's resource at +0x8 (its unit at +0x10), the set at +0x30; the unit's path string (main+0x77e3c8 names the
-        // file by it) at +0x2d8.
-        sections: || system_registry::system(9),
-        field_name: 0x940,
-        load_kind: 0x93c,
-        around_loaded: 0xb60,
-        record_banks: &[0x30, 0x4b0],
-        records_per_bank: 16,
-        record_size: 0x48,
-        record_set: 0x30,
-        record_resource: 0x10,
-        resource_path: 0x2d8,
         body_holder: 0x78,
         component_key: 0x463bac0,
         part_shape: 0x10,

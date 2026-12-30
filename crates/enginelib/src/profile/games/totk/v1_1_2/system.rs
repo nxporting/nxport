@@ -5,19 +5,6 @@ use crate::profile::engines::modulesystem;
 use crate::profile::libs;
 
 pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
-    // The systems main+0x462add8's object owns (+0x1e8, by the getter main+0xcec860, which checks the thread; TotK 1.1.2).
-    modulesystem::engine::system::system_registry::AT.give(modulesystem::engine::system::system_registry::At {
-        owner: 0x462add8,
-        registry_of: 0xcec860,
-        count: 0x50,
-        systems: 0x58,
-    });
-    // The warp (TotK 1.1.2): system 0x20 (its getter main+0x12026c0); main+0x198ed5c is what the
-    // map screen (main+0x1afe0b0) calls to go to a place.
-    modulesystem::engine::system::warp::AT.give(modulesystem::engine::system::warp::At {
-        number: 0x20,
-        warp: 0x198ed5c,
-    });
     modulesystem::engine::system::pause_mgr::AT.give(modulesystem::engine::system::pause_mgr::At {
         instance: 0x47251a8,
         hash: 0x688b3c,

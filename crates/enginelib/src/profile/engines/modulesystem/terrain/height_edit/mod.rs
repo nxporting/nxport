@@ -303,7 +303,7 @@ impl<T: Texel> Under<T> {
 
 /// The place of a loaded tile.
 fn place_of(tile: &Tile) -> Result<Place, String> {
-    let field = crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?;
+    let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field().ok_or("the game's current field is not known")?;
     Ok((field, tile.level, tile.index))
 }
 
@@ -342,7 +342,7 @@ impl<K: Kind> TileEdit<K> {
         if self.tiles.is_empty() {
             return Ok(());
         }
-        let field = crate::profile::libs::phive::static_compound::field();
+        let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field();
         let mut again = Vec::new();
         // The deepest first: finding a tile finds those above it.
         let mut found: HashMap<(u32, u32), Tile> = HashMap::new();
@@ -423,7 +423,7 @@ impl<K: Kind> TileEdit<K> {
     /// `tiles` with the loaded ones below them, and the places of the ones below that are not loaded, down to the finest the
     /// terrain has, which are read from their files: all those with texels in the rectangle.
     fn with_finer(&mut self, tree: &TileTree, mut tiles: Vec<Tile>, area: [f32; 4]) -> Result<(Vec<Tile>, Vec<Place>), String> {
-        let field = crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?;
+        let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field().ok_or("the game's current field is not known")?;
         let mut loaded: HashSet<(u32, u32)> = tiles.iter().map(|t| (t.level, t.index)).collect();
         let mut from = Vec::new();
         for t in &tiles {
@@ -463,7 +463,7 @@ impl<K: Kind> TileEdit<K> {
         self.edits += 1;
         let tree = TileTree::current();
         let mut overwritten = TileUndo::default();
-        let field = crate::profile::libs::phive::static_compound::field();
+        let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field();
         for (place, was) in &undo.tiles {
             let Some(edited) = self.tiles.get_mut(place) else { continue };
             let now = was.iter().map(|(&i, &texel)| (i, std::mem::replace(&mut edited.texels[i], texel))).collect();
@@ -480,7 +480,7 @@ impl<K: Kind> TileEdit<K> {
     /// Makes what the game derives from the texels of the tiles `undo` holds again, where they are loaded.
     pub fn refresh_tiles(&mut self, undo: &TileUndo<K::Texel>) -> Result<(), String> {
         let Some(tree) = TileTree::current() else { return Ok(()) };
-        let field = crate::profile::libs::phive::static_compound::field();
+        let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field();
         let tiles: Vec<Tile> =
             undo.tiles.keys().filter(|p| Some(&p.0) == field.as_ref()).filter_map(|p| self.tiles.get(p)?.loaded::<K>(&tree, p)).collect();
         self.refresh(&tree, &tiles)

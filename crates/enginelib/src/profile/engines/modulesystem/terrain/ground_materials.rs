@@ -9,7 +9,8 @@ use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
 pub use crate::profile::libs::hknp::mesh_shape_file::Entry;
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp::mesh_shape_file::materials;
-use crate::profile::libs::phive::{static_compound::section_files, static_compound_file::ground_mesh};
+use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::section_files;
+use crate::profile::libs::phive::static_compound_file::ground_mesh;
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::{BTreeMap, HashMap, HashSet};
 

@@ -128,12 +128,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         by_distance_flags: 0x11c,
         by_distance_sort: [0x4000, 0x800],
     });
-    // The map grid at +0xed00 of the map system (main+0xab2860's object; main+0xab32b8 maps places to areas "%c-%c" with
-    // it): system 6 (its getter main+0x703b98).
-    modulesystem::engine::banc::banc_module::MAP_GRID.give(modulesystem::engine::banc::banc_module::MapGrid {
-        system: 6,
-        grid: 0xed00,
-    });
     modulesystem::engine::banc::live_edits::install(
         base,
         mem_space,

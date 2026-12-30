@@ -1,8 +1,44 @@
-// The scene's drawing of actors, and the HUD. Where TotK 1.1.2 keeps them.
+// The scene's systems, its drawing of actors, and the HUD. Where TotK 1.1.2 keeps them.
 
 use crate::profile::engines::modulesystem;
 
 pub(super) fn give() {
+    // The systems main+0x462add8's object owns (+0x1e8, by the getter main+0xcec860, which checks the thread; TotK 1.1.2).
+    modulesystem::scene::system_registry::AT.give(modulesystem::scene::system_registry::At {
+        owner: 0x462add8,
+        registry_of: 0xcec860,
+        count: 0x50,
+        systems: 0x58,
+    });
+    // The game's list of the systems' names (its enum at main+0x438ec20, "DragonMgr, PlayingInfoMgr, ...") starts at number 2.
+    modulesystem::scene::banc_load_mgr::AT.give(modulesystem::scene::banc_load_mgr::At {
+        // Its getter main+0x703b98; main+0xab32b8 maps places to areas "%c-%c" with the grid.
+        number: 6,
+        grid: 0xed00,
+    });
+    modulesystem::scene::static_compound_body_mgr::AT.give(modulesystem::scene::static_compound_body_mgr::At {
+        // Its getter main+0x11af654.
+        number: 9,
+        field_corner: [-5000.0, -4000.0],
+        field_sections: [10, 8],
+        section_size: 1000.0,
+        field_name: 0x940,
+        load_kind: 0x93c,
+        around_loaded: 0xb60,
+        // main+0x99b634 walks 16 in each of two banks, 0x48 bytes apiece: the handle on the file's resource at +0x8 (its
+        // unit at +0x10), the set at +0x30; the unit's path string (main+0x77e3c8 names the file by it) at +0x2d8.
+        record_banks: &[0x30, 0x4b0],
+        records_per_bank: 16,
+        record_size: 0x48,
+        record_set: 0x30,
+        record_resource: 0x10,
+        resource_path: 0x2d8,
+    });
+    modulesystem::scene::warp_mgr::AT.give(modulesystem::scene::warp_mgr::At {
+        // Its getter main+0x12026c0; main+0x198ed5c is what the map screen (main+0x1afe0b0) calls to go to a place.
+        number: 0x20,
+        warp: 0x198ed5c,
+    });
     modulesystem::engine::ui::hud_switch::install(modulesystem::engine::ui::hud_switch::At {
         count: 0x8,
         array: 0x10,

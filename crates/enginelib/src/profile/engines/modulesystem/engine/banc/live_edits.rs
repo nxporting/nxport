@@ -17,6 +17,7 @@ use crate::profile::engines::modulesystem::engine::banc::map_file::Fields;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
+use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::StaticCompoundBodyMgr;
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::given::{in_main, Given};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
@@ -225,7 +226,7 @@ fn carry_collision() {
 /// collision is there when their section is loaded from now on.
 pub fn saved(places: impl Iterator<Item = (u64, Transform)>, missing: &[String]) {
     for (hash, place) in places {
-        let file = find(hash).and_then(|p| StaticCompoundSet::of(p.static_compound()?)?.0.path());
+        let file = find(hash).and_then(|p| StaticCompoundBodyMgr::instance()?.path_of(StaticCompoundSet::of(p.static_compound()?)?.0));
         if !file.is_some_and(|f| missing.iter().any(|m| m == crate::horizon::fs::mod_writer::game_path(&f))) {
             edit(hash, |e| e.filed = Some(place));
         }

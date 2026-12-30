@@ -1,4 +1,4 @@
-// The game's warp to a place, as its map screen asks for one: the player goes there behind a loading screen, and the
+// WarpMgr: the game's warp to a place, as its map screen asks for one: the player goes there behind a loading screen, and the
 // world around it is loaded anew.
 
 use super::system_registry;
@@ -6,7 +6,7 @@ use crate::profile::given::{in_main, Given};
 
 /// Where a version keeps it (main + offset).
 pub struct At {
-    /// The warp system's number in the system registry.
+    /// Its number in the system registry.
     pub number: u64,
     /// (system, const Vector3f* position, const Vector3f* rotation)
     pub warp: usize,

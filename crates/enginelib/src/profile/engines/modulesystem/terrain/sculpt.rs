@@ -447,7 +447,7 @@ pub fn step() {
         }
         out.texel = None;
         if s.mode == Mode::Paint {
-            crate::profile::engines::modulesystem::terrain::ground_palette::load(&crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?)?;
+            crate::profile::engines::modulesystem::terrain::ground_palette::load(&crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field().ok_or("the game's current field is not known")?)?;
             if let Some(under) = out.ground.and_then(|c| Under::find::<MaterialKind>(&tree, c[0], c[2])) {
                 out.texel = Some(under.texel());
                 let of = Some((under.at(), g.paint.edits()));

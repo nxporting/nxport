@@ -1,5 +1,5 @@
-// The registry of the game's systems: the map's, the warp's, the nav mesh's and others, each at a number of its own. The name
-// is ours.
+// The registry of the scene's systems (BancLoadMgr, NavMeshMgr, StaticCompoundBodyMgr, WarpMgr, ...), each at a number of its
+// own. The name of the registry is ours.
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};

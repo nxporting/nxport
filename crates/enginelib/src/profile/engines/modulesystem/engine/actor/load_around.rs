@@ -31,7 +31,7 @@ pub fn player_area_pending() -> bool {
     if !RETURNING.load(Ordering::Relaxed) {
         return false;
     }
-    let here = HANDED_OUT.load(Ordering::Relaxed) >= 2 && crate::profile::libs::phive::static_compound::around_loaded();
+    let here = HANDED_OUT.load(Ordering::Relaxed) >= 2 && crate::profile::engines::modulesystem::scene::static_compound_body_mgr::StaticCompoundBodyMgr::instance().is_none_or(|m| m.around_loaded());
     if here || crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {
         RETURNING.store(false, Ordering::Relaxed);
         return false;

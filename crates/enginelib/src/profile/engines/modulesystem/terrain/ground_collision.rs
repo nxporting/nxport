@@ -4,6 +4,7 @@
 // game has loaded. On the game's main thread, between frames; the bodies get theirs before the physics world's next step, or at
 // once while the world is frozen and has none.
 
+use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::{self, StaticCompoundBodyMgr};
 use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 use crate::profile::engines::modulesystem::ares::resource_size_table::ModSizes;
 use crate::profile::engines::modulesystem::engine::physics::bphsc;
@@ -18,7 +19,7 @@ use crate::profile::libs::hknp::mesh_shape_build;
 use crate::profile::libs::hknp::mesh_shape_file::{materials, shape_file_with};
 use crate::profile::libs::hknp::shape::HknpShape;
 use crate::profile::libs::hknp::world::HknpWorld;
-use crate::profile::libs::phive::static_compound::{self, StaticCompoundSet};
+use crate::profile::libs::phive::static_compound::{StaticCompoundSet};
 use crate::profile::libs::phive::static_compound_file::ground_mesh;
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 use crate::profile::libs::phive::system::PhiveSystem;
@@ -151,7 +152,7 @@ impl GroundCollision {
         if self.edits == edits && self.done == ids {
             return Ok(());
         }
-        let field = static_compound::field().ok_or("the game's current field is not known")?;
+        let field = static_compound_body_mgr::field().ok_or("the game's current field is not known")?;
         if self.edits != edits {
             self.done.clear();
             self.problems.clear();
@@ -162,7 +163,7 @@ impl GroundCollision {
         shapes.made.retain(|(set, _)| ids.contains(set));
         for id in ids.iter_mut().filter(|id| !done.contains(id)) {
             let Some((base, size)) = id.2 else { continue };
-            let Some(path) = StaticCompoundSet(id.0).path().map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
+            let Some(path) = StaticCompoundBodyMgr::instance().and_then(|m| m.path_of(StaticCompoundSet(id.0))).map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
                 // Looked at again the next time.
                 id.2 = None;
                 continue;
@@ -258,7 +259,7 @@ impl GroundCollision {
         let mut files: Vec<(String, String)> = Vec::new();
         let mut sizes = ModSizes::read(staged, project)?;
         for (field, area) in edit.areas().into_iter().chain(paint.areas()) {
-            files.extend(static_compound::section_files(&field, area).into_iter().map(|path| (field.clone(), path)));
+            files.extend(static_compound_body_mgr::section_files(&field, area).into_iter().map(|path| (field.clone(), path)));
         }
         files.sort();
         files.dedup();
