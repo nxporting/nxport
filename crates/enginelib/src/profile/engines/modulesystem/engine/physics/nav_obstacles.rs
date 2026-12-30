@@ -10,7 +10,7 @@ use crate::profile::engines::modulesystem::engine::banc::live_edits;
 use super::physics_draw::level_of_detail;
 use crate::profile::libs::sead::math::transform::{affine, apply34, instance_matrix, mul34};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
-use crate::profile::libs::hkai::silhouette::Silhouette;
+use crate::profile::libs::hkai::physics_body_silhouette_generator_base::HkaiPhysicsBodySilhouetteGeneratorBase;
 use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp::shape::HknpShape;
@@ -30,7 +30,7 @@ struct Cut {
     actor: Option<u64>,
     /// Whether all of the entry's loaded collision was found (its sections' bodies may follow the sections a frame later).
     complete: bool,
-    silhouette: Option<Silhouette>,
+    silhouette: Option<HkaiPhysicsBodySilhouetteGeneratorBase>,
 }
 
 struct Cuts {

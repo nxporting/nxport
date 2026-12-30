@@ -1,5 +1,5 @@
-// Silhouette generators of Havok AI's world: the shapes the world cuts out of the nav mesh sections it has loaded. The game
-// makes one for each object that blocks the mesh, from the object's collision. The world keeps a reference to a generator it
+// hkaiPhysicsBodySilhouetteGeneratorBase: a silhouette generator of Havok AI's world, a shape the world cuts out of the nav
+// mesh sections it has loaded. The game makes one (of a class of its own that extends this one) for each object that blocks the mesh, from the object's collision. The world keeps a reference to a generator it
 // was given; its cutter takes the faces the outline covers out of the loaded sections (the border lying where the world's
 // cutter puts it, the game's own generators' too) and gives them back when the generator is taken out.
 
@@ -9,7 +9,7 @@ use crate::profile::libs::hkai::world::HkaiWorld;
 
 /// A generator in the world.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Silhouette(pub u64);
+pub struct HkaiPhysicsBodySilhouetteGeneratorBase(pub u64);
 
 /// Where a version keeps what making one takes (main + offset where a function or global, else a member).
 pub struct At {
@@ -64,7 +64,7 @@ fn hull_shape(points: &[[f32; 3]]) -> ([f32; 3], Vec<[f32; 4]>, Vec<u32>) {
 impl HkaiWorld {
     /// Makes a generator whose outline is the convex hull of `points` (world space), as the game makes one for a static
     /// obstacle without a body of its own, and gives it to the world, which holds the only reference afterwards.
-    pub fn add_silhouette(&self, points: &[[f32; 3]]) -> Option<Silhouette> {
+    pub fn add_silhouette(&self, points: &[[f32; 3]]) -> Option<HkaiPhysicsBodySilhouetteGeneratorBase> {
         let at = AT.get()?;
         if points.len() < 4 {
             return None;
@@ -105,18 +105,18 @@ impl HkaiWorld {
             crate::guest::call(in_main(at.add as usize) as usize, &[self.0, generator]);
             crate::guest::call(in_main(at.release as usize) as usize, &[generator]);
         }
-        Some(Silhouette(generator))
+        Some(HkaiPhysicsBodySilhouetteGeneratorBase(generator))
     }
 
     /// Whether the world still holds the generator (it lets go of its generators when it goes).
-    pub fn holds_silhouette(&self, s: Silhouette) -> bool {
+    pub fn holds_silhouette(&self, s: HkaiPhysicsBodySilhouetteGeneratorBase) -> bool {
         let Some(at) = AT.get() else { return false };
         let (Some(array), Some(count)) = (read_u64(self.0 + at.generators), read_u32(self.0 + at.generators + 8)) else { return false };
         (0..u64::from(count)).any(|i| read_u64(array + i * 8) == Some(s.0))
     }
 
     /// Takes a generator the world holds out of it: the faces it cut come back when the world next steps.
-    pub fn remove_silhouette(&self, s: Silhouette) {
+    pub fn remove_silhouette(&self, s: HkaiPhysicsBodySilhouetteGeneratorBase) {
         if let Some(at) = AT.get() {
             if self.holds_silhouette(s) {
                 // SAFETY: the game's removal, with a generator this world holds.

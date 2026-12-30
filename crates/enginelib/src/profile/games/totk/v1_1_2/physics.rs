@@ -196,7 +196,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // constructor main+0xd9ebc0, point setter main+0xd9ea40, orientation setter main+0xd9ed30, bounds main+0x101220; hkaiWorld add
     // main+0xa65140 and remove main+0x23e8370, release main+0x7e3a50; main+0xd9e4ec gives a static obstacle's generator the
     // extrusion 3.0, mask -1 and flags 0x101; the world's generators are an array at +0x200.
-    libs::hkai::silhouette::AT.give(libs::hkai::silhouette::At {
+    libs::hkai::physics_body_silhouette_generator_base::AT.give(libs::hkai::physics_body_silhouette_generator_base::At {
         allocator: 0x4615330,
         size: 0xd0,
         construct: 0xd9ebc0,
