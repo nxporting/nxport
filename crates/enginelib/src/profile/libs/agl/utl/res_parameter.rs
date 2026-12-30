@@ -10,54 +10,65 @@ pub struct Place {
     pub type_id: u8,
 }
 
+/// An archive (agl::utl::ResParameterArchive), and its lists and objects by where they are in it.
+struct Archive<'a>(&'a [u8]);
+
+impl<'a> Archive<'a> {
+    fn new(a: &'a [u8]) -> Option<Self> {
+        let archive = Archive(a);
+        (a.get(0..4)? == b"AAMP" && archive.u32_at(4)? == 2).then_some(archive)
+    }
+
+    fn u16_at(&self, o: usize) -> Option<usize> {
+        self.0.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    }
+
+    fn u32_at(&self, o: usize) -> Option<u32> {
+        self.0.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    /// The records (`size` bytes each) that an offset in words and a count at `at` of the list or object `of` give.
+    fn records(&self, of: usize, at: usize, size: usize) -> Option<impl Iterator<Item = usize>> {
+        let (first, count) = (of + self.u16_at(of + at)? * 4, self.u16_at(of + at + 2)?);
+        Some((0..count).map(move |i| first + i * size))
+    }
+
+    /// The list reached from the root through `lists` (name hashes).
+    fn list(&self, lists: &[u32]) -> Option<usize> {
+        // The root list follows the header (0x30) and the type string, whose padded length the header gives.
+        let root = 0x30 + self.u32_at(0x14)? as usize;
+        lists.iter().try_fold(root, |list, &name| self.records(list, 4, 12)?.find(|&l| self.u32_at(l) == Some(name)))
+    }
+
+    fn objects(&self, list: usize) -> Option<impl Iterator<Item = usize>> {
+        self.records(list, 8, 8)
+    }
+
+    fn parameter(&self, object: usize, name: u32) -> Option<Place> {
+        let p = self.records(object, 4, 8)?.find(|&p| self.u32_at(p) == Some(name))?;
+        let word = self.u32_at(p + 4)?;
+        Some(Place { offset: p + (word & 0xff_ffff) as usize * 4, type_id: (word >> 24) as u8 })
+    }
+
+    fn text(&self, at: usize) -> Option<&'a [u8]> {
+        self.0.get(at..)?.split(|&c| c == 0).next()
+    }
+}
+
 /// The value of the parameter `param` of the object `obj` in the list reached from the root through `lists` (name
 /// hashes), in the archive `a`; None if the archive is not an AAMP v2 or has no such parameter.
 pub fn locate(a: &[u8], lists: &[u32], obj: u32, param: u32) -> Option<Place> {
-    let u16_at = |o: usize| a.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
-    let u32_at = |o: usize| a.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    if a.get(0..4)? != b"AAMP" || u32_at(4)? != 2 {
-        return None;
-    }
-    // The root list follows the header (0x30) and the type string, whose padded length the header gives.
-    let mut list = 0x30 + u32_at(0x14)? as usize;
-    for &name in lists {
-        let (first, count) = (list + u16_at(list + 4)? * 4, u16_at(list + 6)?);
-        list = (0..count).map(|i| first + i * 12).find(|&l| u32_at(l) == Some(name))?;
-    }
-    let (first_obj, objs) = (list + u16_at(list + 8)? * 4, u16_at(list + 10)?);
-    let o = (0..objs).map(|i| first_obj + i * 8).find(|&o| u32_at(o) == Some(obj))?;
-    let (first_param, params) = (o + u16_at(o + 4)? * 4, u16_at(o + 6)?);
-    let p = (0..params).map(|i| first_param + i * 8).find(|&p| u32_at(p) == Some(param))?;
-    let word = u32_at(p + 4)?;
-    Some(Place { offset: p + (word & 0xff_ffff) as usize * 4, type_id: (word >> 24) as u8 })
+    let a = Archive::new(a)?;
+    let o = a.objects(a.list(lists)?)?.find(|&o| a.u32_at(o) == Some(obj))?;
+    a.parameter(o, param)
 }
 
 /// As `locate`, but the object is the one in the list whose string parameter `key` (a name hash, e.g. of "name") holds
 /// `value`: agl's env sets match their objects to the live ones by that string, not by the object's own name hash.
 pub fn locate_by(a: &[u8], lists: &[u32], key: u32, value: &str, param: u32) -> Option<Place> {
-    let u16_at = |o: usize| a.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
-    let u32_at = |o: usize| a.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-    if a.get(0..4)? != b"AAMP" || u32_at(4)? != 2 {
-        return None;
-    }
-    let mut list = 0x30 + u32_at(0x14)? as usize;
-    for &name in lists {
-        let (first, count) = (list + u16_at(list + 4)? * 4, u16_at(list + 6)?);
-        list = (0..count).map(|i| first + i * 12).find(|&l| u32_at(l) == Some(name))?;
-    }
-    let (first_obj, objs) = (list + u16_at(list + 8)? * 4, u16_at(list + 10)?);
-    // A parameter of an object: (its value's offset, its type).
-    let find = |o: usize, hash: u32| -> Option<Place> {
-        let (first, count) = (o + u16_at(o + 4)? * 4, u16_at(o + 6)?);
-        let p = (0..count).map(|i| first + i * 8).find(|&p| u32_at(p) == Some(hash))?;
-        let word = u32_at(p + 4)?;
-        Some(Place { offset: p + (word & 0xff_ffff) as usize * 4, type_id: (word >> 24) as u8 })
-    };
-    let text = |at: usize| a.get(at..).and_then(|t| t.iter().position(|&c| c == 0).map(|n| &t[..n]));
-    (0..objs)
-        .map(|i| first_obj + i * 8)
-        .find(|&o| find(o, key).and_then(|k| text(k.offset)) == Some(value.as_bytes()))
-        .and_then(|o| find(o, param))
+    let a = Archive::new(a)?;
+    let o = a.objects(a.list(lists)?)?.find(|&o| a.parameter(o, key).and_then(|k| a.text(k.offset)) == Some(value.as_bytes()))?;
+    a.parameter(o, param)
 }
 
 #[cfg(test)]

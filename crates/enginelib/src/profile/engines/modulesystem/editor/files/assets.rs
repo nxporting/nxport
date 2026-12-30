@@ -44,7 +44,7 @@ impl Kind {
             "byml" | "bgyml" | "byaml" => Kind::Byml,
             "pack" | "sarc" | "blarc" | "bfarc" | "szs" | "genvb" => Kind::Archive,
             "bfres" => Kind::Model,
-            "bntx" => Kind::Texture,
+            "bntx" | "txtg" => Kind::Texture,
             "ainb" => Kind::Logic,
             "bfevfl" | "bfevtm" => Kind::Event,
             "msbt" | "msbp" => Kind::Text,

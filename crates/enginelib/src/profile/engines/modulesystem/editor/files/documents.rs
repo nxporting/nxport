@@ -8,6 +8,7 @@ use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::libs::{agl::texture_data::TextureFile, lms::message::Msbt, sead::archive_writer};
 
 use crate::profile::engines::modulesystem::ares::param_registry;
+use crate::profile::engines::modulesystem::editor::files::assets::Kind;
 use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// A file: the archive that holds it (a RomFS path without ".zs"; None: loose), and its path.
@@ -44,10 +45,10 @@ impl Form {
 
     /// The forms a file of this name has, the most particular first.
     pub fn of(path: &str) -> &'static [Form] {
-        match game_path(path).rsplit('.').next().unwrap_or_default() {
-            "byml" | "bgyml" | "byaml" => &[Form::Byml, Form::Bytes],
-            "msbt" => &[Form::Messages, Form::Bytes],
-            "txtg" | "bntx" => &[Form::Texture, Form::Bytes],
+        match Kind::of(path) {
+            Kind::Map | Kind::Byml => &[Form::Byml, Form::Bytes],
+            Kind::Text if game_path(path).ends_with(".msbt") => &[Form::Messages, Form::Bytes],
+            Kind::Texture => &[Form::Texture, Form::Bytes],
             _ => &[Form::Bytes],
         }
     }
@@ -361,7 +362,7 @@ pub fn load_all(staged: &ModBuilder, project: &Project, archive: &str, paths: &[
 /// Adds a changed file to `staged`, in its place. On the game's main thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project, change: &Change) -> Result<(), String> {
     let Key { archive, path } = &change.key;
-    if crate::profile::engines::modulesystem::editor::files::assets::Kind::of(path) == crate::profile::engines::modulesystem::editor::files::assets::Kind::Map {
+    if Kind::of(path) == Kind::Map {
         return crate::profile::engines::modulesystem::engine::banc::bcett::stage(staged, project, path, &byml::parse(&change.bytes)?);
     }
     crate::profile::engines::modulesystem::editor::files::asset_save::stage_bytes(staged, project, archive.as_deref(), path, change.bytes.clone())
