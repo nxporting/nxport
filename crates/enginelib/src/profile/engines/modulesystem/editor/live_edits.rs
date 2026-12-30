@@ -4,18 +4,20 @@
 // the files it has read a good while, so what was saved since is not in them. All on the game's main thread, but for what
 // reads the lists and the loader's delegate.
 
+use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::banc_module::BancModule;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
 use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
 use crate::profile::engines::modulesystem::editor::freeze;
-use crate::profile::engines::modulesystem::editor::objects::{self, rotation_matrix, MapEntry, Transform};
+use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::profile::libs::byaml::iter::ByamlIter;
-use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
-use crate::profile::engines::modulesystem::pre_actor::PreActor;
-use crate::profile::engines::modulesystem::pre_actor_renderer;
+use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::given::Given;
 
@@ -325,7 +327,7 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
         }
     }
     put(&mut entry, new.entry_read_well, &[1]);
-    let placed = objects::IDENTITY;
+    let placed = transform::IDENTITY;
     put(&mut init, 0, &(vtable as u64).to_le_bytes());
     put(&mut init, new.delegate_next, &(nothing as u64).to_le_bytes());
     put(&mut init, at.delegate_entry, &(entry.as_ptr() as u64).to_le_bytes());
@@ -626,7 +628,7 @@ pub static AT: Given<At> = Given::new();
 /// actor has, pointed at by the actor), if it has one that is a placement: a position, a rotation with a determinant of 1
 /// and a scale, all finite. On the game's thread.
 pub fn runtime_placement(actor: u64) -> Option<PreActor> {
-    let link = crate::profile::engines::modulesystem::pre_actor::PLACEMENT_AT.get()?.actor_pre_actor;
+    let link = crate::profile::engines::modulesystem::engine::banc::pre_actor::PLACEMENT_AT.get()?.actor_pre_actor;
     let p = PreActor(crate::guest::memory::read_u64(actor + link).filter(|&p| p != 0)?);
     let (position, r, scale) = p.matrices()?;
     let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
@@ -723,7 +725,7 @@ fn matrix_of(t: &Transform) -> [f32; 12] {
 fn transform_of(m: &[f32; 12]) -> Transform {
     let scale: [f32; 3] = std::array::from_fn(|c| (0..3).map(|r| m[r * 4 + c] * m[r * 4 + c]).sum::<f32>().sqrt());
     let rot: [f32; 9] = std::array::from_fn(|i| m[(i / 3) * 4 + i % 3] / scale[i % 3].max(f32::MIN_POSITIVE));
-    Transform { position: [m[3], m[7], m[11]], rotation: super::objects::rotation_angles(rot), scale }
+    Transform { position: [m[3], m[7], m[11]], rotation: transform::rotation_angles(rot), scale }
 }
 
 /// The offset the editor last wrote for the selected attached actor, and the world place it was written for.
@@ -776,7 +778,7 @@ pub fn track_runtime(actor: Option<u64>) {
         let set_by_game = written.is_some_and(|w| (0..3).any(|k| (w[k] - local_position[k]).abs() > 1e-3));
         Some(RuntimePlaced {
             actor: a,
-            world: Transform { position, rotation: super::objects::rotation_angles(rotation), scale },
+            world: Transform { position, rotation: transform::rotation_angles(rotation), scale },
             frame: (r, t),
             set_by_game,
             attached: false,
@@ -819,7 +821,7 @@ pub fn place_runtime(actor: u64, to: &Transform) {
     let back = transposed(&r);
     let local_position = apply(&back, std::array::from_fn(|k| to.position[k] - t[k]));
     let local_rotation = mul(&back, &rotation_matrix(to.rotation));
-    let local = Transform { position: local_position, rotation: super::objects::rotation_angles(local_rotation), scale: to.scale };
+    let local = Transform { position: local_position, rotation: transform::rotation_angles(local_rotation), scale: to.scale };
     p.set_transform(&local);
     freeze::moved(p.0);
     *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, local_position));

@@ -199,7 +199,7 @@ fn rotation_of(from: [f32; 3], to: [f32; 3], up: [f32; 3]) -> Option<([f32; 4], 
     let x = cross(y, z);
     // Its matrix by rows, the axes as columns.
     let m = [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
-    Some((crate::profile::engines::modulesystem::pre_actor::quaternion(&m), distance))
+    Some((crate::profile::libs::sead::transform::quaternion(&m), distance))
 }
 
 fn make_matrix(look_at: u64) {

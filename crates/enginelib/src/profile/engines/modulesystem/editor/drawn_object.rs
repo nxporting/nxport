@@ -95,7 +95,7 @@ unsafe fn draw(object: u64, method: usize, args: [u64; 4]) -> u64 {
 
 /// The units a PreActor and its actor, if any, are drawn with. On the game's thread.
 pub fn units(pre_actor: u64) -> impl Iterator<Item = u64> {
-    let rendered = move || crate::profile::engines::modulesystem::pre_actor_renderer::model(pre_actor);
+    let rendered = move || crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer::model(pre_actor);
     let own = actor_of(pre_actor).map(actor_units).unwrap_or_default();
     rendered().into_iter().chain(own)
 }
@@ -149,7 +149,7 @@ pub struct Units {
 /// The live actor of what the editor lists (a PreActor, or the record of a map entity where the PlacementMgr keeps
 /// records: a PreActor of the older form).
 fn actor_of(id: u64) -> Option<u64> {
-    crate::profile::engines::modulesystem::pre_actor::PreActor(id).actor()
+    crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(id).actor()
 }
 
 pub struct At {

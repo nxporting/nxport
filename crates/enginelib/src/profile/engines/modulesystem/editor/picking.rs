@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use super::drawn_object;
-use crate::profile::engines::modulesystem::pre_actor::PreActor;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
+use crate::profile::given::Given;
 
 /// How big one with neither body nor model is marked (metres each way).
 const HANDLE: f32 = 0.4;
@@ -26,6 +27,10 @@ static PICKED_AHEAD: Mutex<Option<f32>> = Mutex::new(None);
 pub fn seen_at_pick(ahead: f32) -> bool {
     PICKED_AHEAD.lock().unwrap().is_none_or(|drawn| ahead <= drawn)
 }
+
+/// The placed actors a scene component of the game's draws in their place (TotK's ActorRenderingProxy): each one's
+/// PreActor and the model it is drawn with. Given by a game that has one.
+pub static PROXIES: Given<fn() -> Vec<(u64, u64)>> = Given::new();
 
 /// The bounds of the one selected in the editor, by its hash.
 static SELECTED: Mutex<Option<(u64, Bounds)>> = Mutex::new(None);
@@ -103,7 +108,7 @@ fn update() {
     let now = selected.and_then(|(id, hash)| {
         let p = PreActor(id).read().filter(|p| p.hash == hash)?;
         let at = p.position.unwrap_or(p.transform.position);
-        let around = crate::profile::engines::modulesystem::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
+        let around = crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer::spheres(id).into_iter().map(|(c, r)| Bounds { min: c.map(|v| v - r), max: c.map(|v| v + r) });
         Some((hash, around.reduce(|a, b| Bounds { min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])), max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])) }).unwrap_or_else(|| {
             super::debug_draw::shape_bounds(id).map_or_else(|| handle(at), |(min, max)| Bounds { min, max })
         })))
@@ -114,7 +119,7 @@ fn update() {
     // blocks. None found: no outline rather than every copy's.
     let copied = units.iter().any(|&u| drawn_object::copied(u));
     let blocks = match (copied, selected) {
-        (true, Some((id, _))) => crate::profile::engines::modulesystem::pre_actor_renderer::uniform_blocks(id),
+        (true, Some((id, _))) => crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer::uniform_blocks(id),
         _ => Vec::new(),
     };
     let units = if copied && blocks.is_empty() { Vec::new() } else { units };
@@ -207,20 +212,20 @@ fn of_drawn_by(unit: u64, blocks: &[u64]) -> Option<(super::objects::Picked, &'s
         return Some((Picked::Entry(found.0), found.1));
     }
     // A model the rendering proxy draws a placed actor with is that actor's.
-    if let Some(proxy) = crate::profile::engines::modulesystem::actor_rendering_proxy::ActorRenderingProxy::instance() {
-        if let Some((pre_actor, _)) = proxy.drawn().into_iter().find(|&(_, model)| drawn_object::model_units(model).contains(&unit)) {
+    if let Some(drawn) = PROXIES.get() {
+        if let Some((pre_actor, _)) = drawn().into_iter().find(|&(_, model)| drawn_object::model_units(model).contains(&unit)) {
             return Some((Picked::Entry(pre_actor), "the rendering proxy's record"));
         }
     }
     // A model the map's PreActors are drawn with is theirs, even when the draw does not say whose: no actor's.
-    if drawn_object::copied(unit) || !crate::profile::engines::modulesystem::pre_actor_renderer::drawn_with(unit).is_empty() {
+    if drawn_object::copied(unit) || !crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer::drawn_with(unit).is_empty() {
         return None;
     }
     of_actor(unit).map(|p| (p, "an actor's own model"))
 }
 
 fn of_entry(unit: u64, blocks: &[u64]) -> Option<(u64, &'static str)> {
-    use crate::profile::engines::modulesystem::pre_actor_renderer::{copies_of, drawn_with, uniform_blocks};
+    use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer::{copies_of, drawn_with, uniform_blocks};
     if unit <= drawn_object::GROUND {
         return None;
     }

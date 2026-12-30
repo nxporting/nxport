@@ -58,8 +58,8 @@ pub static PROFILE: GameProfile = GameProfile {
 #[cfg(nx_runtime)]
 pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[crate::profile::Switch {
     label: "HUD",
-    get: crate::profile::engines::modulesystem::hud_switch::shown,
-    set: crate::profile::engines::modulesystem::hud_switch::show,
+    get: crate::profile::engines::modulesystem::engine::ui::hud_switch::shown,
+    set: crate::profile::engines::modulesystem::engine::ui::hud_switch::show,
     editing: false,
     remember: None,
 }];

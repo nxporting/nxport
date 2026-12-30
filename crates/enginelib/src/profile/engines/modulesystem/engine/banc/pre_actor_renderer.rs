@@ -3,7 +3,7 @@
 // blocks. The game places one when it makes it, and again only where a whole group moves; place places one by itself.
 // The binary does not name the classes involved.
 
-use crate::profile::engines::modulesystem::editor::objects::rotation_matrix;
+use crate::profile::libs::sead::transform::rotation_matrix;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 use crate::profile::given::Given;
 
@@ -73,7 +73,7 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
     if AT.get().is_none() {
         return Vec::new();
     }
-    let Some(p) = crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read() else { return Vec::new() };
+    let Some(p) = crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(pre_actor).read() else { return Vec::new() };
     let t = p.transform;
     let at = p.position.unwrap_or(t.position);
     let r = rotation_matrix(t.rotation);
@@ -96,12 +96,12 @@ pub fn drawn_with(unit: u64) -> Vec<u64> {
         return Vec::new();
     }
     let Some(slot) = read_u64(unit + l().unit_slot).filter(|&s| s != 0) else { return Vec::new() };
-    let Some(mgr) = crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance() else { return Vec::new() };
+    let Some(mgr) = crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr::instance() else { return Vec::new() };
     // SAFETY: PlacementMgr's own arrays, read on its game thread.
     mgr.slots()
         .pre_actors()
         .filter(|&p| unsafe { load::<u64>(p + l().pre_actor_slot) } == slot)
-        .filter(|&p| crate::profile::engines::modulesystem::pre_actor::PreActor(p).hash().is_some() && model(p) == Some(unit))
+        .filter(|&p| crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(p).hash().is_some() && model(p) == Some(unit))
         .collect()
 }
 
@@ -110,7 +110,7 @@ pub fn place(pre_actor: u64) {
     if AT.get().is_none() || read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
         return;
     }
-    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::pre_actor::PreActor(pre_actor).read()) else { return };
+    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(pre_actor).read()) else { return };
     let (r, [x, y, z]) = (rotation_matrix(p.transform.rotation), p.transform.position);
     let matrix = [r[0], r[1], r[2], x, r[3], r[4], r[5], y, r[6], r[7], r[8], z];
     let Some(instanced) = read_u64(model + l().model_instanced) else { return };

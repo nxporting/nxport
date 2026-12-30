@@ -7,6 +7,8 @@ pub mod npc_names;
 pub mod options;
 pub mod mods;
 #[cfg(nx_runtime)]
+pub mod scene;
+#[cfg(nx_runtime)]
 pub mod wm;
 pub mod v1_0_0;
 pub mod v1_1_2;
@@ -34,7 +36,7 @@ pub const UI2D: crate::profile::libs::nn_ui2d::layout::At = crate::profile::libs
 /// The development switches: the HUD, the weather and blood moons as the game's own would have them.
 #[cfg(nx_runtime)]
 pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
-    crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::hud_switch::shown, set: crate::profile::engines::modulesystem::hud_switch::show, editing: false, remember: None },
+    crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::engine::ui::hud_switch::shown, set: crate::profile::engines::modulesystem::engine::ui::hud_switch::show, editing: false, remember: None },
     crate::profile::Switch { label: "Weather", get: wm::weather::own, set: wm::weather::set_own, editing: false, remember: None },
     crate::profile::Switch { label: "Blood moons", get: wm::blood_moon::allowed, set: wm::blood_moon::allow, editing: false, remember: Some(wm::blood_moon::remember) },
 ];

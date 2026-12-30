@@ -3,7 +3,8 @@
 // a ring about each axis and an outer ring about the view's direction. Sizing: a line with a cube along each of the
 // object's own axes, a square in each plane between two (sizes those two), and the middle circle (sizes every way).
 
-use super::objects::{rotation_angles, rotation_matrix, Transform, View};
+use super::objects::View;
+use crate::profile::libs::sead::transform::{rotation_angles, rotation_matrix, Transform};
 
 type V3 = [f32; 3];
 type V2 = [f32; 2];

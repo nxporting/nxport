@@ -4,6 +4,7 @@
 // the Outliner lists the live objects (ModuleSystemEditor reads them), and Details edits the one selected there or in the game (through
 // the Document).
 
+use crate::profile::libs::sead::transform;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
@@ -276,7 +277,7 @@ pub const AI_GRAPH: &str = "ed_ai_graph";
 fn ai_graph_window(ui: &Ui, st: &mut State) {
     let actor = st.document.runtime().or_else(|| {
         let (_, item) = st.document.selected()?;
-        crate::profile::engines::modulesystem::pre_actor::PreActor(item.id).actor()
+        crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(item.id).actor()
     });
     super::ai_graph::draw(ui, actor);
 }
@@ -591,13 +592,13 @@ fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
             continue;
         }
         for rail in rails {
-            let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| objects::placed_at(&placed, p))).collect();
+            let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| transform::placed_at(&placed, p))).collect();
             let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
             let handle = if selected { doc.selected_handle() } else { None };
             let points = if selected {
                 Vec::new()
             } else {
-                super::rails::points(rail).iter().filter_map(super::rails::position).map(|p| objects::placed_at(&placed, p)).collect()
+                super::rails::points(rail).iter().filter_map(super::rails::position).map(|p| transform::placed_at(&placed, p)).collect()
             };
             out.push(super::debug_draw::DrawnRail { pieces, selected, points, handle });
         }
@@ -607,7 +608,7 @@ fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
 
 /// Whether a map file's rails are ones the game has loaded.
 fn rails_loaded(rails: &[super::byml::Byml]) -> bool {
-    match super::super::engine::rail_mgr::RailMgr::instance() {
+    match super::super::engine::banc::rail_mgr::RailMgr::instance() {
         Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
         None => true,
     }
@@ -690,7 +691,7 @@ enum Handled {
 
 /// Puts the selected object at `to`: a map entry or a rail's point through the document (undoable, saved), a runtime actor
 /// live only.
-fn place(st: &mut State, hash: u64, what: Handled, to: objects::Transform) {
+fn place(st: &mut State, hash: u64, what: Handled, to: transform::Transform) {
     match what {
         Handled::Runtime => {
             super::with(|b| b.place_runtime(hash, to));
@@ -706,7 +707,7 @@ fn handles(ui: &Ui, st: &mut State) {
     let view = super::with(|b| b.view()).flatten();
     // A rail's point, a map entry, or an actor the game spawned at run time that was made from a placement (moved live, not
     // kept).
-    let point = st.document.selected_point().map(|p| (0, objects::Transform { position: p, rotation: [0.0; 3], scale: [1.0; 3] }, Handled::Point));
+    let point = st.document.selected_point().map(|p| (0, transform::Transform { position: p, rotation: [0.0; 3], scale: [1.0; 3] }, Handled::Point));
     let selected = point.or_else(|| st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now, Handled::Entry))).or_else(|| {
         let actor = st.document.runtime()?;
         // Not one the game places anew every frame (worn, carried): handles there would move nothing.
@@ -969,7 +970,7 @@ fn collision(ui: &Ui) {
         physics_draw::set_picking(picking);
     }
     if let Some(hit) = physics_draw::last_hit() {
-        let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::pre_actor::PreActor(o).type_name());
+        let owner = hit.owner.and_then(|o| crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(o).type_name());
         let kind = hit.kind.map_or(String::new(), |k| format!("{}, ", kind_label(k).0));
         let layer = hit.sub_layer.map_or(hit.layer.clone(), |s| format!("{} / {s}", hit.layer));
         let of = match (owner, hit.actor) {
@@ -1264,7 +1265,7 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
             let Some(hash) = super::rails::hash(rail) else { continue };
             let ours = selected.filter(|s| s.file == file && s.hash == hash);
             for (i, p) in super::rails::points(rail).iter().enumerate() {
-                let Some(at) = super::rails::position(p).and_then(|p| view.project(objects::placed_at(&placed, p), [gw, gh])) else { continue };
+                let Some(at) = super::rails::position(p).and_then(|p| view.project(transform::placed_at(&placed, p), [gw, gh])) else { continue };
                 let c = [at[0] + gx, at[1] + gy];
                 if c[0] < gx || c[1] < gy || c[0] > gx + gw || c[1] > gy + gh {
                     continue;
@@ -1398,7 +1399,7 @@ fn point_seen(doc: &Document, view: &objects::View, height: f32, file: &str, rai
     let rails = doc.rails(file).unwrap_or_default();
     let Some(rail) = rails.iter().find(|r| super::rails::hash(r) == Some(rail)) else { return false };
     let Some(at) = super::rails::points(rail).get(i).and_then(super::rails::position) else { return false };
-    let ahead = view.distance_ahead(objects::placed_at(&placed, at));
+    let ahead = view.distance_ahead(transform::placed_at(&placed, at));
     let size = super::debug_draw::POINT_SIZE * 2.0 * view.up * ahead / height.max(1.0);
     super::picking::seen_at_pick(ahead - size)
 }
@@ -1675,7 +1676,7 @@ fn changes(ui: &Ui, st: &mut State) {
             Err(Some(why)) => st.status = why,
             Err(None) => st.take_out(move |project, out, placed| {
                 saved.iter().try_for_each(|c| {
-                    let placed = placed(c.hash).or((!matches!(c.what, super::mod_changes::What::Moved | super::mod_changes::What::Added)).then_some(objects::IDENTITY));
+                    let placed = placed(c.hash).or((!matches!(c.what, super::mod_changes::What::Moved | super::mod_changes::What::Added)).then_some(transform::IDENTITY));
                     let placed = placed.ok_or("go to where it is first: its map file is placed when it is loaded")?;
                     super::mod_changes::revert_entry(project, out, c, &placed)
                 })

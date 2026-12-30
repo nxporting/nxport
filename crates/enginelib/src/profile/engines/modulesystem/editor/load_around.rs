@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::reference_position::ReferencePositions;
+use crate::profile::engines::modulesystem::engine::actor::reference_position::ReferencePositions;
 
 /// The player's position (the first), and the extra one the player's place is kept as (the last: the game fills them
 /// from the first).

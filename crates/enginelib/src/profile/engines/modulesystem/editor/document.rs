@@ -2,10 +2,12 @@
 // for undo and redo. The windows show it and change entries through it; it has the game apply each change and stages them
 // for a mod's copies of the map files.
 
+use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
-use super::objects::{self, MapEntry, Transform};
+use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::libs::sead::transform::Transform;
 use super::bcett;
 use super::byml::Byml;
 use super::links::{self, Area, Kind};
@@ -616,7 +618,7 @@ impl Document {
 
     /// Where the map file `file` is placed.
     pub fn placement(&self, file: &str) -> [f32; 12] {
-        self.placements.get(file).copied().unwrap_or(objects::IDENTITY)
+        self.placements.get(file).copied().unwrap_or(transform::IDENTITY)
     }
 
     pub fn selected_rail(&self) -> Option<&RailSelection> {
@@ -645,7 +647,7 @@ impl Document {
                 std::array::from_fn(|k| 2.0 * at[k] - out[k])
             }
         };
-        Some(objects::placed_at(&self.placement(file), at))
+        Some(transform::placed_at(&self.placement(file), at))
     }
 
     pub fn rail_handle(&self) -> Option<HandleEnd> {
@@ -677,7 +679,7 @@ impl Document {
         let (at, out) = (rails::position(p)?, rails::handle(p)?);
         let back: [f32; 3] = std::array::from_fn(|k| 2.0 * at[k] - out[k]);
         let placed = self.placement(file);
-        Some([at, back, out].map(|v| objects::placed_at(&placed, v)))
+        Some([at, back, out].map(|v| transform::placed_at(&placed, v)))
     }
 
     /// Moves the selected point to `to` (in the world). With `drag`, calls until finish_drag are one change.
@@ -750,7 +752,7 @@ impl Document {
         }
         if let Some(r) = self.rails.get_mut(file) {
             // Rails whose points moved: moved in the game's loaded rails too, which their users read next.
-            let mgr = super::super::engine::rail_mgr::RailMgr::instance();
+            let mgr = super::super::engine::banc::rail_mgr::RailMgr::instance();
             for rail in to.iter().filter(|t| !r.now.contains(t) && !(r.now.is_empty() && r.saved.contains(t))) {
                 if let (Some(mgr), Some(hash), Some(places)) = (mgr, rails::hash(rail), rails::places(rail)) {
                     if let Err(e) = mgr.set_points(hash, &places) {
@@ -1148,7 +1150,7 @@ fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
 /// Sets what `edit` changed in the map file's entry `hash`.
 fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'static str> {
     let entry = find(doc, hash).ok_or("is not in")?;
-    let placed = edit.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
+    let placed = edit.entry.as_ref().map_or(transform::IDENTITY, |e| e.placed);
     // The file's places are relative to where it is placed itself.
     let (Some(old), Some(new)) = (edit.saved.relative_to(&placed), edit.now.relative_to(&placed)) else {
         return Err("is in a map file placed with a scale:");
@@ -1240,7 +1242,7 @@ fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> 
 /// Gives a map file's entry the place `item` has now, relative to where the map file is placed. The game's files leave out
 /// a rotation of zero and a scale of one.
 fn set_place(entry: &mut BTreeMap<String, Byml>, item: &Item) -> Result<(), &'static str> {
-    let placed = item.entry.as_ref().map_or(objects::IDENTITY, |e| e.placed);
+    let placed = item.entry.as_ref().map_or(transform::IDENTITY, |e| e.placed);
     let t = item.now.relative_to(&placed).ok_or("is in a map file placed with a scale:")?;
     entry.insert("Translate".to_string(), Byml::Array(t.position.map(Byml::F32).to_vec()));
     for (key, value, default) in [("Rotate", t.rotation, 0.0), ("Scale", t.scale, 1.0)] {
@@ -1391,7 +1393,7 @@ mod tests {
         let dynamic = |v| Fields::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
         let mut d = document();
         d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
-        d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: objects::IDENTITY });
+        d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: transform::IDENTITY });
         assert!(!d.take_touched());
         d.set(7, at(5.0), true);
         assert!(!d.take_touched(), "not in the middle of a drag");
@@ -1547,7 +1549,7 @@ mod tests {
         d.items.get_mut(&8).unwrap().parameters = Parameters::Read { saved: Fields::new(), now: Fields::new() };
         let file = "Banc/A-1_Static.bcett.byml".to_string();
         for h in [7, 8] {
-            d.items.get_mut(&h).unwrap().entry = Some(MapEntry { file: file.clone(), placed: objects::IDENTITY });
+            d.items.get_mut(&h).unwrap().entry = Some(MapEntry { file: file.clone(), placed: transform::IDENTITY });
         }
         d.set_links(7, vec![links::record(7, 8, &reference)]);
         assert_eq!(d.links(7).unwrap().len(), 1);
@@ -1602,7 +1604,7 @@ mod tests {
         let mut d = document();
         d.areas.insert(file.to_string(), AreaRead::Read(std::sync::Arc::new(area)));
         // Placed a hundred metres along x.
-        let mut placed = objects::IDENTITY;
+        let mut placed = transform::IDENTITY;
         placed[3] = 100.0;
         d.placements.insert(file.to_string(), placed);
         assert_eq!(d.rail_users(file, 50).iter().map(|u| u.0).collect::<Vec<_>>(), [7]);

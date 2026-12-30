@@ -1,12 +1,11 @@
-// The actor rendering proxy manager: far-seen objects (the lightroots) are drawn through it. It keeps one group for each
-// actor name and, in each, one record for each placed actor it draws: the record names that actor's PreActor and holds the
-// model it is drawn with (the placed actor itself does not draw while it has one).
-// The binary does not name the classes involved.
+// game::scene::ActorRenderingProxy: the scene component far-seen objects (the lightroots) are drawn through. It keeps one
+// group for each actor name and, in each, one record for each placed actor it draws: the record names that actor's PreActor
+// and holds the model it is drawn with (the placed actor itself does not draw while it has one).
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
-/// Where a version keeps it: the static holding the manager; its groups and their count; a group's records and their
+/// Where a version keeps it: the static holding it; its groups and their count; a group's records and their
 /// count; a record's PreActor and model.
 pub struct At {
     pub instance: usize,
@@ -20,7 +19,7 @@ pub struct At {
 
 pub static AT: Given<At> = Given::new();
 
-/// The game's manager.
+/// The game's.
 #[derive(Clone, Copy)]
 pub struct ActorRenderingProxy(u64);
 
@@ -35,7 +34,7 @@ impl ActorRenderingProxy {
         (0..count).filter_map(move |i| read_u64(first + i * 8).filter(|&g| g != 0))
     }
 
-    /// Each placed actor the manager draws: its PreActor and the model its record draws it with.
+    /// Each placed actor it draws: its PreActor and the model its record draws it with.
     pub fn drawn(&self) -> Vec<(u64, u64)> {
         let Some(a) = AT.get() else { return Vec::new() };
         let mut out = Vec::new();

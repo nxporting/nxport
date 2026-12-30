@@ -104,8 +104,8 @@ impl ActorMgr {
     /// PlacementMgr keeps records, the records with the entities' places.
     /// # Safety
     /// On one of the game's threads.
-    pub unsafe fn placed(&self) -> Vec<crate::profile::engines::modulesystem::pre_actor::Spawned> {
-        use crate::profile::engines::modulesystem::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::{PreActor, Spawned}};
+    pub unsafe fn placed(&self) -> Vec<crate::profile::engines::modulesystem::engine::banc::pre_actor::Spawned> {
+        use crate::profile::engines::modulesystem::engine::banc::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::{PreActor, Spawned}};
         let mut out = Vec::new();
         if let Some(slots) = PlacementMgr::instance().map(|m| m.slots()) {
             self.each(|a| out.extend(PreActor::of_live_actor(a.0, &slots)));

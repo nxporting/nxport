@@ -1101,7 +1101,7 @@ fn hit_of(placed: &[Placed], sphere_of: &dyn Fn(&Placed) -> Option<(Vec3, f32)>,
     let distance = t * direction.iter().map(|v| v * v).sum::<f32>().sqrt();
     let layer = layers[p.kind.world()].get(p.layer as usize).map_or(String::new(), |l| l.0.name.clone());
     let owner = p.instance.and_then(|(shape, id)| {
-        crate::profile::engines::modulesystem::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
+        crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr::instance()?.of_static_collision(shape, id).map(|p| p.0)
     });
     Some(Hit {
         point: std::array::from_fn(|k| origin[k] + direction[k] * t),

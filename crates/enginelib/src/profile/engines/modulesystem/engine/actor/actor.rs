@@ -42,7 +42,7 @@ impl Actor {
     /// PlacementMgr record, by the same test as the list of placed actors (ActorMgr::placed). None for an actor the game
     /// spawned at run time.
     pub fn map_entry(&self) -> Option<u64> {
-        use crate::profile::engines::modulesystem::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::PreActor};
+        use crate::profile::engines::modulesystem::engine::banc::{placement_mgr, placement_mgr::PlacementMgr, pre_actor::PreActor};
         // SAFETY: self is an actor of the game's registry, read on the game's thread.
         unsafe {
             match PlacementMgr::instance().map(|m| m.slots()) {

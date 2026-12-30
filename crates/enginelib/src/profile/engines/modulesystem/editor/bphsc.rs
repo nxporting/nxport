@@ -2,7 +2,8 @@
 // of a mod's map have the collision of the entries it moved, removed and added where they now are, so a section loads with
 // its collision in place.
 
-use super::objects::{rotation_matrix, MapEntry, Transform};
+use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::profile::libs::hknp::compound_shape;
@@ -143,7 +144,7 @@ fn carry(from: &Transform, to: &Transform) -> impl Fn(usize, &crate::profile::li
     let (from, to) = ((from.position, rotation_matrix(from.rotation)), (to.position, rotation_matrix(to.rotation)));
     move |_, i| {
         let saved = compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() };
-        let t = crate::profile::engines::modulesystem::pre_actor::carried(&saved, from, to);
+        let t = crate::profile::engines::modulesystem::engine::banc::pre_actor::carried(&saved, from, to);
         let mut n = *i;
         n.set_place(t.rotation, t.translation, t.scale);
         n

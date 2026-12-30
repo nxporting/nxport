@@ -143,7 +143,7 @@ impl PlacementMgr {
     /// the loader's record is not known the index is made at every call.
     fn indexed<R>(&self, f: impl FnOnce(&Index) -> R) -> R {
         let groups = self.groups();
-        let placed = crate::profile::engines::modulesystem::banc_module::BancModule::instance().and_then(|m| m.placed_stamp());
+        let placed = crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule::instance().and_then(|m| m.placed_stamp());
         let mut index = INDEX.lock().unwrap();
         if placed.is_none() || index.as_ref().is_none_or(|i| i.groups != groups || i.placed != placed) {
             let mut made = Index { groups: groups.clone(), placed, by_hash: HashMap::new(), with_compound: Vec::new() };

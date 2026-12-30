@@ -1,0 +1,7 @@
+// engine::banc: the map files (Banc) the game has loaded, their entries and rails.
+
+pub mod banc_module;
+pub mod placement_mgr;
+pub mod pre_actor;
+pub mod pre_actor_renderer;
+pub mod rail_mgr;

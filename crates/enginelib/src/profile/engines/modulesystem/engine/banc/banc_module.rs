@@ -2,8 +2,15 @@
 // the developers' tree, where it is placed, and the entries it placed.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
-use crate::profile::engines::modulesystem::editor::objects::MapEntry;
 use crate::profile::given::{in_main, Given};
+
+/// The map file an entry is in (a RomFS path), and where that file is placed: a 3x4 matrix, by rows, which the places
+/// in the file are relative to (identity for most).
+#[derive(Clone)]
+pub struct MapEntry {
+    pub file: String,
+    pub placed: [f32; 12],
+}
 
 /// The game's BancModule.
 #[derive(Clone, Copy)]

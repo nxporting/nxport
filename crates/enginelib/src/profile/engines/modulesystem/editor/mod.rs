@@ -88,14 +88,14 @@ mod model_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod rails;
 
-use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
-use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
+use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
 use crate::profile::libs::gsys::model_scene::{ModelScene, SceneSlots};
 use crate::profile::libs::agl::lyr::renderer::Renderer;
-use self::objects::{
-    CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, Picked, PlacedActor, Transform, View,
-};
+use self::objects::{CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, Picked, PlacedActor, View};
+use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::libs::sead::transform::Transform;
 
 /// What the game's profile gives the editor.
 pub struct Addrs {
@@ -221,7 +221,7 @@ impl ModuleSystemEditor {
         }
         // What the actors' components link: each shown under the actor it hangs from.
         let actor_of = |o: &EditorObject| match o.kind {
-            "Actor" => crate::profile::engines::modulesystem::pre_actor::PreActor(o.id).actor(),
+            "Actor" => crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(o.id).actor(),
             "Runtime" => Some(o.id),
             _ => None,
         };
@@ -502,7 +502,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
-        crate::profile::engines::modulesystem::banc_module::BancModule::instance()?.map_entry(hash)
+        crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule::instance()?.map_entry(hash)
     }
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
@@ -526,7 +526,7 @@ impl ModuleSystemEditor {
 fn is_entry(id: u64) -> bool {
     match PlacementMgr::instance() {
         Some(mgr) => mgr.contains(PreActor(id)) || live_edits::all().contains(&PreActor(id)),
-        None => crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.get().is_some() && PreActor(id).actor().is_some(),
+        None => crate::profile::engines::modulesystem::engine::banc::placement_mgr::RECORD_AT.get().is_some() && PreActor(id).actor().is_some(),
     }
 }
 

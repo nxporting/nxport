@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::physics_draw;
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
-use crate::profile::engines::modulesystem::pre_actor::PreActor;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::libs::agl::utl::dev_tools::{self as dev, DevTools};
 
 /// How far from the camera primitive models (and collision) are drawn.

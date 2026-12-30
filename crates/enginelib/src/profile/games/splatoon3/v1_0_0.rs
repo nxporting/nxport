@@ -151,10 +151,10 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     crate::profile::engines::modulesystem::engine::actor::actor_mgr::install(base, mem_space);
     // A live actor made from a map entity points at its record; a record holds the loaded map and the entity's node.
-    crate::profile::engines::modulesystem::placement_mgr::RECORD_AT.give(crate::profile::engines::modulesystem::placement_mgr::RecordAt { document: 0, node: 8 });
+    crate::profile::engines::modulesystem::engine::banc::placement_mgr::RECORD_AT.give(crate::profile::engines::modulesystem::engine::banc::placement_mgr::RecordAt { document: 0, node: 8 });
     // The record keeps the entity's placement as TotK's PreActor does; the actor takes it again at main+0x3cc1f1c (its
     // vtable's 41st method, through overrides such as main+0xf720e4).
-    crate::profile::engines::modulesystem::pre_actor::PLACEMENT_AT.give(crate::profile::engines::modulesystem::pre_actor::PlacementAt {
+    crate::profile::engines::modulesystem::engine::banc::pre_actor::PLACEMENT_AT.give(crate::profile::engines::modulesystem::engine::banc::pre_actor::PlacementAt {
         position: 0x40,
         rotation: 0x4c,
         scale: 0x70,
@@ -209,7 +209,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // main+0x3db8268; the slot lock's write lock / unlock main+0x3e9c160 / main+0x3e9c170, as the builder main+0x3db85c4
     // takes it.
     {
-        use crate::profile::engines::modulesystem::engine::rail_mgr;
+        use crate::profile::engines::modulesystem::engine::banc::rail_mgr;
         rail_mgr::AT.give(rail_mgr::At {
             instance: 0x59a9100,
             slot_count: 0x8,
@@ -319,7 +319,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // The screen manager as TotK 1.1.2's (screen +0x170: drawn), and the HUD's screens (in-match and in-field layouts:
     // versus, Salmon Run, hero mode, the hub's; not menus, talk windows, fades or results).
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::hud_switch::install(crate::profile::engines::modulesystem::hud_switch::At {
+    crate::profile::engines::modulesystem::engine::ui::hud_switch::install(crate::profile::engines::modulesystem::engine::ui::hud_switch::At {
         count: 0x8,
         array: 0x10,
         finder: 0x28,
@@ -367,7 +367,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // Checked live: groups step 0x50, PreActors 0x110, hash +0x98, actor +0x88 pointing back through actor +0x348.
     #[cfg(nx_runtime)]
     {
-        use crate::profile::engines::modulesystem::{placement_mgr, pre_actor};
+        use crate::profile::engines::modulesystem::engine::banc::{placement_mgr, pre_actor};
         placement_mgr::AT.give(placement_mgr::At {
             instance: 0x59a3ea0,
             add: 0x3ce87dc,
@@ -679,7 +679,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     // BancModule as TotK's, its records grown: the instance's static is what main+0xfcdc64 reaches through GOT
     // main+0x5790f88; each record's file is loaded at main+0x3cfcfc0 ("Banc/%s.byml" of the record's path).
-    crate::profile::engines::modulesystem::banc_module::AT.give(crate::profile::engines::modulesystem::banc_module::At {
+    crate::profile::engines::modulesystem::engine::banc::banc_module::AT.give(crate::profile::engines::modulesystem::engine::banc::banc_module::At {
         instance: 0x59a4098,
         room: 0x148,
         records: 0x150,

@@ -2,6 +2,7 @@
 // fields, its links and rails and its logic groups; or the selected rail's points. Its actor type is a file of its own: its
 // name opens it in the Actor window.
 
+use crate::profile::libs::sead::transform;
 use dear_imgui_rs::Ui;
 
 use super::byml::Byml;
@@ -11,7 +12,7 @@ use super::rails;
 use super::ui::field_widget;
 use crate::horizon::fs::mod_writer::Project;
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-use crate::profile::engines::modulesystem::pre_actor::PreActor;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 
 /// What the window keeps between frames: the link and the rail reference being made, and the search of the entries and
 /// rails they can name.
@@ -383,7 +384,7 @@ fn rail(ui: &Ui, doc: &mut Document, project: &Project) -> Option<u64> {
     ui.text_disabled(format!("Points ({}; moved points and handles apply at once, added or removed ones when the area is loaded again)", points.len()));
     let mut picked = None;
     for (i, p) in points.iter().enumerate() {
-        let at = rails::position(p).map(|p| super::objects::placed_at(&placed, p));
+        let at = rails::position(p).map(|p| transform::placed_at(&placed, p));
         let text = at.map_or_else(|| "?".to_string(), |[x, y, z]| format!("{x:.2}, {y:.2}, {z:.2}"));
         if ui.selectable_config(format!("{i}  {text}###point{i}")).selected(sel.point == Some(i)).build() {
             picked = Some(i);

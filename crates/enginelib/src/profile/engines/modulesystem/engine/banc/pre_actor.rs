@@ -7,8 +7,8 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::guest::memory::{read_cstr, read_u64, write_f32};
-use crate::profile::engines::modulesystem::editor::objects::{rotation_angles, rotation_matrix, Transform};
 use crate::profile::given::Given;
+use crate::profile::libs::sead::transform::{quaternion, quaternion_product, rotation_angles, rotation_matrix, Transform};
 
 /// A PreActor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,7 +37,7 @@ impl PreActor {
     /// lists of the two, read as the game's own code reads them. Actors of other kinds keep other things at that place.
     /// # Safety
     /// `actor` is held by the game's actor registry.
-    pub unsafe fn of_live_actor(actor: u64, slots: &crate::profile::engines::modulesystem::placement_mgr::Slots) -> Option<Spawned> {
+    pub unsafe fn of_live_actor(actor: u64, slots: &crate::profile::engines::modulesystem::engine::banc::placement_mgr::Slots) -> Option<Spawned> {
         use crate::guest::memory::load;
         let (at, placement) = (AT.get()?, PLACEMENT_AT.get()?);
         let p = load::<u64>(actor + placement.actor_pre_actor);
@@ -66,7 +66,7 @@ impl PreActor {
         let Some(at) = AT.get() else {
             // The older form keeps none: its entity's in the map document.
             // SAFETY: the older form's PreActors are the PlacementMgr's records.
-            return unsafe { crate::profile::engines::modulesystem::placement_mgr::entity(self.0) }.map(|e| e.hash);
+            return unsafe { crate::profile::engines::modulesystem::engine::banc::placement_mgr::entity(self.0) }.map(|e| e.hash);
         };
         read_u64(self.0 + at.hash).filter(|&h| h != NO_HASH)
     }
@@ -284,7 +284,7 @@ impl PreActor {
         if let Some((position, rotation, _)) = old {
             self.move_static_compound((position, rotation), (t.position, m));
         }
-        use crate::profile::engines::modulesystem::pre_actor_renderer as renderer;
+        use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer as renderer;
         let Some(actor) = self.actor() else { return renderer::place(self.0) };
         // A far or sleeping actor is drawn by its PreActor's model, which follows only the PreActor.
         if renderer::shown(self.0) {
@@ -314,34 +314,6 @@ pub(crate) fn carried(
         translation: [0, 1, 2].map(|r| (0..3).map(|k| d[r * 3 + k] * o[k]).sum::<f32>() + new.0[r]),
         scale: t.scale,
     }
-}
-
-/// The quaternion (x, y, z, w) of a rotation matrix by rows.
-pub(crate) fn quaternion(m: &[f32; 9]) -> [f32; 4] {
-    let trace = m[0] + m[4] + m[8];
-    if trace > 0.0 {
-        let s = (trace + 1.0).sqrt() * 2.0;
-        [(m[7] - m[5]) / s, (m[2] - m[6]) / s, (m[3] - m[1]) / s, 0.25 * s]
-    } else if m[0] > m[4] && m[0] > m[8] {
-        let s = (1.0 + m[0] - m[4] - m[8]).sqrt() * 2.0;
-        [0.25 * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s]
-    } else if m[4] > m[8] {
-        let s = (1.0 + m[4] - m[0] - m[8]).sqrt() * 2.0;
-        [(m[1] + m[3]) / s, 0.25 * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s]
-    } else {
-        let s = (1.0 + m[8] - m[0] - m[4]).sqrt() * 2.0;
-        [(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25 * s, (m[3] - m[1]) / s]
-    }
-}
-
-/// a * b for quaternions (x, y, z, w).
-fn quaternion_product(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [
-        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-    ]
 }
 
 /// Whether an actor pointer is one: what it was is marked by the lowest bits once it has gone for good.

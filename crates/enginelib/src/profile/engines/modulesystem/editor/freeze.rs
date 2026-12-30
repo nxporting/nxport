@@ -13,7 +13,7 @@ use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr;
 use crate::profile::engines::modulesystem::engine::framework::sp_step_rate;
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
-use crate::profile::engines::modulesystem::pre_actor::PreActor;
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 
 /// Where a version's game has a pause type for its developers (Splatoon 3 1.0.0's DebugPause in its PauseConfig), the
 /// editor freezes the world with it; else (none given) with a type of its own (PAUSE, what it stops: STOPS).

@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::profile::libs::sead::transform::Transform;
+
 /// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
 pub struct EditorObject {
     /// A stable handle the editor can resolve back to the live object (e.g. a guest address).
@@ -56,103 +58,11 @@ pub enum FieldValue {
     Opaque(String),
 }
 
-/// Where an object is: its position, its rotation (radians about x, then y, then z) and its scale.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Transform {
-    pub position: [f32; 3],
-    pub rotation: [f32; 3],
-    pub scale: [f32; 3],
-}
-
 /// An entry of a loaded map file: its hash, where it is placed, and whether its actor exists now.
 pub struct PlacedActor {
     pub hash: u64,
     pub transform: Transform,
     pub spawned: bool,
-}
-
-/// The map file an entry is in (a RomFS path), and where that file is placed: a 3x4 matrix, by rows, which the places
-/// in the file are relative to (identity for most).
-#[derive(Clone)]
-pub struct MapEntry {
-    pub file: String,
-    pub placed: [f32; 12],
-}
-
-/// The placement that leaves things where they are.
-pub const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-
-impl Transform {
-    /// This place in the world, as seen from something placed at `placed` (a 3x4 matrix, by rows). None if that scales.
-    pub fn relative_to(&self, placed: &[f32; 12]) -> Option<Transform> {
-        if *placed == IDENTITY {
-            return Some(*self);
-        }
-        let axis = |c: usize| [placed[c], placed[4 + c], placed[8 + c]];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        for a in 0..3 {
-            for b in a..3 {
-                if (dot(axis(a), axis(b)) - if a == b { 1.0 } else { 0.0 }).abs() > 1e-3 {
-                    return None;
-                }
-            }
-        }
-        let from = [0, 1, 2].map(|r| self.position[r] - placed[r * 4 + 3]);
-        let turned = rotation_matrix(self.rotation);
-        let mut local = [0.0; 9];
-        for r in 0..3 {
-            for c in 0..3 {
-                local[r * 3 + c] = dot(axis(r), [turned[c], turned[3 + c], turned[6 + c]]);
-            }
-        }
-        Some(Transform {
-            position: [0, 1, 2].map(|r| dot(axis(r), from)),
-            rotation: rotation_angles(local),
-            scale: self.scale,
-        })
-    }
-}
-
-impl Transform {
-    /// This place of something placed at `placed` (a 3x4 matrix, by rows), in the world; what `relative_to` undoes.
-    pub fn in_world(&self, placed: &[f32; 12]) -> Transform {
-        if *placed == IDENTITY {
-            return *self;
-        }
-        let local = rotation_matrix(self.rotation);
-        let mut turned = [0.0; 9];
-        for r in 0..3 {
-            for c in 0..3 {
-                turned[r * 3 + c] = (0..3).map(|k| placed[r * 4 + k] * local[k * 3 + c]).sum();
-            }
-        }
-        Transform { position: placed_at(placed, self.position), rotation: rotation_angles(turned), scale: self.scale }
-    }
-}
-
-/// Where a place `p` in a map file placed at `placed` (a 3x4 matrix, by rows) is in the world.
-pub fn placed_at(placed: &[f32; 12], p: [f32; 3]) -> [f32; 3] {
-    [0, 1, 2].map(|r| (0..3).map(|c| placed[r * 4 + c] * p[c]).sum::<f32>() + placed[r * 4 + 3])
-}
-
-/// The rotation matrix (by rows) the game makes from a map entry's angles: z * y * x.
-pub fn rotation_matrix([x, y, z]: [f32; 3]) -> [f32; 9] {
-    let ((sx, cx), (sy, cy), (sz, cz)) = (x.sin_cos(), y.sin_cos(), z.sin_cos());
-    [
-        cy * cz, sx * sy * cz - cx * sz, cx * sy * cz + sx * sz,
-        cy * sz, sx * sy * sz + cx * cz, cx * sy * sz - sx * cz,
-        -sy, sx * cy, cx * cy,
-    ]
-}
-
-/// The angles of a rotation matrix.
-pub fn rotation_angles(m: [f32; 9]) -> [f32; 3] {
-    let y = (-m[6]).clamp(-1.0, 1.0).asin();
-    if m[6].abs() > 0.99999 {
-        // y is a right angle: x and z turn about the same axis.
-        return [(-m[5]).atan2(m[4]), y, 0.0];
-    }
-    [m[7].atan2(m[8]), y, m[3].atan2(m[0])]
 }
 
 /// How the game's picture is seen: from where, the view's axes (right, up, back; by rows), the tangent of half its field of
@@ -271,61 +181,6 @@ pub fn live_objects() -> Arc<Vec<EditorObject>> {
         });
     }
     l.objects.clone()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn angles_give_their_matrix_back() {
-        let quarter = std::f32::consts::FRAC_PI_2;
-        for a in [[0.0; 3], [0.3, -0.7, 2.5], [-2.9, 1.2, -0.4], [0.5, quarter, 0.2], [0.5, -quarter, 0.2]] {
-            let (m, n) = (rotation_matrix(a), rotation_matrix(rotation_angles(rotation_matrix(a))));
-            assert!(m.iter().zip(n).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?}: {m:?} {n:?}");
-        }
-    }
-
-    /// What is at a place relative to another is at that place again when put back on it.
-    #[test]
-    fn relative_places_put_back() {
-        let (turn, at) = (rotation_matrix([0.4, -1.1, 2.0]), [100.0, -20.0, 3000.0]);
-        let mut placed = [0.0; 12];
-        for r in 0..3 {
-            placed[r * 4..r * 4 + 3].copy_from_slice(&turn[r * 3..r * 3 + 3]);
-            placed[r * 4 + 3] = at[r];
-        }
-        let t = Transform { position: [103.0, -18.0, 3001.5], rotation: [-0.3, 0.2, 1.0], scale: [1.0, 2.0, 1.0] };
-        let local = t.relative_to(&placed).unwrap();
-        let (m, l) = (rotation_matrix(t.rotation), rotation_matrix(local.rotation));
-        for r in 0..3 {
-            let row = &turn[r * 3..r * 3 + 3];
-            let back = (0..3).map(|k| row[k] * local.position[k]).sum::<f32>() + at[r];
-            assert!((back - t.position[r]).abs() < 1e-2, "{back} {}", t.position[r]);
-            for c in 0..3 {
-                let back = (0..3).map(|k| row[k] * l[k * 3 + c]).sum::<f32>();
-                assert!((back - m[r * 3 + c]).abs() < 1e-3);
-            }
-        }
-        assert_eq!(t.relative_to(&IDENTITY), Some(t));
-        placed[0] *= 2.0;
-        assert_eq!(t.relative_to(&placed), None);
-    }
-
-    #[test]
-    fn a_place_in_a_file_is_in_the_world_again() {
-        let turn = rotation_matrix([0.4, -1.1, 2.0]);
-        let mut placed = [0.0; 12];
-        for r in 0..3 {
-            placed[r * 4..r * 4 + 3].copy_from_slice(&turn[r * 3..r * 3 + 3]);
-            placed[r * 4 + 3] = [100.0, -20.0, 3000.0][r];
-        }
-        let t = Transform { position: [103.0, -18.0, 3001.5], rotation: [-0.3, 0.2, 1.0], scale: [1.0, 2.0, 1.0] };
-        let back = t.relative_to(&placed).unwrap().in_world(&placed);
-        assert!(back.position.iter().zip(t.position).all(|(a, b)| (a - b).abs() < 1e-2), "{back:?}");
-        let (m, n) = (rotation_matrix(back.rotation), rotation_matrix(t.rotation));
-        assert!(m.iter().zip(n).all(|(a, b)| (a - b).abs() < 1e-3));
-    }
 }
 
 /// What a click in the game's picture found: an entry of a map file, or an actor the game spawned at run time (no entry;
