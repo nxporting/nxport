@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::profile::libs::gsys::model_scene::{is_world_layer, DebugDraw};
 use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
-use crate::profile::engines::modulesystem::engine::physics::physics_draw;
 use crate::profile::engines::modulesystem::engine::banc::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::libs::agl::utl::dev_tools::{self as dev, DevTools};

@@ -135,7 +135,7 @@ pub(super) unsafe fn draw(d: &DebugDraw, on_top: bool) {
     let ctx = d.ctx;
     let selected = SELECTED_RAILS.lock().unwrap().clone();
     let dashed = DASHED.lock().unwrap();
-    let planes = physics_draw::frustum(&*view, &*proj);
+    let planes = crate::profile::libs::sead::transform::frustum(&*view, &*proj);
     if !DevTools::apply_line_state(ctx, on_top) || !DevTools::begin_draw_imm(ctx, view, proj) {
         return;
     }
@@ -144,7 +144,7 @@ pub(super) unsafe fn draw(d: &DebugDraw, on_top: bool) {
         let color = if rails.get(i).is_some_and(|r| r.selected) { SELECTED_COLOR } else { COLOR };
         for (a, b) in d {
             let mid = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
-            if physics_draw::in_view(&planes, mid, DASH) {
+            if crate::profile::libs::sead::transform::in_view(&planes, mid, DASH) {
                 DevTools::draw_line_imm(ctx, a, b, &color, width);
             }
         }
@@ -156,7 +156,7 @@ pub(super) unsafe fn draw(d: &DebugDraw, on_top: bool) {
         let pixel = width / crate::gpu::outline_width();
         for at in rails.iter().flat_map(|r| &r.points) {
             let ahead = -(m[8] * at[0] + m[9] * at[1] + m[10] * at[2] + m[11]);
-            if ahead <= 0.0 || !physics_draw::in_view(&planes, *at, 0.0) {
+            if ahead <= 0.0 || !crate::profile::libs::sead::transform::in_view(&planes, *at, 0.0) {
                 continue;
             }
             for (size, color) in [(POINT_SIZE + 2.0 * POINT_EDGE, &POINT_EDGE_COLOR), (POINT_SIZE, &POINT_COLOR)] {

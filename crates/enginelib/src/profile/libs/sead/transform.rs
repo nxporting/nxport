@@ -182,9 +182,61 @@ pub fn quaternion_product(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// A 3x4 matrix by rows of a rotation (row-major 3x3) and a translation.
+pub fn affine(rot: [f32; 9], pos: [f32; 3]) -> [f32; 12] {
+    std::array::from_fn(|k| if k % 4 == 3 { pos[k / 4] } else { rot[k / 4 * 3 + k % 4] })
+}
+
+/// An instance's transform as a matrix: scale, then the rotation (quaternion x, y, z, w), then the translation.
+pub fn instance_matrix(q: [f32; 4], t: [f32; 3], s: [f32; 3]) -> [f32; 12] {
+    let [x, y, z, w] = q;
+    let r = [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+        2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+        2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y),
+    ];
+    std::array::from_fn(|k| if k % 4 == 3 { t[k / 4] } else { r[k / 4 * 3 + k % 4] * s[k % 4] })
+}
+
+pub fn apply34(m: &[f32; 12], p: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
+}
+
+/// The view volume's side planes (and the camera's front) in view space: rows of the projection that a point must be
+/// on the inner side of (clip x, y within w, w ahead).
+pub fn frustum(view: &[f32; 12], projection: &[f32; 16]) -> ([[f32; 4]; 5], [f32; 12]) {
+    let row = |r: usize| -> [f32; 4] { std::array::from_fn(|c| projection[r * 4 + c]) };
+    let (x, y, w) = (row(0), row(1), row(3));
+    let add = |a: [f32; 4], b: [f32; 4], s: f32| -> [f32; 4] { std::array::from_fn(|c| a[c] * s + b[c]) };
+    ([add(x, w, 1.0), add(x, w, -1.0), add(y, w, 1.0), add(y, w, -1.0), w], *view)
+}
+
+/// Whether a sphere (world center and radius) is not wholly outside the view volume.
+pub fn in_view(planes: &([[f32; 4]; 5], [f32; 12]), center: [f32; 3], radius: f32) -> bool {
+    let v = apply34(&planes.1, center);
+    planes.0.iter().all(|p| {
+        let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        p[0] * v[0] + p[1] * v[1] + p[2] * v[2] + p[3] >= -radius * length
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_volume_holds_what_is_ahead() {
+        // A camera at the origin looking down -z, 90 degrees wide and high.
+        let view = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let projection = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -0.2, 0.0, 0.0, -1.0, 0.0];
+        let planes = frustum(&view, &projection);
+        for center in [[0.0, 0.0, -10.0], [9.0, 0.0, -10.0], [-9.0, 0.0, -10.0], [0.0, 9.0, -10.0], [0.0, -9.0, -10.0], [10.5, 0.0, -10.0]] {
+            assert!(in_view(&planes, center, 1.0), "{center:?}");
+        }
+        for center in [[0.0, 0.0, 10.0], [15.0, 0.0, -10.0], [-15.0, 0.0, -10.0], [0.0, 15.0, -10.0], [0.0, -15.0, -10.0]] {
+            assert!(!in_view(&planes, center, 1.0), "{center:?}");
+        }
+    }
 
     #[test]
     fn angles_give_their_matrix_back() {
