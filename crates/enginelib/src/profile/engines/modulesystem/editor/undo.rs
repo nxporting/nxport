@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn changes_of_all_kinds_go_back_in_order() {
         let mut h = History::default();
-        [Step::Map, Step::Terrain, Step::Map].into_iter().for_each(|s| drop(h.push(s)));
+        assert!([Step::Map, Step::Terrain, Step::Map].into_iter().all(|s| !h.push(s)));
         assert_eq!((h.back(), h.back()), (Some(Step::Map), Some(Step::Terrain)));
         assert_eq!(h.forward(), Some(Step::Terrain));
         assert!(h.push(param(1, 2)) && !h.can_redo(), "what was undone is gone once something else changes");
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn a_value_dragged_is_one_change() {
         let mut h = History::default();
-        [param(1, 2), param(2, 3), param(3, 4)].into_iter().for_each(|s| drop(h.push(s)));
+        assert!([param(1, 2), param(2, 3), param(3, 4)].into_iter().all(|s| !h.push(s)));
         h.let_go();
         h.push(param(4, 5));
         assert_eq!((h.back(), h.back(), h.back()), (Some(param(4, 5)), Some(param(1, 4)), None));

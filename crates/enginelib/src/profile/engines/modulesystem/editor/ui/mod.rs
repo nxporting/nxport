@@ -20,7 +20,6 @@ use crate::profile::engines::modulesystem::engine::banc::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};
 use crate::profile::engines::modulesystem::editor::changes::journal::Journal;
-use crate::profile::libs::byaml::byml::Byml;
 use crate::horizon::fs::mod_writer::{self, ModBuilder, Project, DEFAULT_MOD};
 
 mod clicks;
@@ -109,12 +108,10 @@ struct State {
     documents_panel: crate::profile::engines::modulesystem::editor::files::documents_panel::Panel,
     /// The documents' changes a save on its way writes.
     saving_documents: Vec<crate::profile::engines::modulesystem::editor::files::documents::Change>,
-    /// The actors' parameter files being saved, as they are written.
-    saving_params: Vec<(String, String, Byml)>,
     /// The Add actor window.
     palette: super::palette::Panel,
     /// The Actor parameters window.
-    params: crate::profile::engines::modulesystem::engine::actor::actor_params::Panel,
+    params: crate::profile::engines::modulesystem::editor::files::actor_params::Panel,
     systems: super::systems::Panel,
     /// The Changes window.
     /// The Outliner is to show the map file that was opened.
@@ -163,7 +160,6 @@ impl Default for State {
             documents: Default::default(),
             documents_panel: Default::default(),
             saving_documents: Vec::new(),
-            saving_params: Vec::new(),
             palette: Default::default(),
             params: Default::default(),
             systems: Default::default(),
@@ -191,7 +187,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| hostio::show(ui, &mut NavMeshDraw) },
         Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
-        Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui)) },
+        Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui, &mut st.documents)) },
         Window { id: "ed_asset_view", title: "Documents", side: Side::Right, draw: |ui, _| with(|st| documents(ui, st)) },
         Window { id: "ed_palette", title: "Add actor", side: Side::Bottom, draw: |ui, game| with(|st| new_actor(ui, st, game)) },
         Window { id: "ed_assets", title: "Files", side: Side::Bottom, draw: |ui, _| with(|st| assets(ui, st)) },
@@ -320,7 +316,7 @@ fn selected_window(ui: &Ui, st: &mut State) {
         st.insp_sel = Some(id);
     }
     if let Some(name) = st.selected_panel.open_type.take() {
-        st.params.open(&name);
+        st.params.open(&name, &st.out, Project::current(&st.mod_name));
         crate::host::workspace::show("ed_actor");
     }
 }
@@ -359,6 +355,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
         st.gather_changes();
     }
     st.document.update();
+    st.documents.update();
     st.take_done();
     st.edited |= st.unsaved() > 0;
     ask_mod(ui, st);
@@ -419,7 +416,7 @@ fn assets(ui: &Ui, st: &mut State) {
             crate::host::workspace::show("ed_world");
         }
         Some(Ask::OpenActor(name)) => {
-            st.params.open(&name);
+            st.params.open(&name, &st.out, Project::current(&st.mod_name));
             crate::host::workspace::show("ed_actor");
         }
         Some(Ask::Open(key, form)) => open_document(st, key, form),
@@ -445,13 +442,15 @@ fn changes(ui: &Ui, st: &mut State) {
     let mut files: Vec<String> = st.out.paths().map(|p| p.strip_prefix("romfs/").unwrap_or(p).to_string()).collect();
     files.extend(taken_out(&st.out).map(|p| format!("{p}  (the game's own again)")));
     files.extend(st.document.changed_rails().map(|f| format!("rails of {f}")));
-    files.extend(st.documents.changes().into_iter().map(|c| match c.key.archive {
-        Some(archive) => format!("{}  (in {archive})", c.key.path),
-        None => c.key.path,
-    }));
+    let (in_packs, others): (Vec<_>, Vec<_>) = st.documents.open.iter().filter(|d| d.changed()).map(|d| &d.key).partition(|k| k.archive.as_ref().is_some_and(|a| a.starts_with("Pack/")));
+    let line = |key: &crate::profile::engines::modulesystem::editor::files::documents::Key| match &key.archive {
+        Some(archive) => format!("{}  in {archive}", key.path),
+        None => key.path.clone(),
+    };
+    files.extend(others.into_iter().map(line));
     let unsaved = changes_panel::Unsaved {
         terrain: crate::profile::engines::modulesystem::terrain::sculpt::unsaved(),
-        parameters: st.params.changed().into_iter().map(|(pack, file, _)| (pack, file)).collect(),
+        in_packs: in_packs.into_iter().map(line).collect(),
         files,
     };
     match st.changes.draw(ui, &st.document, &project, &st.out, &unsaved) {

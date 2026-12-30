@@ -43,7 +43,6 @@ impl State {
                 self.document.saved_as(&written);
                 self.document.read_again(&|file| out.changes(file), &Project::current(&self.mod_name));
                 self.documents.saved(std::mem::take(&mut self.saving_documents));
-                self.params.saved(&std::mem::take(&mut self.saving_params));
                 crate::profile::engines::modulesystem::terrain::sculpt::mark_saved();
                 self.changes.read_again();
                 self.status = if missing.is_empty() {
@@ -53,7 +52,10 @@ impl State {
                 };
             }
             Done::TakenOut(Ok(out)) => {
-                self.out = out;
+                let was = std::mem::replace(&mut self.out, out);
+                let other = |file: &str| was.source(file) != self.out.source(file) || was.changes(file) != self.out.changes(file);
+                self.documents.close_unchanged(|key| other(key.archive.as_deref().unwrap_or(&key.path)));
+                self.params.read_again(&self.out, Project::current(&self.mod_name));
                 self.changes.read_again();
             }
             Done::TakenOut(Err(e)) => self.status = format!("Not reverted: {e}"),
@@ -72,7 +74,7 @@ impl State {
 
     /// How much there is to save: changed map entries, terrain, documents and files to write.
     pub(super) fn unsaved(&self) -> usize {
-        self.document.unsaved() + crate::profile::engines::modulesystem::terrain::sculpt::unsaved() as usize + self.out.len() + taken_out(&self.out).count() + self.documents.open.iter().filter(|d| d.changed()).count() + self.params.changed().len()
+        self.document.unsaved() + crate::profile::engines::modulesystem::terrain::sculpt::unsaved() as usize + self.out.len() + taken_out(&self.out).count() + self.documents.open.iter().filter(|d| d.changed()).count()
     }
 
     /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made
@@ -134,8 +136,6 @@ impl State {
         }
         let documents = self.documents.changes();
         self.saving_documents = self.documents.changes();
-        let params = self.params.changed();
-        self.saving_params = params.clone();
         self.saving = Some(self.out.clone());
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
@@ -143,9 +143,6 @@ impl State {
             let saved = (|| {
                 for change in &documents {
                     crate::profile::engines::modulesystem::editor::files::documents::stage(&mut out, &project, change)?;
-                }
-                for (pack, file, doc) in &params {
-                    crate::profile::engines::modulesystem::editor::files::asset_save::stage_in(&mut out, &project, pack, file, doc)?;
                 }
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;

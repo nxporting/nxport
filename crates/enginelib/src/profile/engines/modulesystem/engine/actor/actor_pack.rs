@@ -40,6 +40,11 @@ impl ActorPack {
         byml::parse(handle.data()).ok()
     }
 
+    /// The file, in the pack or as the packs kept loaded have it.
+    pub fn any_doc(&self, path: &str) -> Option<Byml> {
+        self.doc(path).or_else(|| Self::resident_doc(path))
+    }
+
     /// The path of the actor type's own parameters.
     pub fn actor(&self) -> String {
         format!("Actor/{}.engine__actor__ActorParam.bgyml", self.name)
@@ -61,7 +66,7 @@ impl ActorPack {
         // A chain that comes back to a file it read ends there.
         while !seen.contains(&path) {
             seen.push(path.clone());
-            let Some(Byml::String(parent)) = self.doc(&path).or_else(|| Self::resident_doc(&path)).and_then(|d| d.get("$parent").cloned()) else { break };
+            let Some(Byml::String(parent)) = self.any_doc(&path).and_then(|d| d.get("$parent").cloned()) else { break };
             path = file_by_text(&parent);
         }
         seen
@@ -74,6 +79,6 @@ impl ActorPack {
 
     /// The first value of `key` along the chain of the file `reference` names.
     pub fn inherited(&self, reference: &str, key: &dyn Fn(&Byml) -> Option<Byml>) -> Option<Byml> {
-        self.chain(reference).iter().find_map(|path| self.doc(path).or_else(|| Self::resident_doc(path)).and_then(|d| key(&d)))
+        self.chain(reference).iter().find_map(|path| self.any_doc(path).and_then(|d| key(&d)))
     }
 }

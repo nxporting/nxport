@@ -7,6 +7,5 @@ pub mod reference_position;
 pub mod actor_icon;
 pub mod actor_pack;
 pub mod actor_types;
-pub mod actor_params;
 pub mod load_around;
 pub mod runtime_placement;

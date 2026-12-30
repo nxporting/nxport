@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::libs::{agl::texture_data::TextureFile, lms::message::Msbt, sead::archive_writer};
 
+use crate::profile::engines::modulesystem::ares::param_registry;
 use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// A file: the archive that holds it (a RomFS path without ".zs"; None: loose), and its path.
@@ -89,6 +90,10 @@ pub struct Document {
     saved: u64,
     /// In a tab. A changed document whose tab was closed stays, to be saved.
     pub shown: bool,
+    /// The Actor window has it.
+    held: bool,
+    /// The change the game was last shown.
+    told: u64,
     /// The number of the last change.
     last: u64,
     /// The file after each change, with its number, oldest first, from before the first; `at` is the one it is as now.
@@ -101,7 +106,7 @@ pub struct Document {
 impl Document {
     fn new(key: Key, form: Form, bytes: Vec<u8>) -> Document {
         let content = Content::read(bytes.clone(), form);
-        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true, last: 0, states: Vec::new(), at: 0, changing: false }
+        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true, held: false, told: 0, last: 0, states: Vec::new(), at: 0, changing: false }
     }
 
     pub fn changed(&self) -> bool {
@@ -121,6 +126,14 @@ impl Document {
         self.last += 1;
         self.revision = self.last;
         self.changing = true;
+    }
+
+    /// Has the game take a parameter file's changes, where it can.
+    fn tell_game(&mut self) {
+        if std::mem::replace(&mut self.told, self.revision) == self.revision || !self.key.path.ends_with(".bgyml") {
+            return;
+        }
+        param_registry::show(&self.key.path, self.bytes());
     }
 
     /// Ends a change. Whether there was one.
@@ -225,6 +238,19 @@ impl Documents {
         self.asked.push(answer);
     }
 
+    /// Has these files (each with what an edit of it starts from) for the Actor window, instead of those it had before.
+    pub fn hold(&mut self, files: Vec<(Key, Vec<u8>)>) {
+        self.open.iter_mut().for_each(|d| d.held = false);
+        for (key, bytes) in files {
+            if let Some(d) = self.open.iter_mut().find(|d| d.key == key) {
+                d.held = true;
+                continue;
+            }
+            let form = Form::of(&key.path)[0];
+            self.open.push(Document { shown: false, held: true, ..Document::new(key, form, bytes) });
+        }
+    }
+
     pub fn loading(&self) -> bool {
         !self.asked.is_empty()
     }
@@ -248,7 +274,8 @@ impl Documents {
             Err(_) => false,
         });
         self.open.append(&mut got);
-        self.open.retain(|d| d.shown || d.changed() || !d.states.is_empty());
+        self.open.retain(|d| d.shown || d.held || d.changed() || !d.states.is_empty());
+        self.open.iter_mut().for_each(Document::tell_game);
     }
 
     /// Ends the changes under way. Returns the files changed.
@@ -313,6 +340,14 @@ fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, St
         return std::fs::read(&at).map_err(|e| e.to_string());
     }
     crate::profile::engines::modulesystem::ares::file_to_edit(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
+}
+
+/// The files `paths` of `archive` as an edit starts from them. On the game's main thread.
+pub fn load_all(staged: &ModBuilder, project: &Project, archive: &str, paths: &[String]) -> Result<Vec<(Key, Vec<u8>)>, String> {
+    let held = crate::profile::engines::modulesystem::ares::file_to_edit(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
+    let (files, _) = archive_writer::read(&held).map_err(|e| format!("{e} ({archive})"))?;
+    let of = |f: archive_writer::File| paths.contains(&f.name).then(|| (Key { archive: Some(archive.to_string()), path: f.name }, f.data));
+    Ok(files.into_iter().filter_map(of).collect())
 }
 
 /// Adds a changed file to `staged`, in its place. On the game's main thread.

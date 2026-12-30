@@ -79,7 +79,6 @@ pub fn find(path: &str) -> Option<Key> {
 impl Panel {
     /// Draws the open documents; the file a link was clicked to, if one was.
     pub fn draw(&mut self, ui: &Ui, docs: &mut Documents) -> Option<Key> {
-        docs.update();
         self.take_chosen(docs);
         for e in &docs.errors {
             ui.text_colored(ERROR, format!("Not opened: {e}"));

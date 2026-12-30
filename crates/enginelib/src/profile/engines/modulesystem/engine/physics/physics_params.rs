@@ -146,7 +146,7 @@ fn body(pack: &ActorPack, set: &str, keys: &Keys, name: String, file: String, co
 fn shape_parts(pack: &ActorPack, file: &str) -> Vec<String> {
     let mut out = Vec::new();
     for path in pack.chain(file) {
-        let Some(doc) = pack.doc(&path).or_else(|| ActorPack::resident_doc(&path)) else { continue };
+        let Some(doc) = pack.any_doc(&path) else { continue };
         for (kind, units) in doc.as_dict().into_iter().flatten() {
             for unit in units.as_array().into_iter().flatten().filter(|u| u.as_dict().is_some()) {
                 out.push(format!("{kind}{}", unit_text(unit)));

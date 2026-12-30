@@ -2,7 +2,7 @@
 // ".gyml", as a file's $parent names its parent) is cut into its name and type and found among the files the game keeps,
 // loaded if it has none, and handed out counted. The game's own path for a file is its name, its type and ".bgyml".
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -78,6 +78,31 @@ impl ParamFile {
         }
         paths
     }
+}
+
+/// The files `show` gave the game last that it did not take: it has none of that name loaded, or its class reads itself.
+static NOT_SHOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Has the game read the parameter file `path`, changed to `doc`, into its own copy of the file, where it can.
+pub fn show(path: &str, doc: Vec<u8>) {
+    if !ParamFile::can_read_again() {
+        return;
+    }
+    let reference = format!("?{path}");
+    crate::profile::game_thread::post(move || {
+        let shown = ParamFile::open(&reference).is_some_and(|f| f.read_again(doc));
+        let mut not_shown = NOT_SHOWN.lock().unwrap();
+        if shown {
+            not_shown.remove(&reference[1..]);
+        } else {
+            not_shown.insert(reference[1..].to_string());
+        }
+    });
+}
+
+/// Whether the game did not take the file `path` when it was last changed.
+pub fn not_shown(path: &str) -> bool {
+    NOT_SHOWN.lock().unwrap().contains(path)
 }
 
 impl Drop for ParamFile {

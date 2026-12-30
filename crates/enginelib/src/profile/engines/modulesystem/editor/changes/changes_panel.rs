@@ -42,8 +42,8 @@ struct Row<'a> {
 /// What is not saved besides the document's entries.
 pub struct Unsaved {
     pub terrain: bool,
-    /// (Actor type's pack, file in it).
-    pub parameters: Vec<(String, String)>,
+    /// Files in the actors' and scenes' packs, and the others.
+    pub in_packs: Vec<String>,
     pub files: Vec<String>,
 }
 
@@ -157,7 +157,7 @@ impl Panel {
                 let listed: Vec<&FileChange> = changes.files.iter().filter(|f| !f.consequence && f.kind == kind && shown(&f.path)).collect();
                 let more: Vec<String> = match kind {
                     Kind::Terrain if unsaved.terrain => vec!["sculpted or painted ground".to_string()],
-                    Kind::Pack => unsaved.parameters.iter().map(|(pack, file)| format!("{file}  in {pack}")).filter(|t| shown(t)).collect(),
+                    Kind::Pack => unsaved.in_packs.iter().filter(|t| shown(t)).cloned().collect(),
                     Kind::Replaced => unsaved.files.iter().filter(|t| shown(t)).cloned().collect(),
                     _ => Vec::new(),
                 };
@@ -189,7 +189,7 @@ impl Panel {
                     }
                 }
             }
-            if self.read.is_some() && files.is_empty() && changes.files.is_empty() && !unsaved.terrain && unsaved.parameters.is_empty() && unsaved.files.is_empty() {
+            if self.read.is_some() && files.is_empty() && changes.files.is_empty() && !unsaved.terrain && unsaved.in_packs.is_empty() && unsaved.files.is_empty() {
                 ui.text_disabled("The mod changes nothing yet.");
             }
         });

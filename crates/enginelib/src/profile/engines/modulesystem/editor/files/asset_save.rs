@@ -4,7 +4,6 @@
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table::ModSizes, zs_dic};
-use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// The game's dictionaries, and the one its other files are compressed with (none in games without them).
 const DICTIONARIES: &str = "Pack/ZsDic.pack";
@@ -17,12 +16,6 @@ fn compress(data: &[u8], dictionary: &str) -> Result<Vec<u8>, String> {
         Some(dict) => zs_dic::compress_with_dict(data, &dict, zs_dic::LEVEL),
         None => zs_dic::compress(data, zs_dic::LEVEL),
     }
-}
-
-/// Adds the data file `path`, changed to `doc`, to `staged`: inside `pack` (a RomFS path without ".zs"), whose copy of the
-/// file it is.
-pub fn stage_in(staged: &mut ModBuilder, project: &Project, pack: &str, path: &str, doc: &Byml) -> Result<(), String> {
-    stage_bytes(staged, project, Some(pack), path, byml::write(doc))
 }
 
 /// Adds the file `path`, changed to `source`, to `staged`: inside `archive` (a RomFS path without ".zs"), or loose.

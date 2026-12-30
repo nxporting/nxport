@@ -1,5 +1,6 @@
 // The game's files: listing them, opening, showing and saving them.
 
+pub mod actor_params;
 pub mod asset_save;
 pub mod assets;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
