@@ -42,14 +42,10 @@ impl ParamType {
     }
 }
 
-/// `movz w0, #imm16` (hw=0, Rd=0): 0x52800000 | (imm16<<5). Returns the immediate.
-/// What one Parameter node is: its type, the byte offset of its value, and the value size. All taken from the node's
-/// own vtable accessors. None if the node does not present the ParameterBase accessor shape (so a stray pointer is
-/// rejected, not misread).
+/// What one Parameter node is: its type, and the byte offset of its value.
 pub struct ParamShape {
     pub ty: ParamType,
     pub value_off: u64,
-    pub size: u32,
 }
 
 /// A read parameter value.
@@ -93,15 +89,15 @@ pub struct EnvObjMgr(pub u64);
 impl ParameterBase {
     // Members.
 
-    /// Its type, the byte offset of its value and the value's size, from its vtable's accessors.
+    /// Its type and the byte offset of its value, from its vtable's accessors getType() and ptr(). Their code is read, not
+    /// called: the editor's windows read parameters on another thread than the game's, where the object may be gone, and
+    /// what is no parameter is then refused instead of called.
     pub fn shape(&self) -> Option<ParamShape> {
         let at = AT.get()?;
         let vtable = read_u64(self.0)?;
         let ty_e = const_return_imm(vfn(vtable, at.slot_get_type)?)? as u8;
         let value_off = add_imm_offset(vfn(vtable, at.slot_ptr)?)?;
-        // size() may be a plain const; if it is not the simple shape, fall back to the type's natural size.
-        let size = const_return_imm(vfn(vtable, at.slot_size)?).unwrap_or(0);
-        Some(ParamShape { ty: ParamType::from_enum(ty_e), value_off, size })
+        Some(ParamShape { ty: ParamType::from_enum(ty_e), value_off })
     }
 
     /// The CRC32 of its name.
@@ -348,6 +344,7 @@ fn chain(head: u64, next: u64) -> Vec<u64> {
     out
 }
 
+/// `movz w0, #imm16`: 0x52800000 | (imm16<<5). Returns the immediate.
 fn decode_movz_w0(word: u32) -> Option<u32> {
     (word & 0xFFE0_001F == 0x5280_0000).then(|| (word >> 5) & 0xFFFF)
 }
@@ -431,10 +428,9 @@ mod tests {
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
-    /// Byte offsets of the three ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
+    /// Byte offsets of two ParameterBase accessor slots in the vtable (from the game's own genMessageParameter).
     pub slot_get_type: u64,
     pub slot_ptr: u64,
-    pub slot_size: u64,
     /// ParameterBase's intrusive-list link (the next parameter).
     pub next: u64,
     /// ParameterBase name hash (crc32) field.

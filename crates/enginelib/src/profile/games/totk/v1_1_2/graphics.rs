@@ -169,7 +169,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     libs::agl::utl::parameter::AT.give(libs::agl::utl::parameter::At {
         slot_get_type: 0x38,
         slot_ptr: 0x58,
-        slot_size: 0x60,
         next: 0x10,
         name_hash: 0x08,
         obj_param_head: 0x08,
