@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, OnceLock};
 
-use dear_imgui_rs::Ui;
+use dear_imgui_rs::{ListClipper, Ui};
 
 use crate::host::ui::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
@@ -107,7 +107,10 @@ pub fn draw(ui: &Ui) {
     ui.input_text("##event_filter", &mut st.filter).hint("search the events").build();
     let filter = st.filter.to_lowercase();
     ui.child_window("##events").size([0.0, 160.0]).build(ui, || {
-        for (i, s) in settings.iter().enumerate().filter(|(_, s)| filter.is_empty() || s.name.to_lowercase().contains(&filter)).take(500) {
+        let found: Vec<_> = settings.iter().enumerate().filter(|(_, s)| filter.is_empty() || s.name.to_lowercase().contains(&filter)).collect();
+        let clipper = ListClipper::new(found.len()).begin(ui);
+        for row in clipper.iter() {
+            let (i, s) = found[row];
             if ui.selectable_config(format!("{}##ev{i}", s.name)).selected(st.chosen == Some(i)).build() && st.chosen != Some(i) {
                 st.chosen = Some(i);
                 st.flowchart = None;

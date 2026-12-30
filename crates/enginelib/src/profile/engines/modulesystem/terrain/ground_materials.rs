@@ -8,9 +8,10 @@ use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
 pub use crate::profile::libs::hknp::mesh_shape_file::Entry;
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp::mesh_shape_file::materials;
-use crate::profile::libs::phive::static_compound::ground_mesh;
+use crate::profile::engines::modulesystem::engine::physics::bphsc;
+use crate::profile::libs::phive::static_compound::{ground_mesh, section_files};
 use crate::profile::libs::phive::static_compound_file::Bphsc;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The physics material an entry has.
 pub fn material_of(entry: &Entry) -> u32 {
@@ -96,8 +97,8 @@ pub struct Palette<'a> {
     pub entries: Vec<Entry>,
     /// How many triangles use an entry (see `Shipped`).
     usage: &'a HashMap<Entry, usize>,
-    /// The entry the game uses most for a physics material elsewhere, where entries can be added.
-    others: Option<&'a dyn Fn(u32) -> Option<Entry>>,
+    /// The entry the game uses for a physics material elsewhere, where entries can be added.
+    others: Option<&'a mut dyn FnMut(u32) -> Option<Entry>>,
     /// The physics materials that no entry was found for.
     pub missing: Vec<u32>,
 }
@@ -105,7 +106,7 @@ pub struct Palette<'a> {
 impl<'a> Palette<'a> {
     /// `entries` as a file has them; `others` gives the entry to add for a material the file has none of, where entries can
     /// be added to it.
-    pub fn new(entries: Vec<Entry>, usage: &'a HashMap<Entry, usize>, others: Option<&'a dyn Fn(u32) -> Option<Entry>>) -> Self {
+    pub fn new(entries: Vec<Entry>, usage: &'a HashMap<Entry, usize>, others: Option<&'a mut dyn FnMut(u32) -> Option<Entry>>) -> Self {
         Palette { entries, usage, others, missing: Vec::new() }
     }
 
@@ -120,7 +121,10 @@ impl<'a> Palette<'a> {
         if let Some((i, _)) = best {
             return Some(i as u32);
         }
-        let Some(entry) = self.others.and_then(|others| others(material)) else {
+        if self.missing.contains(&material) {
+            return None;
+        }
+        let Some(entry) = self.others.as_mut().and_then(|others| others(material)) else {
             self.missing.push(material);
             return None;
         };
@@ -132,6 +136,66 @@ impl<'a> Palette<'a> {
     pub fn tag_of(&self, entry: &Entry) -> Option<u32> {
         self.entries.iter().position(|e| e == entry).map(|i| i as u32)
     }
+}
+
+/// The entry other ground of the game's has for a physics material: that of the nearest sections that have the material, the
+/// one the most of their triangles use.
+#[derive(Default)]
+pub struct Elsewhere {
+    /// How many triangles use each entry, by file; none where a file has no ground.
+    used: HashMap<String, HashMap<Entry, usize>>,
+}
+
+impl Elsewhere {
+    /// The entry for `material` in the ground of `field` nearest to the section with this corner and size.
+    pub fn nearest(&mut self, field: &str, corner: [f32; 2], size: [f32; 2], material: u32) -> Result<Option<Entry>, String> {
+        nearest(
+            |ring| {
+                let (x, z) = (corner[0] + size[0] * 0.5, corner[1] + size[1] * 0.5);
+                let (dx, dz) = (size[0] * ring as f32, size[1] * ring as f32);
+                section_files(field, [x - dx, z - dz, x + dx, z + dz])
+            },
+            |path| {
+                if !self.used.contains_key(path) {
+                    let used = match bphsc::shipped(path)? {
+                        Some(file) => used_in(&file)?,
+                        None => HashMap::new(),
+                    };
+                    self.used.insert(path.to_string(), used);
+                }
+                Ok(self.used[path].iter().filter(|(e, _)| material_of(e) == material).map(|(e, n)| (*e, *n)).collect())
+            },
+        )
+    }
+}
+
+fn used_in(file: &[u8]) -> Result<HashMap<Entry, usize>, String> {
+    let Some((at, ..)) = ground_mesh(file) else { return Ok(HashMap::new()) };
+    let entries = materials(Bphsc::parse(file)?.ground().ok_or("a static compound file has no ground")?)?;
+    Ok(usage(&entries, &HknpMeshShape::new(file, at).triangles()?.1))
+}
+
+/// The entry used most in the first ring of files that has any. `files` gives those up to a ring, `entries` a file's.
+fn nearest(files: impl Fn(u32) -> Vec<String>, mut entries: impl FnMut(&str) -> Result<Vec<(Entry, usize)>, String>) -> Result<Option<Entry>, String> {
+    let mut seen = HashSet::new();
+    for ring in 0.. {
+        let new: Vec<String> = files(ring).into_iter().filter(|f| !seen.contains(f)).collect();
+        // Every ring has some until they are all there.
+        if new.is_empty() {
+            break;
+        }
+        let mut found: BTreeMap<Entry, usize> = BTreeMap::new();
+        for file in new {
+            for (entry, count) in entries(&file)? {
+                *found.entry(entry).or_default() += count;
+            }
+            seen.insert(file);
+        }
+        if let Some((entry, _)) = found.into_iter().max_by_key(|&(_, count)| count) {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
 }
 
 /// What a point of ground has painted on it: none where no painted tile holds it, else the physics material it has now where
@@ -208,14 +272,14 @@ mod tests {
         let (mut g, shipped) = ground();
         let usage = shipped.usage.clone();
         let donor = entry(3, 44, 9);
-        let others = |m: u32| (m == 3).then_some(donor);
-        let mut p = Palette::new(shipped.entries.clone(), &usage, Some(&others));
+        let mut others = |m: u32| (m == 3).then_some(donor);
+        let mut p = Palette::new(shipped.entries.clone(), &usage, Some(&mut others));
         retag(&mut g, world, &|x, _| (x < 10.0).then_some(Some(3)), &shipped, &mut p);
         assert_eq!(g.triangles.iter().map(|t| t.1).collect::<Vec<_>>(), [3, 3, 2, 2]);
         assert_eq!(p.entries[3], donor);
         // Nowhere else uses material 4: the tag stays.
         let (mut g, _) = ground();
-        let mut p = Palette::new(shipped.entries.clone(), &usage, Some(&others));
+        let mut p = Palette::new(shipped.entries.clone(), &usage, Some(&mut others));
         retag(&mut g, world, &|_, _| Some(Some(4)), &shipped, &mut p);
         assert_eq!(g.triangles.iter().map(|t| t.1).collect::<Vec<_>>(), [1, 1, 2, 2]);
         assert_eq!(p.entries.len(), 3);
@@ -238,5 +302,16 @@ mod tests {
         assert_eq!(shipped.entry_at(2.0, 3.0), Some(entry(7, 1, 1)));
         assert_eq!(shipped.entry_at(17.0, 4.0), Some(entry(2, 5, 2)));
         assert_eq!(shipped.entry_at(-5.0, 4.0), None);
+    }
+
+    #[test]
+    fn a_missing_material_comes_from_the_nearest_ring_that_has_it() {
+        let files = |ring: u32| (0..=ring.min(2)).flat_map(|r| [format!("a{r}"), format!("b{r}")]).collect::<Vec<_>>();
+        let find = |at: &'static [(&'static str, u32, usize)]| {
+            nearest(files, |f| Ok(at.iter().filter(|e| e.0 == f).map(|e| (entry(2, e.1, 0), e.2)).collect())).unwrap()
+        };
+        // Farther ground has more of another; in the ring, the triangles of its files count together.
+        assert_eq!(find(&[("a1", 10, 3), ("b1", 10, 3), ("b1", 12, 5), ("a2", 13, 90)]), Some(entry(2, 10, 0)));
+        assert_eq!(find(&[]), None);
     }
 }

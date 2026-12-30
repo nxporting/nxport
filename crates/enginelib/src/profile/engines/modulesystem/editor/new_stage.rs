@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::horizon::fs::mod_writer::{self, game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
+use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table::ModSizes, zs_dic};
 use crate::profile::given::Given;
 use crate::profile::libs::sead::archive_writer;
 
@@ -65,10 +65,10 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         return Err(format!("'{name}' is no stage name (letters, digits and _)"));
     }
     let (pack, new_pack) = (format!("{before}{scene}{after}"), format!("{before}{name}{after}"));
-    if bcett::base(edited, project, &format!("{new_pack}.zs")).is_some() {
+    if file_to_edit(edited, project, &format!("{new_pack}.zs")).is_some() {
         return Err(format!("a stage {name} exists already"));
     }
-    let was = bcett::base(edited, project, &format!("{pack}.zs")).ok_or_else(|| format!("{pack}.zs not found"))?;
+    let was = file_to_edit(edited, project, &format!("{pack}.zs")).ok_or_else(|| format!("{pack}.zs not found"))?;
     let (mut files, align) = archive_writer::read(&was).map_err(|e| format!("{e} ({pack})"))?;
 
     // The map file and the parameter file, under the new name.
@@ -84,22 +84,16 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
             file.data = map.clone();
         } else {
             let mut doc = byml::parse(&file.data).map_err(|e| format!("{old}: {e}"))?;
-            set_startup_map(&mut doc, at.startup_map, scene, name).ok_or_else(|| format!("{old} names no startup map"))?;
+            set_startup_map(&mut doc, at.startup_map, scene, name).ok_or_else(|| format!("{old} does not name {banc} as its startup map"))?;
             file.data = byml::write(&doc);
         }
     }
     let now = archive_writer::write(&files, align);
 
-    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let sizes = bcett::base(edited, project, &table).ok_or_else(|| format!("{table} not found"))?;
-    let mut sizes = resource_size_table::ResourceSizeTable::parse(&sizes)?;
-    // The room the game gives a pack and its files: the stage's own, and as much more as the pack grew.
-    let room = sizes.get(&pack).map(|given| given + now.len().saturating_sub(was.len()) as u32);
-    sizes.set(&new_pack, room.unwrap_or(now.len() as u32 + 0x1000));
+    let mut sizes = ModSizes::read(edited, project)?;
+    sizes.give_new(&new_pack, now.len(), &pack, was.len());
     for (old, new) in &renamed {
-        if let Some(size) = sizes.get(old) {
-            sizes.set(new, size);
-        }
+        sizes.copy(new, old);
     }
     let pack_zs = format!("{new_pack}.zs");
     out.set(format!("romfs/{pack_zs}"), zs_dic::compress(&now, zs_dic::LEVEL)?);
@@ -107,7 +101,7 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
     out.set_source(&new_banc, map);
 
     for t in at.tables {
-        let Some(source) = bcett::base(edited, project, &format!("{}.zs", t.path)) else { continue };
+        let Some(source) = file_to_edit(edited, project, &format!("{}.zs", t.path)) else { continue };
         let Byml::Array(mut rows) = byml::parse(&source).map_err(|e| format!("{}: {e}", t.path))? else {
             return Err(format!("{} is not a list of rows", t.path));
         };
@@ -123,27 +117,21 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         rows.insert(at_name, Byml::Dict(row));
         let data = byml::write(&Byml::Array(rows));
         let file = game_path(t.path);
-        let size = data.len() as u32 + 0x1000;
-        sizes.set(file, sizes.get(file).map_or(size, |now| now.max(size)));
+        sizes.give(edited, file, data.len())?;
         out.set(format!("romfs/{file}.zs"), zs_dic::compress(&data, zs_dic::LEVEL)?);
         out.set_source(t.path, data);
     }
 
     if let Some(path) = at.tags {
-        let Some(source) = bcett::base(edited, project, &format!("{path}.zs")) else { return Err(format!("{path} not found")) };
+        let Some(source) = file_to_edit(edited, project, &format!("{path}.zs")) else { return Err(format!("{path} not found")) };
         let data = tag_row(&source, scene, name).map_err(|e| format!("{path}: {e}"))?;
         let file = game_path(path);
-        let size = data.len() as u32 + 0x1000;
-        sizes.set(file, sizes.get(file).map_or(size, |now| now.max(size)));
+        sizes.give(edited, file, data.len())?;
         out.set(format!("romfs/{file}.zs"), zs_dic::compress(&data, zs_dic::LEVEL)?);
         out.set_source(path, data);
     }
 
-    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
-    let sizes = sizes.write();
-    out.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
-    out.set_source(&table, sizes);
-    Ok(())
+    sizes.stage(out)
 }
 
 /// The tag table with a row for the stage `name` that has the tags of `scene`'s. Rows are the path list's entries (directory,
@@ -207,7 +195,13 @@ fn set_startup_map(doc: &mut Byml, path: &[&str], scene: &str, name: &str) -> Op
         };
     }
     let Byml::String(text) = node else { return None };
-    *text = text.replace(scene, name);
+    // A path: the map is named by the file's name up to its first dot.
+    let from = text.rfind('/').map_or(0, |i| i + 1);
+    let to = from + text[from..].find('.')?;
+    if &text[from..to] != scene {
+        return None;
+    }
+    text.replace_range(from..to, name);
     Some(())
 }
 

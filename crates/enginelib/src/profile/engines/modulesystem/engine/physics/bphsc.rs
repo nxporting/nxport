@@ -5,7 +5,7 @@
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
+use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic};
 use crate::profile::libs::hknp::compound_shape;
 use crate::profile::libs::phive::static_compound::{section_files, StaticCompoundSet};
 use crate::profile::libs::phive::static_compound_file::Bphsc;
@@ -170,11 +170,12 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         files.changed.push(path);
     }
     let (files, dictionary) = files.finish();
+    let mut sizes = ModSizes::read(staged, project)?;
     for (path, bytes) in files {
-        let size = bytes.len();
+        sizes.give(staged, game_path(&path), bytes.len())?;
         put(staged, &path, bytes, &dictionary)?;
-        raise_room(staged, project, &path, size)?;
     }
+    sizes.stage(staged)?;
     Ok(())
 }
 
@@ -243,38 +244,13 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
         }
     }
     let (out, dictionary) = files.finish();
+    let mut sizes = ModSizes::read(staged, project)?;
     for (path, bytes) in out {
-        let size = bytes.len();
+        sizes.give(staged, game_path(&path), bytes.len())?;
         put(staged, &path, bytes, &dictionary)?;
-        raise_room(staged, project, &path, size)?;
     }
+    sizes.stage(staged)?;
     Ok(left)
-}
-
-/// Gives the file `path` (RomFS, ".zs") as much room beyond its size in the resource size table as the game gives its own, now
-/// that it is `size` bytes: the game makes the buffer it loads a file into as large as the table says (keyed by the name without ".zs"),
-/// and fails the load of a larger one. A file the table does not name is left as it is.
-pub fn raise_room(staged: &mut ModBuilder, project: &Project, path: &str, size: usize) -> Result<(), String> {
-    let key = path.trim_end_matches(".zs");
-    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let bytes = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
-    let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
-    let Some(have) = sizes.get(key) else { return Ok(()) };
-    // From the game's own table: the mod's may have been raised before.
-    let own = std::fs::read(project.romfs.join(&table)).and_then(|z| zstd::stream::decode_all(&z[..])).map_err(|e| format!("{table}: {e}"))?;
-    let own = resource_size_table::ResourceSizeTable::parse(&own)?.get(key).unwrap_or(have);
-    let game = std::fs::read(project.romfs.join(path)).map_err(|e| format!("{path}: {e}"))?;
-    let game_size = zstd::zstd_safe::get_frame_content_size(&game).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))? as u32;
-    let room = have.max((size as u32).saturating_add(own.saturating_sub(game_size)));
-    if room == have {
-        return Ok(());
-    }
-    sizes.set(key, room);
-    let sizes = sizes.write();
-    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
-    staged.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
-    staged.set_source(&table, sizes);
-    Ok(())
 }
 
 #[cfg(test)]

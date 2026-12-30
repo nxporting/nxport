@@ -249,7 +249,7 @@ pub fn ships_plain(project: &Project, path: &str) -> bool {
 /// main thread.
 fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
     if let Some(archive) = &key.archive {
-        let held = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
+        let held = crate::profile::engines::modulesystem::ares::file_to_edit(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
         return archive_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));
     }
     if ships_plain(project, &key.path) {
@@ -259,7 +259,7 @@ fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, St
         let at = crate::horizon::fs::romfs::romfs_path(&key.path);
         return std::fs::read(&at).map_err(|e| e.to_string());
     }
-    crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
+    crate::profile::engines::modulesystem::ares::file_to_edit(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
 }
 
 /// Adds a changed file to `staged`, in its place. On the game's main thread.

@@ -7,6 +7,8 @@
 // + crc_count u32 + name_count u32; then crc_count entries {u32 CRC32(path), u32 size} sorted by CRC32 (binary
 // searched); then name_count entries {char name[string_block_size], u32 size} for paths kept by name (collisions).
 
+use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
+use crate::profile::engines::modulesystem::ares::zs_dic;
 use crate::profile::libs::sead::hash_crc32::calc_hash;
 
 pub struct ResourceSizeTable {
@@ -112,6 +114,86 @@ impl ResourceSizeTable {
     }
 }
 
+/// The table in a mod, with the sizes of the files the mod changes. The game's table has for each file its size to 32 bytes
+/// and an amount more that goes with its type; a changed file gets the amount the game's own has.
+pub struct ModSizes<'a> {
+    project: &'a Project,
+    path: String,
+    /// The game's own, and the mod's.
+    shipped: ResourceSizeTable,
+    now: ResourceSizeTable,
+    changed: bool,
+}
+
+impl<'a> ModSizes<'a> {
+    /// As the mod last had it, else the game's. On the game's main thread.
+    pub fn read(staged: &ModBuilder, project: &'a Project) -> R<Self> {
+        let path = path(&project.romfs).ok_or("the resource size table was not found")?;
+        let now = super::file_to_edit(staged, project, &path).ok_or_else(|| format!("{path} not found"))?;
+        let shipped = std::fs::read(project.romfs.join(&path)).and_then(|z| zstd::stream::decode_all(&z[..])).map_err(|e| format!("{path}: {e}"))?;
+        Ok(ModSizes { project, shipped: ResourceSizeTable::parse(&shipped)?, now: ResourceSizeTable::parse(&now)?, path, changed: false })
+    }
+
+    /// Gives `file` (as the table names it) room for `size` bytes, before it is changed in `staged`. A file of the mod's own
+    /// keeps the amount more that it has; one the table does not name is left out of it.
+    pub fn give(&mut self, staged: &ModBuilder, file: &str, size: usize) -> R<()> {
+        if let Some(own) = self.shipped.get(file) {
+            let more = own.saturating_sub(to_32(shipped_size(&self.project.romfs, file)?));
+            self.set(file, own.max(to_32(size) + more));
+        } else if let (Some(given), Some(was)) = (self.now.get(file), self.project.saved_source(staged, file)) {
+            self.set(file, to_32(size) + given.saturating_sub(to_32(was.len())));
+        }
+        Ok(())
+    }
+
+    /// Gives the new `file` room for `size` bytes, with the amount more that `like` has, which has `like_size` bytes.
+    pub fn give_new(&mut self, file: &str, size: usize, like: &str, like_size: usize) {
+        if let Some(given) = self.now.get(like) {
+            self.set(file, to_32(size) + given.saturating_sub(to_32(like_size)));
+        }
+    }
+
+    /// Gives `file` the size that `from` has.
+    pub fn copy(&mut self, file: &str, from: &str) {
+        if let Some(size) = self.now.get(from) {
+            self.set(file, size);
+        }
+    }
+
+    fn set(&mut self, file: &str, size: u32) {
+        if self.now.get(file) != Some(size) {
+            self.now.set(file, size);
+            self.changed = true;
+        }
+    }
+
+    /// Puts the table into `staged`, if a size in it has changed.
+    pub fn stage(self, staged: &mut ModBuilder) -> R<()> {
+        if !self.changed {
+            return Ok(());
+        }
+        let table = self.now.write();
+        // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
+        staged.set(format!("romfs/{}.zs", game_path(&self.path)), zs_dic::compress(&table, zs_dic::LEVEL)?);
+        staged.set_source(&self.path, table);
+        Ok(())
+    }
+}
+
+fn to_32(size: usize) -> u32 {
+    size.next_multiple_of(32) as u32
+}
+
+/// How large the game's own `file` is as the table counts it: as it is on disk where it is named so there, else unpacked.
+fn shipped_size(romfs: &std::path::Path, file: &str) -> R<usize> {
+    if let Ok(m) = std::fs::metadata(romfs.join(file)) {
+        return Ok(m.len() as usize);
+    }
+    let z = std::fs::read(romfs.join(format!("{file}.zs"))).map_err(|e| format!("{file}.zs: {e}"))?;
+    let size = zstd::zstd_safe::get_frame_content_size(&z).ok().flatten();
+    size.map(|s| s as usize).ok_or_else(|| format!("{file}.zs: its size is not known"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,5 +211,33 @@ mod tests {
         assert_eq!(back.get("Pack/Actor/Foo.pack"), Some(0x40));
         assert_eq!(back.get(path2), Some(0x99));
         assert_eq!(back.get("not/present"), None);
+    }
+
+    #[test]
+    fn a_changed_file_gets_what_more_the_games_own_has() {
+        let dir = std::env::temp_dir().join(format!("nxport_sizes_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("A")).unwrap();
+        std::fs::write(dir.join("A/plain.bin"), [0; 100]).unwrap();
+        std::fs::write(dir.join("A/packed.bin.zs"), zstd::bulk::compress(&[0; 1000], 1).unwrap()).unwrap();
+        let mut table = ResourceSizeTable { version: 1, string_block_size: 0xA0, crc: Vec::new(), names: Vec::new() };
+        table.set("A/plain.bin", 128 + 0x100);
+        table.set("A/packed.bin", 1024 + 0x180);
+        let project = Project { romfs: dir.clone(), dir: None };
+        let now = ResourceSizeTable::parse(&table.write()).unwrap();
+        let mut sizes = ModSizes { project: &project, path: String::new(), shipped: table, now, changed: false };
+        let mut staged = ModBuilder::default();
+        sizes.give(&staged, "A/plain.bin", 129).unwrap();
+        sizes.give(&staged, "A/packed.bin", 10).unwrap();
+        sizes.give_new("A/new.bin", 10, "A/packed.bin", 1000);
+        assert_eq!(sizes.now.get("A/new.bin"), Some(32 + 0x180));
+        staged.set_source("A/new.bin", vec![0; 10]);
+        sizes.give(&staged, "A/new.bin", 70).unwrap();
+        sizes.give(&staged, "A/unnamed.bin", 10).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(sizes.now.get("A/plain.bin"), Some(160 + 0x100));
+        // Never less than the game gives it.
+        assert_eq!(sizes.now.get("A/packed.bin"), Some(1024 + 0x180));
+        assert_eq!(sizes.now.get("A/new.bin"), Some(96 + 0x180));
+        assert_eq!(sizes.now.get("A/unnamed.bin"), None);
     }
 }

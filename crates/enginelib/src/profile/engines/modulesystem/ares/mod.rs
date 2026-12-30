@@ -221,6 +221,12 @@ impl Handle {
     }
 }
 
+/// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
+/// loads it (a mod's, else its own). The game's load is on its main thread.
+pub(crate) fn file_to_edit(staged: &crate::horizon::fs::mod_writer::ModBuilder, project: &crate::horizon::fs::mod_writer::Project, path: &str) -> Option<Vec<u8>> {
+    project.saved_source(staged, path).or_else(|| file(crate::horizon::fs::mod_writer::game_path(path)))
+}
+
 /// The bytes of the file at `path`, as the game loads it. On its main thread.
 pub fn file(path: &str) -> Option<Vec<u8>> {
     Some(Handle::load(path)?.data().to_vec())

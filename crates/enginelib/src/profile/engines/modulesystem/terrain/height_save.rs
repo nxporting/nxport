@@ -6,7 +6,7 @@
 use crate::profile::engines::modulesystem::terrain::height_edit::{HeightEdit, Place};
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
+use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic};
 use crate::profile::libs::sead::archive_writer;
 use std::collections::BTreeMap;
 
@@ -49,12 +49,6 @@ fn compress(archive: &[u8]) -> Result<Vec<u8>, String> {
     best.ok_or_else(|| "no compression level".into())
 }
 
-/// The room the game gives a terrain archive of `size` compressed bytes: the size to 32 bytes and 0x100 more, as its
-/// size table has them for the shipped archives.
-fn room_for(size: usize) -> u32 {
-    (size.next_multiple_of(32) + 0x100) as u32
-}
-
 /// Adds to `staged` the archives of the tiles `edit` changed, with the heights they were given.
 pub fn stage(staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> Result<(), String> {
     let files = edit.tiles().map(|(place, tile)| Ok((place.clone(), tile.file()?))).collect::<Result<Vec<_>, String>>()?;
@@ -68,7 +62,7 @@ pub(crate) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str,
         let (archive, name) = archive_of(ext, &place);
         archives.entry(archive).or_default().push((name, file));
     }
-    let mut rooms = Vec::new();
+    let mut sizes = ModSizes::read(staged, project)?;
     for (path, tiles) in archives {
         let mut archive = base_of(staged, project, &path).ok_or_else(|| format!("{path} not found"))?;
         for (name, file) in tiles {
@@ -78,25 +72,10 @@ pub(crate) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str,
             archive = archive_writer::with_file(&archive, &member.name.clone(), &file).map_err(|e| format!("{e} ({path})"))?;
         }
         let compressed = compress(&archive)?;
-        rooms.push((path.clone(), room_for(compressed.len())));
+        // The table names these with ".zs", for the file as it is on disk.
+        sizes.give(staged, &path, compressed.len())?;
         staged.set(format!("romfs/{}.zs", game_path(&path)), compressed);
         staged.set_source(&path, archive);
     }
-    stage_rooms(staged, project, &rooms)
-}
-
-/// Raises the resource size table's entries for the archives: the game makes the buffer a file is read into as large as
-/// the table says (keyed by the file's name with ".zs"), and fails the load of a larger file.
-fn stage_rooms(staged: &mut ModBuilder, project: &Project, rooms: &[(String, u32)]) -> Result<(), String> {
-    let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let bytes = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
-    let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
-    for (path, room) in rooms {
-        sizes.set(path, sizes.get(path).map_or(*room, |now| now.max(*room)));
-    }
-    let sizes = sizes.write();
-    // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
-    staged.set(format!("romfs/{}.zs", game_path(&table)), zs_dic::compress(&sizes, zs_dic::LEVEL)?);
-    staged.set_source(&table, sizes);
-    Ok(())
+    sizes.stage(staged)
 }
