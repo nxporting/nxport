@@ -28,7 +28,6 @@ pub(super) fn give() {
         right: 8,
         record: 0xb0,
         valid: 0xbc,
-        find: 0xd1e300,
         param_slot: 0x30,
         name: 0,
         entry_point: 0x18,

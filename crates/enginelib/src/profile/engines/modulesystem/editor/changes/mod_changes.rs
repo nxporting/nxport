@@ -83,11 +83,6 @@ pub struct Changes {
     pub problems: Vec<crate::profile::engines::modulesystem::editor::changes::mod_problems::Problem>,
 }
 
-/// What the mod at `project` changes. Reads files only; on any thread.
-pub fn read(project: &Project) -> Result<Changes, String> {
-    read_with(project, &ModBuilder::default(), &|path| bcett::shipped(&project.romfs, path))
-}
-
 /// The mod with `staged` in it, against the shipped map file `shipped` gives for a path (RomFS, without ".zs"; None if the
 /// game has no such file).
 pub fn read_with(project: &Project, staged: &ModBuilder, shipped: &dyn Fn(&str) -> Result<Option<Byml>, String>) -> Result<Changes, String> {

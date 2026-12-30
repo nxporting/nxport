@@ -53,7 +53,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             context_enabled: 0x648,
             context_frame_buffer: 0x540,
             render_buffer_bind: 0x48,
-            render_buffer_area: None,
             ret: 0xd65f_03c0,
             b: 0x1400_0000,
             draw_debug: Some(0x222570c),

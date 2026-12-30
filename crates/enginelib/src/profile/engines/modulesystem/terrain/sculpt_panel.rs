@@ -38,11 +38,6 @@ fn panel() -> std::sync::MutexGuard<'static, Panel> {
     P.get_or_init(std::sync::Mutex::default).lock().unwrap()
 }
 
-/// Whether sculpt mode is on.
-pub fn active() -> bool {
-    panel().on
-}
-
 /// What the Terrain window asks of the editor.
 pub enum Ask {
     Save,

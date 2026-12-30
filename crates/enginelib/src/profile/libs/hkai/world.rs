@@ -39,8 +39,6 @@ pub struct NavMesh {
     pub translation: [f32; 3],
 }
 
-/// The face index bits of a packed key; the section index is above them.
-pub const FACE_INDEX_BITS: u32 = 22;
 /// The packed key of none.
 const INVALID_KEY: u32 = u32::MAX;
 

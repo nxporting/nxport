@@ -58,8 +58,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             context_enabled: 0x620,
             context_frame_buffer: 0x520,
             render_buffer_bind: 0x48,
-            // agl::RenderBuffer: its virtual size (f32 x2) at +0x8, then its physical area (left, top, right, bottom) at +0x10.
-            render_buffer_area: Some(0x10),
             ret: 0xd65f_03c0,
             b: 0x1400_0000,
             draw_debug: None,

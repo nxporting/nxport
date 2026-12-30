@@ -146,11 +146,6 @@ fn made_in(root: &Path) -> Vec<String> {
     names.into_iter().collect()
 }
 
-/// What the mod in `dir` makes the game's file `path` (RomFS-relative, without ".zs") from, if it was made here.
-pub fn source_in(dir: &Path, path: &str) -> Option<Vec<u8>> {
-    std::fs::read(dir.join(source_name(path))).ok()
-}
-
 impl Project {
     /// The running game's, with the mod named `name`: in the first directory mods are loaded from, so it is loaded the
     /// next time.

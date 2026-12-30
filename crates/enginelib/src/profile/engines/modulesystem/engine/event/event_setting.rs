@@ -1,6 +1,5 @@
 // engine::event::EventSettingParam: what the game parsed of an event's setting file (Event/EventSetting/<name>
-// .engine__event__EventSettingParam.gyml). The event table keeps one record per event in a tree keyed by the name's hash;
-// the game finds an event's setting by that lookup (its request path, EventMgr::request), and so does this.
+// .engine__event__EventSettingParam.gyml). The event table keeps one record per event in a tree keyed by the name's hash.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64, read_u8};
 use crate::profile::given::{in_main, Given};
@@ -28,8 +27,6 @@ pub struct At {
     pub right: u64,
     pub record: u64,
     pub valid: u64,
-    /// The game's lookup (table, &name) -> record or null.
-    pub find: usize,
     /// The record's vtable slot that gives its EventSettingParam.
     pub param_slot: u64,
     /// The EventSettingParam's string fields, and its file type (an enum index; names from the game's table, see below).
@@ -77,16 +74,6 @@ fn setting(at: &At, record: u64) -> Option<Setting> {
 
 fn table(at: &At) -> Option<u64> {
     read_u64(in_main(at.table)).filter(|&t| t != 0)
-}
-
-/// The setting of event `name`, by the game's lookup. On the game's thread.
-pub fn find(name: &str) -> Option<Setting> {
-    let at = AT.get()?;
-    let top = std::ffi::CString::new(name).ok()?;
-    let top_ptr = top.as_ptr() as u64;
-    // SAFETY: the game's lookup, which hashes the string and walks the table's tree.
-    let record = unsafe { crate::guest::call(in_main(at.find) as usize, &[table(at)?, &top_ptr as *const u64 as u64]) };
-    setting(at, record).filter(|_| record != 0)
 }
 
 /// Every event's setting the table holds, in name order. On the game's thread.

@@ -23,11 +23,6 @@ pub fn along(view: &View, way: [f32; 3]) -> Result<RayHit, String> {
     cast(view.eye, way, far)?.ok_or_else(|| "The ray meets no collision.".to_string())
 }
 
-/// Where the ray through the centre of the view's picture meets collision.
-pub fn through_centre(view: &View) -> Result<RayHit, String> {
-    along(view, view.ahead())
-}
-
 /// The unit way from the eye through a place (x right, y down) in a picture of `size`.
 pub fn through_point(view: &View, at: [f32; 2], size: [f32; 2]) -> [f32; 3] {
     let way = view.ray(at, size);

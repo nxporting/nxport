@@ -249,7 +249,9 @@ impl Documents {
 
     /// Has these files (each with what an edit of it starts from) for a window, instead of those it had before.
     pub fn hold(&mut self, holder: Holder, files: Vec<(Key, Vec<u8>)>) {
-        self.open.iter_mut().for_each(|d| drop(d.held.remove(&holder)));
+        for d in &mut self.open {
+            d.held.remove(&holder);
+        }
         for (key, bytes) in files {
             if let Some(d) = self.open.iter_mut().find(|d| d.key == key) {
                 d.held.insert(holder);

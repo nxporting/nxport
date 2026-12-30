@@ -101,11 +101,6 @@ pub fn lookup(name: &str) -> Option<Arc<Primitive>> {
     p
 }
 
-/// Whether `name` was looked up already (lookup then costs nothing).
-pub fn known(name: &str) -> bool {
-    CACHE.get().is_some_and(|c| c.lock().unwrap().contains_key(name))
-}
-
 /// An actor type's primitive model from its pack.
 fn read(name: &str) -> Option<Primitive> {
     let pack = ActorPack::open(name)?;

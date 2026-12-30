@@ -320,10 +320,6 @@ fn write_texels<T: Texel>(tree: &TileTree, tile: &Tile, view: &View, at: impl It
 }
 
 impl<K: Kind> TileEdit<K> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The tiles edited.
     pub fn tiles(&self) -> impl Iterator<Item = (&Place, &Edited<K::Texel>)> {
         self.tiles.iter()

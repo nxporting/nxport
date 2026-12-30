@@ -80,12 +80,6 @@ impl ParameterFile {
         Some(ParameterFile { text: copy.into_boxed_slice(), kind: dots[0] + 1 })
     }
 
-    /// The type's name.
-    pub fn type_name(&self) -> String {
-        let t = &self.text[self.kind..];
-        String::from_utf8_lossy(&t[..t.iter().position(|&b| b == 0).unwrap_or(t.len())]).into_owned()
-    }
-
     /// Whether the game has the type registered: the lookup its resource builder makes (a search tree keyed by a 64-bit
     /// hash of the type's name); a type without an entry builds no content.
     pub fn registered(&self) -> bool {
@@ -179,11 +173,6 @@ impl Handle {
         };
         let handle = Handle { raw, resource, _context: context };
         (resource != 0).then_some(handle)
-    }
-
-    /// The resource, as the game's handle gives it.
-    pub fn resource(&self) -> u64 {
-        self.resource
     }
 
     /// The file's bytes, decompressed.

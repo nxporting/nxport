@@ -43,11 +43,6 @@ impl ImageResource {
             border: [read_f32(v + at.view_border)?, read_f32(v + at.view_border + 4)?],
         })
     }
-
-    /// How many levels the image has.
-    pub fn levels(&self) -> Option<u32> {
-        read_u8(self.0 + AT.get()?.views).map(u32::from)
-    }
 }
 
 /// Where a version keeps it: its members.

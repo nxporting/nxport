@@ -62,7 +62,3 @@ pub struct At {
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
-
-fn l() -> &'static At {
-    AT.get().expect("sead_archive_res: not given")
-}

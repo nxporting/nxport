@@ -5,7 +5,7 @@ use crate::guest::memory::read_u64;
 use crate::profile::given::{in_main, Given};
 
 /// An agl::GPUMemBlockBase, in memory of ours.
-pub struct GpuMemBlock(Box<[u64]>, u64);
+pub struct GpuMemBlock(Box<[u64]>);
 
 /// A ConstGPUMemVoidAddr: offset, size, memory pool, block.
 pub type GpuMemAddr = [u64; 3];
@@ -21,7 +21,7 @@ impl GpuMemBlock {
     pub fn alloc(heap: u64, bytes: u64) -> Option<Self> {
         let at = AT.get()?;
         let bytes = Self::pool_bytes(bytes)?;
-        let mut block = Self(vec![0u64; at.size.div_ceil(8)].into_boxed_slice(), bytes);
+        let mut block = Self(vec![0u64; at.size.div_ceil(8)].into_boxed_slice());
         let p = block.ptr();
         // SAFETY: the game's constructor and allocation, on memory of the block's size.
         let allocated = unsafe {
@@ -65,11 +65,6 @@ impl GpuMemBlock {
         let Some(p) = &at.pool_size else { return Some(bytes) };
         let manager = read_u64(in_main(p.manager)).filter(|&m| m != 0)?;
         Some(bytes.max(read_u64(manager + p.default_size)?.next_multiple_of(at.page)))
-    }
-
-    /// The bytes it was allocated with.
-    pub fn bytes(&self) -> u64 {
-        self.1
     }
 
     fn ptr(&mut self) -> u64 {

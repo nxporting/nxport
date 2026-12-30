@@ -105,7 +105,7 @@ static LIST_INNER: AtomicUsize = AtomicUsize::new(0);
 
 /// Sets visiting up, before the game's code runs.
 pub fn install(mem_space: &mut crate::guest::loader::GuestMemorySpace) {
-    let mut class = |of: &AtomicUsize, method: usize| of.store(Box::leak(Box::new([method])).as_ptr() as usize, Ordering::Relaxed);
+    let class = |of: &AtomicUsize, method: usize| of.store(Box::leak(Box::new([method])).as_ptr() as usize, Ordering::Relaxed);
     class(&INNER, mem_space.make_hle_trampoline(crate::hle!(inner(_, _))) as usize);
     class(&LIST_PLAIN, mem_space.make_hle_trampoline(crate::hle!(list_plain(_, _))) as usize);
     class(&LIST_INNER, mem_space.make_hle_trampoline(crate::hle!(list_inner(_, _))) as usize);
