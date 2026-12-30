@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::profile::engines::modulesystem::engine::component;
-use crate::guest::memory::{load, load_ptr, read_u64, readable_exec};
+use crate::guest::memory::{load, load_ptr, read_u64};
 
 /// What is drawn and is no model (the ground).
 pub const GROUND: u64 = 1;
@@ -119,12 +119,11 @@ pub fn model_units(model: u64) -> Vec<u64> {
 
 /// A live actor's own model: its model component's model (the component's own method). On the game's thread.
 pub fn actor_model(actor: u64) -> Option<u64> {
-    let some = |a: u64| read_u64(a).filter(|&v| v != 0);
     let m = &AT.get()?.actor_model;
     let component = component::at(actor, m.component)?;
-    let method = some(some(component)? + m.method).filter(|&f| readable_exec(f as usize))?;
+    let method = crate::guest::memory::method(component, m.method)?;
     // SAFETY: a live actor's component, its own method.
-    let model = unsafe { crate::guest::call(method as usize, &[component]) };
+    let model = unsafe { crate::guest::call(method, &[component]) };
     (model != 0).then_some(model)
 }
 

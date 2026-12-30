@@ -125,6 +125,11 @@ impl PreActor {
         crate::profile::engines::modulesystem::engine::actor::actor::Actor(self.actor()?).position()
     }
 
+    /// Its actor type.
+    pub fn actor_type(&self) -> Option<u64> {
+        read_u64(self.0 + AT.get()?.actor_type).filter(|&t| t != 0)
+    }
+
     /// Its actor type's name.
     pub fn type_name(&self) -> Option<String> {
         read_cstr(self.type_name_ptr()?, 64)
@@ -133,7 +138,7 @@ impl PreActor {
     /// Where its actor type's name is (what the game passes as the type's SafeString).
     pub fn type_name_ptr(&self) -> Option<u64> {
         let at = AT.get()?;
-        let t = read_u64(self.0 + at.actor_type).filter(|&t| t != 0)?;
+        let t = self.actor_type()?;
         if at.type_name_held { read_u64(t + at.type_name).filter(|&p| p != 0) } else { Some(t + at.type_name) }
     }
 
@@ -295,12 +300,11 @@ impl PreActor {
         if renderer::shown(self.0) {
             renderer::place(self.0);
         }
-        let method = read_u64(actor).and_then(|vtable| read_u64(vtable + at.actor_method_replace * 8));
-        let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) else { return };
+        let Some(method) = crate::guest::memory::method(actor, at.actor_method_replace * 8) else { return };
         // Both its transform and its parameters: with the transform alone, some actors stop updating (the game leaves them
         // out of its per-frame work) and their model and collision stay behind.
         // SAFETY: a live actor's own method, on the thread that runs actors.
-        unsafe { crate::guest::call(method as usize, &[actor, 1, 1]) };
+        unsafe { crate::guest::call(method, &[actor, 1, 1]) };
     }
 }
 

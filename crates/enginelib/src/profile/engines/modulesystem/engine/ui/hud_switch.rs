@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::guest::memory::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{method, read_u32, read_u64};
 
 /// Whether the HUD is shown (the game's own way), and the screens hidden now.
 static SHOWN: AtomicBool = AtomicBool::new(true);
@@ -46,11 +46,10 @@ fn update() {
     // SAFETY: the game's function, of its own kind of string.
     let hash = |name: &std::ffi::CStr| unsafe { crate::guest::call(base + a.hash, &[name.as_ptr() as u64, 0]) as u32 };
     let Some(finder) = read_u64(mgr + l().finder).filter(|&f| f != 0) else { return };
-    let find = read_u64(finder).and_then(|v| read_u64(v + l().method_find)).filter(|&f| readable_exec(f as usize));
-    let Some(find) = find else { return };
+    let Some(find) = method(finder, l().method_find) else { return };
     for &hash in HASHES.get_or_init(|| a.names.iter().map(|n| hash(n)).collect()) {
         // SAFETY: a live object's own method.
-        let at = unsafe { crate::guest::call(find as usize, &[finder, hash as u64]) } as u32;
+        let at = unsafe { crate::guest::call(find, &[finder, hash as u64]) } as u32;
         if set_visible(mgr, at, false) && !hidden.contains(&at) {
             hidden.push(at);
         }

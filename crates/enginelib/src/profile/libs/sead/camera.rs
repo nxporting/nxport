@@ -1,7 +1,7 @@
 // sead::LookAtCamera: a camera by where it is, where it looks and which way is up. With its projection it is how a picture
 // is seen (View).
 
-use crate::guest::memory::{read_f32, read_u64, readable_exec};
+use crate::guest::memory::{read_f32, method};
 use crate::profile::given::Given;
 use crate::profile::libs::sead::projection::PerspectiveProjection;
 
@@ -47,8 +47,8 @@ impl LookAtCamera {
     /// It is a live camera, or a copy of one's bytes.
     pub unsafe fn update_matrix(&self) {
         let Some(at) = AT.get() else { return };
-        if let Some(method) = read_u64(self.0).and_then(|v| read_u64(v + at.method_matrix)).filter(|&m| readable_exec(m as usize)) {
-            crate::guest::call(method as usize, &[self.0, self.0 + at.matrix]);
+        if let Some(method) = method(self.0, at.method_matrix) {
+            crate::guest::call(method, &[self.0, self.0 + at.matrix]);
         }
     }
 

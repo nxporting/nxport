@@ -3,7 +3,8 @@
 // blocks. The game places one when it makes it, and again only where a whole group moves; place places one by itself.
 // The binary does not name the classes involved.
 
-use crate::profile::libs::sead::transform::rotation_matrix;
+use super::pre_actor::{floats, PreActor};
+use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 use crate::profile::given::Given;
 
@@ -70,20 +71,15 @@ pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
 
 /// The spheres around the models a PreActor is drawn with, where it is: centre and radius each.
 pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
-    if AT.get().is_none() {
-        return Vec::new();
-    }
-    let Some(p) = crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(pre_actor).read() else { return Vec::new() };
-    let t = p.transform;
-    let at = p.position.unwrap_or(t.position);
-    let r = rotation_matrix(t.rotation);
+    let Some((m, scale)) = placed(pre_actor) else { return Vec::new() };
+    let at = PreActor(pre_actor).actor_position().unwrap_or([m[3], m[7], m[11]]);
     let of = |model: u64| {
         let unit = read_u64(model + l().model_unit).filter(|&u| u != 0)?;
         // SAFETY: a loaded model's unit.
         let [x, y, z, size] = unsafe { *((unit + l().unit_center) as *const [f32; 4]) };
-        let c = [x * t.scale[0], y * t.scale[1], z * t.scale[2]];
-        let center = [0, 1, 2].map(|k| at[k] + r[k * 3] * c[0] + r[k * 3 + 1] * c[1] + r[k * 3 + 2] * c[2]);
-        let radius = size * t.scale.into_iter().fold(0.0, f32::max);
+        let c = [x * scale[0], y * scale[1], z * scale[2]];
+        let center = [0, 1, 2].map(|k| at[k] + m[k * 4] * c[0] + m[k * 4 + 1] * c[1] + m[k * 4 + 2] * c[2]);
+        let radius = size * scale.into_iter().fold(0.0, f32::max);
         (radius.is_finite() && radius > 0.0 && center.iter().all(|v| v.is_finite())).then_some((center, radius))
     };
     crate::profile::engines::modulesystem::engine::model::drawn_object::units(pre_actor).filter_map(of).collect()
@@ -105,26 +101,33 @@ pub fn drawn_with(unit: u64) -> Vec<u64> {
         .collect()
 }
 
-/// Draws the PreActor where it is placed now. On the game's main thread.
+/// The matrix (3x4, by rows) and the scale the PreActor is drawn with. On the game's main thread.
+fn placed(pre_actor: u64) -> Option<([f32; 12], [f32; 3])> {
+    let a = AT.get()?;
+    let p = PreActor(pre_actor);
+    let (_, _, scale) = p.matrices()?;
+    let type_scale: [f32; 3] = floats(p.actor_type()? + a.type_scale)?;
+    let groups = StaticCompoundSet::owner().and_then(|o| read_u64(o + a.moving_groups)).unwrap_or(0);
+    let mut matrix = [0f32; 12];
+    let call = crate::guest::loader::main_base() + a.placed_matrix;
+    // SAFETY: the game's own function on a live PreActor; it writes the matrix only.
+    unsafe { crate::guest::call(call, &[matrix.as_mut_ptr() as u64, pre_actor, groups]) };
+    Some((matrix, std::array::from_fn(|k| scale[k] * type_scale[k])))
+}
+
+/// Draws the PreActor where it is placed now, as the game does when it makes it. On the game's main thread.
 pub fn place(pre_actor: u64) {
-    if AT.get().is_none() || read_u32(pre_actor + l().pre_actor_group).is_none_or(|g| g & 0xffff != l().no_group) {
-        return;
-    }
-    let (Some((model, instances)), Some(p)) = (drawn(pre_actor), crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(pre_actor).read()) else { return };
-    let (r, [x, y, z]) = (rotation_matrix(p.transform.rotation), p.transform.position);
-    let matrix = [r[0], r[1], r[2], x, r[3], r[4], r[5], y, r[6], r[7], r[8], z];
+    let (Some((model, instances)), Some((matrix, scale))) = (drawn(pre_actor), placed(pre_actor)) else { return };
     let Some(instanced) = read_u64(model + l().model_instanced) else { return };
     for instance in instances {
         // SAFETY: a live instance, checked to be this PreActor's, and its model's own method, between two frames.
         unsafe {
             *((instance + l().instance_matrix) as *mut [f32; 12]) = matrix;
-            *((instance + l().instance_scale) as *mut [f32; 3]) = p.transform.scale;
+            *((instance + l().instance_scale) as *mut [f32; 3]) = scale;
             *((instance + l().instance_flags) as *mut u16) |= l().instance_moved;
             if instanced == 0 {
-                let method = read_u64(model).and_then(|v| read_u64(v + l().model_method_place));
-                if let Some(method) = method.filter(|&m| crate::guest::memory::readable_exec(m as usize)) {
-                    let args = [model, matrix.as_ptr() as u64, instance + l().instance_scale];
-                    crate::guest::call(method as usize, &args);
+                if let Some(place) = crate::guest::memory::method(model, l().model_method_place) {
+                    crate::guest::call(place, &[model, matrix.as_ptr() as u64, instance + l().instance_scale]);
                 }
             } else if let (Some(a), Some(unit)) = (AT.get(), read_u64(model + l().model_unit)) {
                 let Some(size) = read_f32(unit + l().unit_size) else { continue };
@@ -166,9 +169,10 @@ pub struct At {
     pub pre_actor_slot: u64,
     pub pre_actor_instance_first: u64,
     pub pre_actor_instance_second: u64,
-    /// The group it moves with, if any.
-    pub pre_actor_group: u64,
-    pub no_group: u32,
+    /// An actor type's own scale, which the placement's is multiplied by.
+    pub type_scale: u64,
+    /// The groups that carry PreActors as they move, in what owns the static compound sets.
+    pub moving_groups: u64,
     /// What a PreActor has of its instance: the PreActor, the instance.
     pub handle_instance: u64,
     /// An instance: its matrix (3x4, by rows), its scale, its flags: shown, and moved.
@@ -207,10 +211,13 @@ pub struct At {
     pub instance_pre_actor: u64,
     /// A model's bounding sphere, of its own space: what it is placed by has it.
     pub unit_center: u64,
+    /// Where a PreActor is drawn, carried by the group it moves with: (matrix out, PreActor, groups)
+    pub placed_matrix: usize,
     /// Places one of a model drawn many times: (instance, unit, what it is drawn with, flag, float size)
     pub place_instanced: usize,
     /// A model slot's model, once it is loaded and may be drawn (0 before).
-    pub drawn_model: usize,}
+    pub drawn_model: usize,
+}
 
 pub static AT: Given<At> = Given::new();
 

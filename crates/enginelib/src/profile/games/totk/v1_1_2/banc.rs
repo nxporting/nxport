@@ -9,8 +9,9 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         unit_slot: 0x100,
         pre_actor_instance_first: 0x30,
         pre_actor_instance_second: 0x38,
-        pre_actor_group: 0xac,
-        no_group: 0xffff,
+        // Multiplied at main+0x8ae694.
+        type_scale: 0xb0,
+        moving_groups: 0x120,
         handle_instance: 0x8,
         instance_matrix: 0x30,
         instance_scale: 0x60,
@@ -36,6 +37,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         instanced_count: 0x22,
         instance_pre_actor: 0x18,
         unit_center: 0x0,
+        placed_matrix: 0x24581b4,
         place_instanced: 0x8b108c,
         drawn_model: 0x853de4,
     });

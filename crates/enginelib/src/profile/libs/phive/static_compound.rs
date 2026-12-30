@@ -27,7 +27,7 @@ impl StaticCompoundSet {
     }
 
     /// The object that owns the sets and the records of the sections they were made for.
-    fn owner() -> Option<u64> {
+    pub fn owner() -> Option<u64> {
         let at = AT.get()?;
         let mgr = read_u64(crate::profile::given::in_main(at.instance as usize)).and_then(read_u64)?;
         read_u64(mgr + at.sets_owner).filter(|&o| o != 0)

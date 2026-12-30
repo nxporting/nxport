@@ -6,7 +6,7 @@
 
 use std::sync::Mutex;
 
-use crate::guest::memory::{read_cstr, read_f32, read_u32, read_u64, read_u8, readable_exec};
+use crate::guest::memory::{method, read_cstr, read_f32, read_u32, read_u64, read_u8};
 use crate::profile::given::Given;
 use crate::profile::libs::sead::transform::{inverse34, mul34};
 
@@ -89,16 +89,10 @@ pub struct Unit {
     pub materials: Vec<Material>,
 }
 
-/// A method of the unit's: its vtable's slot.
-fn slot(unit: u64, offset: u64) -> Option<usize> {
-    let f = read_u64(read_u64(unit).filter(|&v| v != 0)? + offset).filter(|&f| readable_exec(f as usize))?;
-    Some(f as usize)
-}
-
 pub fn read_unit(unit: u64) -> Option<Unit> {
     let a = UNIT_AT.get()?;
     let call = |offset: u64, args: &[u64]| -> Option<u64> {
-        let f = slot(unit, offset)?;
+        let f = method(unit, offset)?;
         // SAFETY: a live unit's own method, on the game's thread.
         Some(unsafe { crate::guest::call(f, args) })
     };
@@ -148,8 +142,8 @@ fn read_materials(unit: u64, a: &UnitAt, call: &dyn Fn(u64, &[u64]) -> Option<u6
 pub fn set_param(unit: u64, material: u64, param: u64, floats: usize, value: [f32; 4]) {
     crate::profile::game_thread::post(move || {
         let Some(a) = UNIT_AT.get() else { return };
-        let Some(f) = slot(unit, a.set_material_param) else { return };
-        let Some(at) = slot(unit, a.material_param).and_then(|g| {
+        let Some(f) = method(unit, a.set_material_param) else { return };
+        let Some(at) = method(unit, a.material_param).and_then(|g| {
             // SAFETY: a live unit's own method, on the game's thread.
             Some(unsafe { crate::guest::call(g, &[unit, material, param]) })
         }) else {
@@ -285,7 +279,7 @@ pub unsafe extern "C" fn callback(this: u64, arg: u64) {
             for (k, v) in incoming.iter_mut().enumerate() {
                 *v = read_f32(matrix + 4 * k as u64).unwrap_or(0.0);
             }
-            match slot(unit, a.bone_local) {
+            match method(unit, a.bone_local) {
                 Some(fl) => {
                     // SAFETY: a live unit's own method, on the game's thread.
                     crate::guest::call(fl, &[unit, l.as_mut_ptr() as u64, sc.as_mut_ptr() as u64, index as u64]);
@@ -308,7 +302,7 @@ fn scale_columns(l: &[f32; 12], scale: [f32; 3]) -> [f32; 12] {
 }
 
 fn unit_world(unit: u64, a: &UnitAt, bone: usize) -> Option<[f32; 12]> {
-    let f = slot(unit, a.bone_world)?;
+    let f = method(unit, a.bone_world)?;
     let mut world = [0.0f32; 12];
     // SAFETY: a live unit's own method, on the game's thread.
     unsafe { crate::guest::call(f, &[unit, world.as_mut_ptr() as u64, bone as u64]) };
@@ -317,7 +311,7 @@ fn unit_world(unit: u64, a: &UnitAt, bone: usize) -> Option<[f32; 12]> {
 
 /// A bone's parent, as the unit's own method gives it.
 fn parent_of(unit: u64, a: &UnitAt, bone: usize) -> Option<usize> {
-    let f = slot(unit, a.bone_parent)?;
+    let f = method(unit, a.bone_parent)?;
     // SAFETY: a live unit's own method, on the game's thread.
     let parent = unsafe { crate::guest::call(f, &[unit, bone as u64]) } as u16 as i16;
     usize::try_from(parent).ok()
