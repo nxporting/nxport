@@ -82,6 +82,10 @@ pub fn render(ui: &Ui) {
         State { game: Game::default(), tab, docked: vec![None; tools.tabs.len()], remembered: (tab, open.clone()), open }
     });
 
+    let has_tab = |t: &Tab| t.windows.iter().take(1).all(|w| (tools.has)(w.0));
+    if !has_tab(&tools.tabs[st.tab]) {
+        st.tab = tools.tabs.iter().position(has_tab).unwrap_or(st.tab);
+    }
     (tools.frame)(ui, &st.game);
     let mut forward = Vec::new();
     for (id, front) in super::TO_SHOW.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default() {
@@ -97,7 +101,7 @@ pub fn render(ui: &Ui) {
     ui.main_menu_bar(|| {
         (tools.menus)(ui);
         ui.menu("View", || {
-            for (w, open) in tools.windows.iter().zip(st.open[st.tab].iter_mut()) {
+            for (w, open) in tools.windows.iter().zip(st.open[st.tab].iter_mut()).filter(|(w, _)| (tools.has)(w.id)) {
                 ui.menu_item_toggle_no_shortcut(w.title, open, true);
             }
             if ui.menu_item("Style editor") {
@@ -107,7 +111,7 @@ pub fn render(ui: &Ui) {
             (tools.view)(ui);
         });
         ui.text_disabled("|");
-        for (i, t) in tools.tabs.iter().enumerate() {
+        for (i, t) in tools.tabs.iter().enumerate().filter(|(_, t)| has_tab(t)) {
             let width = ui.calc_text_size(t.title)[0];
             if ui.selectable_config(format!("{}##tab", t.title)).selected(i == st.tab).size([width, 0.0]).build() {
                 st.tab = i;
@@ -166,7 +170,7 @@ pub fn render(ui: &Ui) {
 
     let game = st.game;
     for (i, ((w, key), open)) in tools.windows.iter().zip(&keys[1..]).zip(&mut st.open[st.tab]).enumerate() {
-        if *open {
+        if *open && (tools.has)(w.id) {
             ui.window(key).opened(open).focused(forward.contains(&i)).build(|| (w.draw)(ui, &game));
         }
     }
@@ -403,6 +407,7 @@ mod tests {
         toolbar: |_| {},
         frame: |_, _| {},
         focus: |_| {},
+        has: |_| true,
     };
 
     #[test]

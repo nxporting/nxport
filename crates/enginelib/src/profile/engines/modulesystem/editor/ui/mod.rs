@@ -270,6 +270,10 @@ static TOOLS: Tools = Tools {
     toolbar: |ui| with(|st| tools(ui, st)),
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
+    has: |id| match id {
+        "ed_terrain" => crate::profile::engines::modulesystem::terrain::tile_tree::AT.get().is_some(),
+        _ => true,
+    },
 };
 
 /// The Terrain window; Save to mod saves everything changed, the terrain with it.

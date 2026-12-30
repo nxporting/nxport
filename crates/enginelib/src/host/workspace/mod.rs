@@ -70,6 +70,9 @@ pub struct Tools {
     pub toolbar: fn(&dear_imgui_rs::Ui),
     pub frame: fn(&dear_imgui_rs::Ui, &Game),
     pub focus: fn(bool),
+    /// Whether the running game has what a window (by id) is about. One it has not is left out, and with it a tab it is the
+    /// first of.
+    pub has: fn(&str) -> bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
