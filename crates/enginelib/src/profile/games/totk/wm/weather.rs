@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::wm::module::Module;
+use super::module::Module;
 
 /// The first of the game's weathers: a blue sky.
 const FINE: u64 = 0;

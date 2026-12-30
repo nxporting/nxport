@@ -405,9 +405,9 @@ pub fn app_title() -> &'static str {
 #[cfg(nx_runtime)]
 pub fn real_time() -> bool {
     match active().kind {
-        GameKind::TotK => totk::frame_time::real_time(),
-        GameKind::BotW => botw::frame_time::real_time(),
-        GameKind::MarioKart8Deluxe => mk8d::step::real_time(),
+        GameKind::TotK => totk::enhancements::frame_time::real_time(),
+        GameKind::BotW => botw::enhancements::frame_time::real_time(),
+        GameKind::MarioKart8Deluxe => mk8d::enhancements::step::real_time(),
         _ => unity::real_time(),
     }
 }
@@ -491,7 +491,7 @@ pub fn set_debug_camera(on: bool) {
 /// The aspect the game renders at when a profile patch changed it from the game's own (the screen shape asked for).
 pub fn rendered_aspect() -> Option<f64> {
     match active().kind {
-        GameKind::TotK => totk::aspect::rendered_aspect(),
+        GameKind::TotK => totk::enhancements::aspect::rendered_aspect(),
         GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::rendered_aspect(),
         _ => None,
     }
@@ -501,7 +501,7 @@ pub fn rendered_aspect() -> Option<f64> {
 /// does not know how far the game's drawing runs behind).
 pub fn presented_aspect() -> Option<f64> {
     match active().kind {
-        GameKind::TotK => totk::aspect::presented_aspect(),
+        GameKind::TotK => totk::enhancements::aspect::presented_aspect(),
         _ => rendered_aspect(),
     }
 }
@@ -511,7 +511,7 @@ pub fn presented_aspect() -> Option<f64> {
 /// Whether the running game's profile reports its scene size, so Graphics > Rendering Resolution applies to it.
 pub fn reports_scene_size() -> bool {
     match active().kind {
-        GameKind::BotW => botw::render_size::installed(),
+        GameKind::BotW => botw::enhancements::render_size::installed(),
         GameKind::Splatoon3 => true,
         _ => false,
     }
@@ -519,7 +519,7 @@ pub fn reports_scene_size() -> bool {
 
 pub fn scene_size() -> Option<(u32, u32)> {
     match active().kind {
-        GameKind::BotW => botw::render_size::scene_size(),
+        GameKind::BotW => botw::enhancements::render_size::scene_size(),
         GameKind::Splatoon3 => games::splatoon3::scene_size(),
         _ => None,
     }
@@ -532,7 +532,7 @@ pub fn scene_size() -> Option<(u32, u32)> {
 /// `fp` is the guest's frame pointer at the initialization.
 pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
     if active().kind == GameKind::BotW {
-        botw::render_size::texture_initialized(width, height, fp);
+        botw::enhancements::render_size::texture_initialized(width, height, fp);
     }
 }
 
@@ -549,7 +549,7 @@ pub fn renders_screen_shape() -> bool {
     match active().kind {
         // BotW follows TotK's setting (profile/games/botw/aspect.rs), as its game time follows TotK's variable frame rate.
         // Only where the hook is in: a version without one (BotW 1.6.0) or a failed install keeps rendering 16:9.
-        GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::aspect::installed(),
+        GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::enhancements::aspect::installed(),
         GameKind::BotW | GameKind::Splatoon3 => {
             crate::settings::get().totk.enhancements.dynamic_aspect_ratio && libs::sead_projection_aspect::installed()
         }
@@ -560,7 +560,7 @@ pub fn renders_screen_shape() -> bool {
 /// The screen's shape changed (the window was resized): a game rendering at another shape follows it.
 pub fn screen_aspect_changed(aspect: f64) {
     match active().kind {
-        GameKind::TotK => totk::aspect::set_aspect(aspect),
+        GameKind::TotK => totk::enhancements::aspect::set_aspect(aspect),
         GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::set_aspect(aspect),
         _ => {}
     }

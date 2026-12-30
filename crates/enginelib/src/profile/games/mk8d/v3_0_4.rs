@@ -6,8 +6,8 @@
 // 0x18521c, 0x1853dc, 0x18553c, 0x186ce8, run on events (collisions, respawns, steering) except main+0x182284, which stores each
 // frame's smoothing and is scaled).
 
-use super::site::{self, Site, Word};
-use super::step::{self, site as hook};
+use super::enhancements::site::{self, Site, Word};
+use super::enhancements::step::{self, site as hook};
 
 // The displacement the position gets (main+0x180ffc: the vector at sp+8, after the clamp against the body's speed limit
 // at main+0x1814b4..0x181508): the game's `fmov s0, w23`, which starts adding it, runs after the hook.

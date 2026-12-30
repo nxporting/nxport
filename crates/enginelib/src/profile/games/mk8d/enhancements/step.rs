@@ -135,8 +135,8 @@ fn counts_frame() -> bool {
 }
 
 /// A float ramp's step (see `Kind`): the register the game loaded the ramp's literal into is changed by the step.
-unsafe fn ramp(frame: usize, reg: u32, kind: super::v3_0_4::Kind, step: f32) {
-    use super::v3_0_4::Kind;
+unsafe fn ramp(frame: usize, reg: u32, kind: super::super::v3_0_4::Kind, step: f32) {
+    use super::super::v3_0_4::Kind;
     let at = (frame + Q0 + reg as usize * 16) as *mut f32;
     match kind {
         Kind::HalfApproach => *at = if step == 1.0 { 0.5 } else { 1.0 - 0.5f32.powf(step) },
@@ -219,11 +219,11 @@ pub unsafe extern "C" fn site(frame: usize, id: u32) -> u64 {
             return skip as u64;
         }
         id if id >= RAMP => {
-            let r = &super::v3_0_4::RAMPS[(id - RAMP) as usize];
+            let r = &super::super::v3_0_4::RAMPS[(id - RAMP) as usize];
             ramp(frame, r.reg, r.kind, step);
         }
         id if id >= COUNTER => {
-            let c = &super::v3_0_4::COUNTERS[(id - COUNTER) as usize];
+            let c = &super::super::v3_0_4::COUNTERS[(id - COUNTER) as usize];
             count(frame, c.word);
         }
         _ => {}

@@ -3,12 +3,12 @@
 use crate::profile::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
 
 use crate::profile::libs::sead_projection_aspect as aspect;
-pub mod frame_time;
-pub mod draw_distance;
-pub mod hud;
+pub mod enhancements;
 pub mod options;
-pub mod render_size;
 
+#[cfg(nx_runtime)]
+use enhancements::{draw_distance, render_size};
+use enhancements::{frame_time, hud};
 pub use options::{Options, OptionsPatch};
 
 pub static V1_0_0: VersionProfile = VersionProfile {

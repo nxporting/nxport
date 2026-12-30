@@ -12,8 +12,8 @@ mod occlusion_query;
 
 use crate::profile::VersionProfile;
 
-use super::aspect;
-use super::frame_time::{self, Sites};
+use super::enhancements::aspect;
+use super::enhancements::frame_time::{self, Sites};
 
 pub static PROFILE: VersionProfile = VersionProfile {
     version_string: "1.1.2",
@@ -162,7 +162,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // Installed whatever the setting, as the aspect hooks.
     frame_time::install(base, mem_space, &SITES);
     // 3. Mouse aiming reads the camera's angles (installed whatever the settings, as above).
-    super::camera_angles::install(base, mem_space);
+    super::enhancements::camera_angles::install(base, mem_space);
     // 4. Placement jobs paced to the present (a scheduling workaround, not a code hook).
     if crate::settings::get().totk.enhancements.placement_after_present {
         crate::horizon::vi::pace_to_present("PlacementMgr");
@@ -1283,7 +1283,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     #[cfg(nx_runtime)]
     super::wm::module::AT.give(super::wm::module::At { instance: 0x462ada0, set_weather: 0x1e0e7d0, reset_weather: 0x1e0e8e0 });
     #[cfg(nx_runtime)]
-    super::weather::install();
+    super::wm::weather::install();
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::terrain::tile_tree::AT.give(crate::profile::engines::modulesystem::terrain::tile_tree::At {
         owner: 0x462bef8,
@@ -1378,7 +1378,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         record_link: 0xb8,
     });
     #[cfg(nx_runtime)]
-    super::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624, 0x10aba58);
+    super::wm::blood_moon::install(base, mem_space, 0x43ebf30, 0x1b57624, 0x10aba58);
     #[cfg(nx_runtime)]
     crate::profile::engines::modulesystem::reference_position::AT.give(crate::profile::engines::modulesystem::reference_position::At {
         owner: 0x462b058,

@@ -2,11 +2,8 @@
 
 use crate::profile::{GameKind, GameProfile, VersionProfile, MK8D_TITLE_ID};
 
+pub mod enhancements;
 pub mod options;
-#[cfg(nx_runtime)]
-mod site;
-#[cfg(nx_runtime)]
-pub mod step;
 #[cfg(nx_runtime)]
 mod v3_0_4;
 
@@ -40,7 +37,7 @@ pub static PROFILE: GameProfile = GameProfile {
     presets: &[],
     module_patches: &[],
     #[cfg(nx_runtime)]
-    main_thread_tick: Some(step::tick),
+    main_thread_tick: Some(enhancements::step::tick),
     #[cfg(not(nx_runtime))]
     main_thread_tick: None,
     mods: &[],

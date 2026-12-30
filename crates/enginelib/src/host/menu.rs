@@ -232,7 +232,7 @@ fn title_options() -> Vec<Entry> {
                 FIELDS_OF_VIEW.iter().map(|&p| choice(field_of_view_label(p), id::FIELD_OF_VIEW + p as u16)).collect(),
             ));
         }
-        if crate::profile::games::botw::draw_distance::installed() {
+        if crate::profile::games::botw::enhancements::draw_distance::installed() {
             title.push(sub(
                 "Draw Distance",
                 DRAW_DISTANCES
@@ -578,7 +578,7 @@ pub fn checked(cmd: u16) -> Option<bool> {
         c if (id::PRESENT..id::PRESENT + 3).contains(&c) => (c - id::PRESENT) as u32 == live::chosen_present_mode() as u32,
         id::ASYNC_SHADERS => overlay::is_async_shaders(),
         c if (id::ANISOTROPY..id::ANISOTROPY + 17).contains(&c) => (c - id::ANISOTROPY) as u32 == crate::gpu::anisotropy(),
-        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => (c - id::DRAW_DISTANCE) as u32 * 25 == crate::profile::games::botw::draw_distance::percent(),
+        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => (c - id::DRAW_DISTANCE) as u32 * 25 == crate::profile::games::botw::enhancements::draw_distance::percent(),
         c if (id::RESOLUTION..id::RESOLUTION + 5).contains(&c) => {
             let chosen = RESOLUTION_CHOSEN.load(std::sync::atomic::Ordering::Relaxed);
             let k = if chosen != 0 { chosen } else { crate::settings::get().graphics.resolution_scale.clamp(1, 4) };
@@ -716,7 +716,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => {
             let p = (c - id::DRAW_DISTANCE) as u32 * 25;
-            crate::profile::games::botw::draw_distance::set_percent(p);
+            crate::profile::games::botw::enhancements::draw_distance::set_percent(p);
             crate::config::remember(|s| s.botw.enhancements.draw_distance = Some(p));
             println!("[+] Graphics: draw distance {p}%");
         }

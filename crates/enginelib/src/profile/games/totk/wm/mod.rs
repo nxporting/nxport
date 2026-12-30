@@ -1,3 +1,6 @@
 // wm: the game's world manager (weather, time of day, climate; data under WorldMgr/ in RomFS).
 
 pub mod module;
+pub mod blood_moon;
+#[cfg(nx_runtime)]
+pub mod weather;

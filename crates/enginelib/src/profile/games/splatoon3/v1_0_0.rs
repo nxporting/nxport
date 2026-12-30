@@ -20,13 +20,13 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     // The half-rate request (gsys::SystemTask +0x458 bit 0) is copied into the framework's +0x222 bit 0 by the task's pre-calc
     // (main+0x37a288c); the call before the copy is the framework's type check.
-    super::frame_rate::AT.give(super::frame_rate::At {
+    super::enhancements::frame_rate::AT.give(super::enhancements::frame_rate::At {
         before_copy: 0x37a2a8c,
         before_copy_code: [0xf940_0108, 0xf946_3c21, 0xd63f_0100],
         task: 0x5999df8,
         request: 0x458,
     });
-    super::frame_rate::install(base, mem_space);
+    super::enhancements::frame_rate::install(base, mem_space);
     // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
@@ -712,7 +712,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         anim_list: None,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::ui2d_screen_shape::EDGES.give(super::hud::EDGES);
+    crate::profile::libs::ui2d_screen_shape::EDGES.give(super::enhancements::hud::EDGES);
     crate::profile::libs::ui2d_screen_shape::install(base, mem_space, &crate::profile::libs::ui2d_screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
@@ -769,7 +769,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // ready, +0x40 request); SplBoot's WaitSchedule enter main+0x2c79714 checks the connection at main+0x2c79724 and
     // starts the schedule job at main+0x2c79774; the match-type values (GOT main+0x5794ba0); PosixTime to calendar
     // time main+0x358e2ac.
-    super::schedule::AT.give(super::schedule::At {
+    super::enhancements::schedule::AT.give(super::enhancements::schedule::At {
         fest_ready: (0x565bdb8, 0x296fee0),
         fest_request: (0x565bdc8, 0x296ef48),
         fest_key_request: (0x565bdd8, 0x296f35c),
@@ -783,7 +783,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         // The fest client: FixedSafeStrings at +0x70 (fest id), +0x98 (resource id), +0xd0 (revision); times +0x128..+0x148
         // (8 apart); +0x150 tricolor stage count; win points +0x15c; per-team results from +0x16c (0x18 apart); winning
         // teams +0x154 (intermediate), +0x158 (end); status +0x60; +0x65 a request under way.
-        fest: super::schedule::FestClient {
+        fest: super::enhancements::schedule::FestClient {
             fest_id: 0x70,
             resource_id: 0x98,
             revision: 0xd0,
@@ -803,10 +803,10 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         // season at +0xca0; statuses +0x12f4 (battles), +0x12f8 (shifts), +0x12fc (season), +0x12f0 (all). Salmon Run is
         // match type 9; reward gear kinds 1 head, 2 clothes, 3 shoes. Members as the request methods main+0x2986850 and
         // main+0x296ef48 fill them.
-        schedule: super::schedule::ScheduleClient {
-            vs: super::schedule::Entries { first: 0x50, size: 0x60, count: 12 },
-            coop: super::schedule::Entries { first: 0x4d0, size: 200, count: 10 },
-            vs_entry: super::schedule::VsEntry {
+        schedule: super::enhancements::schedule::ScheduleClient {
+            vs: super::enhancements::schedule::Entries { first: 0x50, size: 0x60, count: 12 },
+            coop: super::enhancements::schedule::Entries { first: 0x4d0, size: 200, count: 10 },
+            vs_entry: super::enhancements::schedule::VsEntry {
                 start: 0,
                 end: 8,
                 regular: 0x14,
@@ -826,7 +826,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
                     (0x48, u64::MAX),
                 ],
             },
-            coop_entry: super::schedule::CoopEntry {
+            coop_entry: super::enhancements::schedule::CoopEntry {
                 start: 0,
                 end: 8,
                 stage: 0x10,
@@ -855,7 +855,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             status_all: 0x12f0,
         },
     });
-    super::schedule::install(base, mem_space);
+    super::enhancements::schedule::install(base, mem_space);
 }
 
 /// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.

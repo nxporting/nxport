@@ -2,18 +2,14 @@
 
 use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 
+pub mod enhancements;
 #[cfg(nx_runtime)]
 mod camera_module;
-#[cfg(nx_runtime)]
-pub mod frame_rate;
 pub mod gear_holder;
-pub mod hud;
 pub mod locator_info;
 pub mod player_custom_part;
 pub mod sequence_interrupt;
 pub mod scene_mgr;
-#[cfg(nx_runtime)]
-pub mod schedule;
 #[cfg(nx_runtime)]
 mod v1_0_0;
 

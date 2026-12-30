@@ -1,18 +1,11 @@
 // Profile definition for The Legend of Zelda: Tears of the Kingdom.
 
-pub mod aspect;
-pub mod blood_moon;
-pub mod camera_angles;
-pub mod camera_ease;
-pub mod frame_time;
+pub mod enhancements;
 pub mod game_data;
-pub mod hud;
 #[cfg(nx_runtime)]
 pub mod npc_names;
 pub mod options;
 pub mod mods;
-#[cfg(nx_runtime)]
-pub mod weather;
 #[cfg(nx_runtime)]
 pub mod wm;
 pub mod v1_0_0;
@@ -42,8 +35,8 @@ pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At 
 #[cfg(nx_runtime)]
 pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
     crate::profile::Switch { label: "HUD", get: crate::profile::engines::modulesystem::hud_switch::shown, set: crate::profile::engines::modulesystem::hud_switch::show, editing: false, remember: None },
-    crate::profile::Switch { label: "Weather", get: weather::own, set: weather::set_own, editing: false, remember: None },
-    crate::profile::Switch { label: "Blood moons", get: blood_moon::allowed, set: blood_moon::allow, editing: false, remember: Some(blood_moon::remember) },
+    crate::profile::Switch { label: "Weather", get: wm::weather::own, set: wm::weather::set_own, editing: false, remember: None },
+    crate::profile::Switch { label: "Blood moons", get: wm::blood_moon::allowed, set: wm::blood_moon::allow, editing: false, remember: Some(wm::blood_moon::remember) },
 ];
 
 use crate::profile::{GameKind, GameProfile, TOTK_TITLE_ID};
@@ -76,7 +69,7 @@ pub static PROFILE: GameProfile = GameProfile {
         ("iPhone 16 Pro & Pro Max", include_str!("presets/iPhone 16 Pro & Pro Max.toml")),
         ("iPhone SE", include_str!("presets/iPhone SE.toml")),
     ],
-    module_patches: &[mods::ultracam::patch, camera_ease::patch],
+    module_patches: &[mods::ultracam::patch, enhancements::camera_ease::patch],
     main_thread_tick: None,
     mods: &[],
 };
