@@ -217,11 +217,11 @@ mod tests {
             Journal::open(&self.0, "save").unwrap()
         }
 
-        /// Every path but the journal's, with the contents of files.
+        /// Every path but the journal's (parted by /), with the contents of files.
         fn all(&self) -> BTreeMap<String, Option<String>> {
             fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Option<String>>) {
                 for e in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
-                    let name = e.strip_prefix(root).unwrap().to_str().unwrap().to_string();
+                    let name = e.strip_prefix(root).unwrap().to_str().unwrap().replace(std::path::MAIN_SEPARATOR, "/");
                     if name == FOLDER {
                         continue;
                     }
