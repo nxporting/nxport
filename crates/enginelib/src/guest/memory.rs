@@ -217,8 +217,9 @@ mod tests {
         assert_eq!(read_u64(page + 0x10), Some(0x1122_3344_5566_7788));
         assert_eq!(read_u32(page + 0x10), Some(0x5566_7788));
         assert_eq!(read_u8(page + 0x10), Some(0x88));
-        // The second 16 KiB page goes: a read of it fails, and one that crosses into it does too.
-        unsafe { libc::munmap((page + 0x4000) as *mut _, 0x4000) };
+        // The second 16 KiB page is closed (not unmapped: another thread could take its place): a read of it fails, and one
+        // that crosses into it does too.
+        unsafe { libc::mprotect((page + 0x4000) as *mut _, 0x4000, libc::PROT_NONE) };
         assert_eq!(read_u64(page + 0x4000), None);
         assert_eq!(read_u64(page + 0x4000 - 4), None);
         assert_eq!(read_u32(page + 0x4000 - 4), Some(0));

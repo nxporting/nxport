@@ -8,6 +8,8 @@ pub mod rail_mgr;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+pub mod map_file;
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod rails;
 pub mod bcett;
 pub mod banc_primitive;

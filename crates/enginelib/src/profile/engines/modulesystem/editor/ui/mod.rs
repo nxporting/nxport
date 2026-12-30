@@ -9,7 +9,7 @@ use crate::profile::libs::sead::transform;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dear_imgui_rs as imgui;
-use imgui::{Key, MouseButton, TabItemFlags, Ui};
+use imgui::{Key, ListClipper, MouseButton, TabItemFlags, Ui};
 
 use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
@@ -34,12 +34,11 @@ mod save;
 mod shown;
 pub(crate) mod widgets;
 
-use self::widgets::{draw_icon, icon_pad, vec3};
-use crate::profile::libs::byaml::message::field_widget;
+use self::widgets::{draw_icon, icon_pad};
 use self::handles::handles;
 use self::clicks::click_select;
 use self::fly::Camera;
-use self::map_file::{map_file, properties};
+use self::map_file::map_file;
 use self::menus::{menus, status, tools, view};
 use self::mod_choice::{ask_mod, mod_menu};
 use self::save::Done;
@@ -52,17 +51,10 @@ struct State {
     /// The game's window as of the last frame: its area (pixels: x, y, width, height) and whether the mouse is over it.
     game: [f32; 4],
     game_hovered: bool,
-    // Map (bcett) editing.
+    /// The map file to load into the Outliner's Banc tab, as typed, the one shown there, and the search in it.
     path: String,
-    doc: Option<Byml>,
-    /// The map file `doc` is, and whether it was changed since it was loaded or saved.
-    doc_path: String,
-    doc_changed: bool,
-    actors: Vec<String>, // Gyaml names, index-aligned with the Actors array
+    banc: map_file::Shown,
     filter: String,
-    selected: Option<usize>,
-    loaded_sel: Option<usize>,
-    srt: [[f32; 3]; 3], // translate, rotate, scale of the selected actor
     // Output mod.
     out: ModBuilder,
     mod_name: String,
@@ -100,10 +92,10 @@ struct State {
     document: Document,
     /// The Details window's.
     selected_panel: actor_panel::Panel,
-    /// What the game is doing for the Outliner's map file (it loads and saves the map files): its answer, when it has one.
+    /// What the game is doing for the editor (it saves the files): its answer, when it has one.
     pending: Option<std::sync::mpsc::Receiver<Done>>,
-    /// What the save being made took: the files to write and the map file, if it was changed.
-    saving: Option<(ModBuilder, Option<Byml>)>,
+    /// The files to write that the save being made took.
+    saving: Option<ModBuilder>,
     journal: Journal,
     gizmo: Gizmo,
     camera: Camera,
@@ -136,15 +128,9 @@ impl Default for State {
         State {
             game: [0.0; 4],
             game_hovered: false,
-            path: "Banc/MainField/A-1_Static.bcett.byml.zs".to_string(),
-            doc: None,
-            doc_path: String::new(),
-            doc_changed: false,
-            actors: Vec::new(),
+            path: "Banc/MainField/A-1_Static.bcett.byml".to_string(),
+            banc: Default::default(),
             filter: String::new(),
-            selected: None,
-            loaded_sel: None,
-            srt: [[0.0; 3]; 3],
             out: ModBuilder::default(),
             mod_name: mod_writer::chosen().unwrap_or_else(|| DEFAULT_MOD.to_string()),
             next_mod: None,
@@ -322,7 +308,6 @@ fn selected_window(ui: &Ui, st: &mut State) {
             }
             None => st.details = Details::Selection,
         },
-        Details::Entry => return properties(ui, st),
     }
     let project = Project::current(&st.mod_name);
     if let Some(id) = actor_panel::draw(ui, &mut st.selected_panel, &mut st.document, &project) {
@@ -334,13 +319,11 @@ fn selected_window(ui: &Ui, st: &mut State) {
     }
 }
 
-/// What the Details window shows: the selection, an object of the Outliner that is not an actor, or the entry chosen in the
-/// Outliner's map file.
+/// What the Details window shows: the selection, or an object of the Outliner that is not an actor.
 #[derive(Clone, Copy)]
 enum Details {
     Selection,
     Object(u64),
-    Entry,
 }
 
 /// Has the Details window show `what`, and opens it.
@@ -461,7 +444,6 @@ fn changes(ui: &Ui, st: &mut State) {
         Some(archive) => format!("{}  (in {archive})", c.key.path),
         None => c.key.path,
     }));
-    files.extend(st.doc_changed.then(|| st.doc_path.clone()));
     let unsaved = changes_panel::Unsaved {
         terrain: crate::profile::engines::modulesystem::terrain::sculpt::unsaved(),
         parameters: st.params.changed().into_iter().map(|(pack, file, _)| (pack, file)).collect(),
@@ -498,6 +480,11 @@ fn go_to(st: &mut State, hash: u64, project: &Project) {
     match st.document.select_entry(hash, project) {
         Some(id) => {
             st.insp_sel = Some(id);
+            st.details = Details::Selection;
+            crate::host::workspace::show("ed_selected");
+        }
+        None if st.document.select_known(hash, project) => {
+            st.insp_sel = None;
             st.details = Details::Selection;
             crate::host::workspace::show("ed_selected");
         }

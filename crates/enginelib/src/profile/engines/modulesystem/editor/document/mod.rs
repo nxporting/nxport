@@ -4,13 +4,16 @@
 
 use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::Arc;
 
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::libs::sead::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use crate::profile::libs::byaml::byml::Byml;
-use crate::profile::engines::modulesystem::engine::banc::links::{self, Area, Kind};
+use crate::profile::engines::modulesystem::engine::banc::links::{self, Kind};
+use crate::profile::engines::modulesystem::engine::banc::live_edits::Place;
+pub use crate::profile::engines::modulesystem::engine::banc::map_file::Fields;
+use crate::profile::engines::modulesystem::engine::banc::map_file::MapFile;
 use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
@@ -19,10 +22,10 @@ mod kept;
 mod map_file;
 mod rail_edit;
 
-pub use entries::AreaRead;
 pub use rail_edit::{HandleEnd, RailSelection};
 pub(super) use map_file::remove_entry;
-use map_file::{new_hash, read_area, read_parameters, records_of};
+use entries::FileRead;
+use map_file::new_hash;
 use rail_edit::RailsItem;
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
@@ -31,7 +34,7 @@ pub struct Item {
     /// The object the editor knows it by (objects::EditorObject::id).
     pub id: u64,
     pub label: String,
-    pub entry: Option<MapEntry>,
+    pub entry: Option<PlacedFile>,
     pub original: Transform,
     pub saved: Transform,
     pub now: Transform,
@@ -43,31 +46,19 @@ pub struct Item {
     pub copy_of: Option<u64>,
     /// The actor type of a new entry made from a type alone (it has no original).
     pub new_type: Option<String>,
+    /// Its places are in its map file, not in the world: the file was not loaded yet, and where it is placed is not known.
+    pub in_file: bool,
 }
 
-/// A map entry's fields of its own, by name: all it holds but what names it (Hash, SRTHash, Gyaml) and its place
-/// (Translate, Rotate, Scale), which the document keeps apart.
-pub type Fields = BTreeMap<String, Byml>;
-
-/// The fields that name an entry or place it.
+/// The fields that name an entry or place it, which the document keeps apart from its others.
 pub(super) const NOT_FIELDS: [&str; 6] = ["Hash", "SRTHash", "Gyaml", "Translate", "Rotate", "Scale"];
 
-/// What is known of a map entry's parameters: reading its map file takes a while.
+/// What is known of a map entry's fields but NOT_FIELDS: its map file is read first.
+#[derive(Clone)]
 pub enum Parameters {
-    Reading(Receiver<Result<Fields, String>>),
+    Reading,
     Read { saved: Fields, now: Fields },
     Unknown(String),
-}
-
-/// A copy knows what was read; what is still being read stays with the original.
-impl Clone for Parameters {
-    fn clone(&self) -> Self {
-        match self {
-            Parameters::Reading(_) => Parameters::Unknown("still being read".to_string()),
-            Parameters::Read { saved, now } => Parameters::Read { saved: saved.clone(), now: now.clone() },
-            Parameters::Unknown(e) => Parameters::Unknown(e.clone()),
-        }
-    }
 }
 
 /// One change of an entry (by hash).
@@ -101,8 +92,12 @@ pub struct Document {
     dragging: bool,
     /// Something changed since `take_touched`.
     touched: bool,
-    /// The entries of the map files of the entries selected, by map file.
-    areas: BTreeMap<String, AreaRead>,
+    /// Counts the changes, and the map files read.
+    version: u64,
+    /// The loads of map files as of the last look for the entries whose places are in their files.
+    loads: Option<u64>,
+    /// The map files read: those of the entries selected, and those opened.
+    files: BTreeMap<String, FileRead>,
     /// Where those map files are placed, by map file.
     placements: BTreeMap<String, [f32; 12]>,
     /// The Rails sections of the map files the editor changed, by map file.
@@ -124,7 +119,7 @@ impl Document {
         let item = self.items.entry(actor.hash).or_insert_with(|| {
             let entry = super::with(|b| b.map_entry(actor.hash)).flatten();
             let parameters = match &entry {
-                Some(e) => read_parameters(project.clone(), e.file.clone(), actor.hash),
+                Some(_) => Parameters::Reading,
                 None => Parameters::Unknown("its map file was not found".to_string()),
             };
             Item {
@@ -139,17 +134,30 @@ impl Document {
                 exists_now: true,
                 copy_of: None,
                 new_type: None,
+                in_file: false,
             }
         });
         // The entry's map file may have been loaded again since, elsewhere.
         item.id = id;
-        if let Some(e) = &item.entry {
-            self.areas.entry(e.file.clone()).or_insert_with(|| read_area(project.clone(), e.file.clone()));
-            self.placements.insert(e.file.clone(), e.placed);
+        if let Some(e) = item.entry.clone() {
+            self.open(&e.file, project);
+            self.take_in_new(actor.hash, &e);
         }
         self.selected = Some(actor.hash);
         self.runtime = None;
         self.rail = None;
+    }
+
+    /// An entry of a map file loaded was selected: it gets its fields if the file is read, and is where the file is placed.
+    fn take_in_new(&mut self, hash: u64, entry: &PlacedFile) {
+        if matches!(self.items[&hash].parameters, Parameters::Reading) {
+            self.take_in(&entry.file);
+        }
+        if self.items[&hash].in_file {
+            self.place_loaded();
+        } else {
+            self.placements.insert(entry.file.clone(), entry.placed);
+        }
     }
 
     /// Selects the entry `hash` where its map file is loaded. Returns the object the editor knows it by.
@@ -158,6 +166,77 @@ impl Document {
         let label = self.entry_label(hash).unwrap_or_default();
         self.select(id, &label, project);
         (self.selected == Some(hash)).then_some(id)
+    }
+
+    /// Selects the entry `hash` of the map file `file`, loaded or not, once the file is read. Returns the object the editor
+    /// knows it by, where it is loaded.
+    pub fn select_in_file(&mut self, file: &str, hash: u64, project: &Project) -> Option<u64> {
+        if let Some(id) = self.select_entry(hash, project) {
+            return Some(id);
+        }
+        if !self.items.contains_key(&hash) {
+            let entry = self.map_file(file).ok()?.entries.get(&hash)?;
+            let (label, parameters) = (entry.gyaml().to_string(), Parameters::Reading);
+            // Where the file was placed when it was loaded before, if it was.
+            let placed = self.placements.get(file).copied();
+            let at = placed.map_or(entry.place(), |p| entry.place().in_world(&p));
+            let item = Item {
+                id: 0,
+                label,
+                entry: Some(PlacedFile { file: file.to_string(), placed: placed.unwrap_or(transform::IDENTITY) }),
+                original: at,
+                saved: at,
+                now: at,
+                parameters,
+                exists_saved: true,
+                exists_now: true,
+                copy_of: None,
+                new_type: None,
+                in_file: placed.is_none(),
+            };
+            self.items.insert(hash, item);
+            self.take_in(file);
+        }
+        self.finish_drag();
+        self.selected = Some(hash);
+        self.runtime = None;
+        self.rail = None;
+        None
+    }
+
+    /// Selects an entry the document has, loaded or not. Whether it has it.
+    pub fn select_known(&mut self, hash: u64, project: &Project) -> bool {
+        let Some(file) = self.items.get(&hash).and_then(|i| i.entry.as_ref()).map(|e| e.file.clone()) else { return false };
+        self.select_in_file(&file, hash, project);
+        self.selected == Some(hash)
+    }
+
+    /// Puts the entries whose places are in their map files in the world, where the game has loaded the files since.
+    fn place_loaded(&mut self) {
+        let waiting: Vec<u64> = self.items.iter().filter(|(_, i)| i.in_file).map(|(&h, _)| h).collect();
+        for hash in waiting {
+            // A copy's file is its original's.
+            let of = self.items[&hash].copy_of.unwrap_or(hash);
+            let Some(entry) = super::with(|b| b.map_entry(of)).flatten() else { continue };
+            self.placed_at(hash, entry);
+        }
+    }
+
+    /// The map file of the entry `hash`, whose places are in the file, is placed as `entry` says.
+    fn placed_at(&mut self, hash: u64, entry: PlacedFile) {
+        let Some(item) = self.items.get_mut(&hash).filter(|i| i.in_file) else { return };
+        for t in [&mut item.original, &mut item.saved, &mut item.now] {
+            *t = t.in_world(&entry.placed);
+        }
+        for change in self.changes.iter_mut().filter(|c| c.hash == hash) {
+            if let What::Placement { before, after } = &mut change.what {
+                (*before, *after) = (before.in_world(&entry.placed), after.in_world(&entry.placed));
+            }
+        }
+        item.in_file = false;
+        self.placements.insert(entry.file.clone(), entry.placed);
+        item.entry = Some(entry);
+        self.touch();
     }
 
     /// Nothing is selected any more.
@@ -260,6 +339,7 @@ impl Document {
             exists_now: false,
             copy_of: Some(from),
             new_type: None,
+            in_file: item.in_file,
         };
         self.items.insert(copy, item);
         self.changed(copy, What::Existence { after: true });
@@ -269,12 +349,12 @@ impl Document {
 
     /// Adds an entry of the actor type `type_name` at `at`, in the map file `file`, and selects it. Returns its hash. The
     /// entry is what the game's map files have for an actor placed with no parameters: Phive's Placement holds its own hash.
-    pub fn new_actor(&mut self, type_name: &str, at: Transform, file: MapEntry, project: &Project) -> Option<u64> {
+    pub fn new_actor(&mut self, type_name: &str, at: Transform, file: PlacedFile, project: &Project) -> Option<u64> {
         self.finish_drag();
         let hash = (0..).map(|n| new_hash(0, n)).find(|h| !self.items.contains_key(h))?;
         let placement = Byml::Dict(BTreeMap::from([("ID".to_string(), Byml::U64(hash))]));
         let fields = Fields::from([("Phive".to_string(), Byml::Dict(BTreeMap::from([("Placement".to_string(), placement)])))]);
-        self.areas.entry(file.file.clone()).or_insert_with(|| read_area(project.clone(), file.file.clone()));
+        self.open(&file.file, project);
         self.placements.insert(file.file.clone(), file.placed);
         let item = Item {
             id: 0,
@@ -288,6 +368,7 @@ impl Document {
             exists_now: false,
             copy_of: None,
             new_type: Some(type_name.to_string()),
+            in_file: false,
         };
         self.items.insert(hash, item);
         self.changed(hash, What::Existence { after: true });
@@ -305,17 +386,17 @@ impl Document {
     }
 
     fn exist(&mut self, hash: u64, now: bool) {
-        self.touched = true;
+        self.touch();
         if let Some(item) = self.items.get_mut(&hash) {
             item.exists_now = now;
-            let (from, at, new) = (item.copy_of, item.now, item.new_type.clone());
+            let (from, at, to, new) = (item.copy_of, item.now, item.place(), item.new_type.clone());
             let fields = match &item.parameters {
                 Parameters::Read { now, .. } => now.clone(),
                 _ => Fields::new(),
             };
             super::with(|b| match (now, from, new) {
                 (false, _, _) => b.take_out_entry(hash),
-                (true, Some(from), _) => b.add_entry(from, hash, at),
+                (true, Some(from), _) => b.add_entry(from, hash, to),
                 (true, None, Some(name)) => b.add_new_entry(name, hash, at, fields),
                 (true, None, None) => b.put_back_entry(hash),
             });
@@ -403,15 +484,15 @@ impl Document {
     }
 
     fn place(&mut self, hash: u64, to: Transform) {
-        self.touched = true;
+        self.touch();
         let Some(item) = self.items.get_mut(&hash) else { return };
         item.now = to;
-        let id = item.id;
-        super::with(|b| b.set_transform(id, hash, to));
+        let (id, place) = (item.id, item.place());
+        super::with(|b| if place.in_file { b.place_entry(hash, place) } else { b.set_transform(id, hash, to) });
     }
 
     fn put(&mut self, hash: u64, name: &str, to: Option<Byml>) {
-        self.touched = true;
+        self.touch();
         if let Some(Parameters::Read { now, .. }) = self.items.get_mut(&hash).map(|i| &mut i.parameters) {
             match to {
                 Some(to) => now.insert(name.to_string(), to),
@@ -422,27 +503,22 @@ impl Document {
 
     /// Takes in what was read since.
     pub fn update(&mut self) {
-        for area in self.areas.values_mut() {
-            let AreaRead::Reading(result) = area else { continue };
-            *area = match result.try_recv() {
-                Ok(Ok(a)) => AreaRead::Read(std::sync::Arc::new(a)),
-                Ok(Err(e)) => AreaRead::Unknown(e),
-                Err(TryRecvError::Disconnected) => AreaRead::Unknown("not read".to_string()),
-                Err(TryRecvError::Empty) => continue,
-            };
+        let read: Vec<String> = self.files.iter_mut().filter_map(|(file, f)| f.update().then(|| file.clone())).collect();
+        for file in read {
+            self.take_in(&file);
+        }
+        if self.items.values().any(|i| i.in_file) {
+            let loads = super::with(|b| b.map_files_stamp()).flatten();
+            if loads != self.loads {
+                self.loads = loads;
+                self.place_loaded();
+            }
         }
         for (&hash, item) in &mut self.items {
             if item.copy_of.is_some() || item.new_type.is_some() {
                 // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
                 item.id = super::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
             }
-            let Parameters::Reading(result) = &item.parameters else { continue };
-            item.parameters = match result.try_recv() {
-                Ok(Ok(d)) => Parameters::Read { saved: d.clone(), now: d },
-                Ok(Err(e)) => Parameters::Unknown(e),
-                Err(TryRecvError::Disconnected) => Parameters::Unknown("not read".to_string()),
-                Err(TryRecvError::Empty) => continue,
-            };
         }
     }
 
@@ -500,6 +576,11 @@ impl Document {
         self.items.values().filter(|i| i.changed()).count() + self.rails.values().filter(|r| r.saved != r.now).count()
     }
 
+    fn touch(&mut self) {
+        self.touched = true;
+        self.version += 1;
+    }
+
     /// Whether something changed since the last call, but for a drag that goes on.
     pub fn take_touched(&mut self) -> bool {
         !self.dragging && std::mem::take(&mut self.touched)
@@ -507,7 +588,7 @@ impl Document {
 
     /// `written`, a copy of this document, was saved: what it had is what the mod has now.
     pub fn saved_as(&mut self, written: &Document) {
-        self.touched = true;
+        self.touch();
         self.items.retain(|_, i| i.exists_now || i.exists_saved);
         for (hash, w) in &written.items {
             let Some(item) = self.items.get_mut(hash) else { continue };
@@ -533,6 +614,10 @@ impl Document {
 }
 
 impl Item {
+    pub fn place(&self) -> Place {
+        Place { at: self.now, in_file: self.in_file }
+    }
+
     /// Whether the mod does not have it as it is now.
     fn changed(&self) -> bool {
         if self.exists_now != self.exists_saved {

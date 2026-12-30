@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::editor::document::remove_entry;
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::resource_size_table;
@@ -21,7 +21,7 @@ pub fn revert_entry(project: &Project, staged: &mut ModBuilder, change: &EntryCh
     for (file, doc, was) in files {
         stage_map(project, &mut work, &file, &doc, was.as_ref())?;
     }
-    let entry = MapEntry { file: change.file.clone(), placed: *placed };
+    let entry = PlacedFile { file: change.file.clone(), placed: *placed };
     match (&change.what, &change.before, &change.after) {
         (What::Moved, Some(before), Some(after)) => {
             let world = |e: &Byml| transform_of(e).in_world(placed);

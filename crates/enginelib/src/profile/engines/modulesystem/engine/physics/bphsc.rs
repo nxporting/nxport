@@ -2,7 +2,7 @@
 // of a mod's map have the collision of the entries it moved, removed and added where they now are, so a section loads with
 // its collision in place.
 
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic};
@@ -64,7 +64,7 @@ fn dictionary() -> Result<Vec<u8>, String> {
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
 pub struct Moved<'a> {
     pub hash: u64,
-    pub entry: &'a MapEntry,
+    pub entry: &'a PlacedFile,
     pub from: Transform,
     pub to: Transform,
 }
@@ -79,14 +79,14 @@ pub fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]
 /// A map entry the mod has taken out.
 pub struct Removed<'a> {
     pub hash: u64,
-    pub entry: &'a MapEntry,
+    pub entry: &'a PlacedFile,
 }
 
 /// A map entry the mod added: an entry that has the collision wanted (`templates`, tried in order, with where each is
 /// placed in the file), the place of the new one, and the second hash the file keeps beside the hash (the template's if None).
 pub struct Added<'a> {
     pub hash: u64,
-    pub entry: &'a MapEntry,
+    pub entry: &'a PlacedFile,
     pub templates: Vec<(u64, Transform)>,
     pub to: Transform,
     pub second_hash: Option<u32>,

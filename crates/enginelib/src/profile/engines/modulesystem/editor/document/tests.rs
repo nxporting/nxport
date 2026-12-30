@@ -18,6 +18,7 @@ fn item(x: f32) -> Item {
         exists_now: true,
         copy_of: None,
         new_type: None,
+        in_file: false,
     }
 }
 
@@ -53,7 +54,7 @@ fn unsaved_changes_are_taken_in_again() {
     let dynamic = |v| Fields::from([("Drop".to_string(), Byml::I32(v)), ("Id".to_string(), Byml::U64(1 << 60))]);
     let mut d = document();
     d.items.get_mut(&7).unwrap().parameters = Parameters::Read { saved: dynamic(1), now: dynamic(1) };
-    d.items.get_mut(&7).unwrap().entry = Some(MapEntry { file: "Banc/A-1_Static.bcett.byml".into(), placed: transform::IDENTITY });
+    d.items.get_mut(&7).unwrap().entry = Some(PlacedFile { file: "Banc/A-1_Static.bcett.byml".into(), placed: transform::IDENTITY });
     assert!(!d.take_touched());
     d.set(7, at(5.0), true);
     assert!(!d.take_touched(), "not in the middle of a drag");
@@ -209,7 +210,7 @@ fn links_edit_and_save() {
     d.items.get_mut(&8).unwrap().parameters = Parameters::Read { saved: Fields::new(), now: Fields::new() };
     let file = "Banc/A-1_Static.bcett.byml".to_string();
     for h in [7, 8] {
-        d.items.get_mut(&h).unwrap().entry = Some(MapEntry { file: file.clone(), placed: transform::IDENTITY });
+        d.items.get_mut(&h).unwrap().entry = Some(PlacedFile { file: file.clone(), placed: transform::IDENTITY });
     }
     d.set_links(7, vec![links::record(7, 8, &reference)]);
     assert_eq!(d.links(7).unwrap().len(), 1);
@@ -259,10 +260,17 @@ fn rails_edit_and_save() {
         ("Points".to_string(), Byml::Array(vec![point(51, 0.0), point(52, 1.0)])),
     ]));
     let guide = (None, Some("GuideRef".to_string()));
-    let mut area = Area { rails: vec![rail.clone()], ..Default::default() };
-    area.entries.insert(7, links::Entry { gyaml: "Enemy".to_string(), rails: vec![rails::record(50, &guide)], ..Default::default() });
+    let enemy = Byml::Dict(BTreeMap::from([
+        ("Hash".to_string(), Byml::U64(7)),
+        ("Gyaml".to_string(), Byml::String("Enemy".to_string())),
+        (rails::FIELD.to_string(), Byml::Array(vec![rails::record(50, &guide)])),
+    ]));
+    let read = MapFile::of(Byml::Dict(BTreeMap::from([
+        ("Actors".to_string(), Byml::Array(vec![enemy])),
+        (rails::FIELD.to_string(), Byml::Array(vec![rail.clone()])),
+    ])));
     let mut d = document();
-    d.areas.insert(file.to_string(), AreaRead::Read(std::sync::Arc::new(area)));
+    d.files.insert(file.to_string(), FileRead::of(read));
     // Placed a hundred metres along x.
     let mut placed = transform::IDENTITY;
     placed[3] = 100.0;
@@ -310,4 +318,60 @@ fn rails_edit_and_save() {
     assert_eq!((d.selected_point(), d.unsaved()), (Some([101.0, 0.0, 0.0]), 1));
     set_rails_section(&mut doc, &[]);
     assert!(doc.get("Rails").is_none(), "no rails, no section");
+}
+
+/// An entry of a map file the game has not loaded is edited where the file has it; once the file is loaded, it is where the
+/// file is placed, and so are the changes to it.
+#[test]
+fn an_entry_of_a_file_not_loaded_is_edited_in_it() {
+    let file = "Banc/A-1_Static.bcett.byml";
+    let entry = Byml::Dict(BTreeMap::from([
+        ("Hash".to_string(), Byml::U64(7)),
+        ("Gyaml".to_string(), Byml::String("Obj_Tree".to_string())),
+        ("Translate".to_string(), Byml::Array([1.0, 0.0, 0.0].map(Byml::F32).to_vec())),
+        ("Dynamic".to_string(), Byml::Dict(BTreeMap::from([("Drop".to_string(), Byml::I32(1))]))),
+    ]));
+    let mut doc = Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(vec![entry]))]));
+    let project = Project { romfs: Default::default(), dir: None };
+    let mut d = Document::default();
+    d.files.insert(file.to_string(), FileRead::of(MapFile::of(doc.clone())));
+    d.select_in_file(file, 7, &project);
+    assert_eq!((d.selected().map(|s| s.0), x(&d, 7), d.unsaved()), (Some(7), 1.0, 0));
+    assert!(d.fields_read(7));
+    d.set(7, at(5.0), false);
+
+    // Loaded, a hundred metres along x.
+    let mut placed = transform::IDENTITY;
+    placed[3] = 100.0;
+    d.placed_at(7, PlacedFile { file: file.to_string(), placed });
+    assert_eq!((x(&d, 7), d.items[&7].saved.position[0]), (105.0, 101.0));
+    d.undo();
+    assert_eq!((x(&d, 7), d.unsaved()), (101.0, 0));
+    d.redo();
+    apply(&mut doc, 7, &d.items[&7]).unwrap();
+    assert_eq!(MapFile::of(doc).entries[&7].place().position, [5.0, 0.0, 0.0]);
+}
+
+/// A map file read again after a save gives its entries what it has now, but for what was changed since.
+#[test]
+fn a_file_read_again_keeps_what_was_changed_since() {
+    let file = "Banc/A-1_Static.bcett.byml";
+    let read = |v: i32| {
+        let entry = |h: u64| Byml::Dict(BTreeMap::from([("Hash".to_string(), Byml::U64(h)), ("Drop".to_string(), Byml::I32(v))]));
+        FileRead::of(MapFile::of(Byml::Dict(BTreeMap::from([("Actors".to_string(), Byml::Array(vec![entry(7), entry(8)]))]))))
+    };
+    let project = Project { romfs: Default::default(), dir: None };
+    let mut d = Document::default();
+    d.files.insert(file.to_string(), read(1));
+    d.select_in_file(file, 7, &project);
+    d.select_in_file(file, 8, &project);
+    d.set_parameter(8, "Drop", Byml::I32(9));
+    d.files.insert(file.to_string(), read(2));
+    d.take_in(file);
+    let now = |h: u64| match &d.items[&h].parameters {
+        Parameters::Read { saved, now } => (saved["Drop"].clone(), now["Drop"].clone()),
+        _ => panic!("not read"),
+    };
+    assert_eq!(now(7), (Byml::I32(2), Byml::I32(2)));
+    assert_eq!(now(8), (Byml::I32(2), Byml::I32(9)));
 }

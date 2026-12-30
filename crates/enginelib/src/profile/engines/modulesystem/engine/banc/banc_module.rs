@@ -4,10 +4,10 @@
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
-/// The map file an entry is in (a RomFS path), and where that file is placed: a 3x4 matrix, by rows, which the places
-/// in the file are relative to (identity for most).
+/// A map file (a RomFS path) and where it is placed: a 3x4 matrix, by rows, which the places in the file are relative to
+/// (identity for most).
 #[derive(Clone)]
-pub struct MapEntry {
+pub struct PlacedFile {
     pub file: String,
     pub placed: [f32; 12],
 }
@@ -66,18 +66,18 @@ impl BancModule {
     }
 
     /// The loaded map file that has the entry `hash`.
-    pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
+    pub fn map_entry(&self, hash: u64) -> Option<PlacedFile> {
         let record = self.records()?.find(|r| r.has_entry(hash))?;
         let name = record.path()?;
         let name = name.strip_prefix("Work/Banc/Scene/")?.strip_suffix(".json")?;
-        Some(MapEntry { file: format!("Banc/{name}.byml"), placed: record.placed()? })
+        Some(PlacedFile { file: format!("Banc/{name}.byml"), placed: record.placed()? })
     }
 
     /// The map file the module has loaded as `name` ("MainField/I-7_Dynamic"), by its record of the file.
-    pub fn map_file(&self, name: &str) -> Option<MapEntry> {
+    pub fn map_file(&self, name: &str) -> Option<PlacedFile> {
         let wanted = format!("Work/Banc/Scene/{name}.bcett.json");
         let record = self.records()?.find(|r| r.path().as_deref() == Some(wanted.as_str()))?;
-        Some(MapEntry { file: format!("Banc/{name}.bcett.byml"), placed: record.placed()? })
+        Some(PlacedFile { file: format!("Banc/{name}.bcett.byml"), placed: record.placed()? })
     }
 }
 
@@ -136,7 +136,7 @@ pub struct At {
 pub static AT: Given<At> = Given::new();
 
 /// The map file a new entry at `position` goes to: the Dynamic file of the map grid area it is in, as the map module has it loaded.
-pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
+pub fn map_file_near(position: [f32; 3]) -> Result<PlacedFile, String> {
     let Some(banc) = BancModule::instance() else {
         return Err("no map file is loaded".to_string());
     };

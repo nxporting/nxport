@@ -39,8 +39,3 @@ pub(super) fn draw_icon(ui: &Ui, icon: &Option<String>, at: [f32; 2]) {
         dl.add_rect([at[0] + h * 0.1, at[1] + h * 0.4], [at[0] + h * 0.95, at[1] + h * 0.85], c).filled(true).build();
     }
 }
-
-/// Three f32 inputs on one line with a label; returns whether any changed.
-pub(super) fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
-    ui.drag_float3(label, v)
-}

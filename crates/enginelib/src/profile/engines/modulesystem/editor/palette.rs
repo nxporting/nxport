@@ -10,7 +10,7 @@ use crate::profile::engines::modulesystem::engine::actor::actor_types::Type;
 use crate::host::ui::cards;
 use super::document::Document;
 use crate::profile::libs::sead::camera::View;
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::libs::sead::transform::Transform;
 use crate::horizon::fs::mod_writer::Project;
 use crate::host::workspace::Game;
@@ -21,7 +21,7 @@ pub struct Panel {
     filter: String,
     selected: Option<String>,
     /// The type being placed, and the place and map file the game is looking for.
-    asked: Option<(String, Receiver<Result<([f32; 3], MapEntry), String>>)>,
+    asked: Option<(String, Receiver<Result<([f32; 3], PlacedFile), String>>)>,
     message: String,
     /// The type being dragged.
     dragging: Option<String>,

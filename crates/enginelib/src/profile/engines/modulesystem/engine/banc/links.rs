@@ -3,7 +3,7 @@
 // name alone, else a class of its own, which the link is named after). The map file's entries are what links can name.
 // An entry's references to rails (rails.rs) are records of the same shape, kinds alike.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::profile::libs::byaml::byml::Byml;
 
@@ -16,58 +16,6 @@ pub const GROUPS: &str = "AiGroups";
 
 /// What a link is: its record's class (Gyaml) and its name (Name), either of which a record may leave out.
 pub type Kind = (Option<String>, Option<String>);
-
-/// An entry of a map file, as links show it.
-#[derive(Clone, Default)]
-pub struct Entry {
-    /// Its actor type.
-    pub gyaml: String,
-    /// The name events find it by, if it has one.
-    pub name: Option<String>,
-    pub links: Vec<Byml>,
-    /// The records of the rails it goes by (rails::FIELD).
-    pub rails: Vec<Byml>,
-}
-
-/// The entries of a map file, and its rails (rails.rs).
-#[derive(Clone, Default)]
-pub struct Area {
-    pub entries: BTreeMap<u64, Entry>,
-    pub rails: Vec<Byml>,
-    pub groups: Vec<Byml>,
-}
-
-impl Area {
-    pub fn of(doc: &Byml) -> Area {
-        let actors = doc.get("Actors").and_then(Byml::as_array).unwrap_or_default();
-        let entries = actors
-            .iter()
-            .filter_map(|a| {
-                let hash = a.get("Hash").and_then(Byml::as_u64)?;
-                let entry = Entry {
-                    gyaml: a.get("Gyaml").and_then(Byml::as_str).unwrap_or_default().to_string(),
-                    name: a.get("Name").and_then(Byml::as_str).map(str::to_string),
-                    links: a.get(FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
-                    rails: a.get(crate::profile::engines::modulesystem::engine::banc::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
-                };
-                Some((hash, entry))
-            })
-            .collect();
-        let rails = doc.get(crate::profile::engines::modulesystem::engine::banc::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec();
-        let groups = doc.get(GROUPS).and_then(Byml::as_array).unwrap_or_default().to_vec();
-        Area { entries, rails, groups }
-    }
-
-    /// The kinds of link its entries have.
-    pub fn kinds(&self) -> BTreeSet<Kind> {
-        self.entries.values().flat_map(|e| e.links.iter().map(kind)).collect()
-    }
-
-    /// The kinds of reference to a rail its entries have.
-    pub fn rail_kinds(&self) -> BTreeSet<Kind> {
-        self.entries.values().flat_map(|e| e.rails.iter().map(kind)).collect()
-    }
-}
 
 /// The graphs a logic group runs.
 pub fn group_graphs(group: &Byml) -> Vec<&str> {
@@ -150,14 +98,6 @@ pub fn with_kind(link: &Byml, (gyaml, name): &Kind) -> Byml {
 mod tests {
     use super::*;
 
-    fn entry(hash: u64, gyaml: &str, links: Vec<Byml>) -> Byml {
-        let mut d = BTreeMap::from([("Hash".to_string(), Byml::U64(hash)), ("Gyaml".to_string(), Byml::String(gyaml.into()))]);
-        if !links.is_empty() {
-            d.insert(FIELD.to_string(), Byml::Array(links));
-        }
-        Byml::Dict(d)
-    }
-
     #[test]
     fn a_logic_group_names_its_graph_and_members() {
         let text = |t: &str| Byml::String(t.to_string());
@@ -172,22 +112,12 @@ mod tests {
         assert_eq!(graph_file("Logic/a.ain"), "Logic/a.ainb");
         assert_eq!(graph_file("Logic/Module/Set/Set_1.logic.module.ain"), "Logic/Set_1.logic.module.ainb");
         assert_eq!(group_members(&group), [(7, "Door"), (8, "")]);
-        let area = Area::of(&Byml::Dict(BTreeMap::from([(GROUPS.to_string(), Byml::Array(vec![group]))])));
-        assert_eq!(area.groups.len(), 1);
     }
 
     #[test]
-    fn an_area_knows_its_entries_and_kinds() {
+    fn a_link_changes_what_it_names_and_its_kind() {
         let reference = (Some("Reference".to_string()), Some("Ride".to_string()));
         let own = (Some("NoticeLumbered".to_string()), Some("NoticeLumbered".to_string()));
-        let doc = Byml::Dict(BTreeMap::from([(
-            "Actors".to_string(),
-            Byml::Array(vec![entry(1, "Obj_Tree", vec![record(1, 2, &own)]), entry(2, "Item_Fruit", vec![record(2, 1, &reference)])]),
-        )]));
-        let area = Area::of(&doc);
-        assert_eq!(area.entries[&1].gyaml, "Obj_Tree");
-        assert_eq!(area.entries[&2].links.iter().map(dst).collect::<Vec<_>>(), [Some(1)]);
-        assert_eq!(area.kinds(), BTreeSet::from([reference.clone(), own.clone()]));
         assert_eq!((kind_label(&reference), kind_label(&own)), ("Ride (Reference)".to_string(), "NoticeLumbered".to_string()));
         let changed = with_kind(&with_dst(&record(1, 2, &own), 3), &(Some("Reference".into()), None));
         assert_eq!((dst(&changed), kind(&changed)), (Some(3), (Some("Reference".to_string()), None)));

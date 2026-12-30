@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::profile::libs::byaml::iter::ByamlIter;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
@@ -36,10 +37,28 @@ impl Added {
     }
 }
 
+/// Where the editor puts an entry: in the world, or in its map file, while the file is not loaded and where it is placed is
+/// not known.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Place {
+    pub at: Transform,
+    pub in_file: bool,
+}
+
+impl Place {
+    /// In the world: the file of the entry `hash` is loaded.
+    fn in_world(self, hash: u64) -> Option<Transform> {
+        if !self.in_file {
+            return Some(self.at);
+        }
+        Some(self.at.in_world(&BancModule::instance()?.map_entry(hash)?.placed))
+    }
+}
+
 /// What the editor has made of an entry.
 #[derive(Clone, Copy, Default)]
 struct Edit {
-    place: Option<Transform>,
+    place: Option<Place>,
     out: bool,
     /// Added here: no map section's static compound has its collision.
     added: bool,
@@ -227,24 +246,27 @@ fn edit(hash: u64, change: impl FnOnce(&mut Edit)) {
 }
 
 /// Adds the entry `hash`, a copy of the entry `from_hash`.
-pub fn add(from_hash: u64, hash: u64, t: &Transform) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: Some(from_hash), original: None, filed: None });
-    make(from_hash, hash, t);
+pub fn add(from_hash: u64, hash: u64, to: Place) {
+    edit(hash, |e| *e = Edit { place: Some(to), out: false, added: true, copy_of: Some(from_hash), original: None, filed: None });
+    make(from_hash, hash, to);
 }
 
-fn make(from_hash: u64, hash: u64, t: &Transform) {
+fn make(from_hash: u64, hash: u64, to: Place) {
     let Some(mgr) = PlacementMgr::instance() else { return };
     if mgr.find(hash).is_some() {
         // Saved since, and loaded from its map file.
         return show(hash);
     }
     let Some(from) = find(from_hash).filter(|_| added(hash).is_none()) else { return };
-    let Some(name) = from.type_name_ptr() else { return };
+    let (Some(name), Some(transform)) = (from.type_name_ptr(), to.in_world(from_hash)) else { return };
     let vtable = [FILL_IN.load(Ordering::Relaxed)];
     if vtable[0] == 0 {
         return;
     }
-    let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform: *t };
+    if to.in_file {
+        edit(hash, |e| e.place = Some(Place { at: transform, in_file: false }));
+    }
+    let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform };
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init` outlives the call.
     match unsafe { mgr.add(name, &raw const init as u64) } {
         Some(pre_actor) => {
@@ -288,7 +310,7 @@ unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _ex
 /// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
 /// fields besides its name, hash and place.
 pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<String, Byml>) {
-    edit(hash, |e| *e = Edit { place: Some(*t), out: false, added: true, copy_of: None, original: None, filed: None });
+    edit(hash, |e| *e = Edit { place: Some(Place { at: *t, in_file: false }), out: false, added: true, copy_of: None, original: None, filed: None });
     let Some(mgr) = PlacementMgr::instance() else { return };
     if mgr.find(hash).is_some() {
         // Saved since, and loaded from its map file.
@@ -418,21 +440,21 @@ pub fn put_all_back() {
 }
 
 /// Places an entry, now or once its map file is loaded.
-pub fn place(hash: u64, to: &Transform) {
-    match find(hash) {
-        Some(pre_actor) => {
+pub fn place(hash: u64, to: Place) {
+    match find(hash).and_then(|p| Some((p, to.in_world(hash)?))) {
+        Some((pre_actor, to)) => {
             let was = pre_actor.transform();
-            pre_actor.set_transform(to);
-            moved(pre_actor, hash, to, was);
+            pre_actor.set_transform(&to);
+            moved(pre_actor, hash, &to, was);
         }
-        None => edit(hash, |e| e.place = Some(*to)),
+        None => edit(hash, |e| e.place = Some(to)),
     }
 }
 
 /// An entry was moved from `was`. Has it drawn where it is, should the world stand still.
 pub fn moved(pre_actor: PreActor, hash: u64, to: &Transform, was: Option<Transform>) {
     edit(hash, |e| {
-        e.place = Some(*to);
+        e.place = Some(Place { at: *to, in_file: false });
         e.original = e.original.or(was);
     });
     carried_in_loaded_sections(pre_actor, hash);
@@ -462,9 +484,12 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
         self::edit(hash, |e| {
             e.original = e.original.or(Some(filed));
             e.filed = Some(filed);
+            if let Some(p) = e.place.as_mut().filter(|p| p.in_file) {
+                *p = Place { at: p.at.in_world(&placed), in_file: false };
+            }
         });
     }
-    if let Some(t) = edit.and_then(|e| e.place).and_then(|t| t.relative_to(&placed)) {
+    if let Some(t) = edit.and_then(|e| e.place).and_then(|p| if p.in_file { Some(p.at) } else { p.at.relative_to(&placed) }) {
         *((entry + at.entry_position) as *mut [f32; 3]) = t.position;
         *((entry + at.entry_rotation) as *mut [f32; 3]) = t.rotation;
         *((entry + at.entry_scale) as *mut [f32; 3]) = t.scale;
@@ -511,7 +536,7 @@ fn copy(mgr: PlacementMgr, from: u64, edits: &BTreeMap<u64, Edit>) {
     for (&hash, edit) in edits.iter().filter(|(_, e)| e.copy_of == Some(from)) {
         if let (Some(place), false) = (edit.place, edit.out) {
             if added(hash).is_none() && mgr.find(hash).is_none() {
-                make(from, hash, &place);
+                make(from, hash, place);
                 copy(mgr, hash, edits);
             }
         }

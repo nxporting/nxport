@@ -58,9 +58,9 @@ impl Document {
         Ok(())
     }
 
-    /// The entries of map files moved since the last save, and where they are.
+    /// The entries of map files loaded that were moved since the last save, and where they are.
     pub fn moved(&self) -> impl Iterator<Item = (u64, Transform)> + '_ {
-        self.items.iter().filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now && i.now != i.saved).map(|(&hash, i)| (hash, i.now))
+        self.items.iter().filter(|(_, i)| i.changed() && !i.in_file && i.exists_saved && i.exists_now && i.now != i.saved).map(|(&hash, i)| (hash, i.now))
     }
 
     /// Entries removed or added since the last save, in the section collision files that bake the objects of the types the game
@@ -80,10 +80,10 @@ impl Document {
             if let Some(from) = i.copy_of.and_then(|h| self.items.get(&h).map(|t| (h, t))) {
                 templates.push((from.0, from.1.saved));
             }
-            let gyaml = i.new_type.clone().or_else(|| i.copy_of.and_then(|h| self.area(&entry.file).ok().and_then(|a| a.entries.get(&h)).map(|e| e.gyaml.clone())));
+            let gyaml = i.new_type.clone().or_else(|| i.copy_of.and_then(|h| self.map_file(&entry.file).ok().and_then(|a| a.entries.get(&h)).map(|e| e.gyaml().to_string())));
             if let Some(gyaml) = gyaml {
                 for (&h, t) in self.items.iter().filter(|(&h, t)| h != hash && t.exists_saved && t.entry.as_ref().is_some_and(|e| e.file == entry.file)) {
-                    if self.area(&entry.file).ok().and_then(|a| a.entries.get(&h)).is_some_and(|e| e.gyaml == gyaml) && !templates.iter().any(|x| x.0 == h) {
+                    if self.map_file(&entry.file).ok().and_then(|a| a.entries.get(&h)).is_some_and(|e| e.gyaml() == gyaml) && !templates.iter().any(|x| x.0 == h) {
                         templates.push((h, t.saved));
                     }
                 }
@@ -95,29 +95,6 @@ impl Document {
         // Those without collision made keep the bodies made for them at load.
         crate::profile::engines::modulesystem::engine::physics::bphsc::stage_changes(staged, project, &removed, &added).map(drop)
     }
-}
-
-/// Reads the fields of the entry `hash` from its map file: the game does, with its tools.
-pub(super) fn read_parameters(project: Project, file: String, hash: u64) -> Parameters {
-    let (done, result) = channel();
-    crate::profile::game_thread::post(move || {
-        let read = || {
-            let mut doc = bcett::open(&ModBuilder::default(), &project, &file)?;
-            let entry = find(&mut doc, hash).ok_or_else(|| format!("it is not in {file}"))?;
-            Ok(entry.iter().filter(|(k, _)| !NOT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
-        };
-        let _ = done.send(read());
-    });
-    Parameters::Reading(result)
-}
-
-/// Reads the entries of a map file, for its links: the game does, with its tools.
-pub(super) fn read_area(project: Project, file: String) -> AreaRead {
-    let (done, result) = channel();
-    crate::profile::game_thread::post(move || {
-        let _ = done.send(bcett::open(&ModBuilder::default(), &project, &file).map(|doc| Area::of(&doc)));
-    });
-    AreaRead::Reading(result)
 }
 
 /// The entry `hash` of a map file.
@@ -161,11 +138,6 @@ pub(super) fn apply(doc: &mut Byml, hash: u64, edit: &Item) -> Result<(), &'stat
         }
     }
     Ok(())
-}
-
-/// The records of an entry of a map file as read: its links, or its rails.
-pub(super) fn records_of<'a>(e: &'a links::Entry, field: &str) -> &'a [Byml] {
-    if field == rails::FIELD { &e.rails } else { &e.links }
 }
 
 /// Gives a map file these rails; with none, it has no Rails section, as the game's files have it.

@@ -14,7 +14,7 @@ pub(super) fn links_section(ui: &Ui, panel: &mut Panel, doc: &mut Document, hash
     let entries = doc.entries(&file);
     let kinds = doc.link_kinds();
     let named = |h: u64| entries.iter().find(|e| e.0 == h).map_or_else(|| "not in its map file".to_string(), |e| e.1.clone());
-    if let Err(why) = doc.area(&file) {
+    if let Err(why) = doc.map_file(&file) {
         ui.text_disabled(format!("Its Banc file's Actors: {why}"));
     }
     let mut go = None;

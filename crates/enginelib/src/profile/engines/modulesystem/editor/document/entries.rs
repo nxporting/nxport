@@ -2,33 +2,104 @@
 // logic groups, rails).
 
 use super::*;
+use crate::profile::engines::modulesystem::engine::banc::map_file::MapEntry;
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
-/// What is known of a map file's entries, which links can name: reading it takes a while.
-pub enum AreaRead {
-    Reading(Receiver<Result<Area, String>>),
-    Read(std::sync::Arc<Area>),
-    Unknown(String),
+/// A map file as far as it is read: reading it takes a while.
+#[derive(Default)]
+pub(super) struct FileRead {
+    now: Option<Result<Arc<MapFile>, String>>,
+    reading: Option<Receiver<Result<MapFile, String>>>,
 }
 
-impl Clone for AreaRead {
+/// A copy knows what was read; what is still being read stays with the original.
+impl Clone for FileRead {
     fn clone(&self) -> Self {
-        match self {
-            AreaRead::Reading(_) => AreaRead::Unknown("still being read".to_string()),
-            AreaRead::Read(a) => AreaRead::Read(a.clone()),
-            AreaRead::Unknown(e) => AreaRead::Unknown(e.clone()),
-        }
+        FileRead { now: self.now.clone(), reading: None }
+    }
+}
+
+impl FileRead {
+    #[cfg(test)]
+    pub(super) fn of(file: MapFile) -> Self {
+        FileRead { now: Some(Ok(Arc::new(file))), reading: None }
+    }
+
+    /// Has the game read the map file, with its tools.
+    fn read(&mut self, file: &str, project: &Project) {
+        let (done, result) = channel();
+        let (file, project) = (file.to_string(), project.clone());
+        crate::profile::game_thread::post(move || {
+            let _ = done.send(bcett::open(&ModBuilder::default(), &project, &file).map(MapFile::of));
+        });
+        self.reading = Some(result);
+    }
+
+    /// Takes in what was read since. Whether something was.
+    pub(super) fn update(&mut self) -> bool {
+        let Some(reading) = &self.reading else { return false };
+        self.now = Some(match reading.try_recv() {
+            Ok(read) => read.map(Arc::new),
+            Err(TryRecvError::Disconnected) => Err("not read".to_string()),
+            Err(TryRecvError::Empty) => return false,
+        });
+        self.reading = None;
+        true
     }
 }
 
 impl Document {
-    /// The entries of the map file `file`, as far as they are read.
-    pub fn area(&self, file: &str) -> Result<&Area, &str> {
-        match self.areas.get(file) {
-            Some(AreaRead::Read(a)) => Ok(a),
-            Some(AreaRead::Reading(_)) => Err("being read"),
-            Some(AreaRead::Unknown(why)) => Err(why),
+    /// Has the map file `file` read, if it is not.
+    pub fn open(&mut self, file: &str, project: &Project) {
+        let read = self.files.entry(file.to_string()).or_default();
+        if read.reading.is_none() && !matches!(read.now, Some(Ok(_))) {
+            read.read(file, project);
+        }
+    }
+
+    /// Has the map files `saved` names read again.
+    pub fn read_again(&mut self, saved: &dyn Fn(&str) -> bool, project: &Project) {
+        for (file, read) in self.files.iter_mut().filter(|(f, _)| saved(f)) {
+            read.read(file, project);
+        }
+    }
+
+    /// The map file `file`, as far as it is read.
+    pub fn map_file(&self, file: &str) -> Result<&MapFile, &str> {
+        match self.files.get(file) {
+            Some(FileRead { now: Some(Ok(f)), .. }) => Ok(f),
+            Some(FileRead { now: Some(Err(why)), .. }) => Err(why),
+            Some(_) => Err("being read"),
             None => Err("not read"),
         }
+    }
+
+    /// The map files read.
+    fn read_files(&self) -> impl Iterator<Item = &MapFile> {
+        self.files.values().filter_map(|f| f.now.as_ref()?.as_ref().ok().map(|f| &**f))
+    }
+
+    /// The map file `file` was read: its entries in the document have the fields it has, but for what was changed here.
+    pub(super) fn take_in(&mut self, file: &str) {
+        let Some(read) = self.files.get(file).and_then(|f| f.now.clone()) else { return };
+        self.version += 1;
+        for (hash, item) in self.items.iter_mut().filter(|(_, i)| i.exists_saved && i.entry.as_ref().is_some_and(|e| e.file == file)) {
+            let fields = read.as_ref().map_err(String::clone).and_then(|f| {
+                let entry = f.entries.get(hash).ok_or_else(|| format!("it is not in {file}"))?;
+                Ok(entry.0.iter().filter(|(k, _)| !NOT_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>())
+            });
+            item.parameters = match (fields, &item.parameters) {
+                (Ok(f), Parameters::Read { saved, now }) if saved != now => Parameters::Read { saved: f, now: now.clone() },
+                (Ok(f), _) => Parameters::Read { saved: f.clone(), now: f },
+                (Err(_), Parameters::Read { .. }) => continue,
+                (Err(why), _) => Parameters::Unknown(why),
+            };
+        }
+    }
+
+    /// Counts the changes made and the files read.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// The links of the entry `hash` as they are now.
@@ -53,12 +124,12 @@ impl Document {
     /// actor type and the name events know them by: what a link can name.
     pub fn entries(&self, file: &str) -> Vec<(u64, String)> {
         let in_file = |i: &Item| i.entry.as_ref().is_some_and(|e| e.file == file);
-        let label = |e: &links::Entry| match &e.name {
-            Some(name) => format!("{} \"{name}\"", e.gyaml),
-            None => e.gyaml.clone(),
+        let label = |e: &MapEntry| match e.name() {
+            Some(name) => format!("{} \"{name}\"", e.gyaml()),
+            None => e.gyaml().to_string(),
         };
         let mut out: BTreeMap<u64, String> =
-            self.area(file).map(|a| a.entries.iter().map(|(&h, e)| (h, label(e))).collect()).unwrap_or_default();
+            self.map_file(file).map(|a| a.entries.iter().map(|(&h, e)| (h, label(e))).collect()).unwrap_or_default();
         for (&hash, item) in self.items.iter().filter(|(_, i)| in_file(i)) {
             if item.exists_now {
                 out.entry(hash).or_insert_with(|| self.entry_label(hash).unwrap_or_else(|| item.label.clone()));
@@ -74,16 +145,9 @@ impl Document {
         let item = self.items.get(&hash);
         let file = item.and_then(|i| i.entry.as_ref()).map(|e| e.file.as_str());
         let of = |h: u64| -> Option<String> {
-            let areas = self.areas.values().filter_map(|a| match a {
-                AreaRead::Read(a) => Some(&**a),
-                _ => None,
-            });
-            let mut areas = areas.collect::<Vec<&Area>>();
             // Its own map file first.
-            if let Some(Ok(own)) = file.map(|f| self.area(f)) {
-                areas.insert(0, own);
-            }
-            areas.iter().find_map(|a| a.entries.get(&h)).map(|e| e.gyaml.clone())
+            let own = file.and_then(|f| self.map_file(f).ok());
+            own.into_iter().chain(self.read_files()).find_map(|f| f.entries.get(&h)).map(|e| e.gyaml().to_string())
         };
         of(hash).or_else(|| of(item?.copy_of?))
     }
@@ -97,11 +161,7 @@ impl Document {
     /// The logic groups that work on the entry `hash`, in the map files read (a group's entries may be in the map file
     /// beside its own).
     pub fn logic_groups(&self, hash: u64) -> Vec<&Byml> {
-        let areas = self.areas.values().filter_map(|a| match a {
-            AreaRead::Read(a) => Some(&a.groups),
-            _ => None,
-        });
-        areas.flatten().filter(|g| links::group_members(g).iter().any(|m| m.0 == hash)).collect()
+        self.read_files().flat_map(|f| &f.groups).filter(|g| links::group_members(g).iter().any(|m| m.0 == hash)).collect()
     }
 
     /// The entries of the map file `file` that name the rail `hash`, as they are now: (entry, record).
@@ -112,9 +172,9 @@ impl Document {
     /// The records of the field `field` (links, rails) of the entries of the map file `file` that name `hash`, as they are
     /// now: (entry, record).
     pub(super) fn naming(&self, file: &str, field: &str, hash: u64) -> Vec<(u64, Byml)> {
-        let area = self.area(file).ok();
+        let read = self.map_file(file).ok();
         let in_file = |i: &Item| i.entry.as_ref().is_some_and(|e| e.file == file);
-        let mut from: std::collections::BTreeSet<u64> = area.map(|a| a.entries.keys().copied().collect()).unwrap_or_default();
+        let mut from: std::collections::BTreeSet<u64> = read.map(|a| a.entries.keys().copied().collect()).unwrap_or_default();
         for (&h, item) in self.items.iter().filter(|(_, i)| in_file(i)) {
             if item.exists_now {
                 from.insert(h);
@@ -128,7 +188,7 @@ impl Document {
                 Some(Parameters::Read { now, .. }) => Some(now.get(field).and_then(Byml::as_array).unwrap_or_default()),
                 _ => None,
             };
-            let links = now.or_else(|| Some(records_of(area?.entries.get(&from)?, field))).unwrap_or_default();
+            let links = now.or_else(|| Some(read?.entries.get(&from)?.records(field))).unwrap_or_default();
             out.extend(links.iter().filter(|l| links::dst(l) == Some(hash)).map(|l| (from, l.clone())));
         }
         out
@@ -136,14 +196,14 @@ impl Document {
 
     /// The kinds of link in the map files read, and in the entries as they are now.
     pub fn link_kinds(&self) -> Vec<Kind> {
-        let mut kinds = std::collections::BTreeSet::new();
-        for area in self.areas.values() {
-            if let AreaRead::Read(a) = area {
-                kinds.extend(a.kinds());
-            }
-        }
+        self.kinds(links::FIELD)
+    }
+
+    /// The kinds of record of the field `field` (links, rails) in the map files read, and in the entries as they are now.
+    pub(super) fn kinds(&self, field: &str) -> Vec<Kind> {
+        let mut kinds: std::collections::BTreeSet<Kind> = self.read_files().flat_map(|f| f.kinds(field)).collect();
         for hash in self.items.keys() {
-            kinds.extend(self.links(*hash).unwrap_or_default().iter().map(links::kind));
+            kinds.extend(self.records(*hash, field).unwrap_or_default().iter().map(links::kind));
         }
         kinds.into_iter().collect()
     }

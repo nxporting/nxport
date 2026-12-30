@@ -30,7 +30,7 @@ mod gizmo;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
 
-use crate::profile::engines::modulesystem::engine::banc::live_edits;
+use crate::profile::engines::modulesystem::engine::banc::live_edits::{self, Place};
 use crate::profile::engines::modulesystem::engine::banc::banc_module;
 use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 use crate::profile::engines::modulesystem::engine::actor::load_around;
@@ -44,7 +44,7 @@ use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
 use crate::profile::libs::gsys::model_scene::{ModelScene, SceneSlots};
 use crate::profile::libs::agl::lyr::renderer::Renderer;
 use self::objects::{CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, Picked, PlacedActor};
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::engines::modulesystem::engine::debug::debug_camera as camera;
 use crate::profile::libs::sead::camera::View;
 use crate::profile::libs::sead::transform::Transform;
@@ -262,8 +262,8 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || load_around::set(on.then(|| (camera::CAMERA.get()?.eye)()).flatten()));
     }
 
-    pub fn add_entry(&self, from: u64, hash: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || live_edits::add(from, hash, &transform));
+    pub fn add_entry(&self, from: u64, hash: u64, to: Place) {
+        crate::profile::game_thread::post(move || live_edits::add(from, hash, to));
     }
 
     /// Adds an entry of a type the game's map files do not have in this place, as the map loader spawns one: `fields` are its
@@ -274,13 +274,13 @@ impl ModuleSystemEditor {
 
     /// Where the ray through the centre of the Game window meets the world, and the map file entries added there go to,
     /// answered on `reply`.
-    pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
+    pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], PlacedFile), String>>) {
         self.map_file_on_ray(None, reply);
     }
 
     /// The same for the ray from the view's eye along `way` (a place of the picture), as `view` showed it: where it meets
     /// the world, and the map file of the place.
-    pub fn map_file_on_ray(&self, ray: Option<(View, [f32; 3])>, reply: std::sync::mpsc::Sender<Result<([f32; 3], MapEntry), String>>) {
+    pub fn map_file_on_ray(&self, ray: Option<(View, [f32; 3])>, reply: std::sync::mpsc::Sender<Result<([f32; 3], PlacedFile), String>>) {
         crate::profile::game_thread::post_between_frames(move || {
             let answer = (|| {
                 let (view, way) = match ray {
@@ -298,8 +298,8 @@ impl ModuleSystemEditor {
         });
     }
 
-    pub fn place_entry(&self, hash: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || live_edits::place(hash, &transform));
+    pub fn place_entry(&self, hash: u64, to: Place) {
+        crate::profile::game_thread::post(move || live_edits::place(hash, to));
     }
 
     /// The camera the picture on screen was drawn from (so handles drawn over it stay on what it shows), else the
@@ -445,8 +445,13 @@ impl ModuleSystemEditor {
         live_edits::find(hash).map(|p| p.0)
     }
 
-    pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
+    pub fn map_entry(&self, hash: u64) -> Option<PlacedFile> {
         banc_module::BancModule::instance()?.map_entry(hash)
+    }
+
+    /// Counts the loads of map files and of their entries.
+    pub fn map_files_stamp(&self) -> Option<u64> {
+        banc_module::BancModule::instance()?.placed_stamp()
     }
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
@@ -459,7 +464,7 @@ impl ModuleSystemEditor {
                 live_edits::moved(p, hash, &transform, was);
             } else {
                 // One just added, or whose map file was unloaded since.
-                live_edits::place(hash, &transform);
+                live_edits::place(hash, Place { at: transform, in_file: false });
             }
         });
     }

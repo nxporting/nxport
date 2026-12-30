@@ -37,23 +37,14 @@ impl Document {
 
     /// The kinds of reference to a rail in the map files read, and in the entries as they are now.
     pub fn rail_kinds(&self) -> Vec<Kind> {
-        let mut kinds = std::collections::BTreeSet::new();
-        for area in self.areas.values() {
-            if let AreaRead::Read(a) = area {
-                kinds.extend(a.rail_kinds());
-            }
-        }
-        for hash in self.items.keys() {
-            kinds.extend(self.rail_records(*hash).unwrap_or_default().iter().map(links::kind));
-        }
-        kinds.into_iter().collect()
+        self.kinds(rails::FIELD)
     }
 
     /// The rails of the map file `file` as they are now, once it is read.
     pub fn rails(&self, file: &str) -> Option<&[Byml]> {
         match self.rails.get(file) {
             Some(r) => Some(&r.now),
-            None => self.area(file).ok().map(|a| a.rails.as_slice()),
+            None => self.map_file(file).ok().map(|a| a.rails.as_slice()),
         }
     }
 
@@ -63,7 +54,7 @@ impl Document {
 
     /// The map files read whose rails can be shown, with where each is placed.
     pub fn rail_files(&self) -> Vec<(String, [f32; 12])> {
-        self.areas.keys().chain(self.rails.keys()).map(|f| (f.clone(), self.placement(f))).collect::<BTreeMap<_, _>>().into_iter().collect()
+        self.files.keys().chain(self.rails.keys()).map(|f| (f.clone(), self.placement(f))).collect::<BTreeMap<_, _>>().into_iter().collect()
     }
 
     /// Where the map file `file` is placed.
@@ -195,7 +186,7 @@ impl Document {
     }
 
     pub(super) fn put_rails(&mut self, file: &str, to: Vec<Byml>) {
-        self.touched = true;
+        self.touch();
         if !self.rails.contains_key(file) {
             let saved = self.rails(file).map(<[Byml]>::to_vec).unwrap_or_default();
             self.rails.insert(file.to_string(), RailsItem { saved, now: Vec::new() });

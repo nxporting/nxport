@@ -81,6 +81,12 @@ impl ModBuilder {
         self.sources.get(&source_name(path)).map(Vec::as_slice)
     }
 
+    /// Whether it has a source for the game's file `path`, or takes it out of the mod.
+    pub fn changes(&self, path: &str) -> bool {
+        let name = source_name(path);
+        self.sources.contains_key(&name) || self.removed.contains(&name)
+    }
+
     /// Write the accumulated files into `dir`, keeping the others there. Returns `dir`.
     pub fn add_to(&self, dir: &Path) -> Result<PathBuf, String> {
         for (rel, bytes) in self.files.iter().chain(&self.sources) {

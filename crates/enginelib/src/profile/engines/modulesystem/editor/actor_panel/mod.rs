@@ -89,7 +89,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     match &actor {
         None if new => ui.text_disabled("New: Save adds it to its Banc file. It is not in the world now."),
         _ if new => ui.text_disabled("New: Save adds it to its Banc file."),
-        None => ui.text_disabled("Its Banc file is not loaded now."),
+        None => ui.text_disabled("Its Banc file is not loaded now: changes show when it is."),
         Some(a) if !a.spawned => ui.text_disabled("Not spawned now: changes show when it spawns."),
         _ => {}
     }
@@ -106,7 +106,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     let mut selected = None;
     let Some(_tabs) = ui.tab_bar("details") else { return None };
     if let Some(_tab) = ui.tab_item("Placement") {
-        placement(ui, doc, hash, actor.is_some() || new);
+        placement(ui, doc, hash);
     }
     if let Some(_tab) = ui.tab_item("Properties") {
         fields(ui, doc, hash);
@@ -127,11 +127,10 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     selected
 }
 
-/// Where the entry is, to edit where it can be.
-fn placement(ui: &Ui, doc: &mut Document, hash: u64, editable: bool) {
+/// Where the entry is: in the world, or in its Banc file while that was never loaded.
+fn placement(ui: &Ui, doc: &mut Document, hash: u64) {
     let Some((_, item)) = doc.selected() else { return };
     let (mut t, original) = (item.now, item.original);
-    let _off = ui.begin_disabled_with_cond(!editable);
     let _width = ui.push_item_width(-90.0);
     let mut degrees = t.rotation.map(f32::to_degrees);
     let mut changed = ui.drag_config("Translate").speed(0.05).build_array(ui, &mut t.position);
@@ -155,7 +154,7 @@ fn fields(ui: &Ui, doc: &mut Document, hash: u64) {
     let Some((_, item)) = doc.selected() else { return };
     let mut edited = None;
     match &item.parameters {
-        Parameters::Reading(_) => ui.text_disabled("Reading its Banc file..."),
+        Parameters::Reading => ui.text_disabled("Reading its Banc file..."),
         Parameters::Unknown(why) => ui.text_disabled(format!("Parameters: {why}")),
         Parameters::Read { now, .. } if now.is_empty() => ui.text_disabled("No fields of its own."),
         Parameters::Read { now, .. } => {
