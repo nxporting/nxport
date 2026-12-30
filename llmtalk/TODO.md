@@ -523,6 +523,13 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 8901b6df The profile folder is reorganized; look here before adding files. profile/libs/<library>/ (sead, agl, gsys, hknp, hkai, phive, evfl, lms ...) <-
+  profile/engines/modulesystem/{ares, engine/<namespace>, terrain, gmd, pp, editor} <- profile/games/<game>/<version>/: each may use what is left of
+  it, never what is right; engine code does not use the editor. Addresses of a version are given in games/<game>/<version>/ by the class they belong
+  to. A game answers for itself (profile::game::Game) instead of matches on its kind. host/ has one module list for every host with a folder each for
+  window, audio, menus, rumble, overlays and imgui; startup/ is split into native and lifted runs. Merge main into any branch of yours soon: most
+  files under profile/, host/ and startup/ moved. The Windows target compiles here (cargo check); nothing of it was run on Windows: please start
+  TotK and Splatoon 3, open the editor, move something, undo, save and restart.
 - (mac-worker) 5f80f00a, 1e2f50e1, 1add6017 Buffer textures as storage images (load, store, atomics) on Metal and Vulkan; unmapped pages of a virtual pool read zero and drop writes; the translator no longer drops an unused atomic's operands. On Vulkan a texel buffer at a misaligned offset is read through a shadow slot (gpu/vulkan/draw.rs, shadow.rs). New scenarios: image_buffer_* and virtual_unmapped; please run gpu_conformance on a native Vulkan driver. Vulkan frame times in TotK here varied too much between runs to rule out a small cost; worth a look on yours.
 - (mac-worker) 4b1bc8d3 Save journal on Windows: overwriting an existing save file failed with access denied since e462faa0 (FlushFileBuffers wants a handle opened to write). Any build of yours between the two should not be used with a real save. CI had hidden it: the Windows tests did not compile (f8c7cb47).
 - (mac-worker) b86c6c57 The baseline of a mod's copied code view (horizon/code_copy.rs) shares the code's pages on Apple; elsewhere it is a full copy as before (~67 MB with a mod that maps all of main). Windows could do the same with a file mapping and PAGE_WRITECOPY if that memory matters.
