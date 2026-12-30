@@ -55,7 +55,7 @@ fn refresh() {
     let actors = if crate::host::workspace::is_active() { ASKED.lock().unwrap().clone() } else { Vec::new() };
     let mut models = Vec::new();
     for actor in actors {
-        let units = super::drawn_object::actor_units(actor).into_iter().filter_map(unit::read_unit).collect::<Vec<_>>();
+        let units = crate::profile::engines::modulesystem::engine::model::drawn_object::actor_units(actor).into_iter().filter_map(unit::read_unit).collect::<Vec<_>>();
         unit::keep_poses(actor, &units.iter().map(|u| u.unit).collect::<Vec<_>>());
         models.push(Model { actor, units });
     }

@@ -24,6 +24,15 @@ pub enum Byml {
 }
 
 impl Byml {
+    /// An unsigned number, as hashes are kept.
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Byml::U64(v) => Some(*v),
+            Byml::U32(v) => Some(*v as u64),
+            Byml::I32(v) => Some(*v as u32 as u64),
+            _ => None,
+        }
+    }
     pub fn as_dict(&self) -> Option<&BTreeMap<String, Byml>> {
         match self { Byml::Dict(m) => Some(m), _ => None }
     }

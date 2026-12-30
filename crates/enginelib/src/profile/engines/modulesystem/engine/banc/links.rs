@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 
 /// The field of a map entry that holds its links.
 pub const FIELD: &str = "Links";
@@ -43,17 +43,17 @@ impl Area {
         let entries = actors
             .iter()
             .filter_map(|a| {
-                let hash = a.get("Hash").and_then(super::ui::byml_u64)?;
+                let hash = a.get("Hash").and_then(Byml::as_u64)?;
                 let entry = Entry {
                     gyaml: a.get("Gyaml").and_then(Byml::as_str).unwrap_or_default().to_string(),
                     name: a.get("Name").and_then(Byml::as_str).map(str::to_string),
                     links: a.get(FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
-                    rails: a.get(super::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
+                    rails: a.get(crate::profile::engines::modulesystem::engine::banc::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec(),
                 };
                 Some((hash, entry))
             })
             .collect();
-        let rails = doc.get(super::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec();
+        let rails = doc.get(crate::profile::engines::modulesystem::engine::banc::rails::FIELD).and_then(Byml::as_array).unwrap_or_default().to_vec();
         let groups = doc.get(GROUPS).and_then(Byml::as_array).unwrap_or_default().to_vec();
         Area { entries, rails, groups }
     }
@@ -86,13 +86,13 @@ pub fn graph_file(source: &str) -> String {
 /// The entries a logic group works on, each with what its graph calls it.
 pub fn group_members(group: &Byml) -> Vec<(u64, &str)> {
     let references = group.get("References").and_then(Byml::as_array).unwrap_or_default();
-    let member = |r: &'_ Byml| r.get("Reference").and_then(super::ui::byml_u64);
+    let member = |r: &'_ Byml| r.get("Reference").and_then(Byml::as_u64);
     references.iter().filter_map(|r| Some((member(r)?, r.get("Id").and_then(Byml::as_str).unwrap_or_default()))).collect()
 }
 
 /// The entry a link names.
 pub fn dst(link: &Byml) -> Option<u64> {
-    link.get("Dst").and_then(super::ui::byml_u64)
+    link.get("Dst").and_then(Byml::as_u64)
 }
 
 pub fn kind(link: &Byml) -> Kind {

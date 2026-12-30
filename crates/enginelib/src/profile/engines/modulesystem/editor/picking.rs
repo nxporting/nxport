@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use super::drawn_object;
+use crate::profile::engines::modulesystem::engine::model::drawn_object;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::given::Given;
 
@@ -101,7 +101,7 @@ fn update() {
         if crate::settings::get().log.log_picks {
             log_pick(drawn, depth, &blocks, picked, by.map_or("", |b| b.1));
         }
-        *PICKED_AHEAD.lock().unwrap() = super::super::terrain::terrain_edit_camera::depth_range().map(|r| super::super::terrain::terrain_edit_camera::distance_of(depth, r));
+        *PICKED_AHEAD.lock().unwrap() = crate::profile::engines::modulesystem::terrain::terrain_edit_camera::depth_range().map(|r| crate::profile::engines::modulesystem::terrain::terrain_edit_camera::distance_of(depth, r));
         *PICKED.lock().unwrap() = Some(picked);
     }
     let selected = crate::profile::engines::modulesystem::editor::debug_draw::selected().filter(|_| crate::host::workspace::is_active());

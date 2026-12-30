@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
-use crate::profile::engines::modulesystem::editor::physics_draw::{self, LineSet};
+use crate::profile::engines::modulesystem::engine::physics::physics_draw::{self, LineSet};
 use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::phive::config::{Layer, Layers, Passage};
 use crate::profile::libs::phive::nav_mesh_mgr::{Files, NavMeshMgr};

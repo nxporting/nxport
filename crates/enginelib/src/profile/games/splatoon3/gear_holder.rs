@@ -5,7 +5,7 @@
 // player's gear change does. Splatoon 3 1.0.0.
 
 use crate::guest::memory::{read_u32, read_u64};
-use crate::profile::engines::modulesystem::editor::component_view::{Field, Value, View, Viewer};
+use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
 use crate::profile::given::{in_main, Given};
 

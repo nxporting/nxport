@@ -181,7 +181,7 @@ impl Panel {
         if ui.button("Reload") {
             self.folders.clear();
             self.epoch += 1;
-            super::pack_catalog::reset();
+            crate::profile::engines::modulesystem::ares::pack_catalog::reset();
         }
     }
 
@@ -282,7 +282,7 @@ impl Panel {
     /// The entries of a RomFS folder as the game's loads see them (read once, until Reload).
     fn listing(&mut self, rel: &str) -> Rc<Vec<Asset>> {
         // The packs' files join the folders they load from once every pack is read (read again then).
-        let complete = super::pack_catalog::complete();
+        let complete = crate::profile::engines::modulesystem::ares::pack_catalog::complete();
         if complete != self.with_packs {
             self.with_packs = complete;
             self.folders.clear();
@@ -294,7 +294,7 @@ impl Panel {
                 Rc::new(if !complete {
                     assets::folder(rel)
                 } else {
-                    super::pack_catalog::with(|c| {
+                    crate::profile::engines::modulesystem::ares::pack_catalog::with(|c| {
                         let prefix = if rel.is_empty() { String::new() } else { format!("{rel}/") };
                         let packed = c.files.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| (k.as_str(), v.len() as u32));
                         assets::loaded_folder(rel, packed)
@@ -496,11 +496,11 @@ impl Panel {
 
     /// The packs read so far through the game, as folders of the files they hold.
     fn refresh_packs(&mut self) {
-        let generation = super::pack_catalog::generation();
+        let generation = crate::profile::engines::modulesystem::ares::pack_catalog::generation();
         if self.held.as_ref().is_some_and(|h| h.generation == generation) {
             return;
         }
-        self.held = Some(super::pack_catalog::with(|c| {
+        self.held = Some(crate::profile::engines::modulesystem::ares::pack_catalog::with(|c| {
             let mut files: Vec<Vec<String>> = vec![Vec::new(); c.packs.len()];
             for (path, packs) in &c.files {
                 for &p in packs {

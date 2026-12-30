@@ -4,3 +4,7 @@ pub mod actor_logic;
 pub mod actor_mgr;
 pub mod host_io_node_category_setting;
 pub mod reference_position;
+pub mod actor_icon;
+pub mod actor_pack;
+pub mod actor_types;
+pub mod actor_params;

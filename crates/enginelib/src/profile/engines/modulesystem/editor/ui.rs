@@ -15,11 +15,11 @@ use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 use super::actor_panel;
 use super::changes_panel;
 use super::objects::{self, FieldValue};
-use super::bcett;
+use crate::profile::engines::modulesystem::engine::banc::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};
 use super::journal::Journal;
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 use crate::horizon::fs::mod_writer::{self, ModBuilder, Project, DEFAULT_MOD};
 
 
@@ -94,7 +94,7 @@ struct State {
     /// The Add actor window.
     palette: super::palette::Panel,
     /// The Actor parameters window.
-    params: super::actor_params::Panel,
+    params: crate::profile::engines::modulesystem::engine::actor::actor_params::Panel,
     systems: super::systems::Panel,
     /// The Changes window.
     /// The Outliner is to show the map file that was opened.
@@ -183,7 +183,7 @@ static TOOLS: Tools = Tools {
         Window { id: "ed_changes", title: "Changes", side: Side::Bottom, draw: |ui, _| with(|st| changes(ui, st)) },
         Window { id: "ed_problems", title: "Problems", side: Side::Bottom, draw: |ui, _| with(|st| problems(ui, st)) },
         Window { id: AI_GRAPH, title: "AI graph", side: Side::Bottom, draw: |ui, _| with(|st| ai_graph_window(ui, st)) },
-        Window { id: "ed_event_flow", title: "Event flow", side: Side::Bottom, draw: |ui, _| super::event_flow::draw(ui) },
+        Window { id: "ed_event_flow", title: "Event flow", side: Side::Bottom, draw: |ui, _| crate::profile::engines::modulesystem::engine::event::event_flow::draw(ui) },
     ],
     tabs: &[
         Tab {
@@ -259,7 +259,7 @@ static TOOLS: Tools = Tools {
 
 /// The Terrain window; Save to mod saves everything changed, the terrain with it.
 fn terrain(ui: &Ui, st: &mut State) {
-    if super::sculpt_panel::draw(ui) {
+    if crate::profile::engines::modulesystem::terrain::sculpt_panel::draw(ui) {
         st.save();
     }
 }
@@ -279,7 +279,7 @@ fn ai_graph_window(ui: &Ui, st: &mut State) {
         let (_, item) = st.document.selected()?;
         crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(item.id).actor()
     });
-    super::ai_graph::draw(ui, actor);
+    crate::profile::engines::modulesystem::engine::ai::ai_graph::draw(ui, actor);
 }
 
 /// The Details window; a link's entry it selects is selected in the Outliner too.
@@ -334,7 +334,7 @@ fn with(f: impl FnOnce(&mut State)) {
 /// Each frame, before the windows: the document, the journal, the selection, the keyboard's shortcuts, edit mode, the
 /// free camera, and the handles and clicks in the game's picture.
 fn frame(ui: &Ui, st: &mut State, game: &Game) {
-    super::model_view::ui_frame();
+    crate::profile::engines::modulesystem::engine::model::model_view::ui_frame();
     // Where the picture is drawn in the Game window (inside the bars of a game that keeps its own shape).
     (st.game, st.game_hovered) = (crate::host::workspace::picture_rect(game.area), game.hovered);
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
@@ -360,8 +360,8 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     line_thickness_keys(ui);
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
-            if super::sculpt_panel::active() && super::sculpt::output().strokes > 0 {
-                super::sculpt::undo();
+            if crate::profile::engines::modulesystem::terrain::sculpt_panel::active() && crate::profile::engines::modulesystem::terrain::sculpt::output().strokes > 0 {
+                crate::profile::engines::modulesystem::terrain::sculpt::undo();
             } else if io.key_shift() {
                 st.document.redo();
             } else {
@@ -377,7 +377,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     let steer = st.game_hovered && st.gizmo.modal.is_none();
     st.camera.update(ui, st.game, steer);
     // Sculpting takes the mouse and keys of the picture.
-    if super::sculpt_panel::frame(ui, st.game, st.game_hovered) {
+    if crate::profile::engines::modulesystem::terrain::sculpt_panel::frame(ui, st.game, st.game_hovered) {
         st.gizmo.let_go();
         st.pressed = None;
         return;
@@ -571,13 +571,13 @@ fn view(ui: &Ui, st: &mut State) {
             super::with(|b| b.light_depths(on));
         }
     }
-    let mut on = super::physics_draw::shown();
+    let mut on = crate::profile::engines::modulesystem::engine::physics::physics_draw::shown();
     if ui.menu_item_toggle_no_shortcut("Draw collision", &mut on, true) {
-        super::physics_draw::show(on);
+        crate::profile::engines::modulesystem::engine::physics::physics_draw::show(on);
     }
-    let mut on = super::navmesh_draw::shown();
+    let mut on = crate::profile::engines::modulesystem::engine::physics::navmesh_draw::shown();
     if ui.menu_item_toggle_no_shortcut("Draw navmesh", &mut on, true) {
-        super::navmesh_draw::show(on);
+        crate::profile::engines::modulesystem::engine::physics::navmesh_draw::show(on);
     }
 }
 
@@ -592,13 +592,13 @@ fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
             continue;
         }
         for rail in rails {
-            let pieces = super::rails::curve(rail).into_iter().map(|piece| piece.map(|p| transform::placed_at(&placed, p))).collect();
-            let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == super::rails::hash(rail));
+            let pieces = crate::profile::engines::modulesystem::engine::banc::rails::curve(rail).into_iter().map(|piece| piece.map(|p| transform::placed_at(&placed, p))).collect();
+            let selected = selected.is_some_and(|s| s.file == file && Some(s.hash) == crate::profile::engines::modulesystem::engine::banc::rails::hash(rail));
             let handle = if selected { doc.selected_handle() } else { None };
             let points = if selected {
                 Vec::new()
             } else {
-                super::rails::points(rail).iter().filter_map(super::rails::position).map(|p| transform::placed_at(&placed, p)).collect()
+                crate::profile::engines::modulesystem::engine::banc::rails::points(rail).iter().filter_map(crate::profile::engines::modulesystem::engine::banc::rails::position).map(|p| transform::placed_at(&placed, p)).collect()
             };
             out.push(super::debug_draw::DrawnRail { pieces, selected, points, handle });
         }
@@ -607,9 +607,9 @@ fn drawn_rails(doc: &Document) -> Vec<super::debug_draw::DrawnRail> {
 }
 
 /// Whether a map file's rails are ones the game has loaded.
-fn rails_loaded(rails: &[super::byml::Byml]) -> bool {
-    match super::super::engine::banc::rail_mgr::RailMgr::instance() {
-        Some(mgr) => rails.iter().filter_map(super::rails::hash).any(|h| mgr.has(h)),
+fn rails_loaded(rails: &[crate::profile::libs::byaml::byml::Byml]) -> bool {
+    match crate::profile::engines::modulesystem::engine::banc::rail_mgr::RailMgr::instance() {
+        Some(mgr) => rails.iter().filter_map(crate::profile::engines::modulesystem::engine::banc::rails::hash).any(|h| mgr.has(h)),
         None => true,
     }
 }
@@ -960,7 +960,7 @@ fn visibility(ui: &Ui, st: &mut State) {
 /// The Collision window: the entities (what collides) and the sensors (volumes that only overlap), each by what its bodies
 /// are for and by layer, with how many bodies there are.
 fn collision(ui: &Ui) {
-    use super::physics_draw::{self, Kind};
+    use crate::profile::engines::modulesystem::engine::physics::physics_draw::{self, Kind};
     if !physics_draw::shown() {
         ui.text_disabled("Collision is hidden (View > Draw collision).");
         return;
@@ -1053,8 +1053,8 @@ fn collision(ui: &Ui) {
 }
 
 /// A kind of collision body's name, and what it is and how it is drawn.
-fn kind_label(kind: super::physics_draw::Kind) -> (&'static str, &'static str) {
-    use super::physics_draw::Kind;
+fn kind_label(kind: crate::profile::engines::modulesystem::engine::physics::physics_draw::Kind) -> (&'static str, &'static str) {
+    use crate::profile::engines::modulesystem::engine::physics::physics_draw::Kind;
     match kind {
         Kind::Scenery => ("Static scenery", "The map sections' collision, baked into compounds (solid)"),
         Kind::Static => ("Static bodies", "Objects' own bodies that stay in place (solid)"),
@@ -1072,7 +1072,7 @@ fn kind_label(kind: super::physics_draw::Kind) -> (&'static str, &'static str) {
 }
 
 /// A square of a colour at the start of a line.
-pub(super) fn swatch(ui: &Ui, color: [f32; 4]) {
+pub(crate) fn swatch(ui: &Ui, color: [f32; 4]) {
     swatches(ui, &[color]);
 }
 
@@ -1092,7 +1092,7 @@ fn swatches(ui: &Ui, colors: &[[f32; 4]]) {
 /// The Navmesh window: the kind of character the mesh is seen as, the sections loaded, and each material (in the colour it
 /// is drawn in, with how many of the drawn faces are in it and what it is to that character).
 fn navmesh(ui: &Ui) {
-    use super::navmesh_draw;
+    use crate::profile::engines::modulesystem::engine::physics::navmesh_draw;
     if !navmesh_draw::shown() {
         ui.text_disabled("The nav mesh is hidden (View).");
         return;
@@ -1262,10 +1262,10 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
             continue;
         }
         for rail in rails {
-            let Some(hash) = super::rails::hash(rail) else { continue };
+            let Some(hash) = crate::profile::engines::modulesystem::engine::banc::rails::hash(rail) else { continue };
             let ours = selected.filter(|s| s.file == file && s.hash == hash);
-            for (i, p) in super::rails::points(rail).iter().enumerate() {
-                let Some(at) = super::rails::position(p).and_then(|p| view.project(transform::placed_at(&placed, p), [gw, gh])) else { continue };
+            for (i, p) in crate::profile::engines::modulesystem::engine::banc::rails::points(rail).iter().enumerate() {
+                let Some(at) = crate::profile::engines::modulesystem::engine::banc::rails::position(p).and_then(|p| view.project(transform::placed_at(&placed, p), [gw, gh])) else { continue };
                 let c = [at[0] + gx, at[1] + gy];
                 if c[0] < gx || c[1] < gy || c[0] > gx + gw || c[1] > gy + gh {
                     continue;
@@ -1301,7 +1301,7 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
 
 fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     // A click on collision, answered: the map entry it is of is selected, or the live actor that has none.
-    if let Some(hit) = super::physics_draw::take_hit() {
+    if let Some(hit) = crate::profile::engines::modulesystem::engine::physics::physics_draw::take_hit() {
         let found = hit.and_then(|h| h.owner.map(objects::Picked::Entry).or(h.actor.map(|a| objects::Picked::Runtime(a.0))));
         st.press_pick = Some((Some(found), true));
     }
@@ -1331,10 +1331,10 @@ fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         } else if st.pressed.is_some() && origin.is_some() {
             // An origin dot (a model-less actor's) takes the click, as Blender's origins do.
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
-        } else if st.pressed.is_some() && w > 0.0 && h > 0.0 && super::physics_draw::picking() && super::physics_draw::shown() {
+        } else if st.pressed.is_some() && w > 0.0 && h > 0.0 && crate::profile::engines::modulesystem::engine::physics::physics_draw::picking() && crate::profile::engines::modulesystem::engine::physics::physics_draw::shown() {
             // The ray through the pixel, against the collision drawn.
             if let Some(view) = super::with(|b| b.view()).flatten() {
-                super::physics_draw::pick(view.eye, view.ray([at[0] - x, at[1] - y], [w, h]));
+                crate::profile::engines::modulesystem::engine::physics::physics_draw::pick(view.eye, view.ray([at[0] - x, at[1] - y], [w, h]));
             }
             st.press_pick = None;
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
@@ -1397,8 +1397,8 @@ fn select_point(st: &mut State) {
 fn point_seen(doc: &Document, view: &objects::View, height: f32, file: &str, rail: u64, i: usize) -> bool {
     let Some((_, placed)) = doc.rail_files().into_iter().find(|f| f.0 == file) else { return false };
     let rails = doc.rails(file).unwrap_or_default();
-    let Some(rail) = rails.iter().find(|r| super::rails::hash(r) == Some(rail)) else { return false };
-    let Some(at) = super::rails::points(rail).get(i).and_then(super::rails::position) else { return false };
+    let Some(rail) = rails.iter().find(|r| crate::profile::engines::modulesystem::engine::banc::rails::hash(r) == Some(rail)) else { return false };
+    let Some(at) = crate::profile::engines::modulesystem::engine::banc::rails::points(rail).get(i).and_then(crate::profile::engines::modulesystem::engine::banc::rails::position) else { return false };
     let ahead = view.distance_ahead(transform::placed_at(&placed, at));
     let size = super::debug_draw::POINT_SIZE * 2.0 * view.up * ahead / height.max(1.0);
     super::picking::seen_at_pick(ahead - size)
@@ -1601,10 +1601,10 @@ fn properties(ui: &Ui, st: &mut State) {
     }
     // Identity (read-only).
     if let Some(actor) = st.actor_ref(sel) {
-        if let Some(h) = actor.get("Hash").and_then(byml_u64) {
+        if let Some(h) = actor.get("Hash").and_then(Byml::as_u64) {
             ui.text_disabled(format!("Hash {h:#018x}"));
         }
-        if let Some(h) = actor.get("SRTHash").and_then(byml_u64) {
+        if let Some(h) = actor.get("SRTHash").and_then(Byml::as_u64) {
             ui.same_line();
             ui.text_disabled(format!("SRTHash {h:#010x}"));
         }
@@ -1664,7 +1664,7 @@ fn changes(ui: &Ui, st: &mut State) {
     }));
     files.extend(st.doc_changed.then(|| st.doc_path.clone()));
     let unsaved = changes_panel::Unsaved {
-        terrain: super::sculpt::unsaved(),
+        terrain: crate::profile::engines::modulesystem::terrain::sculpt::unsaved(),
         parameters: st.params.changed().into_iter().map(|(pack, file, _)| (pack, file)).collect(),
         files,
     };
@@ -1965,16 +1965,6 @@ fn draw_icon(ui: &Ui, icon: &Option<String>, at: [f32; 2]) {
     }
 }
 
-/// Read a BYML value as a u64 for display (Hash/SRTHash may be stored as u64 or u32).
-pub(super) fn byml_u64(b: &Byml) -> Option<u64> {
-    match b {
-        Byml::U64(v) => Some(*v),
-        Byml::U32(v) => Some(*v as u64),
-        Byml::I32(v) => Some(*v as u32 as u64),
-        _ => None,
-    }
-}
-
 /// A short one-line display of a BYML value shown read-only (binary data, null).
 fn fmt_scalar(b: &Byml) -> String {
     match b {
@@ -2000,7 +1990,7 @@ fn vec3(ui: &Ui, label: &str, v: &mut [f32; 3]) -> bool {
 
 /// An editable widget for one field of a map entry: a branch for a dictionary or a list (other than a 3-float vector),
 /// holding a widget for each of its values; returns the field's new value iff the user changed something in it.
-pub(super) fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
+pub(crate) fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
     let vector = |a: &[Byml]| a.len() == 3 && a.iter().all(|x| matches!(x, Byml::F32(_)));
     match val {
         Byml::Dict(d) => {
@@ -2036,7 +2026,7 @@ pub(super) fn field_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
 
 /// An editable widget for one value, by its BYML type; returns the new value iff the user changed it. Widget ids are
 /// namespaced with `##dyn`, so the visible label stays the key; binary data and null are shown, not edited.
-pub(super) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
+pub(crate) fn dynamic_widget(ui: &Ui, key: &str, val: &Byml) -> Option<Byml> {
     let id = |k: &str| format!("{k}##dyn");
     match val {
         Byml::Bool(b) => {
@@ -2183,7 +2173,7 @@ impl State {
                 self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
                 self.documents.saved(std::mem::take(&mut self.saving_documents));
-                super::sculpt::mark_saved();
+                crate::profile::engines::modulesystem::terrain::sculpt::mark_saved();
                 self.changes.read_again();
                 self.status = if missing.is_empty() {
                     "Saved.".to_string()
@@ -2266,7 +2256,7 @@ impl State {
 
     /// How much there is to save: changed actors, the changed map file and files to write.
     fn unsaved(&self) -> usize {
-        self.document.unsaved() + super::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + taken_out(&self.out).count() + self.documents.open.iter().filter(|d| d.changed()).count() + self.params.changed().len()
+        self.document.unsaved() + crate::profile::engines::modulesystem::terrain::sculpt::unsaved() as usize + self.doc_changed as usize + self.out.len() + taken_out(&self.out).count() + self.documents.open.iter().filter(|d| d.changed()).count() + self.params.changed().len()
     }
 
     /// Has the game write the stage the editor shows into the mod under the name in the File menu, with the changes made

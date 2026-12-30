@@ -4,7 +4,7 @@
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
+use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// The game's dictionaries, and the one its other files are compressed with (none in games without them).
 const DICTIONARIES: &str = "Pack/ZsDic.pack";
@@ -28,12 +28,12 @@ pub fn stage_in(staged: &mut ModBuilder, project: &Project, pack: &str, path: &s
 /// Adds the file `path`, changed to `source`, to `staged`: inside `archive` (a RomFS path without ".zs"), or loose.
 pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&str>, path: &str, source: Vec<u8>) -> Result<(), String> {
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let sizes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
+    let sizes = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&sizes)?;
     let file = game_path(path);
     if let Some(archive) = archive {
         let archive_zs = format!("{archive}.zs");
-        let was = super::bcett::base(staged, project, &archive_zs).ok_or_else(|| format!("{archive_zs} not found"))?;
+        let was = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &archive_zs).ok_or_else(|| format!("{archive_zs} not found"))?;
         let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
         if super::documents::ships_plain(project, archive) {
             staged.set(format!("romfs/{archive}"), now.clone());
@@ -54,7 +54,7 @@ pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&
         }
         staged.set(format!("romfs/{file}"), source);
     } else {
-        let was = super::bcett::base(staged, project, file).map_or(0, |b| b.len());
+        let was = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, file).map_or(0, |b| b.len());
         staged.set(format!("romfs/{file}.zs"), compress(&source, FILE_DICTIONARY)?);
         // The room the game gives the file, grown as much as the file grew; for one it has no room for, the file and some.
         let size = sizes.get(file).map_or(source.len() as u32 + 0x1000, |given| given + source.len().saturating_sub(was) as u32);

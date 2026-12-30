@@ -3,7 +3,7 @@
 // archive as a file of the mod. The heights' tiles are here; material_save has the materials' and shares the rest. On the
 // game's main thread (the game's code encodes the tiles).
 
-use super::height_edit::{HeightEdit, Place};
+use crate::profile::engines::modulesystem::terrain::height_edit::{HeightEdit, Place};
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
@@ -62,7 +62,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, edit: &HeightEdit) -> R
 }
 
 /// Adds to `staged` the archives of tiles of the kind `ext`, each with the file given for it.
-pub(super) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str, files: Vec<(Place, Vec<u8>)>) -> Result<(), String> {
+pub(crate) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str, files: Vec<(Place, Vec<u8>)>) -> Result<(), String> {
     let mut archives: BTreeMap<String, Vec<(String, Vec<u8>)>> = BTreeMap::new();
     for (place, file) in files {
         let (archive, name) = archive_of(ext, &place);
@@ -89,7 +89,7 @@ pub(super) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str,
 /// the table says (keyed by the file's name with ".zs"), and fails the load of a larger file.
 fn stage_rooms(staged: &mut ModBuilder, project: &Project, rooms: &[(String, u32)]) -> Result<(), String> {
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let bytes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
+    let bytes = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
     for (path, room) in rooms {
         sizes.set(path, sizes.get(path).map_or(*room, |now| now.max(*room)));

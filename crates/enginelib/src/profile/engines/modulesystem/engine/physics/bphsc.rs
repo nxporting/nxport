@@ -58,7 +58,7 @@ fn shipped_in(romfs: &std::path::Path, path: &str, dictionary: &[u8]) -> Result<
 }
 
 fn dictionary() -> Result<Vec<u8>, String> {
-    super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY)).flatten().ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
+    crate::profile::engines::modulesystem::editor::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY)).flatten().ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
 }
 
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
@@ -164,7 +164,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         let file = files.get(&path)?.expect("read");
         file.replace_placed(m.hash, carry(&m.from, &m.to))?;
         // An entry that is loaded was moved with its collision; of another the section can be loaded all the same.
-        if super::live_edits::find(m.hash).is_none() {
+        if crate::profile::engines::modulesystem::editor::live_edits::find(m.hash).is_none() {
             move_loaded(&path, file, m.hash)?;
         }
         files.changed.push(path);
@@ -257,7 +257,7 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
 pub fn raise_room(staged: &mut ModBuilder, project: &Project, path: &str, size: usize) -> Result<(), String> {
     let key = path.trim_end_matches(".zs");
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
-    let bytes = super::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
+    let bytes = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &table).ok_or_else(|| format!("{table} not found"))?;
     let mut sizes = resource_size_table::ResourceSizeTable::parse(&bytes)?;
     let Some(have) = sizes.get(key) else { return Ok(()) };
     // From the game's own table: the mod's may have been raised before.

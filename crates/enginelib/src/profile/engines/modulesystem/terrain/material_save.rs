@@ -1,8 +1,8 @@
 // Saving painted material maps into the project's mod: each edited tile as the game's tool encodes it, in its archive (as
 // height_save does for heights), with the room the game reads the archive into raised.
 
-use super::height_save::stage_files;
-use super::material_edit::MaterialEdit;
+use crate::profile::engines::modulesystem::terrain::height_save::stage_files;
+use crate::profile::engines::modulesystem::terrain::material_edit::MaterialEdit;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// Adds to `staged` the archives of the tiles `edit` changed, with the texels they were given.

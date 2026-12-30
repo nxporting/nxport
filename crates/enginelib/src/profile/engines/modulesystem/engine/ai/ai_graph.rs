@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use dear_imgui_rs::Ui;
 
-use super::node_graph::{self, GLink, GNode, Graph, Tone};
+use crate::profile::engines::modulesystem::editor::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, LogicContext, LogicFile, Node, Plug};
 
@@ -46,11 +46,11 @@ static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
 
 /// Opens the logic file a map file names by `path` in the window.
 pub fn open(path: &str) {
-    let file = super::links::graph_file(path);
+    let file = crate::profile::engines::modulesystem::engine::banc::links::graph_file(path);
     *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over: None });
-    crate::host::workspace::show(super::ui::AI_GRAPH);
+    crate::host::workspace::show(crate::profile::engines::modulesystem::editor::ui::AI_GRAPH);
     crate::profile::game_thread::post_between_frames(move || {
-        let nodes = super::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
+        let nodes = crate::profile::engines::modulesystem::ares::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
         if let Some(o) = OPENED.lock().unwrap().as_mut().filter(|o| o.path == file) {
             o.nodes = Some(nodes);
         }

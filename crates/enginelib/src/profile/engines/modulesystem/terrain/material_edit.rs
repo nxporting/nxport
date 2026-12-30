@@ -4,7 +4,7 @@
 // levels above, kept when the game loads a tile again, undone from what a stroke overwrote. On the game's main thread,
 // between frames.
 
-use super::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
+use crate::profile::engines::modulesystem::terrain::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
 use std::collections::{BTreeSet, HashMap};
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
 use crate::profile::engines::modulesystem::terrain::material_table::{Material, MaterialTable};
@@ -17,7 +17,7 @@ impl Kind for MaterialKind {
     type Texel = Texel;
 
     fn of(tree: &TileTree, height: &Tile) -> Option<Tile> {
-        let at = super::super::terrain::material_map_resource::AT.get()?;
+        let at = crate::profile::engines::modulesystem::terrain::material_map_resource::AT.get()?;
         let (_, slot) = tree.resource_type(at.vtable)?;
         tree.of_type(height, slot)
     }
@@ -27,7 +27,7 @@ impl Kind for MaterialKind {
     }
 
     fn file_of(place: &Place) -> Option<Vec<u8>> {
-        super::height_save::loaded_file("mate", place)
+        crate::profile::engines::modulesystem::terrain::height_save::loaded_file("mate", place)
     }
 
     // A material map has no pyramid or range to make again.
@@ -42,14 +42,14 @@ impl Kind for MaterialKind {
 
 /// The object of the material map resource type.
 fn codec(tree: &TileTree) -> Result<MaterialMapResource, String> {
-    let at = super::super::terrain::material_map_resource::AT.get().ok_or("material maps: no addresses")?;
+    let at = crate::profile::engines::modulesystem::terrain::material_map_resource::AT.get().ok_or("material maps: no addresses")?;
     tree.type_object(at.vtable).map(MaterialMapResource).ok_or_else(|| "the material map resource type was not found".into())
 }
 
 pub type MaterialEdit = TileEdit<MaterialKind>;
 pub type MaterialUndo = TileUndo<Texel>;
 
-impl super::height_edit::Edited<Texel> {
+impl crate::profile::engines::modulesystem::terrain::height_edit::Edited<Texel> {
     /// The file the game's tool would write for the tile.
     pub fn file(&self) -> Result<Vec<u8>, String> {
         let tree = TileTree::current().ok_or("no terrain is loaded")?;
@@ -197,7 +197,7 @@ impl MaterialEdit {
         let mut out = Vec::new();
         for (place, edited) in tiles {
             if !shipped.contains_key(place) {
-                let file = super::height_save::game_file(crate::game::romfs(), "mate", place).ok_or("a material tile of the game's was not found")?;
+                let file = crate::profile::engines::modulesystem::terrain::height_save::game_file(crate::game::romfs(), "mate", place).ok_or("a material tile of the game's was not found")?;
                 shipped.insert(place.clone(), MaterialKind::decode(&tree, &file, &edited.grid)?);
             }
             out.push(PaintedTile { grid: edited.grid, now: edited.texels.clone(), shipped: shipped[place].clone() });
@@ -210,7 +210,7 @@ impl MaterialEdit {
 #[cfg(test)]
 mod tests {
     use super::{dominant, known, painted, Material, MaterialTable, Painted, PaintedTile};
-    use crate::profile::engines::modulesystem::editor::height_edit::Grid;
+    use crate::profile::engines::modulesystem::terrain::height_edit::Grid;
 
     /// A tile of 8 m, a texel each 0.5 m, with material 5 (class 2) everywhere shipped and the left half painted 9 (class 3).
     fn tile() -> Painted {
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn ground_is_split_along_the_paint_border_and_keeps_its_tags() {
-        use crate::profile::engines::modulesystem::editor::mesh_refine::Triangles;
+        use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
         let p = tile();
         let mut ground = Triangles { vertices: vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 0.0, 8.0], [0.0, 0.0, 8.0]], triangles: vec![([0, 1, 2], 3), ([0, 2, 3], 3)] };
         ground.refine(|t| Triangles::longest_side(t) > p.spacing() && p.mixed(t.map(|v| [v[0], v[2]])));

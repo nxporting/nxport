@@ -6,7 +6,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use dear_imgui_rs::Ui;
 
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 use super::document::{self, Document};
 use super::mod_changes::{self, Changes, EntryChange, FileChange, Kind, RailChange, What};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};

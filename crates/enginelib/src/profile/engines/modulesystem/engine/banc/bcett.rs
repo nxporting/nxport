@@ -2,7 +2,7 @@
 // the BYML as the game loads it, and baked for the game when staged: compressed with the dictionary the game reads map
 // files with, and the file's size put in the resource size table, so the game makes room for it.
 
-use super::byml::{self, Byml};
+use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 
@@ -27,8 +27,8 @@ pub fn scene_of(file: &str) -> Option<&str> {
 
 /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
 /// loads it (a mod's, else its own). The game's load is on its main thread.
-pub(super) fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
-    project.saved_source(staged, path).or_else(|| super::with(|b| b.file(game_path(path))).flatten())
+pub(crate) fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
+    project.saved_source(staged, path).or_else(|| crate::profile::engines::modulesystem::editor::with(|b| b.file(game_path(path))).flatten())
 }
 
 /// A map file (RomFS path) as an edit starts from it. On the game's main thread.
@@ -68,7 +68,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     let file = game_path(path);
     match STORAGE.get().unwrap_or(&Storage::Loose) {
         Storage::Loose => {
-            let dictionary = super::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
+            let dictionary = crate::profile::engines::modulesystem::editor::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
                 .flatten()
                 .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
             staged.set(format!("romfs/{file}.zs"), zs_dic::compress_with_dict(&source, &dictionary, zs_dic::LEVEL)?);

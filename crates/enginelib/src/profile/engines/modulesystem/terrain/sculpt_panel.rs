@@ -4,10 +4,10 @@
 // it back), Shift is the opposite brush, Ctrl flattens to the height under the press. Painting puts the material chosen on
 // the ground; Alt+click chooses the one under the cursor.
 
-use super::browse;
-use super::ground_palette::{self, GroundMaterial};
-use super::material_edit::dominant;
-use super::sculpt::{self, Brush, Falloff, Input, Mode, Output, Settings};
+use crate::profile::engines::modulesystem::editor::browse;
+use crate::profile::engines::modulesystem::terrain::ground_palette::{self, GroundMaterial};
+use crate::profile::engines::modulesystem::terrain::material_edit::dominant;
+use crate::profile::engines::modulesystem::terrain::sculpt::{self, Brush, Falloff, Input, Mode, Output, Settings};
 use dear_imgui_rs::{Key, MouseButton, Ui};
 
 /// The radius or the strength being dragged: what it was, and where the circle's centre is in the picture and its radius in
@@ -179,7 +179,7 @@ pub fn frame(ui: &Ui, picture: [f32; 4], hovered: bool) -> bool {
     let mut p = panel();
     let on = p.on;
     let [gx, gy, gw, gh] = picture;
-    let view = super::with(|b| b.view()).flatten();
+    let view = crate::profile::engines::modulesystem::editor::with(|b| b.view()).flatten();
     let io = ui.io();
     let (ctrl, shift) = (io.key_ctrl() || io.key_super(), io.key_shift());
     let mouse = io.mouse_pos();

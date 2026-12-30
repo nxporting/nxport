@@ -4,13 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::bcett::{self, Storage};
-use super::byml::{self, Byml};
+use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
+use crate::profile::libs::byaml::byml::{self, Byml};
 use super::document::{remove_entry, NOT_FIELDS};
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::Transform;
-use super::rails;
-use super::ui::byml_u64;
+use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::profile::libs::sead::archive_writer;
@@ -224,7 +223,7 @@ pub(super) fn other_half(file: &str) -> Option<String> {
 }
 
 fn hash_of(b: &Byml) -> Option<u64> {
-    b.get("Hash").and_then(byml_u64)
+    b.get("Hash").and_then(Byml::as_u64)
 }
 
 pub(super) fn actors(doc: &Byml) -> Vec<(u64, &Byml)> {
@@ -480,11 +479,11 @@ pub fn revert_entry(project: &Project, staged: &mut ModBuilder, change: &EntryCh
     match (&change.what, &change.before, &change.after) {
         (What::Moved, Some(before), Some(after)) => {
             let world = |e: &Byml| transform_of(e).in_world(placed);
-            let moved = [super::bphsc::Moved { hash: change.hash, entry: &entry, from: world(after), to: world(before) }];
-            super::bphsc::stage(&mut work, project, &moved)?;
+            let moved = [crate::profile::engines::modulesystem::engine::physics::bphsc::Moved { hash: change.hash, entry: &entry, from: world(after), to: world(before) }];
+            crate::profile::engines::modulesystem::engine::physics::bphsc::stage(&mut work, project, &moved)?;
         }
         (What::Added, ..) => {
-            super::bphsc::stage_changes(&mut work, project, &[super::bphsc::Removed { hash: change.hash, entry: &entry }], &[])?;
+            crate::profile::engines::modulesystem::engine::physics::bphsc::stage_changes(&mut work, project, &[crate::profile::engines::modulesystem::engine::physics::bphsc::Removed { hash: change.hash, entry: &entry }], &[])?;
         }
         _ => {}
     }

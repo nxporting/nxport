@@ -50,7 +50,7 @@ pub struct Viewer {
 pub static GAME_VIEWERS: Given<&'static [Viewer]> = Given::new();
 
 fn viewers() -> impl Iterator<Item = &'static Viewer> {
-    std::iter::once(&super::model_bind_view::VIEWER).chain(GAME_VIEWERS.get().copied().unwrap_or_default())
+    std::iter::once(&crate::profile::engines::modulesystem::engine::component::model_bind_view::VIEWER).chain(GAME_VIEWERS.get().copied().unwrap_or_default())
 }
 
 /// The components of `actor` there are views of.
@@ -74,7 +74,7 @@ fn read_names() {
     // SAFETY: the actor's own components, on the game's thread.
     let label = |c| {
         let own = unsafe { component::name(c) }?;
-        Some(match component::class(c).and_then(super::systems::english) {
+        Some(match component::class(c).and_then(crate::profile::engines::modulesystem::editor::systems::english) {
             Some(english) => format!("{english}  ({own})"),
             None => own,
         })

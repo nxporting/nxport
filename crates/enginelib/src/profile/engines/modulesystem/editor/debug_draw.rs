@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-use crate::profile::engines::modulesystem::editor::physics_draw;
-use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
+use crate::profile::engines::modulesystem::engine::physics::physics_draw;
+use crate::profile::engines::modulesystem::engine::banc::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::libs::agl::utl::dev_tools::{self as dev, DevTools};
 
@@ -389,7 +389,7 @@ fn refresh() {
 /// Whether there is something to draw in the layer named `layer`: in the world's, while primitive models are shown or an
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
-    let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty() || super::model_view::drawing());
+    let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || !RAILS.lock().unwrap().is_empty() || crate::profile::engines::modulesystem::engine::model::model_view::drawing());
     AT.get().is_some_and(|a| layer == a.world_layer) && (SHOW.load(Ordering::Relaxed) || editing)
 }
 
@@ -468,7 +468,7 @@ unsafe fn draw_axes(ctx: u64, camera: u64, projection: u64, pre_actor: u64, hash
 
 /// The bones of the actor whose model the editor shows, over everything, the selected one in the selection's colour.
 unsafe fn draw_bones(ctx: u64, camera: u64, projection: u64) {
-    use super::model_view;
+    use crate::profile::engines::modulesystem::engine::model::model_view;
     if !model_view::drawing() {
         return;
     }

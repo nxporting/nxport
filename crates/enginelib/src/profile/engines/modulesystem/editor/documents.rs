@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::libs::{msbt::Msbt, sead::archive_writer, texture_files::TextureFile};
 
-use super::byml::{self, Byml};
+use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// A file: the archive that holds it (a RomFS path without ".zs"; None: loose), and its path.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -247,7 +247,7 @@ pub fn ships_plain(project: &Project, path: &str) -> bool {
 /// main thread.
 fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
     if let Some(archive) = &key.archive {
-        let held = super::bcett::base(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
+        let held = crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
         return archive_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));
     }
     if ships_plain(project, &key.path) {
@@ -257,14 +257,14 @@ fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, St
         let at = crate::horizon::fs::romfs::romfs_path(&key.path);
         return std::fs::read(&at).map_err(|e| e.to_string());
     }
-    super::bcett::base(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
+    crate::profile::engines::modulesystem::engine::banc::bcett::base(staged, project, &key.path).ok_or_else(|| "the game does not load it".to_string())
 }
 
 /// Adds a changed file to `staged`, in its place. On the game's main thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project, change: &Change) -> Result<(), String> {
     let Key { archive, path } = &change.key;
     if super::assets::Kind::of(path) == super::assets::Kind::Map {
-        return super::bcett::stage(staged, project, path, &byml::parse(&change.bytes)?);
+        return crate::profile::engines::modulesystem::engine::banc::bcett::stage(staged, project, path, &byml::parse(&change.bytes)?);
     }
     super::asset_save::stage_bytes(staged, project, archive.as_deref(), path, change.bytes.clone())
 }

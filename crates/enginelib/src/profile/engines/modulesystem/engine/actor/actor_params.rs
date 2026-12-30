@@ -10,10 +10,10 @@ use dear_imgui_rs::Ui;
 
 use crate::profile::engines::modulesystem::ares::param_registry;
 
-use super::actor_pack::ActorPack;
-use super::byml::Byml;
-use super::physics_params::Physics;
-use super::ui::field_widget;
+use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
+use crate::profile::libs::byaml::byml::Byml;
+use crate::profile::engines::modulesystem::engine::physics::physics_params::Physics;
+use crate::profile::engines::modulesystem::editor::ui::field_widget;
 
 /// The changed files the game did not take at once: it has none of that name loaded, or its class reads itself.
 static NOT_LIVE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -34,7 +34,7 @@ impl ParamFile {
         if !param_registry::ParamFile::can_read_again() {
             return;
         }
-        let (reference, doc) = (format!("?{}", self.path), super::byml::write(doc));
+        let (reference, doc) = (format!("?{}", self.path), crate::profile::libs::byaml::byml::write(doc));
         crate::profile::game_thread::post(move || {
             let live = param_registry::ParamFile::open(&reference).is_some_and(|f| f.read_again(doc));
             let mut not_live = NOT_LIVE.lock().unwrap();
@@ -169,9 +169,9 @@ fn chain(ui: &Ui, files: &mut [ParamFile]) {
         let _id = ui.push_id(f.path.as_str());
         let label = format!("{}{}{}", if i == 0 { "" } else { "$parent: " }, f.path, if f.edited { " *" } else { "" });
         let Some(_open) = ui.tree_node_config(&label).default_open(i == 0).push() else { continue };
-        let packs = super::pack_catalog::with(|c| c.files.get(&f.path).map_or(0, Vec::len));
+        let packs = crate::profile::engines::modulesystem::ares::pack_catalog::with(|c| c.files.get(&f.path).map_or(0, Vec::len));
         if packs > 1 {
-            let reading = if super::pack_catalog::complete() { "" } else { " so far" };
+            let reading = if crate::profile::engines::modulesystem::ares::pack_catalog::complete() { "" } else { " so far" };
             ui.text_disabled(format!("In {packs} packs{reading}"));
             if ui.is_item_hovered() {
                 ui.tooltip_text("Other actor types' packs hold this file too. Save changes the copy in this actor type's pack.");

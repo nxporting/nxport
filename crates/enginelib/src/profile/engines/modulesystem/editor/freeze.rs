@@ -218,7 +218,7 @@ fn follow(actor: Actor) {
     if model_scene::MODEL_AT.get().is_none() {
         return;
     }
-    let (Some(p), Some(r), Some(model)) = (actor.position(), actor.rotation(), super::drawn_object::actor_model(actor.0)) else { return };
+    let (Some(p), Some(r), Some(model)) = (actor.position(), actor.rotation(), crate::profile::engines::modulesystem::engine::model::drawn_object::actor_model(actor.0)) else { return };
     let matrix = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
     model_scene::Model(model).request_update(&matrix);
 }

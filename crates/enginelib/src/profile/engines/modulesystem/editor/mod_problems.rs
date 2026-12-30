@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 use super::mod_changes::{actors, gyaml, other_half, rails_of};
-use super::{links, rails};
+use crate::profile::engines::modulesystem::engine::banc::links;
+use crate::profile::engines::modulesystem::engine::banc::rails;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {

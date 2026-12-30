@@ -179,17 +179,17 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         viewport_posture: 0x18,
     });
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::At {
+    crate::profile::engines::modulesystem::engine::model::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::engine::model::drawn_object::At {
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
         // The model component is [actor+0x208]+8 and its model its method +0xc8 (e.g. main+0x14b56f0); main+0x14b5704 walks
         // the model's units: min(+0x28, u16 +0x288) entries of 0x40 bytes from [+0x30].
-        actor_model: crate::profile::engines::modulesystem::editor::drawn_object::ActorModel {
+        actor_model: crate::profile::engines::modulesystem::engine::model::drawn_object::ActorModel {
             components: 0x208,
             component: 0x8,
             method: 0xc8,
-            units: crate::profile::engines::modulesystem::editor::drawn_object::Units { count: 0x28, cap: 0x288, list: 0x30, stride: 0x40 },
+            units: crate::profile::engines::modulesystem::engine::model::drawn_object::Units { count: 0x28, cap: 0x288, list: 0x30, stride: 0x40 },
         },
         model: (0x5727f68, 0x36bf13c),
         copies: None,
@@ -312,7 +312,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         kinds: &[(0, "Hair"), (1, "Main"), (2, "Sub"), (3, "Special"), (4, "Head"), (5, "Clothes"), (6, "Shoes"), (8, "Bottom"), (17, "Eyebrow")],
         asked: &[4, 5, 6],
     });
-    crate::profile::engines::modulesystem::editor::component_view::GAME_VIEWERS.give(&super::gear_holder::VIEWERS);
+    crate::profile::engines::modulesystem::engine::component::component_view::GAME_VIEWERS.give(&super::gear_holder::VIEWERS);
     // The scene's interrupts as the versus replay pause menu asks for DebugReset (main+0x30a1b70..0x30a1bac).
     super::sequence_interrupt::AT.give(super::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
     crate::profile::engines::modulesystem::editor::reset::RESET.give(super::sequence_interrupt::debug_reset);
@@ -462,7 +462,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         tags: Some("RSDB/Tag.Product.100.rstbl.byml"),
     });
     // The editor's stand-in shapes for model-less actors: the game's locator table (no primitive models named here).
-    crate::profile::engines::modulesystem::editor::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
+    crate::profile::engines::modulesystem::engine::banc::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
     // agl's DevTools and sead::GraphicsContext as TotK 1.1.2's (the same constructor and apply; beginDrawImm takes agl's
     // draw_imm program at index 58 of its shader table, TotK's 60); the editor's debug drawing into the world layer "Main".
     #[cfg(nx_runtime)]
@@ -554,12 +554,12 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             primitive: 0xc,
         });
         // Phive's draw-shape thread (main+0x3b0dddc) builds at level of detail 1.
-        crate::profile::engines::modulesystem::editor::physics_draw::install(
-            crate::profile::engines::modulesystem::editor::physics_draw::At {
+        crate::profile::engines::modulesystem::engine::physics::physics_draw::install(
+            crate::profile::engines::modulesystem::engine::physics::physics_draw::At {
                 level_of_detail: 1,
                 // By PhiveConfig's LayerEntityCollection. Its sensors have no layers of their own.
                 roles: &[(
-                    crate::profile::engines::modulesystem::editor::physics_draw::Kind::Character,
+                    crate::profile::engines::modulesystem::engine::physics::physics_draw::Kind::Character,
                     crate::profile::libs::phive::config::Layers::Entity,
                     &["SplPlayer", "MissionEnemy", "SplCoopEnemy"],
                 )],
@@ -715,7 +715,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     crate::profile::libs::nn_ui2d::screen_shape::EDGES.give(super::enhancements::hud::EDGES);
     crate::profile::libs::nn_ui2d::screen_shape::install(base, mem_space, &crate::profile::libs::nn_ui2d::screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
-    crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
+    crate::profile::engines::modulesystem::engine::banc::bcett::STORAGE.give(crate::profile::engines::modulesystem::engine::banc::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
     // after an inline check of its type (main+0x30260a4).
     #[cfg(nx_runtime)]

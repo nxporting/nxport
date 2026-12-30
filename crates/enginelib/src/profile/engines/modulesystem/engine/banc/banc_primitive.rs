@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::profile::engines::modulesystem::editor::actor_pack::ActorPack;
-use crate::profile::engines::modulesystem::editor::byml::Byml;
+use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
+use crate::profile::libs::byaml::byml::Byml;
 
 pub type Vec3 = [f32; 3];
 

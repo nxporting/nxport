@@ -8,10 +8,10 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::Transform;
-use super::bcett;
-use super::byml::Byml;
-use super::links::{self, Area, Kind};
-use super::rails;
+use crate::profile::engines::modulesystem::engine::banc::bcett;
+use crate::profile::libs::byaml::byml::Byml;
+use crate::profile::engines::modulesystem::engine::banc::links::{self, Area, Kind};
+use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 
 /// A map entry the editor has shown: where it was then, where the mod has it, and where it is now.
@@ -752,7 +752,7 @@ impl Document {
         }
         if let Some(r) = self.rails.get_mut(file) {
             // Rails whose points moved: moved in the game's loaded rails too, which their users read next.
-            let mgr = super::super::engine::banc::rail_mgr::RailMgr::instance();
+            let mgr = crate::profile::engines::modulesystem::engine::banc::rail_mgr::RailMgr::instance();
             for rail in to.iter().filter(|t| !r.now.contains(t) && !(r.now.is_empty() && r.saved.contains(t))) {
                 if let (Some(mgr), Some(hash), Some(places)) = (mgr, rails::hash(rail), rails::places(rail)) {
                     if let Err(e) = mgr.set_points(hash, &places) {
@@ -892,15 +892,15 @@ impl Document {
             bcett::stage(staged, project, &path, &doc)?;
         }
         // Their collision where it is now, in their sections' static compound files.
-        let moved: Vec<super::bphsc::Moved> = self
+        let moved: Vec<crate::profile::engines::modulesystem::engine::physics::bphsc::Moved> = self
             .items
             .iter()
             .filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now && i.now != i.saved)
-            .filter_map(|(&hash, i)| Some(super::bphsc::Moved { hash, entry: i.entry.as_ref()?, from: i.saved, to: i.now }))
+            .filter_map(|(&hash, i)| Some(crate::profile::engines::modulesystem::engine::physics::bphsc::Moved { hash, entry: i.entry.as_ref()?, from: i.saved, to: i.now }))
             .collect();
-        super::bphsc::stage(staged, project, &moved)?;
+        crate::profile::engines::modulesystem::engine::physics::bphsc::stage(staged, project, &moved)?;
         self.stage_baked(staged, project)?;
-        super::sculpt::stage(staged, project)?;
+        crate::profile::engines::modulesystem::terrain::sculpt::stage(staged, project)?;
         Ok(())
     }
 
@@ -912,11 +912,11 @@ impl Document {
     /// Entries removed or added since the last save, in the section collision files that bake the objects of the types the game
     /// draws only: removed ones lose their collision, added ones (copies of an entry with it, or of the same actor type) get it.
     fn stage_baked(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
-        let removed: Vec<super::bphsc::Removed> = self
+        let removed: Vec<crate::profile::engines::modulesystem::engine::physics::bphsc::Removed> = self
             .items
             .iter()
             .filter(|(_, i)| i.exists_saved && !i.exists_now)
-            .filter_map(|(&hash, i)| Some(super::bphsc::Removed { hash, entry: i.entry.as_ref()? }))
+            .filter_map(|(&hash, i)| Some(crate::profile::engines::modulesystem::engine::physics::bphsc::Removed { hash, entry: i.entry.as_ref()? }))
             .collect();
         let mut added = Vec::new();
         for (&hash, i) in self.items.iter().filter(|(_, i)| !i.exists_saved && i.exists_now) {
@@ -935,11 +935,11 @@ impl Document {
                 }
             }
             if !templates.is_empty() {
-                added.push(super::bphsc::Added { hash, entry, templates, to: i.now, second_hash: i.new_type.as_ref().map(|_| 0) });
+                added.push(crate::profile::engines::modulesystem::engine::physics::bphsc::Added { hash, entry, templates, to: i.now, second_hash: i.new_type.as_ref().map(|_| 0) });
             }
         }
         // Those without collision made keep the bodies made for them at load.
-        super::bphsc::stage_changes(staged, project, &removed, &added).map(drop)
+        crate::profile::engines::modulesystem::engine::physics::bphsc::stage_changes(staged, project, &removed, &added).map(drop)
     }
 
     /// Whether something changed since the last call, but for a drag that goes on.
@@ -1070,7 +1070,7 @@ impl Item {
     }
 
     fn unpack(b: &Byml, project: &Project) -> Option<(u64, Item)> {
-        let hash = |key| b.get(key).and_then(super::ui::byml_u64);
+        let hash = |key| b.get(key).and_then(Byml::as_u64);
         let place = |key| b.get(key).and_then(unpack_transform);
         let flag = |key| b.get(key).map(|v| matches!(v, Byml::Bool(true)));
         let dict = |key| b.get(key).and_then(Byml::as_dict).cloned();
@@ -1142,7 +1142,7 @@ fn find(doc: &mut Byml, hash: u64) -> Option<&mut BTreeMap<String, Byml>> {
     let Byml::Dict(root) = doc else { return None };
     let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return None };
     actors.iter_mut().find_map(|a| match a {
-        Byml::Dict(d) if d.get("Hash").and_then(super::ui::byml_u64) == Some(hash) => Some(d),
+        Byml::Dict(d) if d.get("Hash").and_then(Byml::as_u64) == Some(hash) => Some(d),
         _ => None,
     })
 }
@@ -1294,7 +1294,7 @@ pub(super) fn remove_entry(doc: &mut Byml, hash: u64) {
         match value {
             // Entries refer to it from inside (their links); only its own entry goes.
             Byml::Array(actors) if key == "Actors" => {
-                actors.retain(|a| a.get("Hash").and_then(super::ui::byml_u64) != Some(hash));
+                actors.retain(|a| a.get("Hash").and_then(Byml::as_u64) != Some(hash));
                 for actor in actors {
                     drop_references(actor, hash);
                 }
@@ -1403,8 +1403,8 @@ mod tests {
         d.remove(8);
         assert!(d.take_touched() && !d.take_touched());
 
-        let file = super::super::byml::write(&d.pack());
-        let packed = super::super::byml::parse(&file).unwrap();
+        let file = crate::profile::libs::byaml::byml::write(&d.pack());
+        let packed = crate::profile::libs::byaml::byml::parse(&file).unwrap();
         let project = Project { romfs: Default::default(), dir: None };
         let mut again = Document::default();
         assert_eq!(again.unpack(&packed, &project), 3);
@@ -1632,7 +1632,7 @@ mod tests {
         d.undo();
 
         // Kept by the journal, and taken in again.
-        let packed = super::super::byml::parse(&super::super::byml::write(&d.pack())).unwrap();
+        let packed = crate::profile::libs::byaml::byml::parse(&crate::profile::libs::byaml::byml::write(&d.pack())).unwrap();
         let mut again = Document::default();
         assert_eq!(again.unpack(&packed, &Project { romfs: Default::default(), dir: None }), 1);
         assert_eq!(again.rails(file), d.rails(file));
@@ -1667,7 +1667,7 @@ mod tests {
     }
 
     fn hash_of(entry: &Byml) -> u64 {
-        entry.get("Hash").and_then(crate::profile::engines::modulesystem::editor::ui::byml_u64).unwrap()
+        entry.get("Hash").and_then(Byml::as_u64).unwrap()
     }
 
 }

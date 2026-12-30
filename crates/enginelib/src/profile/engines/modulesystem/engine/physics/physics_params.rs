@@ -3,8 +3,8 @@
 
 use dear_imgui_rs::Ui;
 
-use super::actor_pack::ActorPack;
-use super::byml::Byml;
+use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
+use crate::profile::libs::byaml::byml::Byml;
 
 /// A body or sensor of a controller set.
 struct Body {

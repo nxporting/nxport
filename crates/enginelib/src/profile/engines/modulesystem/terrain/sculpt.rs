@@ -3,9 +3,9 @@
 // the brush to the loaded tiles' heights (height_edit) or materials (material_edit) along the stroke, and keeps what each stroke overwrote to undo it.
 // What it is doing is shared with the panel in INPUT and OUTPUT; the edited tiles are saved into the mod with the rest.
 
-use super::ground_collision::GroundCollision;
-use super::height_edit::{HeightEdit, Heights, Under, Undo};
-use super::material_edit::{self, MaterialEdit, MaterialKind, MaterialUndo};
+use crate::profile::engines::modulesystem::terrain::ground_collision::GroundCollision;
+use crate::profile::engines::modulesystem::terrain::height_edit::{HeightEdit, Heights, Under, Undo};
+use crate::profile::engines::modulesystem::terrain::material_edit::{self, MaterialEdit, MaterialKind, MaterialUndo};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::engines::modulesystem::terrain::tile_tree::TileTree;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -122,8 +122,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
     let mut game = game();
     if game.edit.tiles().next().is_some() || game.paint.tiles().next().is_some() {
         let game = &mut *game;
-        super::height_save::stage(staged, project, &game.edit)?;
-        super::material_save::stage(staged, project, &game.paint)?;
+        crate::profile::engines::modulesystem::terrain::height_save::stage(staged, project, &game.edit)?;
+        crate::profile::engines::modulesystem::terrain::material_save::stage(staged, project, &game.paint)?;
         game.collision.stage(staged, project, &game.edit, &game.paint)?;
         game.edit.staged();
         game.paint.staged();
@@ -400,7 +400,7 @@ pub fn step() {
         }
         let heights = Heights::new(&tree).ok_or("the terrain's height range could not be read")?;
         if let Some((eye, way)) = input.ray {
-            let far = super::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
+            let far = crate::profile::engines::modulesystem::editor::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
             out.ground = ground_under(&heights, tree.range().map_or(f32::MAX, |r| r.1), eye, way, far);
         }
         let s = input.settings;
@@ -413,7 +413,7 @@ pub fn step() {
         }
         out.texel = None;
         if s.mode == Mode::Paint {
-            super::ground_palette::load(&crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?)?;
+            crate::profile::engines::modulesystem::terrain::ground_palette::load(&crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?)?;
             if let Some(under) = out.ground.and_then(|c| Under::find::<MaterialKind>(&tree, c[0], c[2])) {
                 out.texel = Some(under.texel());
                 let of = Some((under.at(), g.paint.edits()));

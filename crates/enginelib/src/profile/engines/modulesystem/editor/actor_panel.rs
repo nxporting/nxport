@@ -5,10 +5,10 @@
 use crate::profile::libs::sead::transform;
 use dear_imgui_rs::Ui;
 
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 use super::document::{Document, Parameters};
-use super::links::{self, Kind};
-use super::rails;
+use crate::profile::engines::modulesystem::engine::banc::links::{self, Kind};
+use crate::profile::engines::modulesystem::engine::banc::rails;
 use super::ui::field_widget;
 use crate::horizon::fs::mod_writer::Project;
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
@@ -274,7 +274,7 @@ fn logic_section(ui: &Ui, doc: &Document, hash: u64) -> Option<u64> {
             if let Some(_open) = open {
                 for graph in &graphs {
                     if ui.small_button(format!("Open graph###graph{graph}")) {
-                        super::ai_graph::open(graph);
+                        crate::profile::engines::modulesystem::engine::ai::ai_graph::open(graph);
                     }
                     if ui.is_item_hovered() {
                         ui.tooltip_text(graph);
@@ -488,9 +488,9 @@ fn runtime(ui: &Ui, actor: u64) {
 /// The actor's components the editor knows, with their fields (shown, not edited yet), and the actors whose components
 /// hold it or are held by it (a phone whose ModelBind names its owner); a click on one the game spawned selects it.
 fn components(ui: &Ui, actor: u64) -> Option<u64> {
-    use super::component_view::Value;
-    super::model_panel::section(ui, actor);
-    let names = super::component_view::names(actor);
+    use crate::profile::engines::modulesystem::engine::component::component_view::Value;
+    crate::profile::engines::modulesystem::engine::model::model_panel::section(ui, actor);
+    let names = crate::profile::engines::modulesystem::engine::component::component_view::names(actor);
     if !names.is_empty() {
         ui.separator();
         if let Some(_open) = ui.tree_node(format!("Components ({})###components", names.len())) {
@@ -502,7 +502,7 @@ fn components(ui: &Ui, actor: u64) -> Option<u64> {
             }
         }
     }
-    for view in super::component_view::views(actor) {
+    for view in crate::profile::engines::modulesystem::engine::component::component_view::views(actor) {
         ui.separator();
         ui.text(view.component);
         for f in &view.fields {
@@ -523,7 +523,7 @@ fn components(ui: &Ui, actor: u64) -> Option<u64> {
             }
         }
     }
-    let bound = super::component_view::bound_to(actor);
+    let bound = crate::profile::engines::modulesystem::engine::component::component_view::bound_to(actor);
     if bound.is_empty() {
         return None;
     }

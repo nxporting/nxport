@@ -3,13 +3,13 @@
 
 use dear_imgui_rs::Ui;
 
-use super::model_view::{self, Model};
+use crate::profile::engines::modulesystem::engine::model::model_view::{self, Model};
 use crate::profile::engines::modulesystem::engine::model::unit::{self as model_unit, Bone, Unit};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 
 /// The model section for a live actor: its own units, then the gear it wears (the actors its components hold).
 pub fn section(ui: &Ui, actor: u64) {
-    let gear: Vec<u64> = super::component_view::views(actor).into_iter().flat_map(|v| v.holds).filter(|&g| g != actor).collect();
+    let gear: Vec<u64> = crate::profile::engines::modulesystem::engine::component::component_view::views(actor).into_iter().flat_map(|v| v.holds).filter(|&g| g != actor).collect();
     model_view::want(actor);
     let own = model_view::model(actor).filter(|m| !m.units.is_empty());
     for &g in &gear {

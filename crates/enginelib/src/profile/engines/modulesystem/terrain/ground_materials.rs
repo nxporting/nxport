@@ -4,7 +4,7 @@
 // was there gets the entry the game itself uses for that material; ground that has the same one as before, or none painted, has
 // the tag the game shipped it with.
 
-use super::mesh_refine::Triangles;
+use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
 pub use crate::profile::libs::hknp::mesh_shape_file::Entry;
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp::mesh_shape_file::materials;

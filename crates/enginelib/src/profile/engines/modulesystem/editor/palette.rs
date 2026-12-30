@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
-use super::actor_types::Type;
+use crate::profile::engines::modulesystem::engine::actor::actor_types::Type;
 use super::browse;
 use super::document::Document;
 use super::objects::View;
@@ -53,7 +53,7 @@ const GHOST: [f32; 3] = [1.0, 0.7, 0.2];
 impl Panel {
     pub fn draw(&mut self, ui: &Ui, document: &mut Document, project: &Project, game: &Game) {
         self.take_answer(document, project);
-        let Some(types) = super::actor_types::get() else {
+        let Some(types) = crate::profile::engines::modulesystem::engine::actor::actor_types::get() else {
             ui.text_disabled("Reading the actor table...");
             return;
         };
@@ -107,7 +107,7 @@ impl Panel {
                 &|i| chosen.as_deref() == Some(shown[i]),
                 &mut |ui, i, card| {
                     let name = shown[i];
-                    match super::actor_icon::get(name) {
+                    match crate::profile::engines::modulesystem::engine::actor::actor_icon::get(name) {
                         Some(icon) => {
                             let min = card.min;
                             let at = [min[0] + (card.size[0] - card.icon) / 2.0, min[1]];
@@ -144,7 +144,7 @@ impl Panel {
         }
         if !ui.is_mouse_down(dear_imgui_rs::MouseButton::Left) {
             self.dragging = None;
-            super::world_ray::forget_probe();
+            crate::profile::engines::modulesystem::engine::physics::world_ray::forget_probe();
         }
         if let Some(name) = self.dragging.clone().filter(|_| game.drag_over) {
             self.ghost(ui, game, &name);
@@ -172,14 +172,14 @@ impl Panel {
         let [x, y, w, h] = crate::host::workspace::picture_rect(game.area);
         let view = super::with(|b| b.view()).flatten()?;
         let mouse = ui.io().mouse_pos();
-        Some((view, super::world_ray::through_point(&view, [mouse[0] - x, mouse[1] - y], [w, h])))
+        Some((view, crate::profile::engines::modulesystem::engine::physics::world_ray::through_point(&view, [mouse[0] - x, mouse[1] - y], [w, h])))
     }
 
     /// Marks where the dragged type would go: the world point under the cursor, asked of the game every frame.
     fn ghost(&self, ui: &Ui, game: &Game, name: &str) {
         let Some((view, way)) = self.ray_under_cursor(ui, game) else { return };
-        super::world_ray::probe(view, way);
-        let Some(hit) = super::world_ray::probed() else { return };
+        crate::profile::engines::modulesystem::engine::physics::world_ray::probe(view, way);
+        let Some(hit) = crate::profile::engines::modulesystem::engine::physics::world_ray::probed() else { return };
         let [x, y, w, h] = crate::host::workspace::picture_rect(game.area);
         let Some(p) = view.project(hit, [w, h]).map(|p| [p[0] + x, p[1] + y]) else { return };
         let draw = ui.get_foreground_draw_list();

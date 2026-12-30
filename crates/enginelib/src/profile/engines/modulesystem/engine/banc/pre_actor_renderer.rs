@@ -86,7 +86,7 @@ pub fn spheres(pre_actor: u64) -> Vec<([f32; 3], f32)> {
         let radius = size * t.scale.into_iter().fold(0.0, f32::max);
         (radius.is_finite() && radius > 0.0 && center.iter().all(|v| v.is_finite())).then_some((center, radius))
     };
-    crate::profile::engines::modulesystem::editor::drawn_object::units(pre_actor).filter_map(of).collect()
+    crate::profile::engines::modulesystem::engine::model::drawn_object::units(pre_actor).filter_map(of).collect()
 }
 
 /// Every PreActor drawn from `unit`'s slot with it as its model (a type's model is shared by all its PreActors).

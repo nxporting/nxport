@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use dear_imgui_rs::Ui;
 
-use super::node_graph::{self, GLink, GNode, Graph, Tone};
+use crate::profile::engines::modulesystem::editor::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
 use crate::profile::engines::modulesystem::engine::event::event_setting::{self, Setting};
 use crate::profile::libs::evfl::{self, Flowchart, Kind};

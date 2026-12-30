@@ -3,7 +3,7 @@
 // link. The editor shows the slots and the actors they hold. TotK 1.1.2.
 
 use crate::guest::memory::read_u64;
-use crate::profile::engines::modulesystem::editor::component_view::{Field, Value, View, Viewer};
+use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
 use crate::profile::given::in_main;
 

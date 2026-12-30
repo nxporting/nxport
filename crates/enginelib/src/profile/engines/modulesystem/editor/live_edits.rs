@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
-use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
+use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::engines::modulesystem::editor::freeze;
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
@@ -93,7 +93,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     }
     crate::profile::game_thread::each_frame(update);
     crate::profile::game_thread::between_frames(carry_collision);
-    crate::profile::game_thread::between_frames(super::nav_obstacles::update);
+    crate::profile::game_thread::between_frames(crate::profile::engines::modulesystem::engine::physics::nav_obstacles::update);
 }
 
 /// A loaded section (its set, and where its file is in memory) whose collision the entry `hash` was carried in.

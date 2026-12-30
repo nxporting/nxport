@@ -1,7 +1,7 @@
 // The engine's ModelBind as the editor shows it: what it is bound to and how, by ModelBindParam's names, changed through
 // the game's bind and unbind (a bind starts from the param's defaults and takes the request's values over them).
 
-use super::component_view::{Field, Value, View, Viewer};
+use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::component::model_bind::{self, Bind, BIND_TYPES};
 
 pub static VIEWER: Viewer = Viewer { view, set };

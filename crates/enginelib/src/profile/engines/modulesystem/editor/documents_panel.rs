@@ -10,7 +10,7 @@ use crate::host::workspace::images;
 use crate::profile::libs::{msbt::{self, Msbt}, png_file, texture_files::TextureFile};
 use crate::settings::edit::take_path;
 
-use super::byml::Byml;
+use crate::profile::libs::byaml::byml::Byml;
 use super::documents::{Content, Document, Documents, Form, Key};
 use super::ui::dynamic_widget;
 
@@ -58,12 +58,12 @@ impl Links {
         if !text.contains('/') || !text.contains('.') {
             return None;
         }
-        let now = super::pack_catalog::generation();
+        let now = crate::profile::engines::modulesystem::ares::pack_catalog::generation();
         if self.generation != now {
             self.generation = now;
             self.known.clear();
         }
-        self.known.entry(text.to_string()).or_insert_with(|| find(&super::actor_pack::file_by_text(text))).clone()
+        self.known.entry(text.to_string()).or_insert_with(|| find(&crate::profile::engines::modulesystem::engine::actor::actor_pack::file_by_text(text))).clone()
     }
 }
 
@@ -72,7 +72,7 @@ pub fn find(path: &str) -> Option<Key> {
     let path = path.strip_suffix(".zs").unwrap_or(path);
     let at = crate::horizon::fs::romfs::romfs_path(path);
     let loose = at.is_file() || std::path::Path::new(&format!("{}.zs", at.display())).is_file();
-    let archive = if loose { None } else { Some(super::pack_catalog::pack_of(path)?) };
+    let archive = if loose { None } else { Some(crate::profile::engines::modulesystem::ares::pack_catalog::pack_of(path)?) };
     Some(Key { archive, path: path.to_string() })
 }
 
@@ -131,7 +131,7 @@ impl Panel {
         if let Some(archive) = &d.key.archive {
             ui.text_disabled(format!("in {archive}"));
         }
-        let packs = super::pack_catalog::with(|c| c.files.get(&d.key.path).map(|p| p.iter().map(|&i| c.packs[i as usize].clone()).collect::<Vec<_>>())).unwrap_or_default();
+        let packs = crate::profile::engines::modulesystem::ares::pack_catalog::with(|c| c.files.get(&d.key.path).map(|p| p.iter().map(|&i| c.packs[i as usize].clone()).collect::<Vec<_>>())).unwrap_or_default();
         if d.key.archive.as_ref().is_some_and(|a| packs.contains(a)) && packs.len() > 1 {
             ui.same_line();
             ui.text_disabled(format!("and {} other packs", packs.len() - 1));

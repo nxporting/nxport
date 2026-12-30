@@ -49,3 +49,5 @@ pub struct At {
 }
 
 pub static AT: Given<At> = Given::new();
+pub mod component_view;
+pub mod model_bind_view;

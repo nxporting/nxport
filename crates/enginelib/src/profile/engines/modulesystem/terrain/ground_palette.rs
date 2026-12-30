@@ -2,7 +2,7 @@
 // with the name the game's grass setting of the same index gives its texture, its average colour, and a picture of the layer
 // of the ground's texture array it is drawn from (decoded on a worker thread, handed to the workspace's image store).
 
-use super::byml;
+use crate::profile::libs::byaml::byml;
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
 use std::io::{Read, Seek, SeekFrom};
@@ -68,7 +68,7 @@ fn srgb(c: f32) -> f32 {
 /// The texture's name in the grass setting of material `id`; the last materials of a table have none.
 fn name_of(id: u8) -> Option<String> {
     let path = format!("Grass/ResTeraMatItem/TeraMat{id:03}.game__grass__ResTeraMatItem.bgyml");
-    let file = super::with(|b| b.file_in_archive("Pack/Grass.pack", &path)).flatten()?;
+    let file = crate::profile::engines::modulesystem::editor::with(|b| b.file_in_archive("Pack/Grass.pack", &path)).flatten()?;
     byml::parse(&file).ok()?.get("TexName")?.as_str().map(str::to_string)
 }
 

@@ -107,7 +107,7 @@ impl Kind for HeightKind {
     }
 
     fn file_of(place: &Place) -> Option<Vec<u8>> {
-        super::height_save::loaded_file("hght", place)
+        crate::profile::engines::modulesystem::terrain::height_save::loaded_file("hght", place)
     }
 
     fn refresh(tree: &TileTree, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
@@ -167,8 +167,8 @@ impl<'a> Heights<'a> {
 
 /// An edited tile: its texels as they should be, whatever the game has loaded.
 pub struct Edited<T> {
-    pub(super) grid: Grid,
-    pub(super) texels: Vec<T>,
+    pub(crate) grid: Grid,
+    pub(crate) texels: Vec<T>,
     /// What the game's file of the tile holds, and what the mod's do: what the tile has when the game loads it again. With
     /// each, a texel that tells it from `texels` (none where they are the same).
     files: Vec<(Vec<T>, Option<usize>)>,
@@ -363,10 +363,10 @@ fn write_texels<T: Texel>(tree: &TileTree, tile: &Tile, view: &View, at: impl It
 /// Where a tile's texels are in the world: its centre and side, and the texels it covers, with the border on each side.
 #[derive(Clone, Copy)]
 pub struct Grid {
-    pub(super) center: [f32; 2],
-    pub(super) size: f32,
-    pub(super) inner: u32,
-    pub(super) border: u32,
+    pub(crate) center: [f32; 2],
+    pub(crate) size: f32,
+    pub(crate) inner: u32,
+    pub(crate) border: u32,
 }
 
 impl Grid {
@@ -375,29 +375,29 @@ impl Grid {
     }
 
     /// The texels to a side.
-    pub(super) fn side(&self) -> u32 {
+    pub(crate) fn side(&self) -> u32 {
         self.inner + 2 * self.border
     }
 
-    pub(super) fn spacing(&self) -> f32 {
+    pub(crate) fn spacing(&self) -> f32 {
         self.size / self.inner as f32
     }
 
     /// x and z of the point the texel at (column, row) holds.
-    pub(super) fn position(&self, col: u32, row: u32) -> [f32; 2] {
+    pub(crate) fn position(&self, col: u32, row: u32) -> [f32; 2] {
         let from = |center: f32, i: u32| center - self.size * 0.5 + (i as f32 - self.border as f32) * self.spacing();
         [from(self.center[0], col), from(self.center[1], row)]
     }
 
     /// The column and row of the texel nearest to the point.
-    pub(super) fn nearest(&self, x: f32, z: f32) -> (u32, u32) {
+    pub(crate) fn nearest(&self, x: f32, z: f32) -> (u32, u32) {
         let [x0, z0] = self.position(0, 0);
         let of = |at: f32, from: f32| ((at - from) / self.spacing()).round().clamp(0.0, (self.side() - 1) as f32) as u32;
         (of(x, x0), of(z, z0))
     }
 
     /// The texels that can be in the rectangle: the first column and row, and those after the last.
-    pub(super) fn texels_in(&self, area: [f32; 4]) -> [[u32; 2]; 2] {
+    pub(crate) fn texels_in(&self, area: [f32; 4]) -> [[u32; 2]; 2] {
         let origin = self.position(0, 0);
         let of = |at: f32, from: f32| (at - from) / self.spacing();
         let end = |at: f32, from: f32| ((of(at, from).ceil() + 1.0).max(0.0) as u32).min(self.side());
@@ -408,7 +408,7 @@ impl Grid {
     }
 
     /// Whether some texel, the border's too, is in the rectangle.
-    pub(super) fn meets(&self, area: [f32; 4]) -> bool {
+    pub(crate) fn meets(&self, area: [f32; 4]) -> bool {
         let reach = self.size * 0.5 + self.border as f32 * self.spacing();
         (0..2).all(|k| self.center[k] - reach <= area[k + 2] && area[k] <= self.center[k] + reach)
     }
@@ -421,7 +421,7 @@ impl Grid {
 
     /// The texels in the rectangle that `new(x, z, now)` changes (which one, what it was, what it becomes), of a tile whose
     /// texels `texel` gives. An error `new` gives stops it.
-    pub(super) fn changes_with<T: Texel>(
+    pub(crate) fn changes_with<T: Texel>(
         &self,
         area: [f32; 4],
         texel: impl Fn(u32, u32) -> T,

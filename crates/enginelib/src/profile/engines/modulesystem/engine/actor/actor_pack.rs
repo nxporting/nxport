@@ -4,7 +4,7 @@
 
 use crate::profile::engines::modulesystem::ares::param_registry::ParamFile;
 use crate::profile::engines::modulesystem::ares::Handle;
-use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
+use crate::profile::libs::byaml::byml::{self, Byml};
 
 /// An actor type's pack, loaded (on the game's main thread).
 pub struct ActorPack {
@@ -13,7 +13,7 @@ pub struct ActorPack {
 }
 
 /// A reference ("?Component/X.bgyml" or "Work/Component/X.gyml") as the path of the binary file in a pack, by its text.
-pub(super) fn file_by_text(reference: &str) -> String {
+pub(crate) fn file_by_text(reference: &str) -> String {
     let r = reference.trim_start_matches('?');
     let r = r.strip_prefix("Work/").unwrap_or(r);
     match r.strip_suffix(".gyml") {

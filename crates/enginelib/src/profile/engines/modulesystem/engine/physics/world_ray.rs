@@ -1,7 +1,7 @@
 // The world ray: where a ray from the camera meets the game's collision, found by Havok's own castRay on Phive's first
 // world (its bodies; sensors are not solid), cast as the game casts its rays. The editor places new entries with it.
 
-use super::objects::View;
+use crate::profile::engines::modulesystem::editor::objects::View;
 use crate::profile::libs::hknp::world::RayHit;
 use crate::profile::libs::phive::system::PhiveSystem;
 
@@ -19,7 +19,7 @@ pub fn cast(eye: [f32; 3], way: [f32; 3], range: f32) -> Result<Option<RayHit>, 
 
 /// Where the ray from the view's eye along `way` meets collision, within the camera's far plane.
 pub fn along(view: &View, way: [f32; 3]) -> Result<RayHit, String> {
-    let (_, far) = super::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?;
+    let (_, far) = crate::profile::engines::modulesystem::editor::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?;
     cast(view.eye, way, far)?.ok_or_else(|| "The ray meets no collision.".to_string())
 }
 

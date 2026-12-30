@@ -6,8 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use super::byml::Byml;
-use super::links::Kind;
+use crate::profile::libs::byaml::byml::Byml;
+use crate::profile::engines::modulesystem::engine::banc::links::Kind;
 
 /// The field of a map entry that names its rails, and the map file's section of rails.
 pub const FIELD: &str = "Rails";
@@ -16,7 +16,7 @@ pub type Vec3 = [f32; 3];
 
 /// The rail's hash.
 pub fn hash(rail: &Byml) -> Option<u64> {
-    rail.get("Hash").and_then(super::ui::byml_u64)
+    rail.get("Hash").and_then(Byml::as_u64)
 }
 
 pub fn points(rail: &Byml) -> &[Byml] {
@@ -170,7 +170,7 @@ fn renumber(rails: &mut [Byml], of: u64, to: impl Fn(usize) -> Option<usize>) {
             let Byml::Dict(p) = point else { continue };
             let Some(Byml::Array(joins)) = p.get_mut("Connections") else { continue };
             joins.retain_mut(|c| {
-                let names = c.get("RailHash").and_then(super::ui::byml_u64) == Some(of);
+                let names = c.get("RailHash").and_then(Byml::as_u64) == Some(of);
                 let Some(index) = c.get("RailPointIndex").and_then(index).filter(|_| names) else { return true };
                 match to(index) {
                     Some(k) => {
@@ -239,7 +239,7 @@ mod tests {
             .and_then(Byml::as_array)
             .unwrap_or_default()
             .iter()
-            .map(|c| (c.get("RailHash").and_then(super::super::ui::byml_u64).unwrap(), c.get("RailPointIndex").and_then(index).unwrap()))
+            .map(|c| (c.get("RailHash").and_then(Byml::as_u64).unwrap(), c.get("RailPointIndex").and_then(index).unwrap()))
             .collect()
     }
 

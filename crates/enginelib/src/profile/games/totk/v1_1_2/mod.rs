@@ -193,16 +193,16 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         call: 0x9529fc,
     });
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::editor::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::editor::drawn_object::At {
+    crate::profile::engines::modulesystem::engine::model::drawn_object::install(base, mem_space, crate::profile::engines::modulesystem::engine::model::drawn_object::At {
         drawn_unit: 0x8,
         context_buffer: 0x20,
         buffer_nvn: 0xb8,
         // main+0x6883c0 walks a model's units so: min(+0x10, u16 +0x248) entries of 0x38 bytes from [+0x18].
-        actor_model: crate::profile::engines::modulesystem::editor::drawn_object::ActorModel {
+        actor_model: crate::profile::engines::modulesystem::engine::model::drawn_object::ActorModel {
             components: 0x228,
             component: 0x8,
             method: 0xe8,
-            units: crate::profile::engines::modulesystem::editor::drawn_object::Units { count: 0x10, cap: 0x248, list: 0x18, stride: 0x38 },
+            units: crate::profile::engines::modulesystem::engine::model::drawn_object::Units { count: 0x10, cap: 0x248, list: 0x18, stride: 0x38 },
         },
         model: (0x45bdf40, 0x688c68),
         copies: Some((0x45c2a90, 0x2a47078)),
@@ -1074,7 +1074,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         generators: 0x200,
     });
     #[cfg(nx_runtime)]
-    crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::Loose);
+    crate::profile::engines::modulesystem::engine::banc::bcett::STORAGE.give(crate::profile::engines::modulesystem::engine::banc::bcett::Storage::Loose);
     crate::profile::engines::modulesystem::engine::banc::banc_module::AT.give(crate::profile::engines::modulesystem::engine::banc::banc_module::At {
         instance: 0x471f6e0,
         room: 0x140,
@@ -1226,13 +1226,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             primitive: 0xc,
         });
         // Phive's draw-shape thread (main+0x2341bd8) builds at level of detail 1.
-        crate::profile::engines::modulesystem::editor::physics_draw::install(
-            crate::profile::engines::modulesystem::editor::physics_draw::At {
+        crate::profile::engines::modulesystem::engine::physics::physics_draw::install(
+            crate::profile::engines::modulesystem::engine::physics::physics_draw::At {
                 level_of_detail: 1,
                 // By PhiveConfig's LayerEntityCollection, SubLayerEntityCollection and LayerSensorCollection: what an attack
                 // layer hits in LayerSensorFilterTable is a target.
                 roles: {
-                    use crate::profile::engines::modulesystem::editor::physics_draw::Kind;
+                    use crate::profile::engines::modulesystem::engine::physics::physics_draw::Kind;
                     &[
                         (Kind::Helper, crate::profile::libs::phive::config::Layers::SubEntity, &["AirWall"]),
                         (Kind::Character, crate::profile::libs::phive::config::Layers::Entity, &["Player", "Friendly", "Character", "HugeCharacter", "RiddenRaumiGolem"]),
@@ -1263,8 +1263,8 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             set: model::show_lit_areas,
         });
         // A face's material as the pathfinding query reads it (main+0x1b85ba0): the top bits, up to the last material.
-        crate::profile::engines::modulesystem::editor::navmesh_draw::install(
-            crate::profile::engines::modulesystem::editor::navmesh_draw::At { material_shift: 26, material_max: 0x18 },
+        crate::profile::engines::modulesystem::engine::physics::navmesh_draw::install(
+            crate::profile::engines::modulesystem::engine::physics::navmesh_draw::At { material_shift: 26, material_max: 0x18 },
         );
     }
     #[cfg(nx_runtime)]
@@ -1576,7 +1576,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // id (0xffffffff for none), from +0x20 every 0x18 bytes (Player: Weapon_Spear_109, Weapon_Bow_104, Weapon_Shield_103,
     // the armour, Weapon_Quiver_001, accessories and PlayerRaulHand in them).
     equipment_user::AT.give(equipment_user::At { components: 0x228, component: 0x230, vtable: 0x43287b0, links: 0x20, link_count: 21, link_size: 0x18 });
-    crate::profile::engines::modulesystem::editor::component_view::GAME_VIEWERS.give(&equipment_user::VIEWERS);
+    crate::profile::engines::modulesystem::engine::component::component_view::GAME_VIEWERS.give(&equipment_user::VIEWERS);
     // GameDataMgr: static main+0x471e6b8 (GOT main+0x462b038); its Bool setter queues (main+0xac1434), the getter
     // main+0x11aefa8 reads; names hash with main+0x688b3c. DebugParam.IsRequestedResetGimmick is read by the Main sequence's
     // selector (main+0x1087d6c) each frame in play, which runs ResetGimmickImpl and clears it after (test save, Hateno:

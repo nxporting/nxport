@@ -43,7 +43,7 @@ pub fn stages() -> &'static [&'static str] {
     static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     let Some(a) = AT.get() else { return &[] };
     // Not known yet while the game's profile is being set up.
-    if crate::profile::engines::modulesystem::editor::bcett::STORAGE.get().is_none() {
+    if crate::profile::engines::modulesystem::engine::banc::bcett::STORAGE.get().is_none() {
         return a.stages;
     }
     ALL.get_or_init(|| {

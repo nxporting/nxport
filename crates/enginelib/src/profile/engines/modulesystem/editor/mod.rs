@@ -1,57 +1,30 @@
-// The map editor of ModuleSystem games: what it lists of the running game (the parameter::env objects of each model scene, through
-// the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
-// finds what is under the mouse (picking, drawn_object); its document of map entries and the map files they are saved to
-// (document, bcett, journal), edit mode (session), and its tools in the workspace (ui, host/workspace). Each game's
-// profile gives the addresses (`Addrs`).
+// The editor of ModuleSystem games: what it lists of the running game (the parameter::env objects of each model scene,
+// through the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, how it
+// finds what is under the mouse (picking), its document of map entries (document, journal), edit mode (session), and its
+// windows (ui, host/workspace). What it does with one of the engine's classes is with that class. Each game's profile gives
+// the addresses (`Addrs`).
 
-mod actor_pack;
-pub mod actor_types;
-pub mod actor_params;
-pub mod banc_primitive;
 pub mod asset_save;
-pub mod bcett;
-pub mod ai_graph;
 pub mod node_graph;
 pub mod graph_layout;
-pub mod bphsc;
-pub mod byml;
 pub mod camera;
-pub mod component_view;
 pub mod debug_draw;
 pub mod depths_light;
 pub mod documents;
-pub mod drawn_object;
 pub mod freeze;
-pub mod ground_collision;
-pub mod ground_materials;
-pub mod ground_palette;
-pub mod height_edit;
-pub mod material_edit;
-pub mod material_save;
-pub mod height_save;
 pub mod reset;
 pub mod live_edits;
 pub mod load_around;
 pub mod main_view;
-mod model_bind_view;
-mod mesh_refine;
-pub mod model_view;
 pub mod assets;
 pub mod objects;
-pub mod navmesh_draw;
-pub mod nav_obstacles;
 pub mod new_stage;
-pub mod pack_catalog;
-pub mod physics_draw;
-mod physics_params;
 pub mod picking;
 pub mod saved_additions;
-pub mod sculpt;
 pub mod session;
 pub mod systems;
 pub mod test_run;
 mod tool_icon;
-pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -62,9 +35,7 @@ mod actor_panel;
 mod documents_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod assets_panel;
-mod browse;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-pub mod event_flow;
+pub mod browse;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -78,16 +49,12 @@ mod changes_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod mod_problems;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod links;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
-mod actor_icon;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod sculpt_panel;
-mod model_panel;
-#[cfg(any(target_os = "macos", target_os = "ios", windows))]
-mod rails;
 
+use crate::profile::libs::byaml::byml;
+use crate::profile::engines::modulesystem::engine::component::component_view;
+use crate::profile::engines::modulesystem::terrain::sculpt;
+use crate::profile::engines::modulesystem::engine::physics::world_ray;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::utl::parameter::{self, ParamValue};

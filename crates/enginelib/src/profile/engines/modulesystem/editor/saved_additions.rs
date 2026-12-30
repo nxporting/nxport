@@ -7,8 +7,8 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-use super::bcett;
-use super::byml::{self, Byml};
+use crate::profile::engines::modulesystem::engine::banc::bcett;
+use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 
 static ADDED: OnceLock<HashSet<u64>> = OnceLock::new();
@@ -20,7 +20,7 @@ pub fn contains(hash: u64) -> bool {
 
 fn hashes(doc: &Byml) -> HashSet<u64> {
     let actors = doc.get("Actors").and_then(Byml::as_array).unwrap_or_default();
-    actors.iter().filter_map(|a| a.get("Hash").and_then(super::ui::byml_u64)).collect()
+    actors.iter().filter_map(|a| a.get("Hash").and_then(Byml::as_u64)).collect()
 }
 
 fn read() -> HashSet<u64> {

@@ -4,11 +4,11 @@
 // game has loaded. On the game's main thread, between frames; the bodies get theirs before the physics world's next step, or at
 // once while the world is frozen and has none.
 
-use super::bphsc;
-use super::ground_materials::{self, usage, Entry, Palette, Shipped};
-use super::height_edit::{Changed, HeightEdit, Place};
-use super::material_edit::{MaterialEdit, Painted};
-use super::mesh_refine::Triangles;
+use crate::profile::engines::modulesystem::engine::physics::bphsc;
+use crate::profile::engines::modulesystem::terrain::ground_materials::{self, usage, Entry, Palette, Shipped};
+use crate::profile::engines::modulesystem::terrain::height_edit::{Changed, HeightEdit, Place};
+use crate::profile::engines::modulesystem::terrain::material_edit::{MaterialEdit, Painted};
+use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
 use crate::profile::engines::modulesystem::terrain::material_map_resource::Texel;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
@@ -61,7 +61,7 @@ fn apply(world: HknpWorld) {
                 shapes.made.retain(|(set, _)| *set != change.set);
                 shapes.made.extend(change.made.map(|shape| (change.set, shape)));
                 // The shape it had goes with the body's reference to it.
-                super::physics_draw::shape_changed(was);
+                crate::profile::engines::modulesystem::engine::physics::physics_draw::shape_changed(was);
                 world.set_body_shape(*body, shape);
             }
             None if file.is_some() => println!("[!] Ground collision: a section's ground is not in the physics world"),
@@ -140,7 +140,7 @@ impl GroundCollision {
         }
         let world = PhiveSystem::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
         let world = world.ok_or("the physics world was not found")?;
-        if super::freeze::frozen() && world.is_idle() {
+        if crate::profile::engines::modulesystem::editor::freeze::frozen() && world.is_idle() {
             apply(world);
         }
         let mut ids = loaded();
