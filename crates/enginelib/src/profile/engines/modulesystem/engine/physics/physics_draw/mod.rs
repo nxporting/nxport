@@ -44,7 +44,7 @@ use crate::profile::libs::hknp::world::{HknpBody, MotionType};
 use crate::profile::libs::phive::config::{Layer, Layers, PhiveConfig};
 use crate::profile::libs::phive::rigid_body::FilterInfo;
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
-use crate::profile::libs::phive::system::{PhiveSystem, WORLDS};
+use crate::profile::libs::phive::system::{CollisionFilter, PhiveSystem, WORLDS};
 use crate::profile::libs::sead::exp_heap::ExpHeap;
 
 type Vec3 = [f32; 3];
@@ -159,8 +159,8 @@ pub enum HitsOf {
 struct Hits {
     world: usize,
     layer: u32,
-    /// The layers its layer hits, and the body's own filter info where it is a body.
-    layers: u32,
+    filter: CollisionFilter,
+    /// The body's own filter info where it is a body.
     body: Option<FilterInfo>,
 }
 
@@ -177,7 +177,7 @@ impl HitsOf {
                 (hit.world, info.layer(), Some(info))
             }
         };
-        Some(Hits { world, layer, layers: world_of(world)?.layers_hit(layer)?, body })
+        Some(Hits { world, layer, filter: world_of(world)?.collision_filter()?, body })
     }
 }
 
@@ -185,8 +185,8 @@ impl Hits {
     fn takes(&self, world: usize, body: HknpBody) -> bool {
         world == self.world
             && body.rigid_body().and_then(|r| r.filter_info(world)).is_some_and(|other| match self.body {
-                Some(info) => info.hits(&other, self.layers),
-                None => self.layers >> (other.layer() & 0x1f) & 1 == 1 && other.takes_layer(self.layer),
+                Some(info) => self.filter.hit(info, other),
+                None => self.filter.layers_hit(self.layer, other.layer()) && other.takes_layer(self.layer),
             })
     }
 }

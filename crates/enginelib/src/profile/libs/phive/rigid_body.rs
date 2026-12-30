@@ -20,19 +20,18 @@ impl PhiveRigidBody {
     /// Its collision filter info, as Phive's filter of world `world` reads it (a rigid body is reached from its live
     /// hknpBody, and read as the game reads it).
     pub fn collision_filter_info(&self, world: usize) -> Option<u32> {
-        self.filter_info_word(world, 0)
+        self.filter_info(world).map(|i| i.info())
     }
 
     /// What its world's collision filter tests it by.
     pub fn filter_info(&self, world: usize) -> Option<FilterInfo> {
-        let word = |i: u64| self.filter_info_word(world, 4 * i);
-        Some(FilterInfo { info: word(0)?, layers: word(1)?, sub_layers: word(2)? })
+        self.filter_info_at(world).map(FilterInfo)
     }
 
-    fn filter_info_word(&self, world: usize, offset: u64) -> Option<u32> {
+    fn filter_info_at(&self, world: usize) -> Option<u64> {
         let at = AT.get()?;
         let holder: u64 = unsafe { load(self.0 + *at.filter_info_holder.get(world)?) };
-        (holder != 0).then(|| unsafe { load(holder + at.filter_info + offset) })
+        (holder != 0).then_some(holder + at.filter_info)
     }
 
     /// The actor it says it is of, where the version's is known: to be looked up among the live ones (ActorMgr::holds)
@@ -53,54 +52,26 @@ impl PhiveRigidBody {
     }
 }
 
-/// A body's collision filter info: its layer and sublayer, and the layers and sublayers (a bit each) it lets itself hit.
+/// A body's collision filter info: its layer and sublayer, and the layers and sublayers (a bit each) it lets itself hit. Read
+/// while the body lives.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct FilterInfo {
-    info: u32,
-    layers: u32,
-    sub_layers: u32,
-}
+pub struct FilterInfo(pub u64);
 
 impl FilterInfo {
+    fn info(&self) -> u32 {
+        // SAFETY: the info of a live body.
+        unsafe { load(self.0) }
+    }
+
     pub fn layer(&self) -> u32 {
-        self.info & LAYER_MASK
+        self.info() & LAYER_MASK
     }
 
     /// Whether it lets itself hit `layer`.
     pub fn takes_layer(&self, layer: u32) -> bool {
-        self.layers >> (layer & 0x1f) & 1 == 1
-    }
-
-    /// Whether the filter lets it hit `other`, its layer hitting `layers` (TotK 1.1.2: main+0x895b5c, without the rules for
-    /// bodies of one group or id; Splatoon 3 1.0.0: main+0x3b19308).
-    pub fn hits(&self, other: &FilterInfo, layers: u32) -> bool {
-        let sub_layer = |f: &FilterInfo| f.info >> SUB_LAYER_SHIFT & 0x1f;
-        let any_sub_layer = |f: &FilterInfo| f.info >> 16 & 0xf == 1;
-        layers >> (other.layer() & 0x1f) & 1 == 1
-            && self.takes_layer(other.layer())
-            && other.takes_layer(self.layer())
-            && (any_sub_layer(self)
-                || any_sub_layer(other)
-                || self.sub_layers >> sub_layer(other) & 1 == 1 && other.sub_layers >> sub_layer(self) & 1 == 1)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_bodies_must_take_the_other() {
-        let body = |layer: u32, sub: u32, layers: u32, sub_layers: u32| FilterInfo { info: layer | sub << SUB_LAYER_SHIFT, layers, sub_layers };
-        let all = u32::MAX;
-        let a = body(3, 1, all, all);
-        assert!(a.hits(&body(7, 2, all, all), 1 << 7));
-        assert!(!a.hits(&body(7, 2, all, all), 1 << 6));
-        assert!(!a.hits(&body(7, 2, !(1 << 3), all), all));
-        assert!(!a.hits(&body(7, 2, all, !(1 << 1)), all));
-        // Bits 16-19 at 1: no sublayer test.
-        let free = FilterInfo { info: 7 | 2 << SUB_LAYER_SHIFT | 1 << 16, layers: all, sub_layers: 0 };
-        assert!(a.hits(&free, all));
+        // SAFETY: as in `info`.
+        let layers: u32 = unsafe { load(self.0 + 4) };
+        layers >> (layer & 0x1f) & 1 == 1
     }
 }
 

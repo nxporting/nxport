@@ -6,7 +6,7 @@ use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp::world::HknpWorld;
 use crate::profile::libs::phive::config::PhiveConfig;
-use crate::profile::libs::phive::rigid_body::LAYER_MASK;
+use crate::profile::libs::phive::rigid_body::{FilterInfo, LAYER_MASK};
 
 /// Phive's system.
 #[derive(Clone, Copy, PartialEq)]
@@ -57,16 +57,37 @@ impl PhiveWorld {
         read_u64(self.0 + AT.get()?.hknp_world).filter(|&w| w != 0).map(HknpWorld)
     }
 
-    /// The layers of this world (a bit each) that `layer` hits: its collision filter's mask for the layer.
-    pub fn layers_hit(&self, layer: u32) -> Option<u32> {
-        let filter = read_u64(self.0 + AT.get()?.filter?).filter(|&f| f != 0)?;
-        (layer <= LAYER_MASK).then(|| read_u32(filter + FILTER_LAYER_MASKS + 4 * u64::from(layer)))?
+    pub fn collision_filter(&self) -> Option<CollisionFilter> {
+        read_u64(self.0 + AT.get()?.filter.as_ref()?.filter).filter(|&f| f != 0).map(CollisionFilter)
     }
 }
 
-/// A collision filter's masks, one for each layer, as its test reads them (TotK 1.1.2: main+0x895b5c; Splatoon 3 1.0.0:
-/// main+0x3b19308).
-const FILTER_LAYER_MASKS: u64 = 0x10;
+/// A world's collision filter.
+#[derive(Clone, Copy, PartialEq)]
+pub struct CollisionFilter(pub u64);
+
+impl CollisionFilter {
+    /// Whether it lets two bodies hit each other: the game's own test, with the bodies' rules as its broad phase has them.
+    pub fn hit(&self, a: FilterInfo, b: FilterInfo) -> bool {
+        let Some(at) = AT.get().and_then(|at| at.filter.as_ref()) else { return false };
+        // SAFETY: the game's test, which only reads: (filter, info, info, whether bodies of one group are tested by it).
+        unsafe { crate::guest::call(crate::profile::given::in_main(at.hit) as usize, &[self.0, a.0, b.0, 1]) & 1 == 1 }
+    }
+
+    /// Whether `layer` hits `other`.
+    pub fn layers_hit(&self, layer: u32, other: u32) -> bool {
+        let mask = AT.get().and_then(|at| read_u32(self.0 + at.filter.as_ref()?.layers + 4 * u64::from(layer & LAYER_MASK)));
+        mask.is_some_and(|m| m >> (other & 0x1f) & 1 == 1)
+    }
+}
+
+/// Where a version keeps it (main + offset): a world's collision filter, its test of two bodies' infos, and its masks (one
+/// for each layer: a bit for each it hits).
+pub struct FilterAt {
+    pub filter: u64,
+    pub hit: usize,
+    pub layers: u64,
+}
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
@@ -78,7 +99,7 @@ pub struct At {
     pub worlds: u64,
     pub hknp_world: u64,
     /// A world's collision filter, where the version's is known.
-    pub filter: Option<u64>,
+    pub filter: Option<FilterAt>,
 }
 
 pub static AT: Given<At> = Given::new();

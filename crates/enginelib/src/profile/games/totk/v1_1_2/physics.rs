@@ -2,6 +2,7 @@
 
 use crate::guest::loader::GuestMemorySpace;
 use crate::profile::engines::modulesystem;
+use crate::profile::engines::modulesystem::engine::system::system_registry;
 use crate::profile::libs;
 
 pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
@@ -47,11 +48,10 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         part_count: 0xa0,
         parts: 0xa8,
         body_of: 0x748060,
-        // The section loader's records (its getter main+0x11af654, as main+0x703b98 gets the map system; main+0x99b634 walks 16 in each of two banks, 0x48 bytes apiece): the handle on the
+        // The section loader's records (system 9, by its getter main+0x11af654; main+0x99b634 walks 16 in each of two banks, 0x48 bytes apiece): the handle on the
         // file's resource at +0x8 (its unit at +0x10), the set at +0x30; the unit's path string (main+0x77e3c8 names the
         // file by it) at +0x2d8.
-        systems: 0x462add8,
-        section_owner_of: 0x11af654,
+        sections: || system_registry::system(9),
         field_name: 0x940,
         load_kind: 0x93c,
         around_loaded: 0xb60,
@@ -71,7 +71,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         dynamics_framework: 0xc8,
         worlds: 0xc0,
         hknp_world: 0xe0,
-        filter: Some(0x28),
+        filter: Some(libs::phive::system::FilterAt { filter: 0x28, hit: 0x895b5c, layers: 0x10 }),
     });
     libs::phive::config::AT.give(libs::phive::config::At {
         entity_names: 0x310,
@@ -162,11 +162,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
     // As main+0x112e238 gets it; its slots as its update main+0x104e2a8 walks them (TotK 1.1.2).
     libs::phive::nav_mesh_mgr::AT.give(libs::phive::nav_mesh_mgr::At {
-        systems: 0x462add8,
-        registry_of: 0xcec860,
-        registry_count: 0x50,
-        registry_entries: 0x58,
-        entry: 8,
+        instance: || system_registry::system(8),
         files: 0x4c8,
         slots: 0x18,
         tile_slots: 10,

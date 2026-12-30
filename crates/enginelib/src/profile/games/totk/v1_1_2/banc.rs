@@ -121,10 +121,9 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         no_group: 0xffff_ffff,
     });
     // The map grid at +0xed00 of the map system (main+0xab2860's object; main+0xab32b8 maps places to areas "%c-%c" with
-    // it): entry 6 of the system registry that [[main+0x462add8]] owns, as main+0x703b98 gets it.
+    // it): system 6 (its getter main+0x703b98).
     modulesystem::engine::banc::banc_module::MAP_GRID.give(modulesystem::engine::banc::banc_module::MapGrid {
-        systems: 0x462add8,
-        system_of: 0x703b98,
+        system: 6,
         grid: 0xed00,
     });
     modulesystem::engine::banc::live_edits::install(

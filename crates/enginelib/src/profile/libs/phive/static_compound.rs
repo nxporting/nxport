@@ -105,15 +105,9 @@ impl StaticCompoundSet {
     }
 }
 
-/// The object that loads the sections' static compound files: the system registry's entry for it, as the game's getter
-/// takes it from the registry's owner. On the game's thread.
+/// The object that loads the sections' static compound files. On the game's thread.
 fn sections() -> Option<u64> {
-    let at = AT.get()?;
-    let main = crate::guest::loader::main_base() as u64;
-    let registry = read_u64(read_u64(in_main(at.systems as usize))?)?;
-    // SAFETY: the game's getter, with its live registry owner.
-    let owner = unsafe { crate::guest::call((main + at.section_owner_of) as usize, &[registry]) };
-    (owner != 0).then_some(owner)
+    (AT.get()?.sections)()
 }
 
 /// Whether each section around the loader's centre is loaded and in the world, or has no file: what the loader finds at its
@@ -333,12 +327,10 @@ pub struct At {
     /// the part's compound shape.
     pub body_of: u64,
     pub body_holder: u64,
-    /// The global (a pointer to a pointer) of the system registry's owner, and the game's getter of the object that loads
-    /// the sections' files from it. That object's records of the sections it loads: where each bank starts (in it), how many records one has and
-    /// the size of a record; in one, the set, and the resource's loading state (a handle), where its resource keeps the
-    /// path it was loaded from (a char*).
-    pub systems: u64,
-    pub section_owner_of: u64,
+    /// The object that loads the sections' files. Its records of the sections it loads: where each bank starts (in it), how
+    /// many records one has and the size of a record; in one, the set, and the resource's loading state (a handle), where its
+    /// resource keeps the path it was loaded from (a char*).
+    pub sections: fn() -> Option<u64>,
     pub field_name: u64,
     /// How it loads them (1: those around its centre), and whether all of those are there (a byte).
     pub load_kind: u64,
