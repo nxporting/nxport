@@ -83,63 +83,75 @@ pub fn origins() -> std::sync::MutexGuard<'static, Vec<Shown>> {
     ORIGINS.lock().unwrap()
 }
 
-/// The lines drawn for a primitive (as draw_shape draws them) and its boxes' faces, in the world, placed at (position,
-/// rotation by rows, scale) as drawn.
+/// The lines a shape is drawn with, in its own space.
+fn lines_of(shape: &Shape) -> Vec<[Vec3; 2]> {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let mut lines = Vec::new();
+    // An arc around `c` in the plane of unit vectors `u`, `v`, from angle 0 to `to`.
+    let arc = |lines: &mut Vec<[Vec3; 2]>, c: Vec3, u: Vec3, v: Vec3, r: f32, to: f32| {
+        let at = |i: usize| on_circle(c, u, v, r, to * i as f32 / CIRCLE as f32);
+        lines.extend((0..CIRCLE).map(|i| [at(i), at(i + 1)]));
+    };
+    match *shape {
+        Shape::Box { min, max } => {
+            let c = |i: usize| corner(min, max, i);
+            lines.extend([(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)].map(|(a, b)| [c(a), c(b)]));
+        }
+        Shape::Sphere { center, radius } => {
+            for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
+                arc(&mut lines, center, u, v, radius, TAU);
+            }
+        }
+        Shape::Cylinder { a, b, radius } | Shape::Capsule { a, b, radius } => {
+            let (u, v) = perpendicular(sub(b, a));
+            for c in [a, b] {
+                arc(&mut lines, c, u, v, radius, TAU);
+            }
+            lines.extend((0..4).map(|k| k as f32 * FRAC_PI_2).map(|t| [on_circle(a, u, v, radius, t), on_circle(b, u, v, radius, t)]));
+            if let Shape::Capsule { .. } = *shape {
+                // The half-spheres: two arcs over each end.
+                let axis = normalize(sub(b, a));
+                for (c, dir) in [(b, axis), (a, scale(axis, -1.0))] {
+                    for side in [u, v] {
+                        arc(&mut lines, c, side, dir, radius, PI);
+                    }
+                }
+            }
+        }
+        Shape::Cone { base, apex, radius } => {
+            let (u, v) = perpendicular(sub(apex, base));
+            arc(&mut lines, base, u, v, radius, TAU);
+            lines.extend((0..4).map(|k| [on_circle(base, u, v, radius, k as f32 * FRAC_PI_2), apex]));
+        }
+        Shape::Hemisphere { center, up, radius } => {
+            let (u, v) = perpendicular(up);
+            arc(&mut lines, center, u, v, radius, TAU);
+            for side in [u, v] {
+                arc(&mut lines, center, side, normalize(up), radius, PI);
+            }
+        }
+    }
+    lines
+}
+
+fn on_circle(c: Vec3, u: Vec3, v: Vec3, r: f32, t: f32) -> Vec3 {
+    add(c, add(scale(u, r * t.cos()), scale(v, r * t.sin())))
+}
+
+/// Corner `i` of a box: a bit an axis, the maximum where it is set.
+fn corner(min: Vec3, max: Vec3, i: usize) -> Vec3 {
+    std::array::from_fn(|k| if i >> k & 1 != 0 { max[k] } else { min[k] })
+}
+
+/// The lines drawn for a primitive and its boxes' faces, in the world, placed at (position, rotation by rows, scale) as drawn.
 fn shape_geometry(primitive: &Primitive, (pos, rot, scale): ([f32; 3], [f32; 9], [f32; 3]), shape_type: Option<i32>) -> (Vec<[Vec3; 2]>, Vec<[Vec3; 4]>) {
     let (shapes, s) = primitive.placed(scale, shape_type);
     let world = |p: Vec3| -> Vec3 { std::array::from_fn(|r| (0..3).map(|c| rot[r * 3 + c] * p[c] * s[c]).sum::<f32>() + pos[r]) };
-    let (mut lines, mut faces) = (Vec::new(), Vec::new());
-    let arc = |lines: &mut Vec<[Vec3; 2]>, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32| {
-        let at = |t: f32| world(add(c, add(scale_v(u, r * t.cos()), scale_v(v, r * t.sin()))));
-        for i in 0..CIRCLE {
-            let (a, b) = (from + (to - from) * i as f32 / CIRCLE as f32, from + (to - from) * (i + 1) as f32 / CIRCLE as f32);
-            lines.push([at(a), at(b)]);
-        }
-    };
-    let tau = std::f32::consts::TAU;
+    let lines = shapes.iter().flat_map(lines_of).map(|l| l.map(world)).collect();
+    let mut faces = Vec::new();
     for shape in &shapes {
-        match *shape {
-            Shape::Box { min, max } => {
-                let c = |i: usize| world([if i & 1 != 0 { max[0] } else { min[0] }, if i & 2 != 0 { max[1] } else { min[1] }, if i & 4 != 0 { max[2] } else { min[2] }]);
-                for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
-                    lines.push([c(a), c(b)]);
-                }
-                for q in [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]] {
-                    faces.push(q.map(c));
-                }
-            }
-            Shape::Sphere { center, radius } => {
-                for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
-                    arc(&mut lines, center, u, v, radius, 0.0, tau);
-                }
-            }
-            Shape::Cylinder { a, b, radius } | Shape::Capsule { a, b, radius } => {
-                let (u, v) = perpendicular(sub(b, a));
-                for c in [a, b] {
-                    arc(&mut lines, c, u, v, radius, 0.0, tau);
-                }
-                for k in 0..4 {
-                    let t = k as f32 * std::f32::consts::FRAC_PI_2;
-                    let off = add(scale_v(u, radius * t.cos()), scale_v(v, radius * t.sin()));
-                    lines.push([world(add(a, off)), world(add(b, off))]);
-                }
-            }
-            Shape::Cone { base, apex, radius } => {
-                let (u, v) = perpendicular(sub(apex, base));
-                arc(&mut lines, base, u, v, radius, 0.0, tau);
-                for k in 0..4 {
-                    let t = k as f32 * std::f32::consts::FRAC_PI_2;
-                    lines.push([world(add(base, add(scale_v(u, radius * t.cos()), scale_v(v, radius * t.sin())))), world(apex)]);
-                }
-            }
-            Shape::Hemisphere { center, up, radius } => {
-                let (u, v) = perpendicular(up);
-                let up = normalize(up);
-                arc(&mut lines, center, u, v, radius, 0.0, tau);
-                for side in [u, v] {
-                    arc(&mut lines, center, side, up, radius, 0.0, std::f32::consts::PI);
-                }
-            }
+        if let Shape::Box { min, max } = *shape {
+            faces.extend([[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]].map(|q| q.map(|i| world(corner(min, max, i)))));
         }
     }
     (lines, faces)
@@ -151,10 +163,6 @@ fn shape_type(primitive: &Primitive, pre_actor: u64) -> Option<i32> {
     primitive.typed?;
     // SAFETY: a live actor's; the shapes are made on the game's thread.
     unsafe { Blackboard::of(PreActor(pre_actor).actor()?)?.s32(banc_primitive::SHAPE_TYPE_KEY) }
-}
-
-fn scale_v(a: Vec3, s: f32) -> Vec3 {
-    scale(a, s)
 }
 
 /// Lists what is shown again, when the actors or what is hidden changed.
@@ -260,61 +268,11 @@ unsafe fn draw_primitives(d: &DebugDraw, list: &[(u64, u64, Arc<Primitive>)], se
 }
 
 unsafe fn draw_shape(ctx: u64, shape: &Shape, (color, width): (dev::Color, f32)) {
-    match *shape {
-        Shape::Box { min, max } => DevTools::draw_bound_box_imm(ctx, &min, &max, &color, width),
-        Shape::Sphere { center, radius } => {
-            for (u, v) in [([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0])] {
-                circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
-            }
-        }
-        Shape::Cylinder { a, b, radius } | Shape::Capsule { a, b, radius } => {
-            let (u, v) = perpendicular(sub(b, a));
-            for c in [a, b] {
-                circle(ctx, c, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
-            }
-            for k in 0..4 {
-                let t = k as f32 * std::f32::consts::FRAC_PI_2;
-                let off = add(scale(u, radius * t.cos()), scale(v, radius * t.sin()));
-                DevTools::draw_line_imm(ctx, &add(a, off), &add(b, off), &color, width);
-            }
-            if let Shape::Capsule { .. } = *shape {
-                // The half-spheres: two arcs over each end.
-                let axis = normalize(sub(b, a));
-                for (c, dir) in [(b, axis), (a, scale(axis, -1.0))] {
-                    for side in [u, v] {
-                        circle(ctx, c, side, dir, radius, 0.0, std::f32::consts::PI, (color, width));
-                    }
-                }
-            }
-        }
-        Shape::Cone { base, apex, radius } => {
-            let (u, v) = perpendicular(sub(apex, base));
-            circle(ctx, base, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
-            for k in 0..4 {
-                let t = k as f32 * std::f32::consts::FRAC_PI_2;
-                let rim = add(base, add(scale(u, radius * t.cos()), scale(v, radius * t.sin())));
-                DevTools::draw_line_imm(ctx, &rim, &apex, &color, width);
-            }
-        }
-        Shape::Hemisphere { center, up, radius } => {
-            let (u, v) = perpendicular(up);
-            let up = normalize(up);
-            circle(ctx, center, u, v, radius, 0.0, std::f32::consts::TAU, (color, width));
-            for side in [u, v] {
-                circle(ctx, center, side, up, radius, 0.0, std::f32::consts::PI, (color, width));
-            }
-        }
+    if let Shape::Box { min, max } = shape {
+        return DevTools::draw_bound_box_imm(ctx, min, max, &color, width);
     }
-}
-
-/// An arc of radius `r` around `c` in the plane of unit vectors `u`, `v`, from angle `from` to `to`.
-unsafe fn circle(ctx: u64, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32, (color, width): (dev::Color, f32)) {
-    let at = |t: f32| add(c, add(scale(u, r * t.cos()), scale(v, r * t.sin())));
-    let mut prev = at(from);
-    for i in 1..=CIRCLE {
-        let next = at(from + (to - from) * i as f32 / CIRCLE as f32);
-        DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
-        prev = next;
+    for [a, b] in lines_of(shape) {
+        DevTools::draw_line_imm(ctx, &a, &b, &color, width);
     }
 }
 
