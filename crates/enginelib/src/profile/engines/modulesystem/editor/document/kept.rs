@@ -23,7 +23,7 @@ impl Document {
         let mut items: Vec<(u64, Item)> =
             packed.as_array().unwrap_or_default().iter().filter_map(Item::unpack).collect();
         // What others are copies of comes first.
-        items.sort_by_key(|(_, i)| i.copy_of.is_some());
+        items.sort_by_key(|(_, i)| i.copy_of().is_some());
         items.retain(|(hash, _)| !self.items.contains_key(hash));
         let mut count = items.len();
         for packed in packed.as_array().unwrap_or_default() {
@@ -40,19 +40,9 @@ impl Document {
             count += 1;
         }
         for (hash, item) in items {
-            let fields = match &item.parameters {
-                Parameters::Read { now, .. } => now.clone(),
-                _ => Fields::new(),
-            };
-            let new = item.new_type.clone().filter(|_| !item.exists_saved);
-            super::super::with(|b| match (item.exists_now, item.copy_of.filter(|_| !item.exists_saved), new) {
-                (false, _, _) => b.take_out_entry(hash),
-                (true, Some(from), _) => b.add_entry(from, hash, item.place()),
-                (true, None, Some(name)) => b.add_new_entry(name, hash, item.now, fields),
-                (true, None, None) => b.place_entry(hash, item.place()),
-            });
             let file = item.entry.as_ref().filter(|_| matches!(item.parameters, Parameters::Reading)).map(|e| e.file.clone());
             self.items.insert(hash, item);
+            self.show(hash);
             if let Some(file) = file {
                 self.open(&file, project);
                 self.take_in(&file);
@@ -81,11 +71,11 @@ impl Item {
         if self.in_file {
             set("InFile", Byml::Bool(true));
         }
-        if let Some(from) = self.copy_of {
+        if let Some(from) = self.copy_of() {
             set("CopyOf", Byml::U64(from));
         }
-        if let Some(name) = &self.new_type {
-            set("NewType", Byml::String(name.clone()));
+        if let Some(name) = self.new_type() {
+            set("NewType", Byml::String(name.to_string()));
         }
         if let Parameters::Read { saved, now } = &self.parameters {
             set("FieldsSaved", Byml::Dict(saved.clone()));
@@ -107,10 +97,13 @@ impl Item {
         let entry = b.get("File").and_then(Byml::as_str).and_then(|file| {
             Some(PlacedFile { file: file.to_string(), placed: b.get("Placed").and_then(floats)? })
         });
-        let new_type = b.get("NewType").and_then(Byml::as_str).map(str::to_string);
+        // What was saved is in its map file.
+        let exists_saved = flag("ExistsSaved")?;
+        let new = b.get("NewType").and_then(Byml::as_str).map(|name| Made::New(name.to_string()));
+        let made = new.or(hash("CopyOf").map(Made::CopyOf)).filter(|_| !exists_saved);
         let parameters = match (fields("FieldsSaved", "ParametersSaved"), fields("FieldsNow", "ParametersNow"), &entry) {
             (Some(saved), Some(now), _) => Parameters::Read { saved, now },
-            (_, _, Some(_)) if hash("CopyOf").is_none() && new_type.is_none() => Parameters::Reading,
+            (_, _, Some(_)) if made.is_none() => Parameters::Reading,
             _ => Parameters::Unknown("not known".to_string()),
         };
         let item = Item {
@@ -121,10 +114,9 @@ impl Item {
             saved: place("Saved")?,
             now: place("Now")?,
             parameters,
-            exists_saved: flag("ExistsSaved")?,
+            exists_saved,
             exists_now: flag("ExistsNow")?,
-            copy_of: hash("CopyOf"),
-            new_type,
+            made,
             in_file: flag("InFile").unwrap_or(false),
         };
         Some((of, item))

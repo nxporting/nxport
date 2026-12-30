@@ -31,7 +31,7 @@ impl Document {
             }
             // Copies before removals: an entry copied and then removed is copied as it was.
             for &(hash, item) in items.iter().filter(|(_, i)| !i.exists_saved && i.exists_now) {
-                let added = match &item.new_type {
+                let added = match item.new_type() {
                     Some(name) => add_new(&mut doc, hash, name, item),
                     None => add_copy(&mut doc, hash, item),
                 };
@@ -77,10 +77,10 @@ impl Document {
             let Some(entry) = i.entry.as_ref() else { continue };
             // Entries of the same actor type in the map file, the original of a copy first.
             let mut templates: Vec<(u64, Transform)> = Vec::new();
-            if let Some(from) = i.copy_of.and_then(|h| self.items.get(&h).map(|t| (h, t))) {
+            if let Some(from) = i.copy_of().and_then(|h| self.items.get(&h).map(|t| (h, t))) {
                 templates.push((from.0, from.1.saved));
             }
-            let gyaml = i.new_type.clone().or_else(|| i.copy_of.and_then(|h| self.map_file(&entry.file).ok().and_then(|a| a.entries.get(&h)).map(|e| e.gyaml().to_string())));
+            let gyaml = i.new_type().map(str::to_string).or_else(|| i.copy_of().and_then(|h| self.map_file(&entry.file).ok().and_then(|a| a.entries.get(&h)).map(|e| e.gyaml().to_string())));
             if let Some(gyaml) = gyaml {
                 for (&h, t) in self.items.iter().filter(|(&h, t)| h != hash && t.exists_saved && t.entry.as_ref().is_some_and(|e| e.file == entry.file)) {
                     if self.map_file(&entry.file).ok().and_then(|a| a.entries.get(&h)).is_some_and(|e| e.gyaml() == gyaml) && !templates.iter().any(|x| x.0 == h) {
@@ -89,7 +89,7 @@ impl Document {
                 }
             }
             if !templates.is_empty() {
-                added.push(crate::profile::engines::modulesystem::engine::physics::bphsc::Added { hash, entry, templates, to: i.now, second_hash: i.new_type.as_ref().map(|_| 0) });
+                added.push(crate::profile::engines::modulesystem::engine::physics::bphsc::Added { hash, entry, templates, to: i.now, second_hash: i.new_type().map(|_| 0) });
             }
         }
         // Those without collision made keep the bodies made for them at load.
@@ -169,7 +169,7 @@ pub(super) fn new_hash(from: u64, n: u64) -> u64 {
 
 /// Adds the new entry `hash` to a map file: a copy of the entry it was copied from, under its own hash, where it is placed.
 pub(super) fn add_copy(doc: &mut Byml, hash: u64, item: &Item) -> Result<(), &'static str> {
-    let from = item.copy_of.ok_or("has no original")?;
+    let from = item.copy_of().ok_or("has no original")?;
     if find(doc, hash).is_some() {
         return Err("has a hash already in");
     }
@@ -230,6 +230,14 @@ pub(super) fn add_new(doc: &mut Byml, hash: u64, type_name: &str, item: &Item) -
     let Some(Byml::Array(actors)) = root.get_mut("Actors") else { return Err("has no actors in") };
     actors.push(Byml::Dict(entry));
     Ok(())
+}
+
+/// The fields of a new entry's copy: the hash is its own, and it is not the entry events know by the name.
+pub(super) fn renamed(fields: &Fields, from: u64, to: u64) -> Fields {
+    let mut fields = fields.clone();
+    fields.remove("Name");
+    fields.values_mut().for_each(|v| rename(v, from, to));
+    fields
 }
 
 pub(super) fn rename(b: &mut Byml, from: u64, to: u64) {

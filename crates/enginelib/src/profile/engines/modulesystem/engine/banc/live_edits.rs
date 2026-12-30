@@ -13,6 +13,7 @@ use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::profile::libs::byaml::iter::ByamlIter;
 use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
+use crate::profile::engines::modulesystem::engine::banc::map_file::Fields;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
@@ -55,15 +56,35 @@ impl Place {
     }
 }
 
-/// What the editor has made of an entry.
-#[derive(Clone, Copy, Default)]
+/// What an entry the map files loaded do not have is made from.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Made {
+    /// The entry of this hash.
+    CopyOf(u64),
+    /// Its actor type alone.
+    New(String),
+}
+
+/// An entry as the editor's document has it.
+#[derive(Clone)]
+pub struct Shown {
+    pub exists: bool,
+    pub place: Place,
+    /// It is, or was saved, elsewhere than the map files loaded have it.
+    pub moved: bool,
+    pub made: Option<Made>,
+    /// A new one's fields besides its name, hash and place.
+    pub fields: Fields,
+}
+
+/// What is known of an entry the document has changed.
+#[derive(Clone, Default)]
 struct Edit {
+    /// Where it is instead of where a map file has it.
     place: Option<Place>,
     out: bool,
-    /// Added here: no map section's static compound has its collision.
-    added: bool,
-    /// The entry it is a copy of.
-    copy_of: Option<u64>,
+    /// What it is made from: no map section's static compound has its collision.
+    made: Option<Made>,
     /// Where the map file places it, once the editor has moved it.
     original: Option<Transform>,
     /// Where the map file the game last loaded it from places it: where its collision is when its section is loaded.
@@ -152,7 +173,7 @@ fn carried_in_loaded_sections(pre_actor: PreActor, hash: u64) {
 /// the file has it to where the entry is (once for each load of the section). A section loaded again has its instances at the
 /// file's place, whatever they were before.
 fn carry_collision() {
-    let edits: BTreeMap<u64, Edit> = WORLD.lock().unwrap().edits.iter().map(|(&h, &e)| (h, e)).collect();
+    let edits: BTreeMap<u64, Edit> = WORLD.lock().unwrap().edits.clone();
     if edits.is_empty() {
         CARRIED.lock().unwrap().clear();
         return;
@@ -210,7 +231,7 @@ pub fn added_with(actor: u64) -> Option<PreActor> {
 /// The entries of loaded map files that the editor moved from where the map files place them, and those it added (not those
 /// taken out): the PreActor, its hash and where it is.
 pub fn displaced() -> Vec<(PreActor, u64)> {
-    let edits: Vec<(u64, Edit)> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| !e.out).map(|(&h, &e)| (h, e)).collect();
+    let edits: Vec<(u64, Edit)> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| !e.out).map(|(&h, e)| (h, e.clone())).collect();
     edits
         .into_iter()
         .filter_map(|(hash, e)| {
@@ -218,7 +239,7 @@ pub fn displaced() -> Vec<(PreActor, u64)> {
             let now = p.transform()?;
             let differs = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).any(|(a, b)| (a - b).abs() > f32::EPSILON.sqrt());
             let moved = e.original.is_some_and(|o| differs(o.position, now.position) || differs(o.rotation, now.rotation));
-            (e.added || moved).then_some((p, hash))
+            (e.made.is_some() || moved).then_some((p, hash))
         })
         .collect()
 }
@@ -245,19 +266,44 @@ fn edit(hash: u64, change: impl FnOnce(&mut Edit)) {
     change(WORLD.lock().unwrap().edits.entry(hash).or_default());
 }
 
-/// Adds the entry `hash`, a copy of the entry `from_hash`.
-pub fn add(from_hash: u64, hash: u64, to: Place) {
-    edit(hash, |e| *e = Edit { place: Some(to), out: false, added: true, copy_of: Some(from_hash), original: None, filed: None });
-    make(from_hash, hash, to);
+/// Has the game show the entry `hash` as the document has it, now or once its map file is loaded. `id` is the PreActor the
+/// editor knows it by.
+pub fn show(id: u64, hash: u64, to: Shown) {
+    edit(hash, |e| {
+        e.out = !to.exists;
+        e.made = to.made.clone();
+        if to.moved || to.made.is_some() || e.place.is_some() {
+            e.place = Some(to.place);
+        }
+    });
+    if !to.exists {
+        return hide(hash);
+    }
+    match Some(PreActor(id)).filter(|p| is_entry(*p) && p.hash() == Some(hash)).or_else(|| find(hash)) {
+        Some(pre_actor) => {
+            put_back(pre_actor);
+            place(pre_actor, hash, to.place);
+        }
+        None => match &to.made {
+            Some(Made::CopyOf(from)) => make_copy(*from, hash, to.place),
+            Some(Made::New(type_name)) => make_new(type_name, hash, &to.place.at, &to.fields),
+            None => {}
+        },
+    }
 }
 
-fn make(from_hash: u64, hash: u64, to: Place) {
-    let Some(mgr) = PlacementMgr::instance() else { return };
-    if mgr.find(hash).is_some() {
-        // Saved since, and loaded from its map file.
-        return show(hash);
+/// Whether `p` is a PreActor of a loaded map file, or one added; where the PlacementMgr keeps records, a record a live actor
+/// was made from.
+pub fn is_entry(p: PreActor) -> bool {
+    match PlacementMgr::instance() {
+        Some(mgr) => mgr.contains(p) || all().contains(&p),
+        None => crate::profile::engines::modulesystem::engine::banc::placement_mgr::RECORD_AT.get().is_some() && p.actor().is_some(),
     }
-    let Some(from) = find(from_hash).filter(|_| added(hash).is_none()) else { return };
+}
+
+fn make_copy(from_hash: u64, hash: u64, to: Place) {
+    let Some(mgr) = PlacementMgr::instance() else { return };
+    let Some(from) = find(from_hash) else { return };
     let (Some(name), Some(transform)) = (from.type_name_ptr(), to.in_world(from_hash)) else { return };
     let vtable = [FILL_IN.load(Ordering::Relaxed)];
     if vtable[0] == 0 {
@@ -306,19 +352,11 @@ static NOTHING: AtomicUsize = AtomicUsize::new(0);
 /// What the loader's fill-in calls last with the PreActor: an entry made here has nothing more to be given.
 unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _extra: u32) {}
 
-/// Adds an entry of the type `type_name` as the map loader adds one it has read: its own delegate fills the PreActor in from
+/// Makes an entry of the type `type_name` as the map loader adds one it has read: its own delegate fills the PreActor in from
 /// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
 /// fields besides its name, hash and place.
-pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<String, Byml>) {
-    edit(hash, |e| *e = Edit { place: Some(Place { at: *t, in_file: false }), out: false, added: true, copy_of: None, original: None, filed: None });
+fn make_new(type_name: &str, hash: u64, t: &Transform, fields: &Fields) {
     let Some(mgr) = PlacementMgr::instance() else { return };
-    if mgr.find(hash).is_some() {
-        // Saved since, and loaded from its map file.
-        return show(hash);
-    }
-    if added(hash).is_some() {
-        return;
-    }
     let (vtable, nothing) = (NEW_VTABLE.load(Ordering::Relaxed), NOTHING.load(Ordering::Relaxed));
     let Some((at, new)) = AT.get().and_then(|at| Some((at, at.new.as_ref()?))).filter(|_| vtable != 0 && nothing != 0) else { return };
     let Ok(name) = std::ffi::CString::new(type_name) else { return };
@@ -368,11 +406,6 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
 }
 
 /// Takes the entry `hash` out of the world.
-pub fn take_out(hash: u64) {
-    edit(hash, |e| e.out = true);
-    hide(hash);
-}
-
 fn hide(hash: u64) {
     let Some(mgr) = PlacementMgr::instance() else { return };
     if let Some(pre_actor) = added(hash) {
@@ -396,22 +429,16 @@ fn remove_added(mgr: PlacementMgr, pre_actor: PreActor) {
     }
 }
 
-/// Puts an entry of a loaded map file that was taken out back.
-pub fn put_back(hash: u64) {
-    edit(hash, |e| e.out = false);
-    show(hash);
-}
-
-fn show(hash: u64) {
+/// Puts an entry of a loaded map file back, if it was taken out.
+fn put_back(pre_actor: PreActor) {
     let Some(mgr) = PlacementMgr::instance() else { return };
-    let Some(pre_actor) = mgr.find(hash) else { return };
     // SAFETY: on the thread that runs the game's scripts; the PreActor was found among the live ones.
     unsafe {
         if pre_actor.clear_taken_out() {
             mgr.show(pre_actor);
             pre_actor_renderer::show(pre_actor.0, true);
+            mgr.ask_spawn(pre_actor);
         }
-        mgr.ask_spawn(pre_actor);
     }
 }
 
@@ -439,22 +466,16 @@ pub fn put_all_back() {
     println!("[+] Editor: {} objects put back in their places", wandered.len());
 }
 
-/// Places an entry, now or once its map file is loaded.
-pub fn place(hash: u64, to: Place) {
-    match find(hash).and_then(|p| Some((p, to.in_world(hash)?))) {
-        Some((pre_actor, to)) => {
-            let was = pre_actor.transform();
-            pre_actor.set_transform(&to);
-            moved(pre_actor, hash, &to, was);
-        }
-        None => edit(hash, |e| e.place = Some(to)),
+/// Moves an entry to `to`, and has it drawn there, should the world stand still.
+fn place(pre_actor: PreActor, hash: u64, to: Place) {
+    let Some(to) = to.in_world(hash) else { return };
+    let was = pre_actor.transform();
+    if was == Some(to) {
+        return;
     }
-}
-
-/// An entry was moved from `was`. Has it drawn where it is, should the world stand still.
-pub fn moved(pre_actor: PreActor, hash: u64, to: &Transform, was: Option<Transform>) {
+    pre_actor.set_transform(&to);
     edit(hash, |e| {
-        e.place = Some(Place { at: *to, in_file: false });
+        e.place = Some(Place { at: to, in_file: false });
         e.original = e.original.or(was);
     });
     carried_in_loaded_sections(pre_actor, hash);
@@ -470,10 +491,10 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
     let hash = *((entry + at.entry_hash) as *const u64);
     let (edit, copied) = {
         let w = WORLD.lock().unwrap();
-        (w.edits.get(&hash).copied(), w.edits.values().any(|e| e.copy_of == Some(hash)))
+        (w.edits.get(&hash).cloned(), w.edits.values().any(|e| e.made == Some(Made::CopyOf(hash))))
     };
     let placed = *(*((delegate + at.delegate_placed) as *const u64) as *const [f32; 12]);
-    if edit.is_some_and(|e| e.place.is_some()) {
+    if edit.as_ref().is_some_and(|e| e.place.is_some()) {
         // Where the file has it, before this overrides it.
         let file = Transform {
             position: *((entry + at.entry_position) as *const [f32; 3]),
@@ -489,25 +510,25 @@ pub unsafe extern "C" fn load(delegate: u64, pre_actor: u64) {
             }
         });
     }
-    if let Some(t) = edit.and_then(|e| e.place).and_then(|p| if p.in_file { Some(p.at) } else { p.at.relative_to(&placed) }) {
+    if let Some(t) = edit.as_ref().and_then(|e| e.place).and_then(|p| if p.in_file { Some(p.at) } else { p.at.relative_to(&placed) }) {
         *((entry + at.entry_position) as *mut [f32; 3]) = t.position;
         *((entry + at.entry_rotation) as *mut [f32; 3]) = t.rotation;
         *((entry + at.entry_scale) as *mut [f32; 3]) = t.scale;
     }
     let base = crate::guest::loader::main_base();
     crate::guest::call(base + at.fill_in, &[delegate, pre_actor]);
-    if edit.is_some_and(|e| e.added) || PreActor::leaves_out_bodies() && super::saved_additions::contains(hash) {
+    if edit.as_ref().is_some_and(|e| e.made.is_some()) || PreActor::leaves_out_bodies() && super::saved_additions::contains(hash) {
         PreActor(pre_actor).make_own_bodies();
         PreActor(pre_actor).make_actor();
     }
-    // One the editor adds (add_new: its last delegate is ours), not one the loader read: nothing more to do.
+    // One the editor adds (make_new: its last delegate is ours), not one the loader read: nothing more to do.
     let nothing = NOTHING.load(Ordering::Relaxed);
     if let Some(new) = at.new.as_ref().filter(|_| nothing != 0) {
         if *((delegate + new.delegate_next) as *const u64) == nothing as u64 {
             return;
         }
     }
-    if edit.is_some_and(|e| e.out) {
+    if edit.as_ref().is_some_and(|e| e.out) {
         PreActor(pre_actor).set_taken_out();
     }
     if edit.is_some() || copied {
@@ -533,10 +554,10 @@ fn loaded(hash: u64) {
 
 /// Adds the copies of an entry, and theirs.
 fn copy(mgr: PlacementMgr, from: u64, edits: &BTreeMap<u64, Edit>) {
-    for (&hash, edit) in edits.iter().filter(|(_, e)| e.copy_of == Some(from)) {
+    for (&hash, edit) in edits.iter().filter(|(_, e)| e.made == Some(Made::CopyOf(from))) {
         if let (Some(place), false) = (edit.place, edit.out) {
             if added(hash).is_none() && mgr.find(hash).is_none() {
-                make(from, hash, place);
+                make_copy(from, hash, place);
                 copy(mgr, hash, edits);
             }
         }

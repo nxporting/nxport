@@ -16,8 +16,7 @@ fn item(x: f32) -> Item {
         parameters: Parameters::Unknown(String::new()),
         exists_saved: true,
         exists_now: true,
-        copy_of: None,
-        new_type: None,
+        made: None,
         in_file: false,
     }
 }
@@ -73,7 +72,7 @@ fn unsaved_changes_are_taken_in_again() {
     for (hash, item) in &d.items {
         let other = &again.items[hash];
         assert_eq!((other.now, other.saved, other.original), (item.now, item.saved, item.original));
-        assert_eq!((other.exists_now, other.exists_saved, other.copy_of), (item.exists_now, item.exists_saved, item.copy_of));
+        assert_eq!((other.exists_now, other.exists_saved, &other.made), (item.exists_now, item.exists_saved, &item.made));
     }
     assert!(matches!(&again.items[&7].parameters, Parameters::Read { saved, now } if *saved == dynamic(1) && *now == dynamic(2)));
     assert_eq!(again.unpack(&packed, &project), 0, "what is there already stays");
@@ -166,7 +165,7 @@ fn a_new_actor_is_added_to_its_map_file_with_its_own_hash() {
     let mut it = item(0.0);
     it.now = at(4.0);
     it.exists_saved = false;
-    it.new_type = Some("Test_Actor".to_string());
+    it.made = Some(Made::New("Test_Actor".to_string()));
     it.parameters = Parameters::Read { saved: Fields::new(), now: Fields::from([("Phive".to_string(), phive)]) };
     add_new(&mut doc, 9, "Test_Actor", &it).unwrap();
     assert_eq!(add_new(&mut doc, 9, "Test_Actor", &it), Err("has a hash already in"));
@@ -194,9 +193,23 @@ fn copies_and_removals_undo_and_save() {
     assert!(!d.items.contains_key(&copy), "a copy removed before it was saved is forgotten");
     let copy = d.duplicate(7).unwrap();
     let second = d.duplicate(copy).unwrap();
-    assert_eq!(d.items[&second].copy_of, Some(7), "a copy of an unsaved copy is made from the saved entry");
+    assert_eq!(d.items[&second].copy_of(), Some(7), "a copy of an unsaved copy is made from the saved entry");
     d.saved();
     assert_eq!((d.items[&copy].exists_saved, d.unsaved()), (true, 0));
+}
+
+/// Its map file does not have what an unsaved new entry's copy would be a copy of.
+#[test]
+fn a_copy_of_an_unsaved_new_entry_is_a_new_entry() {
+    let mut d = document();
+    let named = Fields::from([("Name".to_string(), Byml::String("Door".to_string())), ("ID".to_string(), Byml::U64(7))]);
+    let it = d.items.get_mut(&7).unwrap();
+    (it.exists_saved, it.made) = (false, Some(Made::New("Test_Actor".to_string())));
+    it.parameters = Parameters::Read { saved: Fields::new(), now: named };
+    let copy = d.duplicate(7).unwrap();
+    assert_eq!(d.items[&copy].new_type(), Some("Test_Actor"));
+    let Parameters::Read { now, .. } = &d.items[&copy].parameters else { panic!() };
+    assert_eq!(*now, Fields::from([("ID".to_string(), Byml::U64(copy))]));
 }
 
 /// Links are added to an entry that had none, changed, taken out, undone, and saved: the field goes when the last

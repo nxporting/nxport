@@ -32,12 +32,11 @@ mod gizmo;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
 
-use crate::profile::engines::modulesystem::engine::banc::live_edits::{self, Place};
+use crate::profile::engines::modulesystem::engine::banc::live_edits;
 use crate::profile::engines::modulesystem::engine::banc::banc_module;
 use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 use crate::profile::engines::modulesystem::engine::actor::load_around;
 use crate::profile::engines::modulesystem::engine::actor::runtime_placement;
-use crate::profile::libs::byaml::byml;
 use crate::profile::engines::modulesystem::engine::component::component_view;
 use crate::profile::engines::modulesystem::terrain::sculpt;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
@@ -264,16 +263,6 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || load_around::set(on.then(|| (camera::CAMERA.get()?.eye)()).flatten()));
     }
 
-    pub fn add_entry(&self, from: u64, hash: u64, to: Place) {
-        crate::profile::game_thread::post(move || live_edits::add(from, hash, to));
-    }
-
-    /// Adds an entry of a type the game's map files do not have in this place, as the map loader spawns one: `fields` are its
-    /// entry's fields besides its name, hash and place.
-    pub fn add_new_entry(&self, type_name: String, hash: u64, transform: Transform, fields: std::collections::BTreeMap<String, byml::Byml>) {
-        crate::profile::game_thread::post(move || live_edits::add_new(&type_name, hash, &transform, &fields));
-    }
-
     /// Where the ray through the centre of the Game window meets the world, and the map file entries added there go to,
     /// answered on `reply`.
     pub fn map_file_at_view_centre(&self, reply: std::sync::mpsc::Sender<Result<([f32; 3], PlacedFile), String>>) {
@@ -298,10 +287,6 @@ impl ModuleSystemEditor {
             })();
             let _ = reply.send(answer);
         });
-    }
-
-    pub fn place_entry(&self, hash: u64, to: Place) {
-        crate::profile::game_thread::post(move || live_edits::place(hash, to));
     }
 
     /// The camera the picture on screen was drawn from (so handles drawn over it stay on what it shows), else the
@@ -329,18 +314,6 @@ impl ModuleSystemEditor {
 
     pub fn picked(&self) -> Option<Option<Picked>> {
         crate::profile::engines::modulesystem::editor::picking::picked()
-    }
-
-    pub fn take_out_entry(&self, hash: u64) {
-        crate::profile::game_thread::post(move || live_edits::take_out(hash));
-    }
-
-    pub fn put_back_entry(&self, hash: u64) {
-        crate::profile::game_thread::post(move || live_edits::put_back(hash));
-    }
-
-    pub fn added_entry(&self, hash: u64) -> Option<u64> {
-        live_edits::added(hash).map(|p| p.0)
     }
 
     /// None where the game's pause manager is not known.
@@ -404,7 +377,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn fields(&self, id: u64) -> Vec<Field> {
-        if PlacementMgr::instance().is_some() && is_entry(id) {
+        if PlacementMgr::instance().is_some() && live_edits::is_entry(PreActor(id)) {
             return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
         }
         parameter::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
@@ -437,7 +410,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn placed_actor(&self, id: u64) -> Option<PlacedActor> {
-        is_entry(id).then_some(())?;
+        live_edits::is_entry(PreActor(id)).then_some(())?;
         let p = PreActor(id).read()?;
         Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
     }
@@ -456,29 +429,6 @@ impl ModuleSystemEditor {
         banc_module::BancModule::instance()?.placed_stamp()
     }
 
-    pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || {
-            let ours = is_entry(id);
-            let p = PreActor(id);
-            if ours && p.hash() == Some(hash) {
-                let was = p.transform();
-                p.set_transform(&transform);
-                live_edits::moved(p, hash, &transform, was);
-            } else {
-                // One just added, or whose map file was unloaded since.
-                live_edits::place(hash, Place { at: transform, in_file: false });
-            }
-        });
-    }
-}
-
-/// Whether `id` is a PreActor of a loaded map file, or one added; where the PlacementMgr keeps records, a record a live
-/// actor was made from (the editor lists no others). On the game's thread.
-fn is_entry(id: u64) -> bool {
-    match PlacementMgr::instance() {
-        Some(mgr) => mgr.contains(PreActor(id)) || live_edits::all().contains(&PreActor(id)),
-        None => crate::profile::engines::modulesystem::engine::banc::placement_mgr::RECORD_AT.get().is_some() && PreActor(id).actor().is_some(),
-    }
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.

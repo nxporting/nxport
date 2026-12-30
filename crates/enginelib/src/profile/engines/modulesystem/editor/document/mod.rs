@@ -11,7 +11,7 @@ use crate::profile::libs::sead::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::engine::banc::links::{self, Kind};
-use crate::profile::engines::modulesystem::engine::banc::live_edits::Place;
+use crate::profile::engines::modulesystem::engine::banc::live_edits::{self, Made, Place, Shown};
 pub use crate::profile::engines::modulesystem::engine::banc::map_file::Fields;
 use crate::profile::engines::modulesystem::engine::banc::map_file::MapFile;
 use crate::profile::engines::modulesystem::engine::banc::rails;
@@ -42,10 +42,8 @@ pub struct Item {
     /// Whether the entry is in the mod's map file, and whether it is in the document now.
     pub exists_saved: bool,
     pub exists_now: bool,
-    /// The entry a new one was copied from (in the same map file).
-    pub copy_of: Option<u64>,
-    /// The actor type of a new entry made from a type alone (it has no original).
-    pub new_type: Option<String>,
+    /// What an entry added here was made from: an entry of the same map file, or a type.
+    pub made: Option<Made>,
     /// Its places are in its map file, not in the world: the file was not loaded yet, and where it is placed is not known.
     pub in_file: bool,
 }
@@ -136,8 +134,7 @@ impl Document {
                 parameters,
                 exists_saved: true,
                 exists_now: true,
-                copy_of: None,
-                new_type: None,
+                made: None,
                 in_file: false,
             }
         });
@@ -194,8 +191,7 @@ impl Document {
                 parameters,
                 exists_saved: true,
                 exists_now: true,
-                copy_of: None,
-                new_type: None,
+                made: None,
                 in_file: placed.is_none(),
             };
             self.items.insert(hash, item);
@@ -220,7 +216,7 @@ impl Document {
         let waiting: Vec<u64> = self.items.iter().filter(|(_, i)| i.in_file).map(|(&h, _)| h).collect();
         for hash in waiting {
             // A copy's file is its original's.
-            let of = self.items[&hash].copy_of.unwrap_or(hash);
+            let of = self.items[&hash].copy_of().unwrap_or(hash);
             let Some(entry) = super::with(|b| b.map_entry(of)).flatten() else { continue };
             self.placed_at(hash, entry);
         }
@@ -325,10 +321,11 @@ impl Document {
         self.finish_drag();
         let item = self.items.get(&hash).filter(|i| i.exists_now)?;
         let copy = (0..).map(|n| new_hash(hash, n)).find(|h| !self.items.contains_key(h))?;
-        // A copy of a copy not saved yet is made from the entry in the file, as the first copy is.
-        let from = item.copy_of.filter(|_| !item.exists_saved).unwrap_or(hash);
-        let parameters = match &item.parameters {
-            Parameters::Read { now, .. } => Parameters::Read { saved: now.clone(), now: now.clone() },
+        // A copy of one not saved yet is made as that one is: its map file does not have it.
+        let made = item.made.clone().filter(|_| !item.exists_saved).unwrap_or(Made::CopyOf(hash));
+        let parameters = match (&item.parameters, &made) {
+            (Parameters::Read { now, .. }, Made::New(_)) => Parameters::Read { saved: Fields::new(), now: map_file::renamed(now, hash, copy) },
+            (Parameters::Read { now, .. }, _) => Parameters::Read { saved: now.clone(), now: now.clone() },
             _ => Parameters::Unknown("as the original's".to_string()),
         };
         let item = Item {
@@ -341,8 +338,7 @@ impl Document {
             parameters,
             exists_saved: false,
             exists_now: false,
-            copy_of: Some(from),
-            new_type: None,
+            made: Some(made),
             in_file: item.in_file,
         };
         self.items.insert(copy, item);
@@ -370,8 +366,7 @@ impl Document {
             parameters: Parameters::Read { saved: Fields::new(), now: fields },
             exists_saved: false,
             exists_now: false,
-            copy_of: None,
-            new_type: Some(type_name.to_string()),
+            made: Some(Made::New(type_name.to_string())),
             in_file: false,
         };
         self.items.insert(hash, item);
@@ -393,21 +388,24 @@ impl Document {
         self.touch();
         if let Some(item) = self.items.get_mut(&hash) {
             item.exists_now = now;
-            let (from, at, to, new) = (item.copy_of, item.now, item.place(), item.new_type.clone());
-            let fields = match &item.parameters {
-                Parameters::Read { now, .. } => now.clone(),
-                _ => Fields::new(),
-            };
-            super::with(|b| match (now, from, new) {
-                (false, _, _) => b.take_out_entry(hash),
-                (true, Some(from), _) => b.add_entry(from, hash, to),
-                (true, None, Some(name)) => b.add_new_entry(name, hash, at, fields),
-                (true, None, None) => b.put_back_entry(hash),
-            });
         }
+        self.show(hash);
         self.selected = Some(hash);
         self.runtime = None;
         self.rail = None;
+    }
+
+    /// Has the game show the entry as it is now.
+    fn show(&self, hash: u64) {
+        let Some(item) = self.items.get(&hash) else { return };
+        let fields = match (&item.parameters, &item.made) {
+            (Parameters::Read { now, .. }, Some(Made::New(_))) => now.clone(),
+            _ => Fields::new(),
+        };
+        let moved = item.now != item.original || item.saved != item.original;
+        let shown = Shown { exists: item.exists_now, place: item.place(), moved, made: item.made.clone(), fields };
+        let id = item.id;
+        super::with(|_| crate::profile::game_thread::post(move || live_edits::show(id, hash, shown)));
     }
 
     fn changed(&mut self, hash: u64, what: What) {
@@ -513,8 +511,7 @@ impl Document {
         self.touch();
         let Some(item) = self.items.get_mut(&hash) else { return };
         item.now = to;
-        let (id, place) = (item.id, item.place());
-        super::with(|b| if place.in_file { b.place_entry(hash, place) } else { b.set_transform(id, hash, to) });
+        self.show(hash);
     }
 
     fn put(&mut self, hash: u64, name: &str, to: Option<Byml>) {
@@ -541,9 +538,9 @@ impl Document {
             }
         }
         for (&hash, item) in &mut self.items {
-            if item.copy_of.is_some() || item.new_type.is_some() {
+            if item.made.is_some() {
                 // The game makes it a little later, and anew after it was removed; once saved it is in its map file.
-                item.id = super::with(|b| b.added_entry(hash)).flatten().unwrap_or(item.id);
+                item.id = live_edits::added(hash).map_or(item.id, |p| p.0);
             }
         }
     }
@@ -640,6 +637,20 @@ impl Document {
 }
 
 impl Item {
+    pub fn copy_of(&self) -> Option<u64> {
+        match self.made {
+            Some(Made::CopyOf(hash)) => Some(hash),
+            _ => None,
+        }
+    }
+
+    pub fn new_type(&self) -> Option<&str> {
+        match &self.made {
+            Some(Made::New(name)) => Some(name),
+            _ => None,
+        }
+    }
+
     pub fn place(&self) -> Place {
         Place { at: self.now, in_file: self.in_file }
     }

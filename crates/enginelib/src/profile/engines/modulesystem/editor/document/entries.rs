@@ -149,7 +149,7 @@ impl Document {
             let own = file.and_then(|f| self.map_file(f).ok());
             own.into_iter().chain(self.read_files()).find_map(|f| f.entries.get(&h)).map(|e| e.gyaml().to_string())
         };
-        of(hash).or_else(|| of(item?.copy_of?))
+        of(hash).or_else(|| of(item?.copy_of()?))
     }
 
     /// The links to the entry `hash` from the other entries of its map file, as they are now: (from, link).

@@ -74,7 +74,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
     let new = !item.exists_saved;
     ui.text("Gyaml");
     ui.same_line();
-    let gyaml = item.new_type.clone().or_else(|| doc.entry_label(hash)).unwrap_or_else(|| item.label.clone());
+    let gyaml = item.new_type().map(str::to_string).or_else(|| doc.entry_label(hash)).unwrap_or_else(|| item.label.clone());
     if type_link(ui, &gyaml) {
         panel.open_type = Some(gyaml);
     }
