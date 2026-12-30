@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::profile::libs::ui2d::{self, Field, Pane, Visibility};
+use crate::profile::libs::nn_ui2d::layout::{self, Field, Pane, Visibility};
 
 /// Layouts not narrowed: those drawn across the whole screen, and the selection cursor, which frames other layouts'
 /// panes where they are on screen.
@@ -269,7 +269,7 @@ pub fn calculate(layout: usize) {
         return;
     };
     let f = (aspect * 9.0 / 16.0) as f32;
-    let ui = ui2d::Layout(layout);
+    let ui = layout::Layout(layout);
     let (Some(root), Some(name_ptr)) = (ui.root(), ui.name_ptr()) else { return };
     if root.0 == 0 {
         return;

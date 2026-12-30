@@ -4,9 +4,9 @@
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::Given;
-use crate::profile::libs::hknp_world::HknpWorld;
-use crate::profile::libs::phive_config::PhiveConfig;
-use crate::profile::libs::phive_rigid_body::LAYER_MASK;
+use crate::profile::libs::hknp::world::HknpWorld;
+use crate::profile::libs::phive::config::PhiveConfig;
+use crate::profile::libs::phive::rigid_body::LAYER_MASK;
 
 /// Phive's system.
 #[derive(Clone, Copy, PartialEq)]

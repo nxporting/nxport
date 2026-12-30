@@ -214,13 +214,13 @@ fn take_out(taken_out: &mut BTreeMap<Actor, TakenOut>, actor: Actor, pre_actor: 
 /// takes a model's update request): its world matrix from the actor's rotation and place, as the actor's own copy to its
 /// model makes it.
 fn follow(actor: Actor) {
-    use crate::profile::libs::gsys;
-    if gsys::MODEL_AT.get().is_none() {
+    use crate::profile::libs::gsys::model_scene;
+    if model_scene::MODEL_AT.get().is_none() {
         return;
     }
     let (Some(p), Some(r), Some(model)) = (actor.position(), actor.rotation(), super::drawn_object::actor_model(actor.0)) else { return };
     let matrix = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
-    gsys::Model(model).request_update(&matrix);
+    model_scene::Model(model).request_update(&matrix);
 }
 
 fn is(actor: Actor, pre_actor: u64) -> bool {

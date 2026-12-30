@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use crate::profile::engines::modulesystem::editor::physics_draw;
 use crate::profile::engines::modulesystem::editor::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
-use crate::profile::libs::agl_dev_tools::{self as dev, DevTools};
+use crate::profile::libs::agl::utl::dev_tools::{self as dev, DevTools};
 
 /// How far from the camera primitive models (and collision) are drawn.
 pub const DRAW_DISTANCE: f32 = 200.0;
@@ -173,7 +173,7 @@ pub fn select(selected: Option<(u64, u64)>) {
 pub fn install(addrs: At) {
     AT.give(addrs);
     start_refresh();
-    use crate::profile::libs::gsys::{add_debug_drawer, Drawer};
+    use crate::profile::libs::gsys::model_scene::{add_debug_drawer, Drawer};
     add_debug_drawer(Drawer { wants, draw, last: false });
     add_debug_drawer(Drawer { wants: wants_selected, draw: draw_selected, last: true });
 }
@@ -399,7 +399,7 @@ pub fn is_world_layer(layer: &str) -> bool {
 }
 
 /// A debug draw's camera view (row-major 3x4), projection (4x4) and camera position.
-pub unsafe fn view(d: &crate::profile::libs::gsys::DebugDraw) -> Option<(*const [f32; 12], *const [f32; 16], [f32; 3])> {
+pub unsafe fn view(d: &crate::profile::libs::gsys::model_scene::DebugDraw) -> Option<(*const [f32; 12], *const [f32; 16], [f32; 3])> {
     let a = AT.get()?;
     Some((
         (d.camera + a.camera_matrix) as *const [f32; 12],
@@ -408,7 +408,7 @@ pub unsafe fn view(d: &crate::profile::libs::gsys::DebugDraw) -> Option<(*const 
     ))
 }
 
-unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
+unsafe fn draw(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
     let list = SHOWN.lock().unwrap();
     let selected = SELECTED.lock().unwrap().filter(|_| crate::host::workspace::is_active()).map(|s| s.0);
     let one = ONE.lock().unwrap().clone().filter(|e| Some(e.0) == selected);
@@ -431,7 +431,7 @@ fn wants_selected(layer: &str) -> bool {
 
 /// What is over everything, the other drawers' lines too: the selected rail and point, the bones, and the axes of the
 /// one selected.
-unsafe fn draw_selected(d: &crate::profile::libs::gsys::DebugDraw) {
+unsafe fn draw_selected(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
     draw_rails(d.ctx, d.camera, d.projection, true);
     draw_bones(d.ctx, d.camera, d.projection);
     let selected = *SELECTED.lock().unwrap();

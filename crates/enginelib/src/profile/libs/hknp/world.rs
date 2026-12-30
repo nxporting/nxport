@@ -3,8 +3,8 @@
 
 use crate::guest::memory::{load, read_u32, read_u64, readable};
 use crate::profile::given::Given;
-use crate::profile::libs::hknp_shape::HknpShape;
-use crate::profile::libs::phive_rigid_body::PhiveRigidBody;
+use crate::profile::libs::hknp::shape::HknpShape;
+use crate::profile::libs::phive::rigid_body::PhiveRigidBody;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 

@@ -34,7 +34,7 @@ pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&
     if let Some(archive) = archive {
         let archive_zs = format!("{archive}.zs");
         let was = super::bcett::base(staged, project, &archive_zs).ok_or_else(|| format!("{archive_zs} not found"))?;
-        let now = crate::profile::libs::sarc_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
+        let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
         if super::documents::ships_plain(project, archive) {
             staged.set(format!("romfs/{archive}"), now.clone());
         } else {

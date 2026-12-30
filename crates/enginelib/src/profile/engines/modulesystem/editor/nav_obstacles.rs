@@ -9,13 +9,13 @@ use std::sync::Mutex;
 use super::live_edits;
 use super::physics_draw::{affine, apply34, instance_matrix, level_of_detail, mul34};
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
-use crate::profile::libs::hkai_silhouette::Silhouette;
-use crate::profile::libs::hkai_world::HkaiWorld;
-use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
-use crate::profile::libs::hknp_shape::HknpShape;
-use crate::profile::libs::hknp_world::{HknpWorld, MotionType};
-use crate::profile::libs::phive_static_compound::StaticCompoundSet;
-use crate::profile::libs::phive_system::PhiveSystem;
+use crate::profile::libs::hkai::silhouette::Silhouette;
+use crate::profile::libs::hkai::world::HkaiWorld;
+use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
+use crate::profile::libs::hknp::shape::HknpShape;
+use crate::profile::libs::hknp::world::{HknpWorld, MotionType};
+use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::system::PhiveSystem;
 
 type Vec3 = [f32; 3];
 

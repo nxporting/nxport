@@ -1,8 +1,8 @@
 // A hknpMeshShape as the files have it: a tagfile whose DATA is the shape and its arrays, one kind after the other, each at a
 // multiple of 16 bytes; and the file of Phive's around that, whose other parts are the materials the shape's tags name.
 
-use super::hk_tagfile::{Item, Tagfile};
-use super::hknp_mesh_shape::{HknpMeshShape, SECTION, SECTIONS, TAGS, TOP_TREE};
+use crate::profile::libs::hk::tagfile::{Item, Tagfile};
+use crate::profile::libs::hknp::mesh_shape::{HknpMeshShape, SECTION, SECTIONS, TAGS, TOP_TREE};
 
 const ALIGN: usize = 16;
 /// The section's array of a byte for each of some primitives, beside its tree, primitives and vertices.

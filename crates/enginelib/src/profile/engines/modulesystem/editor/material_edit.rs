@@ -94,7 +94,7 @@ impl MaterialEdit {
     /// `weight(x, z)` (0 to 1). See `set_with` for which samples. Returns how many texels were written. An error where the
     /// field's table has no such material.
     pub fn paint(&mut self, area: [f32; 4], id: u8, weight: impl Fn(f32, f32) -> f32, undo: &mut MaterialUndo) -> Result<usize, String> {
-        let field = crate::profile::libs::phive_static_compound::field().ok_or("the game's current field is not known")?;
+        let field = crate::profile::libs::phive::static_compound::field().ok_or("the game's current field is not known")?;
         let table = MaterialTable::of_field(&field)?;
         known(&table, id)?;
         self.set_with(area, |grid, texel| grid.changes_with(area, texel, |x, z, was| Ok(painted(was, id, weight(x, z)))), undo)

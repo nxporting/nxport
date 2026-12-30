@@ -7,7 +7,7 @@ use super::height_edit::{HeightEdit, Place};
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use crate::profile::libs::sarc_writer;
+use crate::profile::libs::sead::archive_writer;
 use std::collections::BTreeMap;
 
 /// The archive of a tile of the kind whose files end in `ext` (RomFS path, ".zs") and the end of its name in the archive: the
@@ -25,7 +25,7 @@ fn base_of(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>
 pub fn loaded_file(ext: &str, place: &Place) -> Option<Vec<u8>> {
     let (path, name) = archive_of(ext, place);
     let archive = zstd::stream::decode_all(&std::fs::read(resolve_to_file(&path)?).ok()?[..]).ok()?;
-    let (files, _) = sarc_writer::read(&archive).ok()?;
+    let (files, _) = archive_writer::read(&archive).ok()?;
     files.iter().find(|f| f.name.ends_with(&name)).map(|f| f.data.to_vec())
 }
 
@@ -33,7 +33,7 @@ pub fn loaded_file(ext: &str, place: &Place) -> Option<Vec<u8>> {
 pub fn game_file(romfs: &std::path::Path, ext: &str, place: &Place) -> Option<Vec<u8>> {
     let (path, name) = archive_of(ext, place);
     let archive = zstd::stream::decode_all(&std::fs::read(romfs.join(path)).ok()?[..]).ok()?;
-    let (files, _) = sarc_writer::read(&archive).ok()?;
+    let (files, _) = archive_writer::read(&archive).ok()?;
     files.iter().find(|f| f.name.ends_with(&name)).map(|f| f.data.to_vec())
 }
 
@@ -73,9 +73,9 @@ pub(super) fn stage_files(staged: &mut ModBuilder, project: &Project, ext: &str,
         let mut archive = base_of(staged, project, &path).ok_or_else(|| format!("{path} not found"))?;
         for (name, file) in tiles {
             // The tile's name starts with a digit the archive's other names share.
-            let (files, _) = sarc_writer::read(&archive)?;
+            let (files, _) = archive_writer::read(&archive)?;
             let member = files.iter().find(|f| f.name.ends_with(&name)).ok_or_else(|| format!("{path} has no tile {name}"))?;
-            archive = sarc_writer::with_file(&archive, &member.name.clone(), &file).map_err(|e| format!("{e} ({path})"))?;
+            archive = archive_writer::with_file(&archive, &member.name.clone(), &file).map_err(|e| format!("{e} ({path})"))?;
         }
         let compressed = compress(&archive)?;
         rooms.push((path.clone(), room_for(compressed.len())));

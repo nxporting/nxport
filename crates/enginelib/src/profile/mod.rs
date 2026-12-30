@@ -471,7 +471,7 @@ pub fn load_debug_scene(name: &'static str) {
 /// Whether the game is drawn from agl's debug camera; None where the game has none.
 pub fn debug_camera() -> Option<bool> {
     #[cfg(nx_runtime)]
-    return libs::agl_renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
+    return libs::agl::lyr::renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
     #[cfg(not(nx_runtime))]
     None
 }
@@ -480,7 +480,7 @@ pub fn debug_camera() -> Option<bool> {
 pub fn set_debug_camera(on: bool) {
     #[cfg(nx_runtime)]
     crate::profile::game_thread::post_between_frames(move || {
-        if let Some(r) = libs::agl_renderer::Renderer::instance() {
+        if let Some(r) = libs::agl::lyr::renderer::Renderer::instance() {
             r.set_debug_camera_state(on);
         }
     });
@@ -492,7 +492,7 @@ pub fn set_debug_camera(on: bool) {
 pub fn rendered_aspect() -> Option<f64> {
     match active().kind {
         GameKind::TotK => totk::enhancements::aspect::rendered_aspect(),
-        GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::rendered_aspect(),
+        GameKind::BotW | GameKind::Splatoon3 => libs::sead::projection_aspect::rendered_aspect(),
         _ => None,
     }
 }
@@ -551,7 +551,7 @@ pub fn renders_screen_shape() -> bool {
         // Only where the hook is in: a version without one (BotW 1.6.0) or a failed install keeps rendering 16:9.
         GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::enhancements::aspect::installed(),
         GameKind::BotW | GameKind::Splatoon3 => {
-            crate::settings::get().totk.enhancements.dynamic_aspect_ratio && libs::sead_projection_aspect::installed()
+            crate::settings::get().totk.enhancements.dynamic_aspect_ratio && libs::sead::projection_aspect::installed()
         }
         _ => false,
     }
@@ -561,7 +561,7 @@ pub fn renders_screen_shape() -> bool {
 pub fn screen_aspect_changed(aspect: f64) {
     match active().kind {
         GameKind::TotK => totk::enhancements::aspect::set_aspect(aspect),
-        GameKind::BotW | GameKind::Splatoon3 => libs::sead_projection_aspect::set_aspect(aspect),
+        GameKind::BotW | GameKind::Splatoon3 => libs::sead::projection_aspect::set_aspect(aspect),
         _ => {}
     }
 }

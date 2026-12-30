@@ -10,7 +10,7 @@ use super::byml::{self, Byml};
 use crate::horizon::fs::mod_writer::{self, game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
 use crate::profile::given::Given;
-use crate::profile::libs::sarc_writer;
+use crate::profile::libs::sead::archive_writer;
 
 /// A table with a row per stage (BYML array of dictionaries by `__RowId`).
 pub struct Table {
@@ -69,7 +69,7 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         return Err(format!("a stage {name} exists already"));
     }
     let was = bcett::base(edited, project, &format!("{pack}.zs")).ok_or_else(|| format!("{pack}.zs not found"))?;
-    let (mut files, align) = sarc_writer::read(&was).map_err(|e| format!("{e} ({pack})"))?;
+    let (mut files, align) = archive_writer::read(&was).map_err(|e| format!("{e} ({pack})"))?;
 
     // The map file and the parameter file, under the new name.
     let (banc, new_banc) = (format!("Banc/{scene}.bcett.byml"), format!("Banc/{name}.bcett.byml"));
@@ -88,7 +88,7 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
             file.data = byml::write(&doc);
         }
     }
-    let now = sarc_writer::write(&files, align);
+    let now = archive_writer::write(&files, align);
 
     let table = resource_size_table::path(&project.romfs).ok_or("the resource size table was not found")?;
     let sizes = bcett::base(edited, project, &table).ok_or_else(|| format!("{table} not found"))?;

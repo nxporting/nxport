@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use crate::guest::memory::{read_f32, read_u64, readable_exec};
 use crate::profile::engines::modulesystem::editor::objects::View;
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Drag};
+use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag};
 
 /// A sead::LookAtCamera's bytes: what is copied of the main camera's.
 const LOOK_AT_SIZE: usize = 0x90;

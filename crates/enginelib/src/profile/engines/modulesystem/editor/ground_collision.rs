@@ -11,14 +11,14 @@ use super::material_edit::{MaterialEdit, Painted};
 use super::mesh_refine::Triangles;
 use crate::profile::engines::modulesystem::terrain::material_map_resource::Texel;
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
-use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
-use crate::profile::libs::hknp_mesh_shape_build;
-use crate::profile::libs::hknp_mesh_shape_file::{materials, shape_file_with};
-use crate::profile::libs::hknp_shape::HknpShape;
-use crate::profile::libs::hknp_world::HknpWorld;
-use crate::profile::libs::phive_static_compound::{self, ground_mesh, StaticCompoundSet};
-use crate::profile::libs::phive_static_compound_file::Bphsc;
-use crate::profile::libs::phive_system::PhiveSystem;
+use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
+use crate::profile::libs::hknp::mesh_shape_build;
+use crate::profile::libs::hknp::mesh_shape_file::{materials, shape_file_with};
+use crate::profile::libs::hknp::shape::HknpShape;
+use crate::profile::libs::hknp::world::HknpWorld;
+use crate::profile::libs::phive::static_compound::{self, ground_mesh, StaticCompoundSet};
+use crate::profile::libs::phive::static_compound_file::Bphsc;
+use crate::profile::libs::phive::system::PhiveSystem;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
@@ -53,7 +53,7 @@ fn apply(world: HknpWorld) {
         match bodies.iter().find(|b| had.is_some() && b.shape() == had) {
             Some(body) => {
                 let (Some(was), Some(shape)) = (had, change.made.or(file)) else { continue };
-                if !hknp_mesh_shape_build::hold(was, shape) {
+                if !mesh_shape_build::hold(was, shape) {
                     println!("[!] Ground collision: a section's ground is not held as expected");
                     change.made.into_iter().for_each(HknpShape::release);
                     continue;
@@ -107,7 +107,7 @@ fn edited(ground: &Triangles, corner: [f32; 2], changed: &Changed, painted: Opti
 fn make(ground: &Triangles) -> Result<HknpShape, String> {
     let vertices: Vec<[f32; 4]> = ground.vertices.iter().map(|v| [v[0], v[1], v[2], 0.0]).collect();
     let triangles: Vec<[u32; 4]> = ground.triangles.iter().map(|&([a, b, c], tag)| [a, b, c, tag]).collect();
-    hknp_mesh_shape_build::build(&vertices, &triangles).ok_or_else(|| "the game made no collision mesh".to_string())
+    mesh_shape_build::build(&vertices, &triangles).ok_or_else(|| "the game made no collision mesh".to_string())
 }
 
 /// A set, its id, and where its file is in memory with its size, once it is.
@@ -147,7 +147,7 @@ impl GroundCollision {
         if self.edits == edits && self.done == ids {
             return Ok(());
         }
-        let field = phive_static_compound::field().ok_or("the game's current field is not known")?;
+        let field = static_compound::field().ok_or("the game's current field is not known")?;
         if self.edits != edits {
             self.done.clear();
             self.problems.clear();
@@ -264,7 +264,7 @@ impl GroundCollision {
         let mut files: Vec<(String, String)> = Vec::new();
         let donors = self.donors();
         for (field, area) in edit.areas().into_iter().chain(paint.areas()) {
-            files.extend(phive_static_compound::section_files(&field, area).into_iter().map(|path| (field.clone(), path)));
+            files.extend(static_compound::section_files(&field, area).into_iter().map(|path| (field.clone(), path)));
         }
         files.sort();
         files.dedup();
@@ -279,7 +279,7 @@ impl GroundCollision {
             // The part as it was where no edit is left: one undone since the last save is taken out of the file.
             let ground = match made {
                 Some(shape) => {
-                    let ground = hknp_mesh_shape_build::bytes(shape).ok_or_else(|| "the made collision mesh cannot be read".to_string());
+                    let ground = mesh_shape_build::bytes(shape).ok_or_else(|| "the made collision mesh cannot be read".to_string());
                     let ground = ground.and_then(|bytes| shape_file_with(part, &HknpMeshShape::new(bytes, 0), entries.as_deref()));
                     shape.release();
                     ground?

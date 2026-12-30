@@ -85,8 +85,8 @@ pub static ASPECT_SITES: aspect::Sites = aspect::Sites {
 #[cfg(nx_runtime)]
 pub unsafe fn install_v1_0_0_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     // Screen shapes first, whatever the settings (as 1.1.2).
-    crate::profile::libs::ui2d::AT.give(super::UI2D);
-    crate::profile::libs::sead_projection::AT.give(super::SEAD_PROJECTION);
+    crate::profile::libs::nn_ui2d::layout::AT.give(super::UI2D);
+    crate::profile::libs::sead::projection::AT.give(super::SEAD_PROJECTION);
     aspect::install(base, mem_space, &ASPECT_SITES);
     frame_time::install(base, mem_space, &SITES);
     // Mouse aiming reads the camera's angles (installed whatever the settings: the same trampolines at lift and run time).

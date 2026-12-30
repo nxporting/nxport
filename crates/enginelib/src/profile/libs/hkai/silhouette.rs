@@ -5,7 +5,7 @@
 
 use crate::guest::memory::{read_u32, read_u64, write_f32, write_u32, write_u8};
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::hkai_world::HkaiWorld;
+use crate::profile::libs::hkai::world::HkaiWorld;
 
 /// A generator in the world.
 #[derive(Clone, Copy, PartialEq)]

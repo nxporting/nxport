@@ -1,11 +1,11 @@
 // BYML documents as the editor edits them: read with the game's iterator (profile/libs/byaml) into values it can change,
-// and written back with the library's writer (profile/libs/byaml_writer). TotK's map files (bcett) and parameter files
+// and written back with the library's writer (profile/libs/byaml/writer.rs). TotK's map files (bcett) and parameter files
 // are BYML v7.
 
 
 use std::collections::BTreeMap;
 
-use crate::profile::libs::byaml::{node, ByamlIter, R};
+use crate::profile::libs::byaml::iter::{node, ByamlIter, R};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Byml {
@@ -91,11 +91,11 @@ pub fn parse(data: &[u8]) -> R<Byml> {
 
 /// The document `root` as the game's files are: written by the library's ByamlWriter.
 pub fn write(root: &Byml) -> Vec<u8> {
-    crate::profile::libs::byaml_writer::ByamlWriter::of(writer_data(root)).write()
+    crate::profile::libs::byaml::writer::ByamlWriter::of(writer_data(root)).write()
 }
 
-fn writer_data(b: &Byml) -> crate::profile::libs::byaml_writer::ByamlWriterData {
-    use crate::profile::libs::byaml_writer::ByamlWriterData as D;
+fn writer_data(b: &Byml) -> crate::profile::libs::byaml::writer::ByamlWriterData {
+    use crate::profile::libs::byaml::writer::ByamlWriterData as D;
     match b {
         Byml::Null => D::Null,
         Byml::Bool(v) => D::Bool(*v),

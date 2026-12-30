@@ -1132,7 +1132,7 @@ fn navmesh(ui: &Ui) {
     }
     ui.separator();
     ui.child_window("##nav_materials").build(ui, || {
-        use crate::profile::libs::phive_config::Passage;
+        use crate::profile::libs::phive::config::Passage;
         for (name, color, count, passage) in materials {
             swatch(ui, color);
             let passage = match passage {
@@ -1802,7 +1802,7 @@ fn inspector_fields(ui: &Ui, id: u64) {
             _ => f.name.clone(),
         };
         // An agl parameter is edited in place: the running game reads it from its next read on.
-        let set = |v: crate::profile::libs::agl::ParamValue| {
+        let set = |v: crate::profile::libs::agl::utl::parameter::ParamValue| {
             if let Some(h) = f.hash {
                 super::with(|b| b.set_param(id, h, v));
             }
@@ -1812,39 +1812,39 @@ fn inspector_fields(ui: &Ui, id: u64) {
         match f.value {
             FieldValue::Bool(mut v) if f.hash.is_some() => {
                 if ui.checkbox(&label, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::Bool(v));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Bool(v));
                 }
             }
             FieldValue::Int(v) if f.hash.is_some() => {
                 let mut i = v as i32;
                 if ui.drag_int_config(&label).range(lo as i32, hi as i32).build(ui, &mut i) {
-                    set(crate::profile::libs::agl::ParamValue::Int(i));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Int(i));
                 }
             }
             FieldValue::Float(mut v) if f.hash.is_some() => {
                 let speed = if f.range.is_some() { (hi - lo) / 200.0 } else { (v.abs() / 100.0).max(0.001) };
                 if ui.drag_float_config(&label).range(lo, hi).speed(speed).build(ui, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::F32(v));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::F32(v));
                 }
             }
             FieldValue::Vec3(mut v) if f.hash.is_some() => {
                 if ui.drag_float3(&label, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec2(mut v) if f.hash.is_some() => {
                 if ui.drag_float2(&label, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec4(mut v) if f.hash.is_some() => {
                 if ui.drag_float4(&label, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Color(mut v) if f.hash.is_some() => {
                 if ui.color_edit4(&label, &mut v) {
-                    set(crate::profile::libs::agl::ParamValue::Vec(v.to_vec()));
+                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),

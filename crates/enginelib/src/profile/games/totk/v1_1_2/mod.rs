@@ -155,8 +155,8 @@ extern "C" {
 pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     // 1. Screen shapes, installed whatever the settings: the dynamic aspect ratio is switched while the game runs
     //    (host/live.rs), and a lifted game keeps the hooks it was lifted with.
-    crate::profile::libs::ui2d::AT.give(super::UI2D);
-    crate::profile::libs::sead_projection::AT.give(super::SEAD_PROJECTION);
+    crate::profile::libs::nn_ui2d::layout::AT.give(super::UI2D);
+    crate::profile::libs::sead::projection::AT.give(super::SEAD_PROJECTION);
     aspect::install(base, mem_space, &ASPECT_SITES);
     // 2. Game time from real time, and the pacer unlocked; the frame-rate setting caps it while the game runs.
     // Installed whatever the setting, as the aspect hooks.
@@ -828,7 +828,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         (0x4604e10, "Physics"),
     ]);
     #[cfg(nx_runtime)]
-    crate::profile::libs::hknp_compound_shape::AT.give(crate::profile::libs::hknp_compound_shape::At {
+    crate::profile::libs::hknp::compound_shape::AT.give(crate::profile::libs::hknp::compound_shape::At {
         update_instances: 0x100a520,
         instances: 0x48,
         instance_count: 0x5c,
@@ -842,7 +842,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         vtable: 0x41f31f0,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_static_compound::AT.give(crate::profile::libs::phive_static_compound::At {
+    crate::profile::libs::phive::static_compound::AT.give(crate::profile::libs::phive::static_compound::At {
         field_corner: [-5000.0, -4000.0],
         field_sections: [10, 8],
         section_size: 1000.0,
@@ -890,7 +890,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         part_shape: 0x10,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_system::AT.give(crate::profile::libs::phive_system::At {
+    crate::profile::libs::phive::system::AT.give(crate::profile::libs::phive::system::At {
         instance: 0x462ac90,
         config: 0x18,
         dynamics_framework: 0xc8,
@@ -899,7 +899,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         filter: Some(0x28),
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
+    crate::profile::libs::phive::config::AT.give(crate::profile::libs::phive::config::At {
         entity_names: 0x310,
         entity_colors: 0x450,
         sensor_names: 0x330,
@@ -907,13 +907,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         sub_entity: Some((0x320, 0x480)),
         nav_mesh_materials: Some((0x3d0, 0x4c0)),
         // CostScaleTable is read there by the pathfinding (main+0x8501bc in TotK 1.1.2).
-        nav_mesh_characters: Some(crate::profile::libs::phive_config::NavMeshCharacters { names: 0x3e0, colors: 0x4b0, cost_scales: 0x410 }),
+        nav_mesh_characters: Some(crate::profile::libs::phive::config::NavMeshCharacters { names: 0x3e0, colors: 0x4b0, cost_scales: 0x410 }),
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
     // A step (main+0xb07a78) gives the world's signal (world+0x800) before anything else it does with the world.
-    crate::profile::libs::hknp_world::install(base, mem_space, 0xb07bb4, 0x1cdef0);
-    crate::profile::libs::hknp_world::AT.give(crate::profile::libs::hknp_world::At {
+    crate::profile::libs::hknp::world::install(base, mem_space, 0xb07bb4, 0x1cdef0);
+    crate::profile::libs::hknp::world::AT.give(crate::profile::libs::hknp::world::At {
         bodies: 0x38,
         body_count: 0x40,
         body_size: 0xc0,
@@ -927,7 +927,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         // Set to 1 by the step's functions when they are done (main+0x1cd8bc).
         state: Some(0x830),
         set_body_shape: Some(0x153b40),
-        ray: Some(crate::profile::libs::hknp_world::RayAt {
+        ray: Some(crate::profile::libs::hknp::world::RayAt {
             // Phive's character controller casts a ray at main+0x2bb010 (its call at main+0x2bb178), and a node of the
             // game's logic graphs at main+0x1183c48; both build the collector and query as read here.
             cast_ray: 0x400,
@@ -957,13 +957,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     // As Phive's collision filters read them: bodies main+0xc18398, sensors main+0x895990.
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
+    crate::profile::libs::phive::rigid_body::AT.give(crate::profile::libs::phive::rigid_body::At {
         filter_info_holder: [0x140, 0x148],
         filter_info: 0x8,
         actor: Some((0x110, 0x8)),
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
+    crate::profile::libs::hknp::shape::AT.give(crate::profile::libs::hknp::shape::At {
         shape_type: 0x18,
         shape_functions: 0x461c4e0,
         shape_functions_size: 0x200,
@@ -977,7 +977,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         add_reference: Some(0x6883c0),
     });
     // As main+0xf3532c makes a mesh of another shape's surface.
-    crate::profile::libs::hknp_mesh_shape_build::AT.give(crate::profile::libs::hknp_mesh_shape_build::At {
+    crate::profile::libs::hknp::mesh_shape_build::AT.give(crate::profile::libs::hknp::mesh_shape_build::At {
         info_ctor: 0xf35520,
         build: 0xf355d0,
         geometry_vertices: 0x18,
@@ -991,7 +991,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
     #[cfg(nx_runtime)]
     // As main+0x112e238 gets it; its slots as its update main+0x104e2a8 walks them (TotK 1.1.2).
-    crate::profile::libs::phive_nav_mesh_mgr::AT.give(crate::profile::libs::phive_nav_mesh_mgr::At {
+    crate::profile::libs::phive::nav_mesh_mgr::AT.give(crate::profile::libs::phive::nav_mesh_mgr::At {
         systems: 0x462add8,
         registry_of: 0xcec860,
         registry_count: 0x50,
@@ -1005,7 +1005,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         mesh_instance: 0x10,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::hkai_world::AT.give(crate::profile::libs::hkai_world::At {
+    crate::profile::libs::hkai::world::AT.give(crate::profile::libs::hkai::world::At {
         holder: 0x462ab88,
         holder_world: 0x0,
         streaming_collection: 0x130,
@@ -1048,7 +1048,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     // main+0xa65140 and remove main+0x23e8370, release main+0x7e3a50; main+0xd9e4ec gives a static obstacle's generator the
     // extrusion 3.0, mask -1 and flags 0x101; the world's generators are an array at +0x200.
     #[cfg(nx_runtime)]
-    crate::profile::libs::hkai_silhouette::AT.give(crate::profile::libs::hkai_silhouette::At {
+    crate::profile::libs::hkai::silhouette::AT.give(crate::profile::libs::hkai::silhouette::At {
         allocator: 0x4615330,
         size: 0xd0,
         construct: 0xd9ebc0,
@@ -1090,7 +1090,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     #[cfg(nx_runtime)]
     {
-        crate::profile::libs::agl_dev_tools::AT.give(crate::profile::libs::agl_dev_tools::At {
+        crate::profile::libs::agl::utl::dev_tools::AT.give(crate::profile::libs::agl::utl::dev_tools::At {
             context_size: 0x80,
             depth_test: 0x0,
             depth_write: 0x1,
@@ -1101,7 +1101,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             draw_line_imm: 0xd9a954,
             draw_axis_imm: 0x21eb234,
         });
-        crate::profile::libs::agl_dev_tools::CONTROLLER.give(crate::profile::libs::agl_dev_tools::Controller {
+        crate::profile::libs::agl::utl::dev_tools::CONTROLLER.give(crate::profile::libs::agl::utl::dev_tools::Controller {
             buttons_held: 0x114,
             left_stick: 0x120,
             right_stick: 0x128,
@@ -1114,10 +1114,10 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             move_camera: None,
             speed: Some(0x45b8684),
         });
-        crate::profile::libs::gsys::install(
+        crate::profile::libs::gsys::model_scene::install(
             base,
             mem_space,
-            crate::profile::libs::gsys::At {
+            crate::profile::libs::gsys::model_scene::At {
                 scene_env: 0x238,
                 env_unit_count: 0x608,
                 env_units: 0x610,
@@ -1162,7 +1162,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         );
         // DevTools::drawCapsule (main+0x13ac858): agl's program "draw_capsule" and how it is drawn.
-        crate::profile::libs::agl_dev_tools::CAPSULE.give(crate::profile::libs::agl_dev_tools::Capsule {
+        crate::profile::libs::agl::utl::dev_tools::CAPSULE.give(crate::profile::libs::agl::utl::dev_tools::Capsule {
             programs: 0x4634e40,
             program_array: 0x10,
             program_count: 0x8,
@@ -1185,13 +1185,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             command_buffer: 0xb8,
         });
         // As Phive's draw shapes (main+0x23144a0, main+0x2314c0c) make theirs.
-        crate::profile::libs::agl_gpu_mem_block::AT.give(crate::profile::libs::agl_gpu_mem_block::At {
+        crate::profile::libs::agl::gpu_mem_block::AT.give(crate::profile::libs::agl::gpu_mem_block::At {
             size: 0x40,
-            ctor: crate::profile::libs::agl_gpu_mem_block::Ctor::Call(0xc84a50),
-            alloc: crate::profile::libs::agl_gpu_mem_block::Alloc::Args(0x74ac2c),
+            ctor: crate::profile::libs::agl::gpu_mem_block::Ctor::Call(0xc84a50),
+            alloc: crate::profile::libs::agl::gpu_mem_block::Alloc::Args(0x74ac2c),
             dtor: 0x10ce6cc,
             alignment: 8,
-            addr: crate::profile::libs::agl_gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
+            addr: crate::profile::libs::agl::gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
             pool: 0x10,
             pool_memory: 0x100,
             // main+0x74ad68 takes an allocation's pool size over the allocator's and rounds it to pages; main+0xcb2b40
@@ -1201,14 +1201,14 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             heap_pools: 0x90,
             pool_size: None,
         });
-        crate::profile::libs::sead_exp_heap::AT.give(crate::profile::libs::sead_exp_heap::At {
+        crate::profile::libs::sead::exp_heap::AT.give(crate::profile::libs::sead::exp_heap::At {
             // ExpHeap::create (main+0xeaa448, as the root heap is made); its tryAlloc (main+0xb6971c) rounds to 8.
             create_at: 0xeaa448,
             head: 0x100,
             block_header: 0x20,
             size_granularity: 8,
         });
-        crate::profile::libs::agl_vertex_buffer::AT.give(crate::profile::libs::agl_vertex_buffer::At {
+        crate::profile::libs::agl::vertex_buffer::AT.give(crate::profile::libs::agl::vertex_buffer::At {
             size: 0x120,
             ctor: 0xc84044,
             set_up_buffer: 0xc83650,
@@ -1216,11 +1216,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             nvn_buffer: 0x8,
             buffer_size: 0x118,
         });
-        crate::profile::libs::agl_index_stream::AT.give(crate::profile::libs::agl_index_stream::At {
+        crate::profile::libs::agl::index_stream::AT.give(crate::profile::libs::agl::index_stream::At {
             size: 0x60,
-            ctor: crate::profile::libs::agl_index_stream::Ctor::Call(0xc84a70),
+            ctor: crate::profile::libs::agl::index_stream::Ctor::Call(0xc84a70),
             set_up_stream: 0xff2c28,
-            draw: crate::profile::libs::agl_index_stream::Draw::Call(0x966e70),
+            draw: crate::profile::libs::agl::index_stream::Draw::Call(0x966e70),
             dtor: 0x13f1960,
             format: 0x8,
             primitive: 0xc,
@@ -1234,25 +1234,25 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 roles: {
                     use crate::profile::engines::modulesystem::editor::physics_draw::Kind;
                     &[
-                        (Kind::Helper, crate::profile::libs::phive_config::Layers::SubEntity, &["AirWall"]),
-                        (Kind::Character, crate::profile::libs::phive_config::Layers::Entity, &["Player", "Friendly", "Character", "HugeCharacter", "RiddenRaumiGolem"]),
+                        (Kind::Helper, crate::profile::libs::phive::config::Layers::SubEntity, &["AirWall"]),
+                        (Kind::Character, crate::profile::libs::phive::config::Layers::Entity, &["Player", "Friendly", "Character", "HugeCharacter", "RiddenRaumiGolem"]),
                         (
                             Kind::Target,
-                            crate::profile::libs::phive_config::Layers::Sensor,
+                            crate::profile::libs::phive::config::Layers::Sensor,
                             &["Object", "SmallObject", "Player", "Enemy", "EnemyZonau", "NPC", "Friendly", "Animal", "TgtHitAll", "Tree"],
                         ),
                         (
                             Kind::Attack,
-                            crate::profile::libs::phive_config::Layers::Sensor,
+                            crate::profile::libs::phive::config::Layers::Sensor,
                             &["PlayerAttack", "EnemyAttack", "EnemyZonauAttack", "NPCAttack", "FriendlyAttack", "AttackAll"],
                         ),
                         (
                             Kind::Area,
-                            crate::profile::libs::phive_config::Layers::Sensor,
+                            crate::profile::libs::phive::config::Layers::Sensor,
                             &["InDoor", "StaticGeneralArea", "GeneralArea", "ForbidAutoPlacementArea", "Miasma", "Fluid", "Tar"],
                         ),
-                        (Kind::Chemical, crate::profile::libs::phive_config::Layers::Sensor, &["ChemicalObject", "ChemicalElement", "SpecialChemical"]),
-                        (Kind::Perception, crate::profile::libs::phive_config::Layers::Sensor, &["PerceptionSensor", "PerceptionEmitter"]),
+                        (Kind::Chemical, crate::profile::libs::phive::config::Layers::Sensor, &["ChemicalObject", "ChemicalElement", "SpecialChemical"]),
+                        (Kind::Perception, crate::profile::libs::phive::config::Layers::Sensor, &["PerceptionSensor", "PerceptionEmitter"]),
                     ]
                 },
             },
@@ -1447,11 +1447,11 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     );
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {
-        crate::profile::libs::agl_renderer::install(
+        crate::profile::libs::agl::lyr::renderer::install(
             base,
             mem_space,
-            crate::profile::libs::agl_renderer::At {
-                debug_heap: crate::profile::libs::agl_renderer::DebugHeap::InitArg {
+            crate::profile::libs::agl::lyr::renderer::At {
+                debug_heap: crate::profile::libs::agl::lyr::renderer::DebugHeap::InitArg {
                     call: 0xca6d24,
                     call_code: 0x9400_146f, // bl main+0xcabee0
                     initialize: 0xcabee0,
@@ -1657,7 +1657,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         crate::profile::engines::modulesystem::engine::rsdb::actor_table::AT
             .give(crate::profile::engines::modulesystem::engine::rsdb::actor_table::At { path: "RSDB/ActorInfo.Product.112.rstbl.byml" });
     #[cfg(nx_runtime)]
-    crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
+    crate::profile::libs::agl::utl::parameter::AT.give(crate::profile::libs::agl::utl::parameter::At {
             slot_get_type: 0x38,
             slot_ptr: 0x58,
             slot_size: 0x60,
@@ -1682,9 +1682,9 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
     #[cfg(nx_runtime)]
-    crate::profile::libs::agl::install_env_apply(base, mem_space, crate::profile::libs::agl::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
+    crate::profile::libs::agl::utl::parameter::install_env_apply(base, mem_space, crate::profile::libs::agl::utl::parameter::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
     #[cfg(nx_runtime)]
-    crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At {
+    crate::profile::libs::sead::archive_res::AT.give(crate::profile::libs::sead::archive_res::At {
             get_file: 0x30,
             try_get_file_path: 0x40,
             file_count: 0x38,

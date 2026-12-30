@@ -2,7 +2,7 @@
 // as the game's does. A layer gets a debug camera only where agl was given a debug heap, which retail never gives it;
 // here agl is given one, and the debug cameras are moved by a drag of the mouse or a controller (DevTools).
 
-use super::agl_dev_tools::{DevTools, Drag};
+use crate::profile::libs::agl::utl::dev_tools::{DevTools, Drag};
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 use crate::profile::given::{in_main, Given};
 

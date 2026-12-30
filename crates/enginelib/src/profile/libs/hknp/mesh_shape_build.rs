@@ -3,7 +3,7 @@
 
 use crate::guest::memory::read_u64;
 use crate::profile::given::Given;
-use crate::profile::libs::hknp_shape::HknpShape;
+use crate::profile::libs::hknp::shape::HknpShape;
 
 /// What an hkGeometry has of its arrays: where one is and its count, twice (its capacity).
 #[repr(C)]

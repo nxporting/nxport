@@ -1486,7 +1486,7 @@ fn module_symbols(
             None => {}
         }
     }
-    for (name, a) in profile::libs::sead_math::data_symbols() {
+    for (name, a) in profile::libs::sead::math::data_symbols() {
         syms.entry(name.to_string()).or_insert(a);
     }
     syms

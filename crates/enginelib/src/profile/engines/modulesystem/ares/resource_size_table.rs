@@ -7,7 +7,7 @@
 // + crc_count u32 + name_count u32; then crc_count entries {u32 CRC32(path), u32 size} sorted by CRC32 (binary
 // searched); then name_count entries {char name[string_block_size], u32 size} for paths kept by name (collisions).
 
-use crate::profile::libs::sead_hash_crc32::calc_hash;
+use crate::profile::libs::sead::hash_crc32::calc_hash;
 
 pub struct ResourceSizeTable {
     pub version: u32,

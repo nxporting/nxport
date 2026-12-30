@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::profile::libs::byaml::ByamlIter;
+use crate::profile::libs::byaml::iter::ByamlIter;
 use crate::profile::engines::modulesystem::ares::Handle;
 
 /// A type's row: its category, and whether it has a model (its model box is not the empty box the build writes for

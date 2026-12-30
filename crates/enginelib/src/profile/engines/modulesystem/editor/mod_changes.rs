@@ -12,7 +12,7 @@ use super::rails;
 use super::ui::byml_u64;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use crate::profile::libs::sarc_writer;
+use crate::profile::libs::sead::archive_writer;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RailChange {
@@ -200,7 +200,7 @@ fn map_from(romfs: &std::path::Path, path: &str, read: &dyn Fn(&str) -> Result<O
             let pack = format!("{before}{scene}{after}.zs");
             let Some(z) = read(&pack)? else { return Ok(None) };
             let archive = zstd::stream::decode_all(&z[..]).map_err(|e| format!("{pack}: {e}"))?;
-            let (files, _) = sarc_writer::read(&archive).map_err(|e| format!("{pack}: {e}"))?;
+            let (files, _) = archive_writer::read(&archive).map_err(|e| format!("{pack}: {e}"))?;
             files.iter().find(|f| f.name == path).map(|f| byml::parse(&f.data)).transpose()
         }
     }

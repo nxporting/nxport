@@ -3,7 +3,7 @@
 
 use crate::guest::memory::{load, read_u32};
 use crate::profile::given::Given;
-use crate::profile::libs::hknp_shape::HknpShape;
+use crate::profile::libs::hknp::shape::HknpShape;
 
 /// An hknpCompoundShape.
 #[derive(Clone, Copy, Debug, PartialEq)]

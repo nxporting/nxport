@@ -5,9 +5,9 @@
 use super::objects::{rotation_matrix, MapEntry, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table, zs_dic};
-use crate::profile::libs::hknp_compound_shape;
-use crate::profile::libs::phive_static_compound::{section_files, StaticCompoundSet};
-use crate::profile::libs::phive_static_compound_file::Bphsc;
+use crate::profile::libs::hknp::compound_shape;
+use crate::profile::libs::phive::static_compound::{section_files, StaticCompoundSet};
+use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::BTreeMap;
 
 /// The game's dictionaries, and the one its static compound files are compressed with.
@@ -139,10 +139,10 @@ impl<'a> Files<'a> {
 }
 
 /// An instance carried with its entry as the entry's place went from `from` to `to`.
-fn carry(from: &Transform, to: &Transform) -> impl Fn(usize, &crate::profile::libs::hknp_compound_data::Instance) -> crate::profile::libs::hknp_compound_data::Instance {
+fn carry(from: &Transform, to: &Transform) -> impl Fn(usize, &crate::profile::libs::hknp::compound_data::Instance) -> crate::profile::libs::hknp::compound_data::Instance {
     let (from, to) = ((from.position, rotation_matrix(from.rotation)), (to.position, rotation_matrix(to.rotation)));
     move |_, i| {
-        let saved = hknp_compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() };
+        let saved = compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() };
         let t = crate::profile::engines::modulesystem::pre_actor::carried(&saved, from, to);
         let mut n = *i;
         n.set_place(t.rotation, t.translation, t.scale);
@@ -188,7 +188,7 @@ fn move_loaded(path: &str, file: &Bphsc, hash: u64) -> Result<(), String> {
     }
     for (p, (shape, id)) in placed.iter().zip(live) {
         let i = file.compound(p.body)?.instance(p.id);
-        shape.update_instance(id, &hknp_compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() });
+        shape.update_instance(id, &compound_shape::InstanceTransform { rotation: i.rotation(), translation: i.translation(), scale: i.scale() });
     }
     Ok(())
 }

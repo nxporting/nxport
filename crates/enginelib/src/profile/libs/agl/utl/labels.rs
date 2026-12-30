@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crate::profile::libs::sead_hash_crc32::calc_hash;
+use crate::profile::libs::sead::hash_crc32::calc_hash;
 use crate::guest::nso::Nso;
 
 /// How the editor presents one parameter.

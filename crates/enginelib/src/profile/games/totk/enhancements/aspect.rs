@@ -26,8 +26,8 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-use crate::profile::libs::sead_projection::PerspectiveProjection;
-use crate::profile::libs::ui2d::{Layout as UiLayout, Pane};
+use crate::profile::libs::sead::projection::PerspectiveProjection;
+use crate::profile::libs::nn_ui2d::layout::{Layout as UiLayout, Pane};
 use crate::profile::readable;
 
 /// Where one version's code is (offsets in main). Each site is checked against the code it expects before any is
@@ -571,8 +571,8 @@ unsafe fn plan(base: usize, s: &Sites) -> Result<Vec<Patch>, String> {
         patches.push(Patch { at, code, hle: crate::hle!(fovy_set(_)) });
     }
     // The layout calculations, as the shared code puts them, calling layout_calculate.
-    let sites = crate::profile::libs::ui2d_screen_shape::Sites { library: s.layout[0], game: s.layout[1] };
-    for (at, code) in crate::profile::libs::ui2d_screen_shape::plan(base, &sites)? {
+    let sites = crate::profile::libs::nn_ui2d::screen_shape::Sites { library: s.layout[0], game: s.layout[1] };
+    for (at, code) in crate::profile::libs::nn_ui2d::screen_shape::plan(base, &sites)? {
         let code = code.into_iter().map(|w| w.map_or(Call, W)).collect();
         patches.push(Patch { at, code, hle: crate::hle!(layout_calculate(_, _)) });
     }

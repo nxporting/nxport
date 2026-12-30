@@ -181,7 +181,7 @@ pub unsafe extern "C" fn time_step(timer: usize, interval: i32) {
 /// animation advances, as at 30 fps, and the rest of the animation keeps its timing. Called before each layout
 /// calculation (aspect.rs's hook).
 pub unsafe fn short_cut_bg_keys(layout: usize) {
-    let layout = crate::profile::libs::ui2d::Layout(layout);
+    let layout = crate::profile::libs::nn_ui2d::layout::Layout(layout);
     if layout.name() != b"ShortCutBG_00" {
         return;
     }

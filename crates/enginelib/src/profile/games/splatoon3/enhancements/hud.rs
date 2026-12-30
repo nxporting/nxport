@@ -3,7 +3,7 @@
 // named here, from their positions in the layouts (x: +960 right edge, -960 left; y: +540 top, -540 bottom), for
 // ui2d_screen_shape to move outward.
 
-use crate::profile::libs::ui2d_screen_shape::Edges;
+use crate::profile::libs::nn_ui2d::screen_shape::Edges;
 
 #[rustfmt::skip]
 const X: &[(&str, &str, f32)] = &[

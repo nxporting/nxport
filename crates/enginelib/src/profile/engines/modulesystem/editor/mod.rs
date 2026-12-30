@@ -1,4 +1,4 @@
-// The map editor of ModuleSystem games: what it lists of the running game (the agl::env objects of each model scene, through
+// The map editor of ModuleSystem games: what it lists of the running game (the parameter::env objects of each model scene, through
 // the scene slots and each scene's EnvObjMgr, and the actors placed from the map files), what it asks of it, and how it
 // finds what is under the mouse (picking, drawn_object); its document of map entries and the map files they are saved to
 // (document, bcett, journal), edit mode (session), and its tools in the workspace (ui, host/workspace). Each game's
@@ -90,9 +90,9 @@ mod rails;
 
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::{PreActor, Snapshot};
-use crate::profile::libs::agl::{self, ParamValue};
-use crate::profile::libs::gsys::{ModelScene, SceneSlots};
-use crate::profile::libs::agl_renderer::Renderer;
+use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
+use crate::profile::libs::gsys::model_scene::{ModelScene, SceneSlots};
+use crate::profile::libs::agl::lyr::renderer::Renderer;
 use self::objects::{
     CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, MapEntry, Picked, PlacedActor, Transform, View,
 };
@@ -153,7 +153,7 @@ impl ModuleSystemEditor {
         for (slot, scene) in self.scenes() {
             let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
             for folder in ModelScene(scene).env_obj_mgr().map(|m| m.tree()).unwrap_or_default() {
-                let type_folder = Folder { name: folder.name, icon: Some(agl::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
+                let type_folder = Folder { name: folder.name, icon: Some(parameter::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
                 for (label, id) in folder.objs {
                     out.push(EditorObject {
                         id,
@@ -304,7 +304,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn fly_camera(&self, flight: Option<Flight>) {
-        use crate::profile::libs::agl_dev_tools::{ControlType, DevTools, Held};
+        use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Held};
         crate::profile::game_thread::post_between_frames(move || match flight {
             Some(Flight { turn, go, rise, away, orbit, speed, fast }) => {
                 let speed = if fast { speed * FAST } else { speed };
@@ -426,7 +426,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn drag_camera(&self, what: CameraDrag, by: [f32; 2]) {
-        use crate::profile::libs::agl_dev_tools::Drag;
+        use crate::profile::libs::agl::utl::dev_tools::Drag;
         let what = match what {
             CameraDrag::Pan => Drag::Pan,
             CameraDrag::Rotate => Drag::Rotate,
@@ -461,7 +461,7 @@ impl ModuleSystemEditor {
         if PlacementMgr::instance().is_some() && is_entry(id) {
             return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
         }
-        agl::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
+        parameter::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
     }
 
     /// Writes a parameter of the object `id` (an agl ParameterObj: an env object's, ...) found by its name hash, on the
@@ -471,8 +471,8 @@ impl ModuleSystemEditor {
         crate::profile::game_thread::post(move || {
             // An env object takes its values from its manager's env-set archive whenever the set is applied: the value
             // goes there, and the set is applied again. Else (another kind of object) into the object itself.
-            let obj = agl::ParameterObj(id);
-            let name = obj.params().into_iter().find(|p| p.name_hash() == Some(crate::profile::libs::sead_hash_crc32::calc_hash(b"name")));
+            let obj = parameter::ParameterObj(id);
+            let name = obj.params().into_iter().find(|p| p.name_hash() == Some(crate::profile::libs::sead::hash_crc32::calc_hash(b"name")));
             if let Some(ParamValue::Text(name)) = name.and_then(|p| p.value()).filter(|v| matches!(v, ParamValue::Text(t) if !t.is_empty())) {
                 for (_, scene) in &scenes {
                     let Some(mgr) = ModelScene(*scene).env_obj_mgr() else { continue };
@@ -531,18 +531,18 @@ fn is_entry(id: u64) -> bool {
 }
 
 /// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
-fn param_field(n: agl::ParameterBase) -> Option<Field> {
+fn param_field(n: parameter::ParameterBase) -> Option<Field> {
     let (ty, v) = (n.shape()?.ty, n.value()?);
     let hash = n.name_hash();
-    let name = hash.map(|h| agl::ParameterBase::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
-    let text = hash.map(crate::profile::libs::agl_labels::lookup).unwrap_or_default();
+    let name = hash.map(|h| parameter::ParameterBase::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
+    let text = hash.map(crate::profile::libs::agl::utl::labels::lookup).unwrap_or_default();
     let value = match v {
         ParamValue::Bool(b) => FieldValue::Bool(b),
         ParamValue::F32(f) => FieldValue::Float(f),
         ParamValue::Int(i) => FieldValue::Int(i as i64),
         ParamValue::Vec(c) if c.len() == 2 => FieldValue::Vec2([c[0], c[1]]),
         ParamValue::Vec(c) if c.len() == 3 => FieldValue::Vec3([c[0], c[1], c[2]]),
-        ParamValue::Vec(c) if c.len() == 4 && ty == agl::ParamType::Color => FieldValue::Color([c[0], c[1], c[2], c[3]]),
+        ParamValue::Vec(c) if c.len() == 4 && ty == parameter::ParamType::Color => FieldValue::Color([c[0], c[1], c[2], c[3]]),
         ParamValue::Vec(c) if c.len() == 4 => FieldValue::Vec4([c[0], c[1], c[2], c[3]]),
         ParamValue::Vec(c) => FieldValue::Text(c.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(", ")),
         ParamValue::Text(s) => FieldValue::Text(s),

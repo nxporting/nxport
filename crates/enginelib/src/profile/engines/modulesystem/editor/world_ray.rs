@@ -2,8 +2,8 @@
 // world (its bodies; sensors are not solid), cast as the game casts its rays. The editor places new entries with it.
 
 use super::objects::View;
-use crate::profile::libs::hknp_world::RayHit;
-use crate::profile::libs::phive_system::PhiveSystem;
+use crate::profile::libs::hknp::world::RayHit;
+use crate::profile::libs::phive::system::PhiveSystem;
 
 /// Where the ray from `eye` along `way` (a unit vector) first meets collision within `range` metres: None where it meets
 /// none. On the game's thread, between two frames.

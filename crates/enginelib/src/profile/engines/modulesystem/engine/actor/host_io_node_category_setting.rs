@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use crate::profile::engines::modulesystem::ares::Handle;
-use crate::profile::libs::byaml::ByamlIter;
+use crate::profile::libs::byaml::iter::ByamlIter;
 
 const BOOT_PACK: &str = "Pack/Bootup.Nin_NX_NVN.pack";
 const SETTING: &str =

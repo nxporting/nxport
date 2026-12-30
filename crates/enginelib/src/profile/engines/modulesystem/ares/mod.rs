@@ -33,7 +33,7 @@ impl SizeTable {
     pub fn allow(&self, path: &str, size: u32) -> bool {
         let Some(at) = AT.get().and_then(|a| a.sizes.as_ref()) else { return false };
         let (Some(count), Some(sizes)) = (read_u32(self.0 + at.count), read_u64(self.0 + at.entries)) else { return false };
-        let hash = crate::profile::libs::sead_hash_crc32::calc_hash(path.as_bytes());
+        let hash = crate::profile::libs::sead::hash_crc32::calc_hash(path.as_bytes());
         let (mut from, mut to) = (0, count as u64);
         while from < to {
             let middle = (from + to) / 2;
@@ -202,7 +202,7 @@ impl Handle {
     }
 
     /// The file as an archive, if it is one.
-    pub fn archive(&self) -> Option<crate::profile::libs::sead_archive_res::ArchiveRes<'_>> {
+    pub fn archive(&self) -> Option<crate::profile::libs::sead::archive_res::ArchiveRes<'_>> {
         let archive = match AT.get()?.archive {
             // SAFETY: the game's cast of a resource it loaded.
             Archive::Cast(f) => unsafe { crate::guest::call(in_main(f) as usize, &[self.resource]) },
@@ -217,7 +217,7 @@ impl Handle {
                 if derived { self.resource } else { 0 }
             }
         };
-        crate::profile::libs::sead_archive_res::ArchiveRes::new(archive)
+        crate::profile::libs::sead::archive_res::ArchiveRes::new(archive)
     }
 }
 

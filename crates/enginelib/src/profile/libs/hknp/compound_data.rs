@@ -3,7 +3,7 @@
 // again: the objects after the tree move as they are (what points inside them keeps its distance), the array and the tree
 // are written new, and what points from the first part to the second (each instance's shape, the tree) is set again.
 
-use super::hk_tagfile::Tagfile;
+use crate::profile::libs::hk::tagfile::Tagfile;
 
 /// What the shape's object is made of, by offset (the shape starts the data).
 const COUNT: usize = 0x50;

@@ -1,7 +1,7 @@
 // agl::IndexStream: an NVN buffer of vertex indices and the primitives they draw.
 
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::agl_gpu_mem_block::GpuMemAddr;
+use crate::profile::libs::agl::gpu_mem_block::GpuMemAddr;
 
 /// An agl::IndexStream, in memory of ours.
 pub struct IndexStream(Box<[u64]>);

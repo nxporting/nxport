@@ -31,7 +31,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
     #[cfg(nx_runtime)]
-    crate::profile::libs::agl::AT.give(crate::profile::libs::agl::At {
+    crate::profile::libs::agl::utl::parameter::AT.give(crate::profile::libs::agl::utl::parameter::At {
         slot_get_type: 0x38,
         slot_ptr: 0x58,
         slot_size: 0x60,
@@ -56,15 +56,15 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
     #[cfg(nx_runtime)]
-    crate::profile::libs::agl::install_env_apply(base, mem_space, crate::profile::libs::agl::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
+    crate::profile::libs::agl::utl::parameter::install_env_apply(base, mem_space, crate::profile::libs::agl::utl::parameter::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
     // gsys (scene slots, a scene's environment and its env sets, render contexts), found in the code: as TotK 1.1.2's
     // with Splatoon 3's member offsets. info_layer /
     // info_camera follow the uniform +0x10 against Splatoon 2's agl::lyr::RenderInfo (not seen read here).
     #[cfg(nx_runtime)]
-    crate::profile::libs::gsys::install(
+    crate::profile::libs::gsys::model_scene::install(
         base,
         mem_space,
-        crate::profile::libs::gsys::At {
+        crate::profile::libs::gsys::model_scene::At {
             scene_env: 0x220,
             env_unit_count: 0x840,
             env_units: 0x848,
@@ -93,7 +93,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             // gsys::Layer3D's constructor stores its step method (main+0x366b154: the dispatcher of the render steps,
             // step 8 = DebugInfo, which calls no drawDebug here) into the delegate at layer+0xd40 (+0xd50 the method);
             // the layer's scene +0xd00, its view a signed byte at +0xd60.
-            step_delegate: Some(crate::profile::libs::gsys::StepDelegate {
+            step_delegate: Some(crate::profile::libs::gsys::model_scene::StepDelegate {
                 site: 0x366b0fc,
                 method: 0x366b154,
                 store: 0xd50,
@@ -348,7 +348,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // gsys::Model: world matrix +0x238, dirty +0x280, requests +0x281 (bit 2: update), update kind +0x283 (2: world
     // matrices), as the inlined requestUpdate writes them (main+0x10fb200; taken up by Model::updateRequestDraw_
     // main+0x366e914 even while DebugPause holds the scenes, which stops Custom_GSys).
-    crate::profile::libs::gsys::MODEL_AT.give(crate::profile::libs::gsys::ModelAt { matrix: 0x238, dirty: 0x280, requests: 0x281, update_request: 4, update: 0x283, update_world: 2 });
+    crate::profile::libs::gsys::model_scene::MODEL_AT.give(crate::profile::libs::gsys::model_scene::ModelAt { matrix: 0x238, dirty: 0x280, requests: 0x281, update_request: 4, update: 0x283, update_world: 2 });
     // Actors: state +0x24 (3 made, 4 awake; the delete main+0xf721b8 takes 4 and 5), PreActor +0x348, pause groups
     // +0x3cc / +0x3d0 (seen live: +0x3cc held the hash of Custom_ActorCalc), delete (actor, 0) as for gear items.
     crate::profile::engines::modulesystem::engine::actor::actor::AT.give(crate::profile::engines::modulesystem::engine::actor::actor::At {
@@ -467,7 +467,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // draw_imm program at index 58 of its shader table, TotK's 60); the editor's debug drawing into the world layer "Main".
     #[cfg(nx_runtime)]
     {
-        crate::profile::libs::agl_dev_tools::AT.give(crate::profile::libs::agl_dev_tools::At {
+        crate::profile::libs::agl::utl::dev_tools::AT.give(crate::profile::libs::agl::utl::dev_tools::At {
             context_size: 0x80,
             depth_test: 0x0,
             depth_write: 0x1,
@@ -486,7 +486,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         });
         // DevTools::drawPointLight (main+0x35ef8b4): agl's program "dev_util" and how it is drawn (PrimitiveShape's
         // vertex attribute 6, a position and a normal; the line width as drawLineImm sets it).
-        crate::profile::libs::agl_dev_tools::DEV_UTIL.give(crate::profile::libs::agl_dev_tools::DevUtil {
+        crate::profile::libs::agl::utl::dev_tools::DEV_UTIL.give(crate::profile::libs::agl::utl::dev_tools::DevUtil {
             programs: 0x5791fb8,
             program_array: 0x10,
             program_count: 0x8,
@@ -508,28 +508,28 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         // no memory attribute. agl sizes the pools (main+0x35909bc): whole pages, at least its manager's default size
         // (the manager made at main+0x3590800); a pool its block fills has an object of 0x250 bytes and a slot of 0x20,
         // and the heap's first block a record of 0x78.
-        crate::profile::libs::agl_gpu_mem_block::AT.give(crate::profile::libs::agl_gpu_mem_block::At {
+        crate::profile::libs::agl::gpu_mem_block::AT.give(crate::profile::libs::agl::gpu_mem_block::At {
             size: 0x38,
-            ctor: crate::profile::libs::agl_gpu_mem_block::Ctor::Inline { vtable: 0x5721728 },
-            alloc: crate::profile::libs::agl_gpu_mem_block::Alloc::Sized(0x358fabc),
+            ctor: crate::profile::libs::agl::gpu_mem_block::Ctor::Inline { vtable: 0x5721728 },
+            alloc: crate::profile::libs::agl::gpu_mem_block::Alloc::Sized(0x358fabc),
             dtor: 0x358f614,
             alignment: 8,
-            addr: crate::profile::libs::agl_gpu_mem_block::Addr::Inline { memory: 0x8, pool_heap: 0x20, heap_base: 0x10, pool_id: 0x10c },
+            addr: crate::profile::libs::agl::gpu_mem_block::Addr::Inline { memory: 0x8, pool_heap: 0x20, heap_base: 0x10, pool_id: 0x10c },
             pool: 0x18,
             pool_memory: 0x100,
             page: 0x1000,
             pool_object: 0x270,
             heap_pools: 0x78,
-            pool_size: Some(crate::profile::libs::agl_gpu_mem_block::PoolSize { manager: 0x59979a8, default_size: 0x58 }),
+            pool_size: Some(crate::profile::libs::agl::gpu_mem_block::PoolSize { manager: 0x59979a8, default_size: 0x58 }),
         });
-        crate::profile::libs::sead_exp_heap::AT.give(crate::profile::libs::sead_exp_heap::At {
+        crate::profile::libs::sead::exp_heap::AT.give(crate::profile::libs::sead::exp_heap::At {
             // ExpHeap::create (main+0x35118f4, as the root heap is made); its tryAlloc (main+0x3511e7c) rounds to 8.
             create_at: 0x35118f4,
             head: 0x120,
             block_header: 0x20,
             size_granularity: 8,
         });
-        crate::profile::libs::agl_vertex_buffer::AT.give(crate::profile::libs::agl_vertex_buffer::At {
+        crate::profile::libs::agl::vertex_buffer::AT.give(crate::profile::libs::agl::vertex_buffer::At {
             size: 0x120,
             ctor: 0x35b8a38,
             set_up_buffer: 0x35b8c9c,
@@ -538,11 +538,11 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             buffer_size: 0x118,
         });
         // Its constructor and draw are inlined (PrimitiveShape main+0x3602c8c, drawPointLight).
-        crate::profile::libs::agl_index_stream::AT.give(crate::profile::libs::agl_index_stream::At {
+        crate::profile::libs::agl::index_stream::AT.give(crate::profile::libs::agl::index_stream::At {
             size: 0x60,
-            ctor: crate::profile::libs::agl_index_stream::Ctor::Inline { vtable: 0x5721f50, format: 1, primitive: 4 },
+            ctor: crate::profile::libs::agl::index_stream::Ctor::Inline { vtable: 0x5721f50, format: 1, primitive: 4 },
             set_up_stream: 0x35a7eb8,
-            draw: crate::profile::libs::agl_index_stream::Draw::Elements {
+            draw: crate::profile::libs::agl::index_stream::Draw::Elements {
                 draw_elements: 0x5779ff8,
                 buffer_get_address: 0x57792e8,
                 count: 0x28,
@@ -560,14 +560,14 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
                 // By PhiveConfig's LayerEntityCollection. Its sensors have no layers of their own.
                 roles: &[(
                     crate::profile::engines::modulesystem::editor::physics_draw::Kind::Character,
-                    crate::profile::libs::phive_config::Layers::Entity,
+                    crate::profile::libs::phive::config::Layers::Entity,
                     &["SplPlayer", "MissionEnemy", "SplCoopEnemy"],
                 )],
             },
         );
     }
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_system::AT.give(crate::profile::libs::phive_system::At {
+    crate::profile::libs::phive::system::AT.give(crate::profile::libs::phive::system::At {
         instance: 0x57906f0,
         config: 0x18,
         dynamics_framework: 0xe8,
@@ -576,7 +576,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         filter: None,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_config::AT.give(crate::profile::libs::phive_config::At {
+    crate::profile::libs::phive::config::AT.give(crate::profile::libs::phive::config::At {
         entity_names: 0x318,
         entity_colors: 0x458,
         sensor_names: 0x338,
@@ -587,7 +587,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     // hknpBody and hkGeometry members from the game's own reflection data.
     #[cfg(nx_runtime)]
-    crate::profile::libs::hknp_world::AT.give(crate::profile::libs::hknp_world::At {
+    crate::profile::libs::hknp::world::AT.give(crate::profile::libs::hknp::world::At {
         bodies: 0x38,
         body_count: 0x40,
         body_size: 0xc0,
@@ -603,14 +603,14 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     // As Phive's collision filters read them: bodies main+0x3b19798, sensors main+0x3b19970.
     #[cfg(nx_runtime)]
-    crate::profile::libs::phive_rigid_body::AT.give(crate::profile::libs::phive_rigid_body::At {
+    crate::profile::libs::phive::rigid_body::AT.give(crate::profile::libs::phive::rigid_body::At {
         filter_info_holder: [0x180, 0x188],
         filter_info: 0x8,
         actor: None,
     });
     // As Phive's draw-shape builder calls it (main+0x3c2665c).
     #[cfg(nx_runtime)]
-    crate::profile::libs::hknp_shape::AT.give(crate::profile::libs::hknp_shape::At {
+    crate::profile::libs::hknp::shape::AT.give(crate::profile::libs::hknp::shape::At {
         shape_type: 0x18,
         shape_functions: 0x577dd88,
         shape_functions_size: 0x200,
@@ -625,13 +625,13 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     });
     #[cfg(nx_runtime)]
     if crate::settings::get().debug.agl_debug_heap {
-        crate::profile::libs::agl_renderer::install(
+        crate::profile::libs::agl::lyr::renderer::install(
             base,
             mem_space,
-            crate::profile::libs::agl_renderer::At {
+            crate::profile::libs::agl::lyr::renderer::At {
                 // Retail lacks agl's debug resources (its shader holder would load them with a debug heap): only the
                 // layers' initialization sees one, which gives them their debug cameras.
-                debug_heap: crate::profile::libs::agl_renderer::DebugHeap::LayerScoped {
+                debug_heap: crate::profile::libs::agl::lyr::renderer::DebugHeap::LayerScoped {
                     call: 0x361f2cc,
                     call_code: 0x97ff_d7ec, // bl main+0x361527c
                     initialize: 0x361527c,
@@ -664,7 +664,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     }
     // agl's layers move their debug cameras with the controller themselves (main+0x361663c), and the pointer control is
     // inlined too (main+0x35f2104): both end in the camera move main+0x35f14a0.
-    crate::profile::libs::agl_dev_tools::CONTROLLER.give(crate::profile::libs::agl_dev_tools::Controller {
+    crate::profile::libs::agl::utl::dev_tools::CONTROLLER.give(crate::profile::libs::agl::utl::dev_tools::Controller {
         buttons_held: 0x114,
         left_stick: 0x120,
         right_stick: 0x128,
@@ -696,10 +696,10 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // PerspectiveProjection (vtable main+0x57213b8) and FrustumProjection (main+0x57214b8) matrix functions are their
     // vtables' +0x58 entries.
     #[cfg(nx_runtime)]
-    crate::profile::libs::sead_projection_aspect::install(base, mem_space, &ASPECT);
+    crate::profile::libs::sead::projection_aspect::install(base, mem_space, &ASPECT);
     // nn::ui2d as TotK's (pane name +0xb0) with a pane's size after its scale; the layout calculations: the library's
     // nn::ui2d::Layout::Calculate (main+0x38dc6f8) and the game's layout class's (main+0x858dc0), after their prologue.
-    crate::profile::libs::ui2d::AT.give(crate::profile::libs::ui2d::At {
+    crate::profile::libs::nn_ui2d::layout::AT.give(crate::profile::libs::nn_ui2d::layout::At {
         layout_root: 0x18,
         layout_name: 0x30,
         layout_size: 0x28,
@@ -712,8 +712,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         anim_list: None,
     });
     #[cfg(nx_runtime)]
-    crate::profile::libs::ui2d_screen_shape::EDGES.give(super::enhancements::hud::EDGES);
-    crate::profile::libs::ui2d_screen_shape::install(base, mem_space, &crate::profile::libs::ui2d_screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
+    crate::profile::libs::nn_ui2d::screen_shape::EDGES.give(super::enhancements::hud::EDGES);
+    crate::profile::libs::nn_ui2d::screen_shape::install(base, mem_space, &crate::profile::libs::nn_ui2d::screen_shape::Sites { library: 0x38dc70c, game: 0x858dd4 });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     crate::profile::engines::modulesystem::editor::bcett::STORAGE.give(crate::profile::engines::modulesystem::editor::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));
     // The resource system loads as TotK's, with TotK's load argument (as at main+0x1013f6c); a pack is used as an archive
@@ -740,7 +740,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             arg_context: 0x58,
             sizes: None,
         });
-        crate::profile::libs::sead_archive_res::AT.give(crate::profile::libs::sead_archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
+        crate::profile::libs::sead::archive_res::AT.give(crate::profile::libs::sead::archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
     }
     // The editor's camera takes the main camera as the game's states do (main+0x1010de0 has 31 callers).
     super::camera_module::install(
@@ -860,8 +860,8 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
 
 /// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.
 #[cfg(nx_runtime)]
-static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::profile::libs::sead_projection_aspect::Sites {
-    updates: &[crate::profile::libs::sead_projection_aspect::Update {
+static ASPECT: crate::profile::libs::sead::projection_aspect::Sites = crate::profile::libs::sead::projection_aspect::Sites {
+    updates: &[crate::profile::libs::sead::projection_aspect::Update {
         at: 0x35899c4,
         expected: &[0x3940_2008, 0xaa02_03f5, 0xaa01_03f3, 0xaa00_03f4, 0x3400_0128],
         code: &[0xaa02_03f5, 0xaa01_03f3, 0xaa00_03f4, 0x9400_0000, 0x3400_0120],
@@ -880,8 +880,8 @@ static ASPECT: crate::profile::libs::sead_projection_aspect::Sites = crate::prof
     // The camera update's aspect stores (main+0x1010150): from the screen layer's rect (the Main view; the display's
     // resize multiplies its shape by a factor, agl::lyr::Layer::calc_ main+0x36191e8), and from a target's size.
     screen_views: &[
-        crate::profile::libs::sead_projection_aspect::ScreenView { at: 0x10104d4, expected: 0xbd02_d260, screen: true },
-        crate::profile::libs::sead_projection_aspect::ScreenView { at: 0x10105d4, expected: 0xbd02_d262, screen: false },
+        crate::profile::libs::sead::projection_aspect::ScreenView { at: 0x10104d4, expected: 0xbd02_d260, screen: true },
+        crate::profile::libs::sead::projection_aspect::ScreenView { at: 0x10105d4, expected: 0xbd02_d262, screen: false },
     ],
 };
 

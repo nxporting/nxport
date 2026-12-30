@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use super::bcett;
 use super::byml::{self, Byml};
-use crate::profile::libs::phive_static_compound_file::Bphsc;
+use crate::profile::libs::phive::static_compound_file::Bphsc;
 
 static ADDED: OnceLock<HashSet<u64>> = OnceLock::new();
 

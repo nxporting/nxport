@@ -2,7 +2,7 @@
 // 3: its camera module's main camera under an editor controller), given by the game's profile.
 
 use crate::profile::engines::modulesystem::editor::objects::View;
-use crate::profile::libs::agl_dev_tools::Drag;
+use crate::profile::libs::agl::utl::dev_tools::Drag;
 
 pub struct Camera {
     /// Whether it has the view; None where it cannot be had now.

@@ -102,8 +102,8 @@ impl ModelScene {
     }
 
     /// Its agl::env::EnvObjMgr, which it embeds.
-    pub fn env_obj_mgr(&self) -> Option<super::agl::EnvObjMgr> {
-        Some(super::agl::EnvObjMgr(self.0 + AT.get()?.scene_env_obj_mgr))
+    pub fn env_obj_mgr(&self) -> Option<crate::profile::libs::agl::utl::parameter::EnvObjMgr> {
+        Some(crate::profile::libs::agl::utl::parameter::EnvObjMgr(self.0 + AT.get()?.scene_env_obj_mgr))
     }
 }
 

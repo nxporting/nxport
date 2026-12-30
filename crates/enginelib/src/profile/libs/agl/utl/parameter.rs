@@ -164,8 +164,8 @@ impl ParameterObj {
     }
 
     /// It as an AAMP object (see ParameterList::archive).
-    pub fn archive(&self) -> Option<super::aamp_writer::ParameterObj> {
-        use super::aamp_writer::{Parameter, ParameterValue as V};
+    pub fn archive(&self) -> Option<crate::profile::libs::agl::utl::parameter_writer::ParameterObj> {
+        use crate::profile::libs::agl::utl::parameter_writer::{Parameter, ParameterValue as V};
         let params = self
             .params()
             .into_iter()
@@ -187,7 +187,7 @@ impl ParameterObj {
                 Some(Parameter { name: p.name_hash()?, value })
             })
             .collect::<Option<_>>()?;
-        Some(super::aamp_writer::ParameterObj { name: self.name_hash()?, params })
+        Some(crate::profile::libs::agl::utl::parameter_writer::ParameterObj { name: self.name_hash()?, params })
     }
 
     /// Its parameters, walked from its list's head and bounded by the list's own count.
@@ -239,8 +239,8 @@ impl ParameterList {
 
     /// It as an AAMP list (its child lists and objects with their values as they are now), for writing it as a file;
     /// None if any parameter is of a type not read here (curves, buffers, ...), which a file must not lose.
-    pub fn archive(&self) -> Option<super::aamp_writer::ParameterList> {
-        Some(super::aamp_writer::ParameterList {
+    pub fn archive(&self) -> Option<crate::profile::libs::agl::utl::parameter_writer::ParameterList> {
+        Some(crate::profile::libs::agl::utl::parameter_writer::ParameterList {
             name: self.name_hash()?,
             lists: self.lists().iter().map(|l| l.archive()).collect::<Option<_>>()?,
             objs: self.objs().iter().map(|o| o.archive()).collect::<Option<_>>()?,
@@ -312,7 +312,7 @@ fn name_dict() -> &'static std::collections::HashMap<u32, String> {
                 let tok = &bytes[start..i];
                 if (2..=63).contains(&tok.len()) {
                     let name = String::from_utf8_lossy(tok);
-                    match m.entry(crate::profile::libs::sead_hash_crc32::calc_hash(tok)) {
+                    match m.entry(crate::profile::libs::sead::hash_crc32::calc_hash(tok)) {
                         std::collections::hash_map::Entry::Vacant(e) => {
                             e.insert(Some(name.into_owned()));
                         }
@@ -515,7 +515,7 @@ impl EnvObjMgr {
         let Some(size) = read_u32(arc + 0xc).filter(|&n| (0x30..1 << 26).contains(&n)) else { return false };
         let bytes: Option<Vec<u8>> = (0..size as u64).step_by(4).map(|o| read_u32(arc + o)).collect::<Option<Vec<u32>>>().map(|w| w.iter().flat_map(|x| x.to_le_bytes()).collect());
         let Some(bytes) = bytes else { return false };
-        let Some(place) = super::aamp_res::locate_by(&bytes, &[type_hash], crate::profile::libs::sead_hash_crc32::calc_hash(b"name"), obj_name, param_hash) else {
+        let Some(place) = crate::profile::libs::agl::utl::res_parameter::locate_by(&bytes, &[type_hash], crate::profile::libs::sead::hash_crc32::calc_hash(b"name"), obj_name, param_hash) else {
             return false;
         };
         let at = arc + place.offset as u64;

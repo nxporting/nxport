@@ -3,7 +3,7 @@
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::hkai_world::HkaiNavMeshInstance;
+use crate::profile::libs::hkai::world::HkaiNavMeshInstance;
 
 /// NavMeshMgr.
 #[derive(Clone, Copy, PartialEq)]

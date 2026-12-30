@@ -4,7 +4,7 @@
 use std::sync::mpsc::Receiver;
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::libs::{msbt::Msbt, sarc_writer, texture_files::TextureFile};
+use crate::profile::libs::{msbt::Msbt, sead::archive_writer, texture_files::TextureFile};
 
 use super::byml::{self, Byml};
 
@@ -248,7 +248,7 @@ pub fn ships_plain(project: &Project, path: &str) -> bool {
 fn load(staged: &ModBuilder, project: &Project, key: &Key) -> Result<Vec<u8>, String> {
     if let Some(archive) = &key.archive {
         let held = super::bcett::base(staged, project, archive).ok_or_else(|| format!("{archive} not found"))?;
-        return sarc_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));
+        return archive_writer::file(&held, &key.path)?.ok_or_else(|| format!("not in {archive}"));
     }
     if ships_plain(project, &key.path) {
         if let Some(bytes) = project.mod_file(staged, &format!("romfs/{}", key.path)) {

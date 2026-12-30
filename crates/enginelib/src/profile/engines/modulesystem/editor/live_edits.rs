@@ -12,11 +12,11 @@ use crate::profile::engines::modulesystem::banc_module::BancModule;
 use crate::profile::engines::modulesystem::editor::byml::{self, Byml};
 use crate::profile::engines::modulesystem::editor::freeze;
 use crate::profile::engines::modulesystem::editor::objects::{self, rotation_matrix, MapEntry, Transform};
-use crate::profile::libs::byaml::ByamlIter;
+use crate::profile::libs::byaml::iter::ByamlIter;
 use crate::profile::engines::modulesystem::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::pre_actor_renderer;
-use crate::profile::libs::phive_static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::given::Given;
 
 /// An entry added: its PreActor and hash, and those of the entry it is a copy of.
@@ -354,7 +354,7 @@ pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
     let area = area_at(system + new.grid, position).ok_or("the place is outside the map grid")?;
     // The map system names its field (the folder of its map files); actors are in an area's Dynamic file (scenery in its
     // Static one), which the map module has a record of while it is loaded.
-    let field = crate::profile::libs::phive_static_compound::field().ok_or("the map system's field is not known")?;
+    let field = crate::profile::libs::phive::static_compound::field().ok_or("the map system's field is not known")?;
     banc.map_file(&format!("{field}/{area}_Dynamic")).ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
 }
 

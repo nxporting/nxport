@@ -10,10 +10,10 @@ use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
 use crate::profile::engines::modulesystem::editor::physics_draw::{self, LineSet};
-use crate::profile::libs::hkai_world::HkaiWorld;
-use crate::profile::libs::phive_config::{Layer, Layers, Passage};
-use crate::profile::libs::phive_nav_mesh_mgr::{Files, NavMeshMgr};
-use crate::profile::libs::phive_system::PhiveSystem;
+use crate::profile::libs::hkai::world::HkaiWorld;
+use crate::profile::libs::phive::config::{Layer, Layers, Passage};
+use crate::profile::libs::phive::nav_mesh_mgr::{Files, NavMeshMgr};
+use crate::profile::libs::phive::system::PhiveSystem;
 
 type Vec3 = [f32; 3];
 
@@ -92,7 +92,7 @@ pub fn set_view_as(character: Option<usize>) {
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw, last: false });
+    crate::profile::libs::gsys::model_scene::add_debug_drawer(crate::profile::libs::gsys::model_scene::Drawer { wants, draw, last: false });
 }
 
 pub fn shown() -> bool {
@@ -253,7 +253,7 @@ fn wants(layer: &str) -> bool {
     SHOW.load(Ordering::Relaxed) && debug_draw::is_world_layer(layer)
 }
 
-unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
+unsafe fn draw(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
     let Some((view, projection, _)) = debug_draw::view(d) else { return };
     // Depth-tested, as the collision lines: hidden behind what stands in front of it.
     physics_draw::draw_line_sets(d.ctx, OWNER, |_| true, false, view, projection);

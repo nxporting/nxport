@@ -2,7 +2,7 @@
 
 use crate::profile::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
 
-use crate::profile::libs::sead_projection_aspect as aspect;
+use crate::profile::libs::sead::projection_aspect as aspect;
 pub mod enhancements;
 pub mod options;
 
@@ -144,7 +144,7 @@ pub static ASPECT_V1_9_0: aspect::Sites = aspect::Sites {
 /// 1.9.0's layout calculations (hud.rs): the library's (`mov x2, sp`) and the game's layout class's (`add x2, sp, #8`);
 /// the clipping pane's call of the scissor setter.
 /// Where the game's nn::ui2d keeps a layout's and a pane's members (every version).
-pub const UI2D: crate::profile::libs::ui2d::At = crate::profile::libs::ui2d::At {
+pub const UI2D: crate::profile::libs::nn_ui2d::layout::At = crate::profile::libs::nn_ui2d::layout::At {
     layout_root: 0x18,
     layout_name: 0x30,
     layout_size: 0x28,
@@ -214,7 +214,7 @@ unsafe fn install_v1_0_0_hooks(base: usize, mem_space: &mut crate::guest::loader
     draw_distance::install_trees(base, mem_space, draw_distance::TREES_V1_0_0);
     render_size::install(base, render_size::SCENE_V1_0_0);
     aspect::install(base, mem_space, &ASPECT_V1_0_0);
-    crate::profile::libs::ui2d::AT.give(UI2D);
+    crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_0_0);
 }
 
@@ -311,7 +311,7 @@ unsafe fn install_v1_5_0_hooks(base: usize, mem_space: &mut crate::guest::loader
     render_size::install(base, render_size::SCENE_V1_5_0);
     frame_time::install(base, mem_space, &SITES_V1_5_0);
     aspect::install(base, mem_space, &ASPECT_V1_5_0);
-    crate::profile::libs::ui2d::AT.give(UI2D);
+    crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_5_0);
 }
 
@@ -322,6 +322,6 @@ unsafe fn install_v1_9_0_hooks(base: usize, mem_space: &mut crate::guest::loader
     render_size::install(base, render_size::SCENE_V1_9_0);
     frame_time::install(base, mem_space, &SITES_V1_9_0);
     aspect::install(base, mem_space, &ASPECT_V1_9_0);
-    crate::profile::libs::ui2d::AT.give(UI2D);
+    crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_9_0);
 }

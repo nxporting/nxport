@@ -469,8 +469,8 @@ impl DevTools {
     /// both diffuse colours the same.
     pub unsafe fn draw_mesh(
         ctx: u64,
-        buffer: &mut crate::profile::libs::agl_vertex_buffer::VertexBuffer,
-        indices: &mut crate::profile::libs::agl_index_stream::IndexStream,
+        buffer: &mut crate::profile::libs::agl::vertex_buffer::VertexBuffer,
+        indices: &mut crate::profile::libs::agl::index_stream::IndexStream,
         world: &[f32; 12],
         view: *const [f32; 12],
         projection: *const [f32; 16],

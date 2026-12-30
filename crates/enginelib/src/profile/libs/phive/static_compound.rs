@@ -4,7 +4,7 @@
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
+use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
 
 /// A handle with no entry.
 const NONE: u64 = u64::MAX;

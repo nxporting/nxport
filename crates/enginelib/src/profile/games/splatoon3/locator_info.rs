@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use crate::profile::engines::modulesystem::ares::Handle;
 use crate::profile::engines::modulesystem::editor::banc_primitive::{Primitive, Shape, Vec3};
-use crate::profile::libs::byaml::ByamlIter;
+use crate::profile::libs::byaml::iter::ByamlIter;
 
 /// BYML's float node type.
 const FLOAT: u8 = 0xd2;

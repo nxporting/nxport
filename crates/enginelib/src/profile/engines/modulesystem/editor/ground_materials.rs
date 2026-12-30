@@ -5,11 +5,11 @@
 // the tag the game shipped it with.
 
 use super::mesh_refine::Triangles;
-pub use crate::profile::libs::hknp_mesh_shape_file::Entry;
-use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
-use crate::profile::libs::hknp_mesh_shape_file::materials;
-use crate::profile::libs::phive_static_compound::ground_mesh;
-use crate::profile::libs::phive_static_compound_file::Bphsc;
+pub use crate::profile::libs::hknp::mesh_shape_file::Entry;
+use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
+use crate::profile::libs::hknp::mesh_shape_file::materials;
+use crate::profile::libs::phive::static_compound::ground_mesh;
+use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::HashMap;
 
 /// The physics material an entry has.

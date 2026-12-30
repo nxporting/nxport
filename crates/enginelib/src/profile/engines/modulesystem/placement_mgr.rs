@@ -105,8 +105,8 @@ impl PlacementMgr {
     /// The PreActor of the map entry whose static collision has instance `id` of `shape`. On the game's thread. The one
     /// found last for an instance is asked first; else the PreActors that have a static compound entry are asked, from the
     /// index of the loaded map files.
-    pub fn of_static_collision(&self, shape: crate::profile::libs::hknp_compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
-        use crate::profile::libs::phive_static_compound::StaticCompoundSet;
+    pub fn of_static_collision(&self, shape: crate::profile::libs::hknp::compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
+        use crate::profile::libs::phive::static_compound::StaticCompoundSet;
         static KNOWN: std::sync::Mutex<Vec<(u64, u16, u64)>> = std::sync::Mutex::new(Vec::new());
         let has = |p: PreActor| {
             let Some((set, entry)) = p.static_compound().and_then(StaticCompoundSet::of) else { return false };
@@ -322,7 +322,7 @@ pub unsafe fn entity_of_actor(actor: u64) -> Option<Entity> {
 /// # Safety
 /// `record` is one of the PlacementMgr's records.
 pub unsafe fn entity(record: u64) -> Option<Entity> {
-    use crate::profile::libs::byaml::{node, ByamlIter};
+    use crate::profile::libs::byaml::iter::{node, ByamlIter};
     let at = RECORD_AT.get()?;
     let document = read_u64(record + at.document)?;
     let node_at = read_u64(record + at.node)?.checked_sub(document)?;

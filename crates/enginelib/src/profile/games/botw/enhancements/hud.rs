@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::libs::ui2d::{self, Field, Pane, Visibility};
+use crate::profile::libs::nn_ui2d::layout::{self, Field, Pane, Visibility};
 
 /// Where one version's code is (offsets in main).
 pub struct Sites {
@@ -86,7 +86,7 @@ static LAYOUTS: Mutex<Option<HashMap<usize, Layout>>> = Mutex::new(None);
 
 /// (x, y) factors for panes that fill the screen: F along x wider than 16:9, 1 / f along y narrower; (1, 1) at 16:9.
 fn fill_factors() -> (f32, f32) {
-    match crate::profile::libs::sead_projection_aspect::rendered_aspect() {
+    match crate::profile::libs::sead::projection_aspect::rendered_aspect() {
         Some(a) => {
             let f = (a * 9.0 / 16.0) as f32;
             if f >= 1.0 {
@@ -101,7 +101,7 @@ fn fill_factors() -> (f32, f32) {
 
 /// Adjusts `layout`'s panes to the screen's shape (the game's own values at 16:9).
 pub fn calculate(layout: usize) {
-    let ui = ui2d::Layout(layout);
+    let ui = layout::Layout(layout);
     let (Some(root), Some(name_ptr)) = (ui.root(), ui.name_ptr()) else { return };
     if root.0 == 0 {
         return;
@@ -149,7 +149,7 @@ pub fn calculate(layout: usize) {
 pub unsafe extern "C" fn layout_calculate(draw_info: usize) -> crate::guest::exec::hle_abi::U64Pair {
     let layout = *((draw_info + DRAW_INFO_LAYOUT) as *const usize);
     calculate(layout);
-    let root = ui2d::Layout(layout).root().map_or(0, |p| p.0);
+    let root = layout::Layout(layout).root().map_or(0, |p| p.0);
     crate::guest::exec::hle_abi::U64Pair(root as u64, draw_info as u64)
 }
 
@@ -161,7 +161,7 @@ static SCISSOR_TO: AtomicUsize = AtomicUsize::new(0);
 /// by 1 / F wider than 16:9, y by f narrower. Then the game's setter.
 #[cfg(nx_runtime)]
 pub unsafe extern "C" fn scissor_pane(rect: usize, a1: u64, a2: u64) {
-    if let Some(a) = crate::profile::libs::sead_projection_aspect::rendered_aspect() {
+    if let Some(a) = crate::profile::libs::sead::projection_aspect::rendered_aspect() {
         let f = (a * 9.0 / 16.0) as f32;
         let canvas = *((rect + 0x38) as *const usize) + 8;
         let (c, r) = (canvas as *const f32, (rect + 8) as *mut f32);
@@ -185,7 +185,7 @@ thread_local! {
 /// for the game's pane-size load that follows.
 pub unsafe extern "C" fn layout_fit(draw_info: usize) -> u64 {
     let layout = *((draw_info + DRAW_INFO_LAYOUT) as *const usize);
-    let Some(size) = ui2d::Layout(layout).size() else { return 0 };
+    let Some(size) = layout::Layout(layout).size() else { return 0 };
     let size = size as *const f32;
     let (fx, fy) = fill_factors();
     FIT.with(|f| {

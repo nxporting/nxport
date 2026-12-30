@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use crate::guest::memory::{read_cstr, read_u64};
 use crate::profile::given::in_main;
-use crate::profile::libs::byaml::ByamlIter;
+use crate::profile::libs::byaml::iter::ByamlIter;
 
 /// A parameter file the registry handed out, held until dropped.
 pub struct ParamFile {

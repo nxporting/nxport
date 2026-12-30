@@ -4,8 +4,8 @@
 // instances in the bodies' compound shapes; this takes an entry out, or makes one like another, and writes the file as it read it
 // when nothing changed.
 
-use super::hk_tagfile::Tagfile;
-use super::hknp_compound_data::{CompoundData, Instance};
+use crate::profile::libs::hk::tagfile::Tagfile;
+use crate::profile::libs::hknp::compound_data::{CompoundData, Instance};
 
 const MAGIC: &[u8] = b"Phive\0";
 /// Where the header has the offsets of the sections and their sizes, how many it has room for, and its own size.
@@ -378,7 +378,7 @@ impl Bphsc {
         let template = work.entries[t];
         let new_entry = work.entries.len();
         let first = work.records.len();
-        let mut adds: Vec<Vec<(Instance, usize, super::hknp_compound_data::Aabb)>> = vec![Vec::new(); work.compounds.len()];
+        let mut adds: Vec<Vec<(Instance, usize, crate::profile::libs::hknp::compound_data::Aabb)>> = vec![Vec::new(); work.compounds.len()];
         let mut records = Vec::new();
         for (ordinal, p) in placed.iter().enumerate() {
             let source = &work.compounds[p.body];
@@ -529,7 +529,7 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::libs::hknp_compound_data::{find, Aabb};
+    use crate::profile::libs::hknp::compound_data::{find, Aabb};
     use std::path::{Path, PathBuf};
 
     /// The shipped files, from the folder named by STATIC_COMPOUND_DIR (decompressed .bphsc files, searched down), every
@@ -571,9 +571,9 @@ mod tests {
 
     #[test]
     fn shipped_grounds_keep_their_materials() {
-        use crate::profile::libs::hknp_mesh_shape::HknpMeshShape;
-        use crate::profile::libs::hknp_mesh_shape_file::{materials, shape_file_with};
-        use crate::profile::libs::phive_static_compound::ground_mesh;
+        use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
+        use crate::profile::libs::hknp::mesh_shape_file::{materials, shape_file_with};
+        use crate::profile::libs::phive::static_compound::ground_mesh;
         let Some(files) = shipped() else { return };
         let mut grounds = 0;
         for path in &files {

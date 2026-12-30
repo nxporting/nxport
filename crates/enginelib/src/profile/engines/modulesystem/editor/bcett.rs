@@ -53,7 +53,7 @@ pub fn shipped(path: &str) -> Result<Option<Byml>, String> {
 pub fn dictionary(romfs: &std::path::Path) -> Result<Vec<u8>, String> {
     let read = |p: &str| std::fs::read(romfs.join(p)).map_err(|e| format!("{p}: {e}"));
     let pack = zstd::stream::decode_all(read(&format!("{DICTIONARIES}.zs"))?.as_slice()).map_err(|e| format!("{DICTIONARIES}: {e}"))?;
-    let (files, _) = crate::profile::libs::sarc_writer::read(&pack)?;
+    let (files, _) = crate::profile::libs::sead::archive_writer::read(&pack)?;
     let dictionary = files.into_iter().find(|f| f.name == DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
     Ok(dictionary.data)
 }
@@ -82,7 +82,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
             let pack = format!("{before}{scene}{after}");
             let pack_zs = format!("{pack}.zs");
             let was = base(staged, project, &pack_zs).ok_or_else(|| format!("{pack_zs} not found"))?;
-            let now = crate::profile::libs::sarc_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;
+            let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;
             staged.set(format!("romfs/{pack_zs}"), zs_dic::compress(&now, zs_dic::LEVEL)?);
             // The room the game gives the pack, grown as much as the pack grew.
             if let Some(given) = sizes.get(&pack) {

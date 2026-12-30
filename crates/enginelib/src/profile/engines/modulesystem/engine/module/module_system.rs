@@ -37,7 +37,7 @@ pub unsafe fn install_draws(base: usize, mem_space: &mut crate::guest::loader::G
         return;
     }
     WORLD_LAYER.give(world_layer);
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants: any_debug_view, draw: draw_debug_views, last: false });
+    crate::profile::libs::gsys::model_scene::add_debug_drawer(crate::profile::libs::gsys::model_scene::Drawer { wants: any_debug_view, draw: draw_debug_views, last: false });
 }
 
 /// Whether a layer is the world's.
@@ -62,7 +62,7 @@ unsafe extern "C" fn draw_module(module: u64, info: u64) {
 }
 
 /// The debug views that are on.
-unsafe fn draw_debug_views(d: &crate::profile::libs::gsys::DebugDraw) {
+unsafe fn draw_debug_views(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
     let Some(at) = MODULES_AT.get() else { return };
     let on = DEBUG_VIEWS.lock().unwrap().clone();
     for module in on {

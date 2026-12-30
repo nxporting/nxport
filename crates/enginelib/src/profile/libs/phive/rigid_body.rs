@@ -3,7 +3,7 @@
 
 use crate::guest::memory::{load, read_u64};
 use crate::profile::given::Given;
-use crate::profile::libs::phive_system::WORLDS;
+use crate::profile::libs::phive::system::WORLDS;
 
 /// The filter info's layer and, above it, sublayer, as the filters take them out (TotK 1.1.2: main+0xc18398; Splatoon 3
 /// 1.0.0: main+0x3b19798).

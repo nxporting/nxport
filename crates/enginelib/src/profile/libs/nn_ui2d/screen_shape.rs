@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::profile::libs::ui2d::{self, Field, Pane};
+use crate::profile::libs::nn_ui2d::layout::{self, Field, Pane};
 
 /// Where one version's code is (offsets in main): the layout calculations right after their prologue
 /// (`ldr x8, [x0, #0x18]`), the library's (CODE_LIBRARY) and the game's layout class's (CODE_GAME).
@@ -118,14 +118,14 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 #[cfg(nx_runtime)]
 unsafe extern "C" fn calculated(layout: usize, arg: u64) -> crate::guest::exec::hle_abi::U64Pair {
     calculate(layout);
-    let root = ui2d::Layout(layout).root().map_or(0, |p| p.0);
+    let root = layout::Layout(layout).root().map_or(0, |p| p.0);
     crate::guest::exec::hle_abi::U64Pair(root as u64, arg)
 }
 
 /// Adjusts `layout`'s panes to the screen's shape (the game's own values while it is 16:9).
 fn calculate(layout: usize) {
-    let f = crate::profile::libs::sead_projection_aspect::rendered_aspect().map_or(1.0, |a| (a * 9.0 / 16.0) as f32);
-    let ui = ui2d::Layout(layout);
+    let f = crate::profile::libs::sead::projection_aspect::rendered_aspect().map_or(1.0, |a| (a * 9.0 / 16.0) as f32);
+    let ui = layout::Layout(layout);
     let (Some(root), Some(name_ptr), Some(size)) = (ui.root(), ui.name_ptr(), ui.size()) else { return };
     if root.0 == 0 {
         return;

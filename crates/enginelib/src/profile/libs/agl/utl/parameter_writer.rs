@@ -5,7 +5,7 @@
 // data section and strings to a string section, in the order the archives the games ship have them, each value stored
 // once: a value already in the section (also as the tail of a longer one) is pointed at again.
 
-use crate::profile::libs::sead_hash_crc32::calc_hash;
+use crate::profile::libs::sead::hash_crc32::calc_hash;
 use std::collections::HashMap;
 
 /// The name hash of the root list.

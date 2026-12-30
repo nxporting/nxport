@@ -1,7 +1,7 @@
 // agl::VertexBuffer: an NVN buffer over GPU memory, read as vertices of a stride.
 
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::agl_gpu_mem_block::GpuMemAddr;
+use crate::profile::libs::agl::gpu_mem_block::GpuMemAddr;
 
 /// An agl::VertexBuffer, in memory of ours.
 pub struct VertexBuffer(Box<[u64]>);

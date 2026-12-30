@@ -19,18 +19,18 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::editor::debug_draw;
-use crate::profile::libs::agl_dev_tools::DevTools;
-use crate::profile::libs::agl_gpu_mem_block::GpuMemBlock;
-use crate::profile::libs::agl_index_stream::{self, IndexStream};
-use crate::profile::libs::agl_vertex_buffer::VertexBuffer;
-use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
-use crate::profile::libs::hknp_shape::{HknpShape, SurfaceGeometry};
-use crate::profile::libs::hknp_world::{HknpBody, MotionType};
-use crate::profile::libs::phive_config::{Layer, Layers, PhiveConfig};
-use crate::profile::libs::phive_rigid_body::FilterInfo;
-use crate::profile::libs::phive_static_compound::StaticCompoundSet;
-use crate::profile::libs::phive_system::{PhiveSystem, WORLDS};
-use crate::profile::libs::sead_exp_heap::ExpHeap;
+use crate::profile::libs::agl::utl::dev_tools::DevTools;
+use crate::profile::libs::agl::gpu_mem_block::GpuMemBlock;
+use crate::profile::libs::agl::index_stream::{self, IndexStream};
+use crate::profile::libs::agl::vertex_buffer::VertexBuffer;
+use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
+use crate::profile::libs::hknp::shape::{HknpShape, SurfaceGeometry};
+use crate::profile::libs::hknp::world::{HknpBody, MotionType};
+use crate::profile::libs::phive::config::{Layer, Layers, PhiveConfig};
+use crate::profile::libs::phive::rigid_body::FilterInfo;
+use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::system::{PhiveSystem, WORLDS};
+use crate::profile::libs::sead::exp_heap::ExpHeap;
 
 type Vec3 = [f32; 3];
 
@@ -376,7 +376,7 @@ static PICK_RESULT: Mutex<Option<Option<Hit>>> = Mutex::new(None);
 /// Adds the drawer to the model scenes' debug drawing.
 pub fn install(addrs: At) {
     AT.give(addrs);
-    crate::profile::libs::gsys::add_debug_drawer(crate::profile::libs::gsys::Drawer { wants, draw, last: false });
+    crate::profile::libs::gsys::model_scene::add_debug_drawer(crate::profile::libs::gsys::model_scene::Drawer { wants, draw, last: false });
 }
 
 
@@ -1005,8 +1005,8 @@ fn buffers(heap: u64, lines: &Surface, groups: &[Group]) -> Option<(VertexBuffer
     for g in groups {
         let mut index_stream = IndexStream::new()?;
         let start = index_start + 8 * g.first;
-        index_stream.set_up_stream(&memory.addr(start as u64)?, agl_index_stream::FORMAT_U32, 2 * g.count as u64);
-        index_stream.set_primitive(agl_index_stream::PRIMITIVE_LINES);
+        index_stream.set_up_stream(&memory.addr(start as u64)?, index_stream::FORMAT_U32, 2 * g.count as u64);
+        index_stream.set_primitive(index_stream::PRIMITIVE_LINES);
         index_streams.push(index_stream);
     }
     Some((vertex_buffer, index_streams, memory))
@@ -1194,7 +1194,7 @@ fn wants(layer: &str) -> bool {
     SHOW.load(Ordering::Relaxed) && debug_draw::is_world_layer(layer)
 }
 
-unsafe fn draw(d: &crate::profile::libs::gsys::DebugDraw) {
+unsafe fn draw(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
     let Some((view, projection, _eye)) = debug_draw::view(d) else { return };
     {
         let lines = LINES.lock().unwrap();
