@@ -42,7 +42,7 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
     crate::profile::Switch { label: "Blood moons", get: wm::blood_moon::allowed, set: wm::blood_moon::allow, editing: false, remember: Some(wm::blood_moon::remember) },
 ];
 
-use crate::profile::{GameKind, GameProfile, TOTK_TITLE_ID};
+use crate::profile::{Game, GameProfile, MenuOption, TOTK_TITLE_ID};
 
 fn options() -> crate::settings::SettingsPatch {
     let mut s = crate::settings::SettingsPatch::default();
@@ -54,8 +54,53 @@ fn options() -> crate::settings::SettingsPatch {
     s
 }
 
+/// Tears of the Kingdom.
+#[derive(Debug)]
+struct Totk;
+
+impl Game for Totk {
+    #[cfg(any(target_os = "macos", windows))]
+    fn option_sections<'a>(&self, s: &'a mut crate::settings::Settings) -> Vec<(&'static str, &'a mut dyn crate::settings::edit::Section)> {
+        s.totk.sections()
+    }
+
+    #[cfg(nx_runtime)]
+    fn real_time(&self) -> bool {
+        enhancements::frame_time::real_time()
+    }
+
+    fn stretches_step(&self) -> bool {
+        true
+    }
+
+    #[cfg(nx_runtime)]
+    fn debug_switches(&self) -> &'static [crate::profile::Switch] {
+        DEBUG_SWITCHES
+    }
+
+    fn rendered_aspect(&self) -> Option<f64> {
+        enhancements::aspect::rendered_aspect()
+    }
+
+    fn presented_aspect(&self) -> Option<f64> {
+        enhancements::aspect::presented_aspect()
+    }
+
+    fn renders_screen_shape(&self) -> bool {
+        crate::settings::get().totk.enhancements.dynamic_aspect_ratio && enhancements::aspect::installed()
+    }
+
+    fn screen_aspect_changed(&self, aspect: f64) {
+        enhancements::aspect::set_aspect(aspect)
+    }
+
+    fn menu_options(&self) -> Vec<MenuOption> {
+        vec![MenuOption::VariableFrameRate, MenuOption::DynamicAspectRatio, MenuOption::ExactMouseAim]
+    }
+}
+
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::TotK,
+    game: &Totk,
     name: "The Legend of Zelda: Tears of the Kingdom",
     short_name: "totk",
     title_id: TOTK_TITLE_ID,

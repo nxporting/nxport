@@ -4,7 +4,7 @@
 use std::sync::mpsc::Receiver;
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::libs::{msbt::Msbt, sead::archive_writer, texture_files::TextureFile};
+use crate::profile::libs::{agl::texture_data::TextureFile, lms::message::Msbt, sead::archive_writer};
 
 use crate::profile::libs::byaml::byml::{self, Byml};
 

@@ -220,31 +220,23 @@ fn game() -> Vec<Entry> {
 
 /// The running title's own options (nxport's patches for it), as the Game menu lists them.
 fn title_options() -> Vec<Entry> {
-    let mut title = Vec::new();
-    if crate::profile::is_totk() {
-        title.extend([
-            item("Variable Frame Rate", id::REAL_TIME),
-            item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT),
-            item("Exact Mouse Aim", id::EXACT_MOUSE_AIM),
-        ]);
-    } else if crate::profile::active().kind == crate::profile::GameKind::BotW {
-        title.push(item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT));
-        if crate::profile::libs::sead::projection_aspect::has_field_of_view() {
-            title.push(sub(
-                "Field of View",
-                FIELDS_OF_VIEW.iter().map(|&p| choice(field_of_view_label(p), id::FIELD_OF_VIEW + p as u16)).collect(),
-            ));
+    use crate::profile::MenuOption;
+    let own = |option| match option {
+        MenuOption::VariableFrameRate => item("Variable Frame Rate", id::REAL_TIME),
+        MenuOption::DynamicAspectRatio => item("Dynamic Aspect Ratio", id::DYNAMIC_ASPECT),
+        MenuOption::ExactMouseAim => item("Exact Mouse Aim", id::EXACT_MOUSE_AIM),
+        MenuOption::FieldOfView => {
+            sub("Field of View", FIELDS_OF_VIEW.iter().map(|&p| choice(field_of_view_label(p), id::FIELD_OF_VIEW + p as u16)).collect())
         }
-        if crate::profile::games::botw::enhancements::draw_distance::installed() {
-            title.push(sub(
-                "Draw Distance",
-                DRAW_DISTANCES
-                    .iter()
-                    .map(|&p| choice(if p == 100 { "Game's own".to_string() } else { format!("{p}%") }, id::DRAW_DISTANCE + (p / 25) as u16))
-                    .collect(),
-            ));
-        }
-    }
+        MenuOption::DrawDistance { .. } => sub(
+            "Draw Distance",
+            DRAW_DISTANCES
+                .iter()
+                .map(|&p| choice(if p == 100 { "Game's own".to_string() } else { format!("{p}%") }, id::DRAW_DISTANCE + (p / 25) as u16))
+                .collect(),
+        ),
+    };
+    let mut title: Vec<Entry> = crate::profile::menu_options().into_iter().map(own).collect();
     if let Some(why) = crate::profile::engines::unity::detected().then(crate::profile::engines::unity::unavailable).flatten() {
         title.push(item(&format!("Unity settings: unavailable ({why})"), id::UNITY_UNAVAILABLE));
     } else if crate::profile::engines::unity::detected() {
@@ -279,6 +271,14 @@ fn title_options() -> Vec<Entry> {
         ]);
     }
     title
+}
+
+/// The title's draw distance: what it is, and setting it.
+fn draw_distance() -> Option<(fn() -> u32, fn(u32))> {
+    crate::profile::menu_options().into_iter().find_map(|o| match o {
+        crate::profile::MenuOption::DrawDistance { percent, set } => Some((percent, set)),
+        _ => None,
+    })
 }
 
 /// The Graphics menu: how sharp the picture is rendered, then how fast and how evenly frames reach the screen.
@@ -576,12 +576,12 @@ pub fn checked(cmd: u16) -> Option<bool> {
         id::LOW_LATENCY => overlay::is_low_latency(),
         id::FPS_TITLE => live::fps_in_title(),
         id::PERF_OVERLAY => overlay::is_overlay_enabled(),
-        id::SHADER_INDICATOR => crate::perf_stats::is_shader_indicator(),
+        id::SHADER_INDICATOR => crate::host::overlay::perf_stats::is_shader_indicator(),
         c if (id::LIMIT..id::LIMIT + 200).contains(&c) => (c - id::LIMIT) as u32 == limit(),
         c if (id::PRESENT..id::PRESENT + 3).contains(&c) => (c - id::PRESENT) as u32 == live::chosen_present_mode() as u32,
         id::ASYNC_SHADERS => overlay::is_async_shaders(),
         c if (id::ANISOTROPY..id::ANISOTROPY + 17).contains(&c) => (c - id::ANISOTROPY) as u32 == crate::gpu::anisotropy(),
-        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => (c - id::DRAW_DISTANCE) as u32 * 25 == crate::profile::games::botw::enhancements::draw_distance::percent(),
+        c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => draw_distance().is_some_and(|(percent, _)| (c - id::DRAW_DISTANCE) as u32 * 25 == percent()),
         c if (id::RESOLUTION..id::RESOLUTION + 5).contains(&c) => {
             let chosen = RESOLUTION_CHOSEN.load(std::sync::atomic::Ordering::Relaxed);
             let k = if chosen != 0 { chosen } else { crate::settings::get().graphics.resolution_scale.clamp(1, 4) };
@@ -676,7 +676,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
             crate::config::remember(|p| p.display.perf_overlay = Some(on));
         }
         id::SHADER_INDICATOR => {
-            let on = crate::perf_stats::toggle_shader_indicator();
+            let on = crate::host::overlay::perf_stats::toggle_shader_indicator();
             crate::config::remember(|p| p.display.shader_indicator = Some(on));
         }
         id::FPS_TITLE => live::set_fps_in_title(!live::fps_in_title()),
@@ -709,8 +709,9 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if (id::DRAW_DISTANCE..id::DRAW_DISTANCE + 9).contains(&c) => {
             let p = (c - id::DRAW_DISTANCE) as u32 * 25;
-            crate::profile::games::botw::enhancements::draw_distance::set_percent(p);
-            crate::config::remember(|s| s.botw.enhancements.draw_distance = Some(p));
+            if let Some((_, set)) = draw_distance() {
+                set(p);
+            }
             println!("[+] Graphics: draw distance {p}%");
         }
         c if (id::ANISOTROPY..id::ANISOTROPY + 17).contains(&c) => {

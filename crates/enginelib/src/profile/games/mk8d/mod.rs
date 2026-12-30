@@ -1,6 +1,6 @@
 // Profile definition for Mario Kart 8 Deluxe.
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, MK8D_TITLE_ID};
+use crate::profile::{Game, GameProfile, VersionProfile, MK8D_TITLE_ID};
 
 pub mod enhancements;
 pub mod options;
@@ -23,8 +23,24 @@ pub static V3_0_4: VersionProfile = VersionProfile {
     nvn_coverage: None,
 };
 
+/// Mario Kart 8 Deluxe.
+#[derive(Debug)]
+struct Mk8d;
+
+impl Game for Mk8d {
+    #[cfg(any(target_os = "macos", windows))]
+    fn option_sections<'a>(&self, s: &'a mut crate::settings::Settings) -> Vec<(&'static str, &'a mut dyn crate::settings::edit::Section)> {
+        s.mk8d.sections()
+    }
+
+    #[cfg(nx_runtime)]
+    fn real_time(&self) -> bool {
+        enhancements::step::real_time()
+    }
+}
+
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::MarioKart8Deluxe,
+    game: &Mk8d,
     name: "Mario Kart 8 Deluxe",
     short_name: "mk8d",
     title_id: MK8D_TITLE_ID,

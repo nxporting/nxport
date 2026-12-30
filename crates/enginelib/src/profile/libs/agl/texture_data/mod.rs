@@ -1,7 +1,9 @@
 // The games' texture files as surfaces to be read and put back: TexToGo's (.txtg, "6PK0") and BNTX (.bntx) with one 2D
 // texture in it. Everything but the surfaces' texels stays as it is in the file.
 
-use super::block_codec::Codec;
+pub mod block_codec;
+
+use self::block_codec::Codec;
 use crate::nvn::layout::block_linear_offset;
 
 /// Bytes of a GOB's row, rows of a GOB, and the most GOBs a block is high.

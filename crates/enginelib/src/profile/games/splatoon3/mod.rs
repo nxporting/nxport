@@ -1,6 +1,7 @@
 // Profile definition for Splatoon 3.
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
+use crate::profile::libs::sead::projection_aspect;
+use crate::profile::{Game, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
 
 pub mod enhancements;
 pub mod game;
@@ -32,8 +33,50 @@ fn options() -> crate::settings::SettingsPatch {
     s
 }
 
+/// Splatoon 3.
+#[derive(Debug)]
+struct Splatoon3;
+
+impl Game for Splatoon3 {
+    #[cfg(nx_runtime)]
+    fn debug_switches(&self) -> &'static [crate::profile::Switch] {
+        DEBUG_SWITCHES
+    }
+
+    #[cfg(nx_runtime)]
+    fn debug_scenes(&self) -> &'static [&'static str] {
+        spl::scene_mgr::stages()
+    }
+
+    #[cfg(nx_runtime)]
+    fn walk_stage(&self, scene: &'static str) -> bool {
+        spl::scene_mgr::walk_stage(scene)
+    }
+
+    fn rendered_aspect(&self) -> Option<f64> {
+        projection_aspect::rendered_aspect()
+    }
+
+    /// As TotK's setting says, where the hook is in.
+    fn renders_screen_shape(&self) -> bool {
+        crate::settings::get().totk.enhancements.dynamic_aspect_ratio && projection_aspect::installed()
+    }
+
+    fn screen_aspect_changed(&self, aspect: f64) {
+        projection_aspect::set_aspect(aspect)
+    }
+
+    fn reports_scene_size(&self) -> bool {
+        true
+    }
+
+    fn scene_size(&self) -> Option<(u32, u32)> {
+        scene_size()
+    }
+}
+
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::Splatoon3,
+    game: &Splatoon3,
     name: "Splatoon 3",
     short_name: "splatoon3",
     title_id: SPLATOON3_TITLE_ID,

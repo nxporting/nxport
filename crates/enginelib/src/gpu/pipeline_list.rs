@@ -334,7 +334,7 @@ fn request(method: &str, url: &str, body: Option<&[u8]>, if_none_match: Option<&
     Ok(Response { status: resp.statusCode(), body: data.map(|d| d.to_vec()).unwrap_or_default(), etag })
 }
 
-// What the shader progress bar shows (host/perf_stats.rs draw_shader_progress), the same on every backend: the listed
+// What the shader progress bar shows (host/overlay/perf_stats.rs draw_shader_progress), the same on every backend: the listed
 // pipelines handed to the backend and done, the shader stages being translated because the cache lacks them, and
 // whether the frame just presented skipped draws because their pipeline was still compiling (the picture is then
 // missing parts, or black at the start).

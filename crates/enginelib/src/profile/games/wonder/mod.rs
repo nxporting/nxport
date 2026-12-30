@@ -1,6 +1,6 @@
 // Profile definition for Super Mario Bros. Wonder.
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, WONDER_TITLE_ID};
+use crate::profile::{game::Other, GameProfile, VersionProfile, WONDER_TITLE_ID};
 
 pub static V1_0_0: VersionProfile = VersionProfile {
     version_string: "1.0.0",
@@ -14,7 +14,7 @@ pub static V1_0_0: VersionProfile = VersionProfile {
 };
 
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::MarioWonder,
+    game: &Other,
     name: "Super Mario Bros. Wonder",
     short_name: "wonder",
     title_id: WONDER_TITLE_ID,

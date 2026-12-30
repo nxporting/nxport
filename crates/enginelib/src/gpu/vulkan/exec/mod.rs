@@ -16,21 +16,13 @@ use crate::gpu::{GpuOnlyTexture, Texels};
 use crate::nvn::api::NvnTexture;
 use crate::nvn::cmd::{AttribState, Cmd, RtRef};
 
-#[path = "copy.rs"]
 mod copy;
-#[path = "draw.rs"]
 mod draw;
-#[path = "draw_texture.rs"]
 mod draw_texture;
-#[path = "masked_clear.rs"]
 mod masked_clear;
-#[path = "record.rs"]
 mod record;
-#[path = "pick.rs"]
 mod pick;
-#[path = "outline.rs"]
 pub(super) mod outline;
-#[path = "decode.rs"]
 mod decode;
 pub(super) use outline::outline_objects;
 pub(super) use pick::{pick_object, picked_object, set_main_depth};

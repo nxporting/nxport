@@ -1,6 +1,6 @@
 // Profile definition for The Legend of Zelda: Breath of the Wild.
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, BOTW_TITLE_ID};
+use crate::profile::{Game, GameProfile, MenuOption, VersionProfile, BOTW_TITLE_ID};
 
 use crate::profile::libs::sead::projection_aspect as aspect;
 pub mod enhancements;
@@ -75,8 +75,62 @@ fn options() -> crate::settings::SettingsPatch {
     s
 }
 
+/// Breath of the Wild.
+#[derive(Debug)]
+struct Botw;
+
+impl Game for Botw {
+    #[cfg(any(target_os = "macos", windows))]
+    fn option_sections<'a>(&self, s: &'a mut crate::settings::Settings) -> Vec<(&'static str, &'a mut dyn crate::settings::edit::Section)> {
+        s.botw.sections()
+    }
+
+    #[cfg(nx_runtime)]
+    fn real_time(&self) -> bool {
+        frame_time::real_time()
+    }
+
+    fn stretches_step(&self) -> bool {
+        true
+    }
+
+    fn rendered_aspect(&self) -> Option<f64> {
+        aspect::rendered_aspect()
+    }
+
+    /// As TotK's setting says, as its game time follows TotK's variable frame rate. Only where the hook is in: a version
+    /// without one (1.6.0) or a failed install keeps rendering 16:9.
+    fn renders_screen_shape(&self) -> bool {
+        crate::settings::get().totk.enhancements.dynamic_aspect_ratio && aspect::installed()
+    }
+
+    fn screen_aspect_changed(&self, to: f64) {
+        aspect::set_aspect(to)
+    }
+
+    fn reports_scene_size(&self) -> bool {
+        enhancements::render_size::installed()
+    }
+
+    fn scene_size(&self) -> Option<(u32, u32)> {
+        enhancements::render_size::scene_size()
+    }
+
+    unsafe fn texture_initialized(&self, width: u32, height: u32, fp: usize) {
+        enhancements::render_size::texture_initialized(width, height, fp)
+    }
+
+    fn menu_options(&self) -> Vec<MenuOption> {
+        use enhancements::draw_distance;
+        let mut options = vec![MenuOption::DynamicAspectRatio];
+        options.extend(aspect::has_field_of_view().then_some(MenuOption::FieldOfView));
+        options.extend(draw_distance::installed().then_some(MenuOption::DrawDistance { percent: draw_distance::percent, set: draw_distance::choose }));
+        options
+    }
+}
+
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::BotW,
+    game: &Botw,
     name: "The Legend of Zelda: Breath of the Wild",
     short_name: "botw",
     title_id: BOTW_TITLE_ID,

@@ -543,7 +543,7 @@ unsafe fn make(dev: &Dev, slots: usize, workspace: bool, gpu: Option<Gpu>) -> Re
 pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, extent: vk::Extent2D, slot: usize, slots: usize) -> bool {
     // Taken at every present, drawn or not: the frame's skipped draws start again from zero.
     let progress = crate::gpu::pipeline_list::take_frame_progress()
-        .filter(|p| p.is_none() || crate::perf_stats::is_shader_indicator());
+        .filter(|p| p.is_none() || crate::host::overlay::perf_stats::is_shader_indicator());
     let perf = crate::host::overlay::is_overlay_enabled();
     let prompt = crate::host::controller_prompt::active().is_some();
     let workspace = crate::host::workspace::is_active();
@@ -606,7 +606,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
             crate::host::overlay::draw_window(frame.ui(), w, &stats, &times[..count], progress == Some(None));
         }
         if let Some(Some((done, total))) = progress {
-            crate::perf_stats::draw_shader_progress(frame.ui(), w, h, done, total);
+            crate::host::overlay::perf_stats::draw_shader_progress(frame.ui(), w, h, done, total);
         }
         crate::host::controller_prompt::draw(frame.ui(), w, h);
         #[cfg(any(target_os = "macos", target_os = "ios", windows))]

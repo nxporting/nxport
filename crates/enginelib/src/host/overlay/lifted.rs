@@ -1,6 +1,6 @@
 // The switches the window's menus set, where guest code is lifted.
 
-pub use crate::perf_stats::*;
+pub use crate::host::overlay::perf_stats::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::LazyLock;
 

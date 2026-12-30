@@ -1,6 +1,6 @@
 // Profile definition for Silver Pines (Unity 6000.3, IL2CPP).
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, SILVER_PINES_TITLE_ID};
+use crate::profile::{game::Other, GameProfile, VersionProfile, SILVER_PINES_TITLE_ID};
 
 pub static V1_0_0: VersionProfile = VersionProfile {
     version_string: "1.0.0",
@@ -14,7 +14,7 @@ pub static V1_0_0: VersionProfile = VersionProfile {
 };
 
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::SilverPines,
+    game: &Other,
     name: "Silver Pines",
     short_name: "silverpines",
     title_id: SILVER_PINES_TITLE_ID,

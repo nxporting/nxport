@@ -11,7 +11,7 @@ use dear_imgui_rs::Ui;
 use crate::host::ui::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
 use crate::profile::engines::modulesystem::engine::event::event_setting::{self, Setting};
-use crate::profile::libs::evfl::{self, Flowchart, Kind};
+use crate::profile::libs::evfl::res_event_flow_file::{self as evfl, Flowchart, Kind};
 
 #[derive(Default)]
 struct State {

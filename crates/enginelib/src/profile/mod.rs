@@ -5,29 +5,20 @@
 // libs/: libraries games link across engines; frame_step: the real-time step games' frame-time hooks share.
 pub mod engines;
 pub mod frame_step;
+pub mod game;
 pub mod game_thread;
 pub mod games;
 pub mod given;
 pub mod libs;
 
-use engines::unity;
 use games::{botw, jamboree, kirby, mk8d, silver_pines, smo, splatoon3, totk, wonder};
+use game::Other;
+pub use game::{
+    debug_camera, debug_scenes, debug_switches, load_debug_scene, options as menu_options, presented_aspect, real_time, rendered_aspect, renders_screen_shape,
+    reports_scene_size, scene_size, screen_aspect_changed, set_debug_camera, stretches_game_step, texture_initialized, walk_stage, Game, MenuOption, Switch,
+};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum GameKind {
-    TotK,
-    Kirby,
-    MarioWonder,
-    SuperMarioOdyssey,
-    BotW,
-    SilverPines,
-    MarioPartyJamboree,
-    Splatoon3,
-    MarioKart8Deluxe,
-    Unknown(u64),
-}
 
 #[derive(Copy, Clone, Debug)]
 pub struct MemoryPatch {
@@ -62,7 +53,8 @@ pub struct VersionProfile {
 
 #[derive(Copy, Clone, Debug)]
 pub struct GameProfile {
-    pub kind: GameKind,
+    /// What nxport does differently in this game.
+    pub game: &'static dyn Game,
     pub name: &'static str,
     /// Short lowercase name for identifiers (the app's bundle ID).
     pub short_name: &'static str,
@@ -143,7 +135,7 @@ pub fn main_thread_tick(_from: &'static str) {
     if let Some(f) = active().main_thread_tick {
         f();
     }
-    unity::tick();
+    engines::unity::tick();
     IN_TICK.with(|t| t.set(false));
 }
 
@@ -169,22 +161,6 @@ pub fn bundle_id(title_id: u64, profile: Option<&GameProfile>) -> String {
 }
 
 impl GameProfile {
-    pub fn is_totk(&self) -> bool {
-        self.kind == GameKind::TotK
-    }
-
-    pub fn is_kirby(&self) -> bool {
-        self.kind == GameKind::Kirby
-    }
-
-    pub fn is_wonder(&self) -> bool {
-        self.kind == GameKind::MarioWonder
-    }
-
-    pub fn is_smo(&self) -> bool {
-        self.kind == GameKind::SuperMarioOdyssey
-    }
-
     pub fn match_version(&self, build_id: &str) -> Option<&'static VersionProfile> {
         let clean_id = build_id.to_lowercase();
         self.versions
@@ -259,23 +235,19 @@ pub fn option_sections<'a>(
     p: &GameProfile,
     s: &'a mut crate::settings::Settings,
 ) -> Vec<(&'static str, &'a mut dyn crate::settings::edit::Section)> {
-    match p.kind {
-        GameKind::TotK => s.totk.sections(),
-        GameKind::BotW => s.botw.sections(),
-        GameKind::MarioKart8Deluxe => s.mk8d.sections(),
-        _ => Vec::new(),
-    }
+    p.game.option_sections(s)
 }
 
 /// Clears the options of games other than `p` from `patch` (settings files for one game carry no other's).
 pub fn keep_own_options(p: Option<&GameProfile>, patch: &mut crate::settings::SettingsPatch) {
-    if !p.is_some_and(|p| p.kind == GameKind::TotK) {
+    let is = |title_id| p.is_some_and(|p| p.title_id == title_id);
+    if !is(TOTK_TITLE_ID) {
         patch.totk = totk::OptionsPatch::default();
     }
-    if !p.is_some_and(|p| p.kind == GameKind::BotW) {
+    if !is(BOTW_TITLE_ID) {
         patch.botw = botw::OptionsPatch::default();
     }
-    if !p.is_some_and(|p| p.kind == GameKind::MarioKart8Deluxe) {
+    if !is(MK8D_TITLE_ID) {
         patch.mk8d = mk8d::OptionsPatch::default();
     }
 }
@@ -293,7 +265,7 @@ pub fn layers(
 }
 
 static DEFAULT_PROFILE: GameProfile = GameProfile {
-    kind: GameKind::Unknown(0),
+    game: &Other,
     name: "Unknown Title",
     short_name: "",
     title_id: 0,
@@ -331,7 +303,7 @@ pub fn active() -> &'static GameProfile {
         .unwrap_or_else(|| format!("Switch title {tid:016X}"));
     let name: &'static str = Box::leak(name.into_boxed_str());
     let prof: &'static GameProfile = Box::leak(Box::new(GameProfile {
-        kind: GameKind::Unknown(tid),
+        game: &Other,
         name,
         short_name: "",
         title_id: tid,
@@ -401,171 +373,6 @@ pub fn app_title() -> &'static str {
     "Nintendo Switch"
 }
 
-/// Whether the running game's time follows real time (a profile patch), so it may run at any frame rate.
-#[cfg(nx_runtime)]
-pub fn real_time() -> bool {
-    match active().kind {
-        GameKind::TotK => totk::enhancements::frame_time::real_time(),
-        GameKind::BotW => botw::enhancements::frame_time::real_time(),
-        GameKind::MarioKart8Deluxe => mk8d::enhancements::step::real_time(),
-        _ => unity::real_time(),
-    }
-}
-
-/// One of the title's development switches: what the game's own debug features turn on and off.
-pub struct Switch {
-    pub label: &'static str,
-    pub get: fn() -> bool,
-    pub set: fn(bool),
-    /// What edit mode sets it to.
-    pub editing: bool,
-    /// Keeps the user's choice for the next start (the menu calls it; edit mode's changes are not kept).
-    pub remember: Option<fn(bool)>,
-}
-
-/// The title's development switches (the menu bar's Debug menu; edit mode sets them too).
-pub fn debug_switches() -> &'static [Switch] {
-    match active().kind {
-        #[cfg(nx_runtime)]
-        GameKind::TotK => totk::DEBUG_SWITCHES,
-        #[cfg(nx_runtime)]
-        GameKind::Splatoon3 => games::splatoon3::DEBUG_SWITCHES,
-        _ => &[],
-    }
-}
-
-/// The scenes the title can be sent to from the Debug menu (versus stages to walk), where its profile knows how.
-pub fn debug_scenes() -> &'static [&'static str] {
-    match active().kind {
-        #[cfg(nx_runtime)]
-        GameKind::Splatoon3 => games::splatoon3::spl::scene_mgr::stages(),
-        _ => &[],
-    }
-}
-
-/// Sends the title to scene `name` if it is one of debug_scenes and the game can go there now. On the game's thread.
-pub fn walk_stage(name: &str) -> bool {
-    #[cfg(nx_runtime)]
-    if active().kind == GameKind::Splatoon3 {
-        return debug_scenes().iter().find(|s| **s == name).is_some_and(|s| games::splatoon3::spl::scene_mgr::walk_stage(s));
-    }
-    #[cfg(not(nx_runtime))]
-    let _ = name;
-    false
-}
-
-/// Sends the title to scene `name` (one of debug_scenes), on the game's thread.
-pub fn load_debug_scene(name: &'static str) {
-    #[cfg(nx_runtime)]
-    if active().kind == GameKind::Splatoon3 {
-        game_thread::post(move || {
-            if !walk_stage(name) {
-                println!("[!] Scene: {name} not loaded (a scene change is under way, or the game is not ready)");
-            }
-        });
-    }
-    #[cfg(not(nx_runtime))]
-    let _ = name;
-}
-
-/// Whether the game is drawn from agl's debug camera; None where the game has none.
-pub fn debug_camera() -> Option<bool> {
-    #[cfg(nx_runtime)]
-    return libs::agl::lyr::renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
-    #[cfg(not(nx_runtime))]
-    None
-}
-
-/// Draws the game from agl's debug camera, or no more (between two frames, on the game's main thread).
-pub fn set_debug_camera(on: bool) {
-    #[cfg(nx_runtime)]
-    crate::profile::game_thread::post_between_frames(move || {
-        if let Some(r) = libs::agl::lyr::renderer::Renderer::instance() {
-            r.set_debug_camera_state(on);
-        }
-    });
-    #[cfg(not(nx_runtime))]
-    let _ = on;
-}
-
-/// The aspect the game renders at when a profile patch changed it from the game's own (the screen shape asked for).
-pub fn rendered_aspect() -> Option<f64> {
-    match active().kind {
-        GameKind::TotK => totk::enhancements::aspect::rendered_aspect(),
-        GameKind::BotW | GameKind::Splatoon3 => libs::sead::projection_aspect::rendered_aspect(),
-        _ => None,
-    }
-}
-
-/// Called once at each present: the aspect the picture being presented was drawn at (rendered_aspect, where the profile
-/// does not know how far the game's drawing runs behind).
-pub fn presented_aspect() -> Option<f64> {
-    match active().kind {
-        GameKind::TotK => totk::enhancements::aspect::presented_aspect(),
-        _ => rendered_aspect(),
-    }
-}
-
-/// The size the game renders its 3D scene at (resolution scaling's size classes), where its profile knows how to read
-/// it. None: unknown, so nothing scales.
-/// Whether the running game's profile reports its scene size, so Graphics > Rendering Resolution applies to it.
-pub fn reports_scene_size() -> bool {
-    match active().kind {
-        GameKind::BotW => botw::enhancements::render_size::installed(),
-        GameKind::Splatoon3 => true,
-        _ => false,
-    }
-}
-
-pub fn scene_size() -> Option<(u32, u32)> {
-    match active().kind {
-        GameKind::BotW => botw::enhancements::render_size::scene_size(),
-        GameKind::Splatoon3 => games::splatoon3::scene_size(),
-        _ => None,
-    }
-}
-
-/// A texture of `width` x `height` was initialized with the guest frame pointer `fp` (games that read their scene size
-/// from where its targets are made).
-///
-/// # Safety
-/// `fp` is the guest's frame pointer at the initialization.
-pub unsafe fn texture_initialized(width: u32, height: u32, fp: usize) {
-    if active().kind == GameKind::BotW {
-        botw::enhancements::render_size::texture_initialized(width, height, fp);
-    }
-}
-
-/// Whether the game stretches its time step to the frames it shows (its own pacer scales the step by the present
-/// interval: totk/frame_time.rs, which BotW's game time follows): only then may frames be held longer than the
-/// frame-rate limit asks for evenness; any other game would run slower.
-pub fn stretches_game_step() -> bool {
-    matches!(active().kind, GameKind::TotK | GameKind::BotW)
-}
-
-/// Whether the game will render at the screen's shape (known before its code is patched: the window opens at that
-/// shape).
-pub fn renders_screen_shape() -> bool {
-    match active().kind {
-        // BotW follows TotK's setting (profile/games/botw/aspect.rs), as its game time follows TotK's variable frame rate.
-        // Only where the hook is in: a version without one (BotW 1.6.0) or a failed install keeps rendering 16:9.
-        GameKind::TotK => crate::settings::get().totk.enhancements.dynamic_aspect_ratio && totk::enhancements::aspect::installed(),
-        GameKind::BotW | GameKind::Splatoon3 => {
-            crate::settings::get().totk.enhancements.dynamic_aspect_ratio && libs::sead::projection_aspect::installed()
-        }
-        _ => false,
-    }
-}
-
-/// The screen's shape changed (the window was resized): a game rendering at another shape follows it.
-pub fn screen_aspect_changed(aspect: f64) {
-    match active().kind {
-        GameKind::TotK => totk::enhancements::aspect::set_aspect(aspect),
-        GameKind::BotW | GameKind::Splatoon3 => libs::sead::projection_aspect::set_aspect(aspect),
-        _ => {}
-    }
-}
-
 /// Whether `len` bytes of guest memory at `p` can be read (an object a hook recorded may have been freed since).
 pub(crate) fn readable(p: usize, len: usize) -> bool {
     #[cfg(nx_native)]
@@ -577,24 +384,6 @@ pub(crate) fn readable(p: usize, len: usize) -> bool {
         let _ = (p, len);
         false
     }
-}
-
-/// The default game (TotK 1.1.2): engine code with TotK-specific patches (the frame pacer, ...) checks this, always by
-/// title id, never by what a game lacks. Those patches also verify the instructions they replace.
-pub fn is_totk() -> bool {
-    active().is_totk()
-}
-
-pub fn is_kirby() -> bool {
-    active().is_kirby()
-}
-
-pub fn is_wonder() -> bool {
-    active().is_wonder()
-}
-
-pub fn is_smo() -> bool {
-    active().is_smo()
 }
 
 static MAIN_BUILD_ID: OnceLock<String> = OnceLock::new();

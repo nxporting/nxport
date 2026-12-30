@@ -8,3 +8,4 @@ pub mod labels;
 pub mod parameter;
 pub mod parameter_writer;
 pub mod res_parameter;
+pub mod texture_data_png;

@@ -13,7 +13,7 @@ static LOW_LATENCY: AtomicBool = AtomicBool::new(false);
 static ASYNC_SHADERS: AtomicBool = AtomicBool::new(true);
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 
-pub use crate::perf_stats::*;
+pub use crate::host::overlay::perf_stats::*;
 
 pub fn init() {
     if INITIALIZED.swap(true, Ordering::Relaxed) {
@@ -234,7 +234,7 @@ mod render_impl {
                     draw_window(ui, w, &stats, &ordered_times.0[..ordered_times.1], progress == Some(None));
                 }
                 if let Some(Some((done, total))) = progress {
-                    crate::perf_stats::draw_shader_progress(ui, w, h, done, total);
+                    crate::host::overlay::perf_stats::draw_shader_progress(ui, w, h, done, total);
                 }
                 crate::host::controller_prompt::draw(ui, w, h);
                 if workspace {

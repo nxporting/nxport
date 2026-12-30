@@ -1,5 +1,6 @@
 // The overlays, and the switches the menus set. Where guest code is lifted the Vulkan backend draws them.
 
+pub mod perf_stats;
 #[cfg(not(nx_native))]
 mod lifted;
 #[cfg(nx_native)]

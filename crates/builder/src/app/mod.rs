@@ -1179,7 +1179,7 @@ mod tests {
     const WITH: u64 = 0x0100_0000_0000_A000;
     const WITHOUT: u64 = 0x0100_0000_0000_B000;
     static PROFILE: nxport_enginelib::profile::GameProfile = nxport_enginelib::profile::GameProfile {
-        kind: nxport_enginelib::profile::GameKind::Unknown(WITH),
+        game: &nxport_enginelib::profile::game::Other,
         name: "Test game",
         short_name: "test",
         title_id: WITH,

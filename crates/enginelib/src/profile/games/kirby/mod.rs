@@ -1,6 +1,6 @@
 // Profile definition for Kirby and the Forgotten Land.
 
-use crate::profile::{GameKind, GameProfile, VersionProfile, KIRBY_TITLE_ID};
+use crate::profile::{game::Other, GameProfile, VersionProfile, KIRBY_TITLE_ID};
 
 pub static V1_0_0: VersionProfile = VersionProfile {
     version_string: "1.0.0",
@@ -14,7 +14,7 @@ pub static V1_0_0: VersionProfile = VersionProfile {
 };
 
 pub static PROFILE: GameProfile = GameProfile {
-    kind: GameKind::Kirby,
+    game: &Other,
     name: "Kirby and the Forgotten Land",
     short_name: "kirby",
     title_id: KIRBY_TITLE_ID,

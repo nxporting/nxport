@@ -30,6 +30,12 @@ pub fn set_percent(p: u32) {
     PERCENT.store(p.clamp(50, 150), Ordering::Relaxed);
 }
 
+/// Sets it as the player chose, for the next start too.
+pub fn choose(p: u32) {
+    set_percent(p);
+    crate::config::remember(|s| s.botw.enhancements.draw_distance = Some(p));
+}
+
 /// A placed actor's traverse distance: the game's `distance x scale`, times the setting.
 pub unsafe extern "C" fn traverse_distance(distance: f32, scale: f32) -> f32 {
     let d = distance * scale;
