@@ -2,6 +2,7 @@
 // as the game's does. A layer gets a debug camera only where agl was given a debug heap, which retail never gives it;
 // here agl is given one, and the debug cameras are moved by a drag of the mouse or a controller (DevTools).
 
+use crate::profile::libs::sead::projection::PerspectiveProjection;
 use crate::profile::libs::agl::utl::dev_tools::{DevTools, Drag};
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 use crate::profile::given::{in_main, Given};
@@ -107,7 +108,7 @@ impl Renderer {
                 continue;
             }
             let (Some(projection), Some(debug)) = (read_u64(layer + at.layer_projection), read_u64(layer + at.layer_debug)) else { continue };
-            let Some(aspect) = read_u32(projection + at.projection_aspect) else { continue };
+            let Some(aspect) = PerspectiveProjection(projection as usize).aspect().and_then(|a| read_u32(a as u64)) else { continue };
             if (0.1..10.0).contains(&f32::from_bits(aspect)) && read_u32(debug + at.debug_aspect) != Some(aspect) {
                 write_u32(debug + at.debug_aspect, aspect);
             }
@@ -236,8 +237,6 @@ pub struct At {
     pub debug_camera: u64,
     pub debug_fovy: u64,
     pub debug_aspect: u64,
-    /// sead::PerspectiveProjection: its aspect.
-    pub projection_aspect: u64,
     /// sead::ExpHeap::create(size, const SafeString& name, parent, alignment, direction, lock)
     pub heap_create: usize,
     /// Static pointer to agl::lyr::Renderer.

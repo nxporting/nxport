@@ -159,7 +159,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
                 debug_camera: 0x98,
                 debug_fovy: 0x150,
                 debug_aspect: 0x15c,
-                projection_aspect: 0xb0,
                 heap_create: 0x8d0944,
                 renderer: 0x47157a0,
                 change_state: 0x21fdca4,

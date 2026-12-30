@@ -8,8 +8,9 @@ use crate::profile::libs::sead::vector::{cross, dot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use crate::guest::memory::{read_f32, read_u64, readable_exec};
-use crate::profile::libs::sead::camera::View;
+use crate::guest::memory::read_u64;
+use crate::profile::libs::sead::camera::{LookAtCamera, View};
+use crate::profile::libs::sead::projection::PerspectiveProjection;
 use crate::profile::given::{in_main, Given};
 use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag};
 
@@ -107,24 +108,34 @@ pub fn drag(what: Drag, by: [f32; 2]) {
     if state() != Some(true) {
         return;
     }
-    let look_at = FLOWN.lock().unwrap().0.as_ptr() as u64;
-    DevTools::drag_camera(look_at, what, by);
-    make_matrix(look_at);
+    let look_at = flown();
+    DevTools::drag_camera(look_at.0, what, by);
+    // SAFETY: a copy of the main camera's bytes, on the thread that flies it.
+    unsafe { look_at.update_matrix() };
 }
 
 pub fn view() -> Option<View> {
     *VIEW.lock().unwrap()
 }
 
-/// The view's near and far planes: not read from this game's camera.
+/// The view's near and far planes. On the game's thread.
 pub fn depth_range() -> Option<(f32, f32)> {
-    None
+    projection(main_camera()?).near_far()
+}
+
+/// The camera the editor flies.
+fn flown() -> LookAtCamera {
+    LookAtCamera(FLOWN.lock().unwrap().0.as_ptr() as u64)
+}
+
+/// A camera's projection.
+fn projection(camera: u64) -> PerspectiveProjection {
+    PerspectiveProjection((camera + l().projection) as usize)
 }
 
 /// Where the main camera is. On the game's thread.
 pub fn eye() -> Option<[f32; 3]> {
-    let at = main_camera()? + l().look_at + l().eye;
-    Some([read_f32(at)?, read_f32(at + 4)?, read_f32(at + 8)?])
+    LookAtCamera(main_camera()? + l().look_at).eye()
 }
 
 /// Whether the camera asked the editor's controller for where it is since the last frame.
@@ -148,11 +159,7 @@ fn see() {
 
 fn seen() -> Option<View> {
     let camera = main_camera()?;
-    let (look_at, projection) = (camera + l().look_at, camera + l().projection);
-    let floats = |at: u64, n: usize| (0..n as u64).map(|k| read_f32(at + 4 * k)).collect::<Option<Vec<f32>>>();
-    let matrix: [f32; 12] = floats(look_at + l().matrix, 12)?.try_into().ok()?;
-    let eye: [f32; 3] = floats(look_at + l().eye, 3)?.try_into().ok()?;
-    View::of_camera(&matrix, eye, read_f32(projection + l().projection_fovy)?, read_f32(projection + l().projection_aspect)?)
+    View::of(LookAtCamera(camera + l().look_at), projection(camera))
 }
 
 /// The controller's methods the camera does not use from it.
@@ -163,9 +170,9 @@ unsafe extern "C" fn update(_controller: u64) {
     if DevTools::held_as() != ControlType::Fly {
         return;
     }
-    let look_at = FLOWN.lock().unwrap().0.as_ptr() as u64;
-    DevTools::control_camera(look_at, ControlType::Fly);
-    make_matrix(look_at);
+    let look_at = flown();
+    DevTools::control_camera(look_at.0, ControlType::Fly);
+    look_at.update_matrix();
 }
 
 /// Where the camera is: the state it had when taken, at the flown camera's place.
@@ -173,9 +180,8 @@ unsafe extern "C" fn state_of(_controller: u64, out: u64) {
     ASKED.store(true, Ordering::Relaxed);
     let mut state = [0f32; STATE_SIZE / 4];
     std::ptr::copy_nonoverlapping(TAKEN.lock().unwrap().0.as_ptr(), state.as_mut_ptr() as *mut u8, STATE_SIZE);
-    let look_at = FLOWN.lock().unwrap().0.as_ptr() as u64;
-    let v = |o: u64| [0, 1, 2].map(|k| read_f32(look_at + o + 4 * k).unwrap_or(0.0));
-    let (from, to, up) = (v(l().eye), v(l().eye + 12), v(l().eye + 24));
+    let look_at = flown();
+    let (from, to, up) = (look_at.eye().unwrap_or_default(), look_at.target().unwrap_or_default(), look_at.up().unwrap_or_default());
     if let Some((rotation, distance)) = rotation_of(from, to, up) {
         state[..3].copy_from_slice(&from);
         state[STATE_ROTATION..STATE_ROTATION + 4].copy_from_slice(&rotation);
@@ -201,14 +207,6 @@ fn rotation_of(from: [f32; 3], to: [f32; 3], up: [f32; 3]) -> Option<([f32; 4], 
     Some((crate::profile::libs::sead::transform::quaternion(&m), distance))
 }
 
-fn make_matrix(look_at: u64) {
-    let method = read_u64(look_at).and_then(|v| read_u64(v + l().method_matrix)).filter(|&m| readable_exec(m as usize));
-    if let Some(method) = method {
-        // SAFETY: the camera's own method.
-        unsafe { crate::guest::call(method as usize, &[look_at, look_at + l().matrix]) };
-    }
-}
-
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
     /// The module's static instance, and its main camera.
@@ -224,14 +222,6 @@ pub struct At {
     /// A controller's methods the camera calls each frame: (controller) and (controller, state out); vtable offsets.
     pub method_update: usize,
     pub method_state: usize,
-    /// sead::LookAtCamera: its matrix (3x4 by rows), where it is (then where it looks and which way is up), and the method
-    /// that makes the matrix of them.
-    pub matrix: u64,
-    pub eye: u64,
-    pub method_matrix: u64,
-    /// sead::PerspectiveProjection: its field of view up and down (radians), and its aspect.
-    pub projection_fovy: u64,
-    pub projection_aspect: u64,
 }
 
 pub static AT: Given<At> = Given::new();

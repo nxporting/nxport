@@ -11,6 +11,9 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         block_header: 0x20,
         size_granularity: 8,
     });
+    libs::sead::camera::AT.give(libs::sead::camera::At { matrix: 0x8, eye: 0x38, place: [0x38..0x5c, 0x60..0x90], method_matrix: 0x20 });
+    // As the matrix function main+0x3589d74 reads them.
+    libs::sead::projection::AT.give(libs::sead::projection::At { dirty: 0x8, fovy: 0xa0, aspect: 0xb0, near: 0x98, far: 0x9c, made_of: 0x98..0xbc });
     // Its views are sead projections, made into matrices in sead::Projection::updateMatrixImpl (main+0x35899b4); the
     // PerspectiveProjection (vtable main+0x57213b8) and FrustumProjection (main+0x57214b8) matrix functions are their
     // vtables' +0x58 entries.

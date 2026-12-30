@@ -1,4 +1,81 @@
-// A sead camera and its projection as one: how a picture is seen.
+// sead::LookAtCamera: a camera by where it is, where it looks and which way is up. With its projection it is how a picture
+// is seen (View).
+
+use crate::guest::memory::{read_f32, read_u64, readable_exec};
+use crate::profile::given::Given;
+use crate::profile::libs::sead::projection::PerspectiveProjection;
+
+/// A sead::LookAtCamera.
+#[derive(Clone, Copy)]
+pub struct LookAtCamera(pub u64);
+
+impl LookAtCamera {
+    // Members.
+
+    fn floats<const N: usize>(&self, at: u64) -> Option<[f32; N]> {
+        let mut out = [0.0; N];
+        for (k, v) in out.iter_mut().enumerate() {
+            *v = read_f32(self.0 + at + 4 * k as u64)?;
+        }
+        Some(out)
+    }
+
+    /// Its matrix, 3x4 by rows: the world to the view.
+    pub fn matrix(&self) -> Option<[f32; 12]> {
+        self.floats(AT.get()?.matrix)
+    }
+
+    /// Where it is.
+    pub fn eye(&self) -> Option<[f32; 3]> {
+        self.floats(AT.get()?.eye)
+    }
+
+    /// Where it looks.
+    pub fn target(&self) -> Option<[f32; 3]> {
+        self.floats(AT.get()?.eye + 12)
+    }
+
+    /// Which way is up.
+    pub fn up(&self) -> Option<[f32; 3]> {
+        self.floats(AT.get()?.eye + 24)
+    }
+
+    // Methods.
+
+    /// Makes its matrix of the rest, by its own method.
+    /// # Safety
+    /// It is a live camera, or a copy of one's bytes.
+    pub unsafe fn update_matrix(&self) {
+        let Some(at) = AT.get() else { return };
+        if let Some(method) = read_u64(self.0).and_then(|v| read_u64(v + at.method_matrix)).filter(|&m| readable_exec(m as usize)) {
+            crate::guest::call(method as usize, &[self.0, self.0 + at.matrix]);
+        }
+    }
+
+    /// Goes where `other` is.
+    /// # Safety
+    /// Both are live cameras, between two frames.
+    pub unsafe fn take(&self, other: LookAtCamera) {
+        let Some(at) = AT.get() else { return };
+        for what in &at.place {
+            std::ptr::copy_nonoverlapping((other.0 + what.start) as *const u8, (self.0 + what.start) as *mut u8, (what.end - what.start) as usize);
+        }
+        self.update_matrix();
+    }
+}
+
+/// Where a version keeps its members.
+pub struct At {
+    pub matrix: u64,
+    /// Where it is; then where it looks and which way is up.
+    pub eye: u64,
+    /// Those as floats, and as doubles.
+    pub place: [std::ops::Range<u64>; 2],
+    /// The method that makes the matrix (3x4 by rows) of them: (camera, matrix out).
+    pub method_matrix: u64,
+}
+
+pub static AT: Given<At> = Given::new();
 
 /// How the game's picture is seen: from where, the view's axes (right, up, back; by rows), the tangent of half its field of
 /// view up and down, and its aspect.
@@ -11,9 +88,10 @@ pub struct View {
 }
 
 impl View {
-    /// As a sead camera sees: its view matrix (3x4 by rows, the world to the view), where it is, and its projection's
-    /// field of view up and down (radians) and aspect.
-    pub fn of_camera(matrix: &[f32; 12], eye: [f32; 3], fovy: f32, aspect: f32) -> Option<View> {
+    /// How `camera` sees through `projection`.
+    pub fn of(camera: LookAtCamera, projection: PerspectiveProjection) -> Option<View> {
+        let (matrix, eye) = (camera.matrix()?, camera.eye()?);
+        let (fovy, aspect) = (read_f32(projection.fovy()? as u64)?, read_f32(projection.aspect()? as u64)?);
         let axes = [0, 1, 2, 4, 5, 6, 8, 9, 10].map(|k| matrix[k]);
         let up = (fovy / 2.0).tan();
         (up > 0.0 && aspect > 0.0 && axes.iter().chain(&eye).all(|v| v.is_finite())).then_some(View { eye, axes, up, aspect })

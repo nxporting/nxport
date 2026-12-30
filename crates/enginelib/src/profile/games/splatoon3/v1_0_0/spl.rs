@@ -92,11 +92,6 @@ pub(super) unsafe fn install(mem_space: &mut GuestMemorySpace) {
             projection: 0x220,
             method_update: 0x28,
             method_state: 0x30,
-            matrix: 0x8,
-            eye: 0x38,
-            method_matrix: 0x20,
-            projection_fovy: 0xa0,
-            projection_aspect: 0xb0,
         },
     );
 }
