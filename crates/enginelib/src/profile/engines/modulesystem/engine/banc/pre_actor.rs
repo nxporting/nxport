@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::guest::memory::{read_cstr, read_u64, write_f32};
+use crate::guest::memory::{read_cstr, read_f32, read_u64, write_f32};
 use crate::profile::given::Given;
 use crate::profile::libs::sead::transform::{quaternion, quaternion_product, rotation_angles, rotation_matrix, Transform};
 
@@ -326,13 +326,13 @@ fn is_pointer(actor: u64) -> bool {
     actor != 0 && actor & 7 == 0
 }
 
-fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
-    // A PreActor or actor may be freed meanwhile (its map file unloaded on another thread).
-    if !crate::profile::readable(addr as usize, N * 4) {
-        return None;
+pub(super) fn floats<const N: usize>(addr: u64) -> Option<[f32; N]> {
+    // One by one: a PreActor or actor may be freed meanwhile (its map file unloaded on another thread).
+    let mut out = [0.0; N];
+    for (i, v) in out.iter_mut().enumerate() {
+        *v = read_f32(addr + 4 * i as u64)?;
     }
-    // SAFETY: readable just now.
-    Some(unsafe { (addr as *const [f32; N]).read_unaligned() })
+    Some(out)
 }
 
 /// Where a version keeps it (main + offset) and its members.

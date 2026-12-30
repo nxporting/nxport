@@ -43,21 +43,10 @@ impl BancModule {
         let at = AT.get()?;
         let room = read_u32(self.0 + at.room)?.min(4096) as u64;
         let first = read_u64(self.0 + at.records)?;
-        // The array is the game's, live while it holds the module: checked once, then read as the game reads it.
-        if !crate::guest::memory::readable(first, room * at.record_stride) {
-            return None;
-        }
         let mut stamp = 0xcbf2_9ce4_8422_2325u64;
         for i in 0..room {
             let record = first + i * at.record_stride;
-            // SAFETY: inside the array checked above.
-            let words = unsafe {
-                [
-                    crate::guest::memory::load::<u64>(record + at.ring),
-                    crate::guest::memory::load::<u32>(record + at.ring_start) as u64,
-                    crate::guest::memory::load::<u32>(record + at.ring_count) as u64,
-                ]
-            };
+            let words = [read_u64(record + at.ring)?, read_u32(record + at.ring_start)?.into(), read_u32(record + at.ring_count)?.into()];
             for w in words {
                 stamp = (stamp ^ w).wrapping_mul(0x100_0000_01b3);
             }
@@ -107,13 +96,7 @@ impl Record {
 
     /// Where the file is placed: a 3x4 matrix, by rows.
     fn placed(&self) -> Option<[f32; 12]> {
-        let at = self.0 + AT.get()?.record_transform;
-        // The record may go with its map file meanwhile (another thread unloads it).
-        if !crate::profile::readable(at as usize, 48) {
-            return None;
-        }
-        // SAFETY: readable just now.
-        Some(unsafe { (at as *const [f32; 12]).read_unaligned() })
+        super::pre_actor::floats(self.0 + AT.get()?.record_transform)
     }
 
     /// Whether the entry `hash` is among those it placed (a ring of (hash, index)).
@@ -125,13 +108,8 @@ impl Record {
         if count == 0 || count > room || start >= room || room > 0x1_0000 {
             return false;
         }
-        // The record may go with its map file meanwhile (another thread unloads it): its ring is checked once, then read as
-        // the game reads it.
-        if !crate::profile::readable(ring as usize, (room * at.ring_stride) as usize) {
-            return false;
-        }
-        // SAFETY: inside the ring, readable just now.
-        (0..count).any(|i| unsafe { crate::guest::memory::load::<u64>(ring + (start + i) % room * at.ring_stride) } == hash)
+        // (Its ring may go with its map file meanwhile: another thread unloads it.)
+        (0..count).any(|i| read_u64(ring + (start + i) % room * at.ring_stride) == Some(hash))
     }
 }
 
