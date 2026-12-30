@@ -1,4 +1,4 @@
-// agl::utl::ParameterBase, IParameterObj and IParameterList, and agl::env::EnvObjMgr: the typed, named values of agl's
+// agl::utl::ParameterBase, IParameterObj and IParameterList: the typed, named values of agl's
 // parameter lists (the sead/agl games: TotK, BotW, Splatoon).
 //
 // A parameter is read through its ParameterBase virtuals, as agl::utl::ParameterBase::genMessageParameter reads it:
@@ -7,7 +7,7 @@
 // so their values are taken from the instructions their vtable slots point at.
 
 use crate::guest::memory::{read_cstr, read_u32, read_u64, readable_exec, write_u32};
-use crate::profile::given::{in_main, Given};
+use crate::profile::given::Given;
 
 /// agl::utl::ParameterType, as returned by getType(). The value types the editor shows and edits are named; the others
 /// (curves, large string buffers) are carried as Other(type).
@@ -59,17 +59,6 @@ pub enum ParamValue {
     Other(u8),
 }
 
-/// One type folder of an EnvObjMgr: its name, the icon of its objects and its EnvObjs (each an IParameterObj) with
-/// their names.
-pub struct EnvFolder {
-    pub name: String,
-    pub obj_icon: Option<String>,
-    pub objs: Vec<(String, u64)>,
-}
-
-/// The icon EnvObjMgr::initialize gives every type list.
-pub const ENV_TYPE_LIST_ICON: &str = "FOLDER_BLUE";
-
 /// An agl::utl::ParameterBase.
 #[derive(Clone, Copy)]
 pub struct ParameterBase(pub u64);
@@ -81,10 +70,6 @@ pub struct ParameterObj(pub u64);
 /// An agl::utl::IParameterList.
 #[derive(Clone, Copy)]
 pub struct ParameterList(pub u64);
-
-/// An agl::env::EnvObjMgr.
-#[derive(Clone, Copy)]
-pub struct EnvObjMgr(pub u64);
 
 impl ParameterBase {
     // Members.
@@ -244,43 +229,6 @@ impl ParameterList {
     }
 }
 
-impl EnvObjMgr {
-    // Members.
-
-    /// Its own parameter list: one child list per EnvObj type, the type's objects as that list's children.
-    pub fn list(&self) -> Option<ParameterList> {
-        Some(ParameterList(self.0 + AT.get()?.env_mgr_list))
-    }
-
-    // Added methods.
-
-    /// Its tree. Names are the game's own where it set them; otherwise the type name from the game's EnvObj type-info
-    /// table and, for objects, type name + index, which is how the game names them ("%s%d"). Object icons are the type's
-    /// entry of the icon-name table.
-    pub fn tree(&self) -> Vec<EnvFolder> {
-        let (Some(at), Some(list)) = (AT.get(), self.list()) else { return Vec::new() };
-        let (type_info, icon_names) = (in_main(at.env_type_info), in_main(at.env_icon_names));
-        list.lists()
-            .into_iter()
-            .map(|types| {
-                let info = read_u32(types.0 + at.env_type_list_index).map(|t| type_info + t as u64 * at.env_type_info_stride);
-                let type_name = info.and_then(read_u64).and_then(|p| read_cstr(p, 64)).unwrap_or_default();
-                let obj_icon = info
-                    .and_then(|i| read_u32(i + at.env_type_info_icon))
-                    .and_then(|k| read_u64(icon_names + k as u64 * 8))
-                    .and_then(|p| read_cstr(p, 32));
-                let objs = types
-                    .objs()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, o)| (o.name().unwrap_or_else(|| format!("{type_name}{i}")), o.0))
-                    .collect();
-                EnvFolder { name: types.name().unwrap_or(type_name), obj_icon, objs }
-            })
-            .collect()
-    }
-}
-
 /// agl parameter names are CRC32 of the name string, and the game keeps those strings as literals in its own rodata.
 /// Build a hash -> name map once by scanning main's rodata for identifier tokens and hashing them (standard CRC32, the
 /// same as RESTBL paths), so a parameter shows as "DiffuseColor" rather than its hash. A hash two different tokens
@@ -331,13 +279,10 @@ fn vec_n(a: u64, n: usize) -> Option<Vec<f32>> {
     (0..n as u64).map(|i| read_u32(a + i * 4).map(f32::from_bits)).collect()
 }
 
-/// Bound on list walks, so a corrupt link cannot loop forever.
-const LIST_MAX: usize = 4096;
-
 fn chain(head: u64, next: u64) -> Vec<u64> {
     let mut out = Vec::new();
     let mut cur = head;
-    while cur != 0 && out.len() < LIST_MAX {
+    while cur != 0 {
         out.push(cur);
         cur = read_u64(cur + next).unwrap_or(0);
     }
@@ -449,84 +394,6 @@ pub struct At {
     pub list_list_head: u64,
     pub list_next: u64,
     pub list_name: u64,
-    /// agl::env::EnvObjMgr: its own IParameterList (one child list per EnvObj type, the type's objects as that list's
-    /// children: the tree the game's editor showed), and the type index each type list keeps.
-    pub env_mgr_list: u64,
-    pub env_type_list_index: u64,
-    /// The game's EnvObj type-info table: stride, and the index into the editor's icon-name table.
-    pub env_type_info_stride: u64,
-    pub env_type_info_icon: u64,
-    /// The game's EnvObj type-info table, and the icon-name table its entries index (main + offset).
-    pub env_type_info: usize,
-    pub env_icon_names: usize,
 }
 
 pub static AT: Given<At> = Given::new();
-
-/// agl::env::EnvObjMgr::applyResource_(mgr, ResParameterArchive a, b, float t, int group): main+`function`; `site` the
-/// `bl` that applies a newly switched env set (a == b, t 1): the archive each manager was last given.
-pub struct EnvApply {
-    pub function: usize,
-    pub site: usize,
-}
-
-static APPLY_FN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Each EnvObjMgr's archive (its loaded AAMP bytes), as last applied.
-static APPLIED: std::sync::Mutex<Vec<(u64, u64)>> = std::sync::Mutex::new(Vec::new());
-
-/// Hooks the env-set apply so the editor knows each manager's archive.
-/// # Safety
-/// `base` the running game's main.
-#[cfg(nx_runtime)]
-pub unsafe fn install_env_apply(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, e: EnvApply) {
-    APPLY_FN.store(base + e.function, std::sync::atomic::Ordering::Relaxed);
-    let bl = 0x9400_0000 | (((e.function as i64 - e.site as i64) >> 2) as u32 & 0x03ff_ffff);
-    let hook = crate::hle!(env_applied(_, _, _, _, _));
-    if let Err(err) = crate::guest::hook::replace_with_call(base, mem_space, e.site, &[bl], vec![0x9400_0000], 0, hook) {
-        println!("[!] agl::env::EnvObjMgr::applyResource_ call: main+{:#x}: {err}", e.site);
-    }
-}
-
-/// The env-set apply: the archive noted for its manager, then the game's own.
-#[cfg(nx_runtime)]
-unsafe extern "C" fn env_applied(mgr: u64, a: u64, b: u64, group: u32, t: f32) {
-    {
-        let mut applied = APPLIED.lock().unwrap();
-        applied.retain(|e| e.0 != mgr);
-        applied.push((mgr, a));
-    }
-    crate::guest::call_with_f32s(APPLY_FN.load(std::sync::atomic::Ordering::Relaxed), &[mgr, a, b, group as u64], &[t]);
-}
-
-impl EnvObjMgr {
-    // Added methods.
-
-    /// Writes a parameter of one of its env objects into the env-set archive it was last given, where the game keeps
-    /// it (the object found as the game finds it: in the type list `type_hash`, by its "name" string), then applies the
-    /// archive again as a switch to it does. False if no archive is known or the parameter is not in it (an object the
-    /// set does not describe), or the value is not of the parameter's type. On the game's thread.
-    #[cfg(nx_runtime)]
-    pub fn set_in_resource(&self, type_hash: u32, obj_name: &str, param_hash: u32, value: &ParamValue) -> bool {
-        let Some(arc) = APPLIED.lock().unwrap().iter().find(|e| e.0 == self.0).map(|e| e.1) else { return false };
-        let Some(size) = read_u32(arc + 0xc).filter(|&n| (0x30..1 << 26).contains(&n)) else { return false };
-        let bytes: Option<Vec<u8>> = (0..size as u64).step_by(4).map(|o| read_u32(arc + o)).collect::<Option<Vec<u32>>>().map(|w| w.iter().flat_map(|x| x.to_le_bytes()).collect());
-        let Some(bytes) = bytes else { return false };
-        let Some(place) = crate::profile::libs::agl::utility::res_parameter::locate_by(&bytes, &[type_hash], crate::profile::libs::sead::codec::hash_crc32::calc_hash(b"name"), obj_name, param_hash) else {
-            return false;
-        };
-        let at = arc + place.offset as u64;
-        let floats = |c: &[f32]| c.iter().enumerate().all(|(k, f)| write_u32(at + 4 * k as u64, f.to_bits()));
-        let written = match (place.type_id, value) {
-            (0, ParamValue::Bool(b)) => write_u32(at, *b as u32),
-            (1, ParamValue::F32(f)) => write_u32(at, f.to_bits()),
-            (2, ParamValue::Int(i)) => write_u32(at, *i as u32),
-            (3..=6, ParamValue::Vec(c)) if c.len() == [2, 3, 4, 4][place.type_id as usize - 3] => floats(c),
-            _ => false,
-        };
-        if written {
-            // SAFETY: the game's own apply, with the archive it was given, as at a switch (all groups: -1).
-            unsafe { crate::guest::call_with_f32s(APPLY_FN.load(std::sync::atomic::Ordering::Relaxed), &[self.0, arc, arc, u32::MAX as u64], &[1.0]) };
-        }
-        written
-    }
-}

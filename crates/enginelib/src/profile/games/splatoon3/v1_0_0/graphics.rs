@@ -22,15 +22,17 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         list_list_head: 0x18,
         list_next: 0x30,
         list_name: 0x40,
-        env_mgr_list: 0x90,
-        env_type_list_index: 0x48,
-        env_type_info_stride: 0x28,
-        env_type_info_icon: 0x18,
-        env_type_info: 0x5997c48,
-        env_icon_names: 0x57226d0,
+    });
+    libs::agl::environment::env_obj_mgr::AT.give(libs::agl::environment::env_obj_mgr::At {
+        list: 0x90,
+        type_list_index: 0x48,
+        type_info_stride: 0x28,
+        type_info_icon: 0x18,
+        type_info: 0x5997c48,
+        icon_names: 0x57226d0,
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
-    libs::agl::utility::parameter::install_env_apply(base, mem_space, libs::agl::utility::parameter::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
+    libs::agl::environment::env_obj_mgr::install_env_apply(base, mem_space, libs::agl::environment::env_obj_mgr::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
     // gsys (scene slots, a scene's environment and its env sets, render contexts), found in the code: as TotK 1.1.2's
     // with Splatoon 3's member offsets. info_layer /
     // info_camera follow the uniform +0x10 against Splatoon 2's agl::lyr::RenderInfo (not seen read here).

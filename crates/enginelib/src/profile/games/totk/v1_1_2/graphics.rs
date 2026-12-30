@@ -180,13 +180,15 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         list_list_head: 0x18,
         list_next: 0x30,
         list_name: 0x40,
-        env_mgr_list: 0x90,
-        env_type_list_index: 0x48,
-        env_type_info_stride: 0x28,
-        env_type_info_icon: 0x18,
-    env_type_info: 0x4714040,
-    env_icon_names: 0x45b7178,
+    });
+    libs::agl::environment::env_obj_mgr::AT.give(libs::agl::environment::env_obj_mgr::At {
+        list: 0x90,
+        type_list_index: 0x48,
+        type_info_stride: 0x28,
+        type_info_icon: 0x18,
+        type_info: 0x4714040,
+        icon_names: 0x45b7178,
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
-    libs::agl::utility::parameter::install_env_apply(base, mem_space, libs::agl::utility::parameter::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
+    libs::agl::environment::env_obj_mgr::install_env_apply(base, mem_space, libs::agl::environment::env_obj_mgr::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
 }

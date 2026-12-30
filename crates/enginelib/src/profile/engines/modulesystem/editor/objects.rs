@@ -107,7 +107,7 @@ fn list() -> Vec<EditorObject> {
     for (slot, scene) in SceneSlots::instance().map(|s| s.scenes()).unwrap_or_default() {
         let scene_folder = Folder { name: format!("scene {slot}"), icon: None, known_as: None };
         for folder in scene.env_obj_mgr().map(|m| m.tree()).unwrap_or_default() {
-            let type_folder = Folder { name: folder.name, icon: Some(parameter::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
+            let type_folder = Folder { name: folder.name, icon: Some(crate::profile::libs::agl::environment::env_obj_mgr::ENV_TYPE_LIST_ICON.to_string()), known_as: None };
             for (label, id) in folder.objs {
                 out.push(EditorObject {
                     id,
