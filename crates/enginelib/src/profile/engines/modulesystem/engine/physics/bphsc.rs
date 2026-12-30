@@ -164,7 +164,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         let file = files.get(&path)?.expect("read");
         file.replace_placed(m.hash, carry(&m.from, &m.to))?;
         // An entry that is loaded was moved with its collision; of another the section can be loaded all the same.
-        if crate::profile::engines::modulesystem::editor::live_edits::find(m.hash).is_none() {
+        if crate::profile::engines::modulesystem::engine::banc::live_edits::find(m.hash).is_none() {
             move_loaded(&path, file, m.hash)?;
         }
         files.changed.push(path);

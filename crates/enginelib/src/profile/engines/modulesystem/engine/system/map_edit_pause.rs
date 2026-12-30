@@ -81,7 +81,7 @@ pub fn want(on: bool) -> bool {
 /// Has the world stand still as wanted, or go on. It stands still on, after the editor lets go, while what was loaded
 /// around the player is not back (he would stand over ground that is not there). On the game's main thread.
 pub fn apply() {
-    let wanted = WANTED.load(Ordering::Relaxed) || (frozen() && super::load_around::player_area_pending());
+    let wanted = WANTED.load(Ordering::Relaxed) || (frozen() && crate::profile::engines::modulesystem::engine::actor::load_around::player_area_pending());
     let on = wanted && !game_resets();
     if frozen() == on {
         return;
@@ -184,11 +184,6 @@ pub fn goes_on(actor: u64) {
     if let Some(pre_actor) = actor.pre_actor() {
         GO_ON.lock().unwrap().insert(actor, pre_actor);
     }
-}
-
-/// Whether a PreActor's actor is there and awake.
-pub fn awake(pre_actor: u64) -> bool {
-    PreActor(pre_actor).actor().is_some_and(|a| Actor(a).is_awake())
 }
 
 /// Has the actor of a PreActor that was moved drawn where it is now, should the world stand still.

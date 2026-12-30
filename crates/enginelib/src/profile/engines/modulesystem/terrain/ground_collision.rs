@@ -140,7 +140,7 @@ impl GroundCollision {
         }
         let world = PhiveSystem::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
         let world = world.ok_or("the physics world was not found")?;
-        if crate::profile::engines::modulesystem::editor::freeze::frozen() && world.is_idle() {
+        if crate::profile::engines::modulesystem::engine::system::map_edit_pause::frozen() && world.is_idle() {
             apply(world);
         }
         let mut ids = loaded();

@@ -48,7 +48,7 @@ impl Actor {
             match PlacementMgr::instance().map(|m| m.slots()) {
                 Some(slots) => PreActor::of_live_actor(self.0, &slots)
                     .map(|s| s.pre_actor)
-                    .or_else(|| crate::profile::engines::modulesystem::editor::live_edits::added_with(self.0).map(|p| p.0)),
+                    .or_else(|| crate::profile::engines::modulesystem::engine::banc::live_edits::added_with(self.0).map(|p| p.0)),
                 None => placement_mgr::entity_of_actor(self.0).map(|e| e.record),
             }
         }

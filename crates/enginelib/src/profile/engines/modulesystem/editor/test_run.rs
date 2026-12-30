@@ -49,7 +49,7 @@ pub fn here(stage: Option<String>) -> Option<Spot> {
         return Some(Spot::Stage(name));
     }
     warp::AT.get()?;
-    super::load_around::player_place().map(Spot::Place)
+    crate::profile::engines::modulesystem::engine::actor::load_around::player_place().map(Spot::Place)
 }
 
 /// Starts the game again, to go to `spot`.
@@ -79,7 +79,7 @@ fn update() {
     let mut going = GOING.lock().unwrap();
     let there = match going.as_ref() {
         None => return,
-        Some(_) if super::freeze::game_goes_elsewhere() => return,
+        Some(_) if crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() => return,
         Some(Spot::Place(place)) => {
             let playing = ReferencePositions::instance().and_then(|p| p.try_get(0)).is_some_and(|p| p != [0.0; 3]);
             playing && warp::to(*place)

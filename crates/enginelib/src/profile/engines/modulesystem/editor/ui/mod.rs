@@ -4,6 +4,7 @@
 // the Outliner lists the live objects (ModuleSystemEditor reads them), and Details edits the one selected there or in the game (through
 // the Document).
 
+use crate::profile::engines::modulesystem::engine::ai::ai_graph::WINDOW as AI_GRAPH;
 use crate::profile::libs::sead::transform;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -289,9 +290,6 @@ fn new_actor(ui: &Ui, st: &mut State, game: &crate::host::workspace::Game) {
     let project = Project::current(&st.mod_name);
     st.palette.draw(ui, &mut st.document, &project, game);
 }
-
-/// The AI graph window's id.
-pub const AI_GRAPH: &str = "ed_ai_graph";
 
 /// The AI graph window: of the selected actor, a map entry's or one the game spawned.
 fn ai_graph_window(ui: &Ui, st: &mut State) {
@@ -1062,7 +1060,7 @@ impl State {
                 let missing = bcett::show(&project, &out, &|file, size| {
                     super::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
                 });
-                super::live_edits::saved(document.moved(), &missing);
+                crate::profile::engines::modulesystem::engine::banc::live_edits::saved(document.moved(), &missing);
                 Ok((document, missing))
             })();
             let _ = done.send(Done::Saved(saved));

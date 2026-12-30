@@ -124,7 +124,7 @@ impl HknpWorld {
     }
 
     /// castRay of the world's own virtual, as Phive casts a ray with nothing filtered out (the character controller's
-    /// probe, main+0x2bb010): a closest-hit collector made as the game makes one, and a query from `from` to `to`.
+    /// probe, TotK 1.1.2 main+0x2bb010): a closest-hit collector made as the game makes one, and a query from `from` to `to`.
     /// Some(None) where the ray meets nothing. On the game's thread, with the world still.
     pub fn cast_ray(&self, from: [f32; 3], to: [f32; 3]) -> Option<Option<RayHit>> {
         let at = AT.get()?.ray.as_ref()?;

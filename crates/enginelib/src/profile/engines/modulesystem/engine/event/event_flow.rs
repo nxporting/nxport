@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use dear_imgui_rs::Ui;
 
-use crate::profile::engines::modulesystem::editor::node_graph::{self, GLink, GNode, Graph, Tone};
+use crate::host::ui::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::event::event_mgr::EventMgr;
 use crate::profile::engines::modulesystem::engine::event::event_setting::{self, Setting};
 use crate::profile::libs::evfl::{self, Flowchart, Kind};
@@ -44,7 +44,7 @@ pub fn settings() -> Result<Vec<Setting>, String> {
 }
 
 /// The load path of a flowchart's file, from its source name ("Work/Event/EventFlow/X.evfc" -> "Event/EventFlow/X.bfevfl",
-/// the path the game builds for it: main+0xd1e404).
+/// the path the game builds for it: TotK 1.1.2 main+0xd1e404).
 pub fn flowchart_path(source: &str) -> Option<String> {
     let stem = source.rsplit('/').next()?.strip_suffix(".evfc")?;
     Some(format!("Event/EventFlow/{stem}.bfevfl"))

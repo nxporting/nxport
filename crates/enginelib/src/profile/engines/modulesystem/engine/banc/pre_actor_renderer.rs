@@ -42,7 +42,7 @@ pub fn copies_of(model: u64) -> Vec<u64> {
 }
 
 /// Where the uniform blocks a PreActor's own instances are drawn with lie, in every buffer: a model drawn many times at
-/// once binds each instance's own before drawing it (main+0x887400), so its draws of this PreActor are those that bind one.
+/// once binds each instance's own before drawing it (TotK 1.1.2 main+0x887400), so its draws of this PreActor are those that bind one.
 pub fn uniform_blocks(pre_actor: u64) -> Vec<u64> {
     let Some((_, instances)) = drawn(pre_actor) else { return Vec::new() };
     let mut out = Vec::new();

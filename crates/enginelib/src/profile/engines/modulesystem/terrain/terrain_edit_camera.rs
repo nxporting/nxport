@@ -55,7 +55,7 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
 unsafe extern "C" fn edited(component: u64) -> u64 {
     let scene = *((component + l().component_scene) as *const u64);
     if crate::host::workspace::is_active() {
-        crate::profile::engines::modulesystem::editor::freeze::goes_on(*((component + l().component_actor) as *const u64));
+        crate::profile::engines::modulesystem::engine::system::map_edit_pause::goes_on(*((component + l().component_actor) as *const u64));
     }
     if ON.load(Ordering::Relaxed) {
         scene
@@ -119,7 +119,7 @@ pub fn set(on: bool) {
         }
     } else {
         let (p, back) = (priority(l().priority_let_go), priority(l().priority_give_back));
-        crate::profile::engines::modulesystem::editor::load_around::set(None);
+        crate::profile::engines::modulesystem::engine::actor::load_around::set(None);
         call(a.let_go, &[manager, name, &raw const p as u64]);
         call(a.ask_for, &[manager, HAD_VIEW.load(Ordering::Relaxed) as u64, name, &raw const back as u64]);
     }
@@ -211,13 +211,13 @@ pub fn drag(what: Drag, by: [f32; 2]) {
 fn update() {
     *VIEW.lock().unwrap() = if crate::host::workspace::is_active() { seen() } else { None };
     let Some(a) = AT.get().filter(|_| ON.load(Ordering::Relaxed)) else { return };
-    if crate::profile::engines::modulesystem::editor::freeze::game_goes_elsewhere() {
+    if crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {
         // What it loads is around the player.
         return set(false);
     }
     let Some((look_at, projection)) = camera(a, a.camera) else {
         // It went with its actor, and the view with it.
-        crate::profile::engines::modulesystem::editor::load_around::set(None);
+        crate::profile::engines::modulesystem::engine::actor::load_around::set(None);
         return ON.store(false, Ordering::Relaxed);
     };
     fit(a, projection);

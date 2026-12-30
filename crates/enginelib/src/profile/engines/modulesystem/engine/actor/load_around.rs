@@ -32,7 +32,7 @@ pub fn player_area_pending() -> bool {
         return false;
     }
     let here = HANDED_OUT.load(Ordering::Relaxed) >= 2 && crate::profile::libs::phive::static_compound::around_loaded();
-    if here || super::freeze::game_goes_elsewhere() {
+    if here || crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {
         RETURNING.store(false, Ordering::Relaxed);
         return false;
     }
@@ -56,7 +56,7 @@ static PLACE: Place = Place([const { AtomicU32::new(0) }; 3]);
 /// Has the game load the world around `place` instead of the player, and around where the player was too; or around the
 /// player again. On the game's main thread.
 pub fn set(place: Option<[f32; 3]>) {
-    if place.is_some() && super::freeze::game_goes_elsewhere() {
+    if place.is_some() && crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {
         return;
     }
     let Some(positions) = ReferencePositions::instance() else { return };
@@ -87,7 +87,7 @@ pub fn set(place: Option<[f32; 3]>) {
 
 /// Between two frames: another place is loaded around the player.
 fn update() {
-    if TAKEN.load(Ordering::Relaxed) && super::freeze::game_goes_elsewhere() {
+    if TAKEN.load(Ordering::Relaxed) && crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {
         set(None);
     }
 }

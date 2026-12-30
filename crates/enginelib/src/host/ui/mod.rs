@@ -9,7 +9,11 @@ pub mod controls;
 #[cfg(any(nx_native, windows))]
 pub mod font;
 #[cfg(any(nx_native, windows))]
+mod graph_layout;
+#[cfg(any(nx_native, windows))]
 pub mod node_canvas;
+#[cfg(any(nx_native, windows))]
+pub mod node_graph;
 #[cfg(nx_native)]
 pub mod renderer;
 #[cfg(windows)]

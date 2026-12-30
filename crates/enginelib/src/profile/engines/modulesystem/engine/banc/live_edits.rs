@@ -4,17 +4,12 @@
 // the files it has read a good while, so what was saved since is not in them. All on the game's main thread, but for what
 // reads the lists and the loader's delegate.
 
-use crate::profile::engines::modulesystem::engine::component::model_bind::attached;
-use crate::profile::libs::sead::transform::{mul34, read34};
 use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
 use crate::profile::libs::byaml::byml::{self, Byml};
-use crate::profile::engines::modulesystem::editor::freeze;
-use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::profile::libs::byaml::iter::ByamlIter;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
@@ -22,6 +17,8 @@ use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::given::Given;
+use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 
 /// An entry added: its PreActor and hash, and those of the entry it is a copy of.
 #[derive(Clone, Copy)]
@@ -348,46 +345,6 @@ pub fn add_new(type_name: &str, hash: u64, t: &Transform, fields: &BTreeMap<Stri
     }
 }
 
-/// The map file a new entry at `position` goes to: the Dynamic file of the map grid area it is in, as the map module has it loaded.
-pub fn map_file_near(position: [f32; 3]) -> Result<MapEntry, String> {
-    let Some(banc) = BancModule::instance() else {
-        return Err("no map file is loaded".to_string());
-    };
-    let new = AT.get().and_then(|a| a.new.as_ref()).ok_or("the map grid is not known for this version")?;
-    let system = map_system(new).ok_or("the game's map system is not there")?;
-    let area = area_at(system + new.grid, position).ok_or("the place is outside the map grid")?;
-    // The map system names its field (the folder of its map files); actors are in an area's Dynamic file (scenery in its
-    // Static one), which the map module has a record of while it is loaded.
-    let field = crate::profile::libs::phive::static_compound::field().ok_or("the map system's field is not known")?;
-    banc.map_file(&format!("{field}/{area}_Dynamic")).ok_or_else(|| format!("{area}'s Dynamic map file is not loaded"))
-}
-
-/// The game's map system: the object the system registry (the global at main + `systems`, which
-/// points at the registry's owner) keeps at its entry for it, found as the game finds it (`system_of`, which checks the
-/// calling thread and the entry's type). On the game's thread.
-fn map_system(new: &NewAt) -> Option<u64> {
-    let main = crate::guest::loader::main_base() as u64;
-    let owner = crate::guest::memory::read_u64(crate::guest::memory::read_u64(main + new.systems)?)?;
-    // SAFETY: the game's getter, with its live registry owner.
-    let system = unsafe { crate::guest::call((main + new.system_of) as usize, &[owner]) };
-    (system != 0).then_some(system)
-}
-
-/// The map grid's area containing `position`, named as the game names it ("H-4": column from 'A', row from '1'), from
-/// the grid at `grid`: origin x / z, cell size x / z, cell count x / z (i32 each), as the map system maps places
-/// to the areas it loads (TotK 1.1.2 main+0xab32b8 does it inline while it loads, unloads or queries the areas around a
-/// place, at half-cell resolution, so there is no function of the game's that returns the name).
-fn area_at(grid: u64, position: [f32; 3]) -> Option<String> {
-    let at = |i: u64| crate::guest::memory::read_u32(grid + 4 * i).map(|v| v as i32);
-    let (ox, oz, sx, sz, nx, nz) = (at(0)?, at(1)?, at(2)?, at(3)?, at(4)?, at(5)?);
-    if sx <= 0 || sz <= 0 {
-        return None;
-    }
-    let cx = ((position[0] - ox as f32) / sx as f32).floor() as i32;
-    let cz = ((position[2] - oz as f32) / sz as f32).floor() as i32;
-    ((0..nx).contains(&cx) && (0..nz).contains(&cz)).then(|| format!("{}-{}", (b'A' + cx as u8) as char, (b'1' + cz as u8) as char))
-}
-
 /// Takes the entry `hash` out of the world.
 pub fn take_out(hash: u64) {
     edit(hash, |e| e.out = true);
@@ -447,7 +404,7 @@ pub fn put_all_back() {
     mgr.each(|p, _| {
         if let (Some(t), Some(at)) = (p.transform(), p.actor_position()) {
             let off = (0..3).map(|k| (at[k] - t.position[k]).powi(2)).sum::<f32>().sqrt();
-            if off > WANDERED && freeze::awake(p.0) {
+            if off > WANDERED && p.actor().is_some_and(|a| Actor(a).is_awake()) {
                 wandered.push((p, t));
             }
         }
@@ -455,7 +412,7 @@ pub fn put_all_back() {
     });
     for (p, t) in &wandered {
         p.set_transform(t);
-        freeze::moved(p.0);
+        map_edit_pause::moved(p.0);
     }
     println!("[+] Editor: {} objects put back in their places", wandered.len());
 }
@@ -479,7 +436,7 @@ pub fn moved(pre_actor: PreActor, hash: u64, to: &Transform, was: Option<Transfo
         e.original = e.original.or(was);
     });
     carried_in_loaded_sections(pre_actor, hash);
-    freeze::moved(pre_actor.0);
+    map_edit_pause::moved(pre_actor.0);
 }
 
 /// In place of the map files' loader's delegate that fills a PreActor in: the entry gets what the editor has made of it
@@ -617,191 +574,7 @@ pub struct NewAt {
     pub entry_dynamic: u64,
     pub entry_phive: u64,
     pub entry_read_well: u64,
-    /// The global (a pointer to a pointer) of the system registry's owner, and the game's getter of the map system from it.
-    pub systems: u64,
-    pub system_of: u64,
-    /// The map grid in the map system: origin x / z, cell size x / z, cell count x / z (i32 each).
-    pub grid: u64,
 }
 
 pub static AT: Given<At> = Given::new();
 
-/// The placement an actor the game spawned at run time was made from (the same kind of PreActor or record a map entry's
-/// actor has, pointed at by the actor), if it has one that is a placement: a position, a rotation with a determinant of 1
-/// and a scale, all finite. On the game's thread.
-pub fn runtime_placement(actor: u64) -> Option<PreActor> {
-    let link = crate::profile::engines::modulesystem::engine::banc::pre_actor::PLACEMENT_AT.get()?.actor_pre_actor;
-    let p = PreActor(crate::guest::memory::read_u64(actor + link).filter(|&p| p != 0)?);
-    let (position, r, scale) = p.matrices()?;
-    let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
-    let finite = position.iter().chain(&r).chain(&scale).all(|v| v.is_finite());
-    (finite && (det - 1.0).abs() < 1e-3 && scale.iter().all(|&s| s != 0.0) && p.actor() == Some(actor)).then_some(p)
-}
-
-/// The selected runtime actor: where it is in the world (its own position and rotation, the placement's scale), the
-/// frame its placement is given in (the world, or what it is attached to: world = frame * placement), and whether the
-/// game set its placement back since the editor moved it (it is placed anew every frame: worn, carried, ...).
-#[derive(Clone, Copy)]
-pub struct RuntimePlaced {
-    pub actor: u64,
-    pub world: Transform,
-    frame: ([f32; 9], [f32; 3]),
-    pub set_by_game: bool,
-    /// Attached to another: moved through the matrix placing it in what it hangs from instead of a placement.
-    attached: bool,
-}
-
-/// The inverse of a 3x4 affine matrix (None if singular).
-fn inverse34(m: &[f32; 12]) -> Option<[f32; 12]> {
-    let a = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
-    let det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
-    if det.abs() < f32::EPSILON {
-        return None;
-    }
-    let inv = [
-        (a[4] * a[8] - a[5] * a[7]) / det,
-        (a[2] * a[7] - a[1] * a[8]) / det,
-        (a[1] * a[5] - a[2] * a[4]) / det,
-        (a[5] * a[6] - a[3] * a[8]) / det,
-        (a[0] * a[8] - a[2] * a[6]) / det,
-        (a[2] * a[3] - a[0] * a[5]) / det,
-        (a[3] * a[7] - a[4] * a[6]) / det,
-        (a[1] * a[6] - a[0] * a[7]) / det,
-        (a[0] * a[4] - a[1] * a[3]) / det,
-    ];
-    let t = [m[3], m[7], m[11]];
-    let it: [f32; 3] = std::array::from_fn(|r| -(0..3).map(|k| inv[r * 3 + k] * t[k]).sum::<f32>());
-    Some([inv[0], inv[1], inv[2], it[0], inv[3], inv[4], inv[5], it[1], inv[6], inv[7], inv[8], it[2]])
-}
-
-/// A transform as a 3x4 matrix by rows (rotation times scale per axis, then the position).
-fn matrix_of(t: &Transform) -> [f32; 12] {
-    let r = rotation_matrix(t.rotation);
-    std::array::from_fn(|i| {
-        let (row, c) = (i / 4, i % 4);
-        if c == 3 { t.position[row] } else { r[row * 3 + c] * t.scale[c] }
-    })
-}
-
-/// A 3x4 matrix as a transform (scale from the columns' lengths).
-fn transform_of(m: &[f32; 12]) -> Transform {
-    let scale: [f32; 3] = std::array::from_fn(|c| (0..3).map(|r| m[r * 4 + c] * m[r * 4 + c]).sum::<f32>().sqrt());
-    let rot: [f32; 9] = std::array::from_fn(|i| m[(i / 3) * 4 + i % 3] / scale[i % 3].max(f32::MIN_POSITIVE));
-    Transform { position: [m[3], m[7], m[11]], rotation: transform::rotation_angles(rot), scale }
-}
-
-/// The offset the editor last wrote for the selected attached actor, and the world place it was written for.
-static ATTACHED_WRITTEN: Mutex<Option<(u64, [f32; 12], [f32; 12])>> = Mutex::new(None);
-
-static RUNTIME_PLACED: Mutex<Option<RuntimePlaced>> = Mutex::new(None);
-/// The placement the editor last wrote for the selected runtime actor.
-static RUNTIME_WRITTEN: Mutex<Option<(u64, [f32; 3])>> = Mutex::new(None);
-
-fn mul(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
-    std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
-}
-
-fn transposed(a: &[f32; 9]) -> [f32; 9] {
-    std::array::from_fn(|k| a[k % 3 * 3 + k / 3])
-}
-
-fn apply(m: &[f32; 9], v: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|k| (0..3).map(|j| m[k * 3 + j] * v[j]).sum())
-}
-
-/// Each frame, on the game's thread: the selected runtime actor.
-pub fn track_runtime(actor: Option<u64>) {
-    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-    // Attached: where it is in the world, moved through its offset.
-    if let Some((a, at)) = actor.and_then(|a| Some((a, attached(a)?))) {
-        let written = ATTACHED_WRITTEN.lock().unwrap().filter(|x| x.0 == a).map(|x| x.1);
-        let set_by_game = written.zip(read34(at.offset)).is_some_and(|(x, o)| x.iter().zip(&o).any(|(p, q)| (p - q).abs() > 1e-4));
-        let now = RuntimePlaced { actor: a, world: transform_of(&at.world), frame: ([0.0; 9], [0.0; 3]), set_by_game, attached: true };
-        let mut placed = RUNTIME_PLACED.lock().unwrap();
-        let was = placed.filter(|p| p.actor == a).is_some_and(|p| p.set_by_game);
-        *placed = Some(RuntimePlaced { set_by_game: now.set_by_game || was, ..now });
-        return;
-    }
-    let now = actor.and_then(|a| {
-        let p = runtime_placement(a)?;
-        let (local_position, local_rotation, scale) = p.matrices()?;
-        let (position, rotation) = (Actor(a).position()?, Actor(a).rotation()?);
-        // Only a rotation (finite, determinant 1) and a finite position: else no handles.
-        let r = &rotation;
-        let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6]) + r[2] * (r[3] * r[7] - r[4] * r[6]);
-        if !(det - 1.0).abs().lt(&1e-3) || !position.iter().chain(r).all(|v| v.is_finite()) {
-            return None;
-        }
-        // The frame: rotation R = W * L^T, origin t = w - R * l (rotations without scale).
-        let r = mul(&rotation, &transposed(&local_rotation));
-        let turned = apply(&r, local_position);
-        let t = std::array::from_fn(|k| position[k] - turned[k]);
-        let written = RUNTIME_WRITTEN.lock().unwrap().filter(|w| w.0 == a).map(|w| w.1);
-        let set_by_game = written.is_some_and(|w| (0..3).any(|k| (w[k] - local_position[k]).abs() > 1e-3));
-        Some(RuntimePlaced {
-            actor: a,
-            world: Transform { position, rotation: transform::rotation_angles(rotation), scale },
-            frame: (r, t),
-            set_by_game,
-            attached: false,
-        })
-    });
-    // Once the game has set it back, that stays known while it is selected.
-    let mut placed = RUNTIME_PLACED.lock().unwrap();
-    let was = placed.filter(|p| Some(p.actor) == actor).is_some_and(|p| p.set_by_game);
-    *placed = now.map(|mut n| {
-        n.set_by_game |= was;
-        n
-    });
-}
-
-pub fn runtime_placed(actor: u64) -> Option<RuntimePlaced> {
-    RUNTIME_PLACED.lock().unwrap().filter(|r| r.actor == actor)
-}
-
-/// Moves a runtime actor to `to` in the world: its placement in its own frame, then the actor takes it again, as a
-/// moved map entry's does. Not kept: it has no map entry. On the game's thread.
-pub fn place_runtime(actor: u64, to: &Transform) {
-    // Attached: world = what it hangs from * offset, so the offset that puts it at `to` is offset * world^-1 * to.
-    if runtime_placed(actor).is_some_and(|p| p.attached) {
-        let Some(at) = attached(actor) else { return };
-        let Some(offset) = read34(at.offset) else { return };
-        // The world place follows the offset a frame later: while the offset is still the one written, it is the place
-        // it was written for, not the one drawn last.
-        let written = ATTACHED_WRITTEN.lock().unwrap().filter(|w| w.0 == actor && w.1 == offset).map(|w| w.2);
-        let Some(back) = inverse34(&written.unwrap_or(at.world)) else { return };
-        let target = matrix_of(to);
-        let new = mul34(&mul34(&offset, &back), &target);
-        for (k, v) in new.iter().enumerate() {
-            crate::guest::memory::write_u32(at.offset + 4 * k as u64, v.to_bits());
-        }
-        *ATTACHED_WRITTEN.lock().unwrap() = Some((actor, new, target));
-        return;
-    }
-    let (Some(p), Some(placed)) = (runtime_placement(actor), runtime_placed(actor)) else { return };
-    let (r, t) = placed.frame;
-    let back = transposed(&r);
-    let local_position = apply(&back, std::array::from_fn(|k| to.position[k] - t[k]));
-    let local_rotation = mul(&back, &rotation_matrix(to.rotation));
-    let local = Transform { position: local_position, rotation: transform::rotation_angles(local_rotation), scale: to.scale };
-    p.set_transform(&local);
-    freeze::moved(p.0);
-    *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, local_position));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_offset_puts_an_attached_actor_where_asked() {
-        let parent = matrix_of(&Transform { position: [3.0, 1.5, -2.0], rotation: [0.3, -0.8, 0.2], scale: [1.0; 3] });
-        let offset = matrix_of(&Transform { position: [0.0, 0.2, 0.05], rotation: [0.0, 0.4, 0.0], scale: [1.0; 3] });
-        let world = mul34(&parent, &offset);
-        let to = Transform { position: [3.5, 2.0, -1.0], rotation: [0.1, 0.2, 0.3], scale: [1.0; 3] };
-        let new = mul34(&mul34(&offset, &inverse34(&world).unwrap()), &matrix_of(&to));
-        let got = mul34(&parent, &new);
-        let want = matrix_of(&to);
-        assert!(got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-4), "{got:?} vs {want:?}");
-    }
-}

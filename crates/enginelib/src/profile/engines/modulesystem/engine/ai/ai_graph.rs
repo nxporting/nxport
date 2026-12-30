@@ -8,9 +8,12 @@ use std::sync::Mutex;
 
 use dear_imgui_rs::Ui;
 
-use crate::profile::engines::modulesystem::editor::node_graph::{self, GLink, GNode, Graph, Tone};
+use crate::host::ui::node_graph::{self, GLink, GNode, Graph, Tone};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::actor::actor_logic::{ActorLogic, LogicContext, LogicFile, Node, Plug};
+
+/// The window an actor's graph is shown in, in the workspace.
+pub const WINDOW: &str = "ed_ai_graph";
 
 /// The actor whose graph is read, and whether the window asked for it since the last read.
 static WATCHED: AtomicU64 = AtomicU64::new(0);
@@ -48,7 +51,7 @@ static OPENED: Mutex<Option<Opened>> = Mutex::new(None);
 pub fn open(path: &str) {
     let file = crate::profile::engines::modulesystem::engine::banc::links::graph_file(path);
     *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over: None });
-    crate::host::workspace::show(crate::profile::engines::modulesystem::editor::ui::AI_GRAPH);
+    crate::host::workspace::show(WINDOW);
     crate::profile::game_thread::post_between_frames(move || {
         let nodes = crate::profile::engines::modulesystem::ares::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
         if let Some(o) = OPENED.lock().unwrap().as_mut().filter(|o| o.path == file) {

@@ -28,6 +28,59 @@ pub fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
     })
 }
 
+/// The inverse of a 3x4 affine matrix (None if singular).
+pub fn inverse34(m: &[f32; 12]) -> Option<[f32; 12]> {
+    let a = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
+    let det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+    if det.abs() < f32::EPSILON {
+        return None;
+    }
+    let inv = [
+        (a[4] * a[8] - a[5] * a[7]) / det,
+        (a[2] * a[7] - a[1] * a[8]) / det,
+        (a[1] * a[5] - a[2] * a[4]) / det,
+        (a[5] * a[6] - a[3] * a[8]) / det,
+        (a[0] * a[8] - a[2] * a[6]) / det,
+        (a[2] * a[3] - a[0] * a[5]) / det,
+        (a[3] * a[7] - a[4] * a[6]) / det,
+        (a[1] * a[6] - a[0] * a[7]) / det,
+        (a[0] * a[4] - a[1] * a[3]) / det,
+    ];
+    let t = [m[3], m[7], m[11]];
+    let it: [f32; 3] = std::array::from_fn(|r| -(0..3).map(|k| inv[r * 3 + k] * t[k]).sum::<f32>());
+    Some([inv[0], inv[1], inv[2], it[0], inv[3], inv[4], inv[5], it[1], inv[6], inv[7], inv[8], it[2]])
+}
+
+/// A transform as a 3x4 matrix by rows (rotation times scale per axis, then the position).
+pub fn matrix_of(t: &Transform) -> [f32; 12] {
+    let r = rotation_matrix(t.rotation);
+    std::array::from_fn(|i| {
+        let (row, c) = (i / 4, i % 4);
+        if c == 3 { t.position[row] } else { r[row * 3 + c] * t.scale[c] }
+    })
+}
+
+/// A 3x4 matrix as a transform (scale from the columns' lengths).
+pub fn transform_of(m: &[f32; 12]) -> Transform {
+    let scale: [f32; 3] = std::array::from_fn(|c| (0..3).map(|r| m[r * 4 + c] * m[r * 4 + c]).sum::<f32>().sqrt());
+    let rot: [f32; 9] = std::array::from_fn(|i| m[(i / 3) * 4 + i % 3] / scale[i % 3].max(f32::MIN_POSITIVE));
+    Transform { position: [m[3], m[7], m[11]], rotation: rotation_angles(rot), scale }
+}
+
+/// a * b, rotations by rows.
+pub fn mul33(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
+    std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
+}
+
+pub fn transposed33(a: &[f32; 9]) -> [f32; 9] {
+    std::array::from_fn(|k| a[k % 3 * 3 + k / 3])
+}
+
+/// m * v.
+pub fn turn(m: &[f32; 9], v: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| (0..3).map(|j| m[k * 3 + j] * v[j]).sum())
+}
+
 impl Transform {
     /// This place in the world, as seen from something placed at `placed` (a 3x4 matrix, by rows). None if that scales.
     pub fn relative_to(&self, placed: &[f32; 12]) -> Option<Transform> {

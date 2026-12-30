@@ -361,7 +361,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         // The class of the actors' method table main+0x5540368, which the three derived from it check for too.
         class: Some(0x57905c8),
     });
-    crate::profile::engines::modulesystem::editor::freeze::EDITOR_PAUSE.give(crate::profile::engines::modulesystem::editor::freeze::EditorPause::Game(c"DebugPause"));
+    crate::profile::engines::modulesystem::engine::system::map_edit_pause::EDITOR_PAUSE.give(crate::profile::engines::modulesystem::engine::system::map_edit_pause::EditorPause::Game(c"DebugPause"));
     // PlacementMgr and its PreActors: add / spawn / free / show as TotK 1.1.2's; let go has
     // no function of its own here (free alone), take out and ask to spawn are inline in the game (composed the same way).
     // Checked live: groups step 0x50, PreActors 0x110, hash +0x98, actor +0x88 pointing back through actor +0x348.
@@ -404,11 +404,11 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         });
         // The scene file loader's delegate that fills a PreActor in from its entry (vtable main+0x575cdf0, its method
         // main+0x3d01298; entry: Translate +0, Rotate +0xc, Scale +0x18, Hash +0x38).
-        crate::profile::engines::modulesystem::editor::live_edits::install(
+        crate::profile::engines::modulesystem::engine::banc::live_edits::install(
             base,
             mem_space,
             0x575cdf0,
-            crate::profile::engines::modulesystem::editor::live_edits::At {
+            crate::profile::engines::modulesystem::engine::banc::live_edits::At {
                 delegate_entry: 0x18,
                 delegate_placed: 0x20,
                 entry_position: 0x0,

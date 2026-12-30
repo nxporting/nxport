@@ -5,22 +5,16 @@
 // the addresses (`Addrs`).
 
 pub mod asset_save;
-pub mod node_graph;
-pub mod graph_layout;
 pub mod camera;
 pub mod debug_draw;
 pub mod depths_light;
 pub mod documents;
-pub mod freeze;
 pub mod reset;
-pub mod live_edits;
-pub mod load_around;
 pub mod main_view;
 pub mod assets;
 pub mod objects;
 pub mod new_stage;
 pub mod picking;
-pub mod saved_additions;
 pub mod session;
 pub mod systems;
 pub mod test_run;
@@ -52,6 +46,11 @@ mod mod_problems;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod palette;
 
+use crate::profile::engines::modulesystem::engine::banc::live_edits;
+use crate::profile::engines::modulesystem::engine::banc::banc_module;
+use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
+use crate::profile::engines::modulesystem::engine::actor::load_around;
+use crate::profile::engines::modulesystem::engine::actor::runtime_placement;
 use crate::profile::libs::byaml::byml;
 use crate::profile::engines::modulesystem::engine::component::component_view;
 use crate::profile::engines::modulesystem::terrain::sculpt;
@@ -79,7 +78,7 @@ static EDITOR: std::sync::OnceLock<ModuleSystemEditor> = std::sync::OnceLock::ne
 /// Sets the editor up for the running game, with its addresses (once, by the game's profile).
 pub fn install(addrs: Addrs) {
     if EDITOR.set(ModuleSystemEditor { addrs }).is_ok() {
-        crate::profile::game_thread::each_frame(freeze::update);
+        crate::profile::game_thread::each_frame(map_edit_pause::update);
         crate::profile::game_thread::between_frames(sculpt::step);
         #[cfg(nx_runtime)]
         test_run::install();
@@ -308,7 +307,7 @@ impl ModuleSystemEditor {
                     }
                 };
                 let at = world_ray::along(&view, way)?.point;
-                Ok((at, live_edits::map_file_near(at)?))
+                Ok((at, banc_module::map_file_near(at)?))
             })();
             let _ = reply.send(answer);
         });
@@ -324,13 +323,13 @@ impl ModuleSystemEditor {
         main_view::drawn_view().or_else(|| (camera::CAMERA.get()?.view)())
     }
 
-    /// Where the selected runtime actor is placed, if it was made from a placement (see live_edits::runtime_placement).
-    pub fn runtime_placed(&self, actor: u64) -> Option<live_edits::RuntimePlaced> {
-        live_edits::runtime_placed(actor)
+    /// Where the selected runtime actor is placed, if it was made from a placement (see runtime_placement::runtime_placement).
+    pub fn runtime_placed(&self, actor: u64) -> Option<runtime_placement::RuntimePlaced> {
+        runtime_placement::runtime_placed(actor)
     }
 
     pub fn place_runtime(&self, actor: u64, transform: Transform) {
-        crate::profile::game_thread::post(move || live_edits::place_runtime(actor, &transform));
+        crate::profile::game_thread::post(move || runtime_placement::place_runtime(actor, &transform));
     }
 
     pub fn put_all_back(&self) {
@@ -360,7 +359,7 @@ impl ModuleSystemEditor {
     /// None where the game's pause manager is not known.
     pub fn frozen(&self) -> Option<bool> {
         crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.get()?;
-        Some(freeze::frozen())
+        Some(map_edit_pause::frozen())
     }
 
     /// Whether the game has a reset to as placed.
@@ -380,8 +379,8 @@ impl ModuleSystemEditor {
     }
 
     pub fn freeze(&self, on: bool) {
-        if freeze::want(on) {
-            crate::profile::game_thread::post(freeze::apply);
+        if map_edit_pause::want(on) {
+            crate::profile::game_thread::post(map_edit_pause::apply);
         }
     }
 
@@ -462,7 +461,7 @@ impl ModuleSystemEditor {
     }
 
     pub fn map_entry(&self, hash: u64) -> Option<MapEntry> {
-        crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule::instance()?.map_entry(hash)
+        banc_module::BancModule::instance()?.map_entry(hash)
     }
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {

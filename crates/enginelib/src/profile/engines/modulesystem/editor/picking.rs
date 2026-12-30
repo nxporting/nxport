@@ -93,7 +93,7 @@ fn update() {
         GONE.store(actor, Ordering::Relaxed);
         runtime = None;
     }
-    super::live_edits::track_runtime(runtime);
+    crate::profile::engines::modulesystem::engine::actor::runtime_placement::track_runtime(runtime);
     if let Some((drawn, depth, blocks)) = crate::gpu::try_backend().and_then(|b| b.picked_object()) {
         PICKING.store(false, Ordering::Relaxed);
         let by = of_drawn_by(drawn, &blocks);

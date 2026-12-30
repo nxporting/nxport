@@ -175,7 +175,7 @@ pub(super) fn refresh() {
         *ORIGINS.lock().unwrap() = now;
     }
     // Rebuilt when the registry changes or the editor adds / loses an entry.
-    let now = actor_mgr::changes().wrapping_add((super::super::live_edits::all().len() as u64) << 48);
+    let now = actor_mgr::changes().wrapping_add((crate::profile::engines::modulesystem::engine::banc::live_edits::all().len() as u64) << 48);
     if LISTED_AT.swap(now, Ordering::Relaxed) == now {
         return;
     }
@@ -192,7 +192,7 @@ pub(super) fn refresh() {
         })
         .collect();
     // Entries the editor added: their PreActors are not in a loaded map file's group, so the registry's list misses them.
-    for p in super::super::live_edits::all() {
+    for p in crate::profile::engines::modulesystem::engine::banc::live_edits::all() {
         if list.iter().any(|l| l.0 == p.0) {
             continue;
         }

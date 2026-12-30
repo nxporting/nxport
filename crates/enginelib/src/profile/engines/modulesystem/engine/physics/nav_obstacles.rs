@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::editor::live_edits;
+use crate::profile::engines::modulesystem::engine::banc::live_edits;
 use crate::profile::engines::modulesystem::engine::physics::physics_draw::{affine, apply34, instance_matrix, level_of_detail, mul34};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::libs::hkai::silhouette::Silhouette;

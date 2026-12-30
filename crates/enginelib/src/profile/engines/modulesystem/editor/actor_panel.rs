@@ -170,7 +170,7 @@ fn fields(ui: &Ui, doc: &mut Document, hash: u64) {
 /// Opens the graph the selected actor runs.
 fn ai_graph_button(ui: &Ui) {
     if ui.button("Open AI graph") {
-        crate::host::workspace::show(super::ui::AI_GRAPH);
+        crate::host::workspace::show(crate::profile::engines::modulesystem::engine::ai::ai_graph::WINDOW);
     }
 }
 
