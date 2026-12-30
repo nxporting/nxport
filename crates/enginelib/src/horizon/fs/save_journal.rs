@@ -90,8 +90,7 @@ impl Journal {
         }
         if was == Was::File {
             let kept = self.dir.join(self.seen.len().to_string());
-            fs::copy(path, &kept)?;
-            File::open(&kept)?.sync_all()?;
+            copy_whole(path, &kept)?;
         }
         let kind = match was {
             Was::Nothing => 'n',
@@ -166,14 +165,22 @@ impl Journal {
                 Was::Nothing => {}
                 Was::Folder => fs::create_dir_all(path)?,
                 Was::File => {
-                    fs::copy(self.dir.join(kept), path)?;
-                    File::open(path)?.sync_all()?;
+                    copy_whole(&self.dir.join(kept), path)?;
                 }
             }
         }
         self.clear()?;
         Ok(lines.len())
     }
+}
+
+/// Copies a file and has the copy on the disk before it returns. (Windows writes out only through a handle opened to write.)
+fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
+    let mut from = File::open(from)?;
+    let mut to = File::create(to)?;
+    io::copy(&mut from, &mut to)?;
+    to.set_permissions(from.metadata()?.permissions())?;
+    to.sync_all()
 }
 
 /// Removes what is at `path`, if anything is.
