@@ -529,6 +529,13 @@ impl Ctx {
         if !write && !self.shadows.shadowed(a, len, done) {
             return None;
         }
+        self.shadow_slot(a, len, write)
+    }
+
+    /// The shadow slot of [a, a + len) whether or not GPU work writes it (memory a host binding cannot start at is bound
+    /// through a copy at an aligned offset); written back after the submit only when `write`.
+    pub(super) unsafe fn shadow_slot(&mut self, a: usize, len: usize, write: bool) -> Option<(vk::Buffer, u64)> {
+        let done = super::inflight::completed();
         let serial = super::guard::RECORDING.load(std::sync::atomic::Ordering::Relaxed);
         let (dev, tex) = (&self.dev, &mut self.tex);
         let r = self.shadows.get(dev, a, len, write, serial, done, &mut |src, src_off, dst, dst_off, n| {

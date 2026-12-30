@@ -753,6 +753,7 @@ pub fn texture_type(ty: SamplerType, component: &str, access: Option<&str>) -> R
             (true, true) => "texture2d_ms_array",
         },
         SamplerType::TEXTURE_3D => "texture3d",
+        SamplerType::TEXTURE_BUFFER => "texture_buffer",
         SamplerType::TEXTURE_CUBE => {
             if ty.has(SamplerType::ARRAY) {
                 "texturecube_array"
@@ -1043,9 +1044,6 @@ fn io_declarations(c: &mut Ctx) -> R<IoDecls> {
         }
         if t.array_length != 1 {
             unsupported!("image arrays");
-        }
-        if t.ty.base() == SamplerType::TEXTURE_BUFFER {
-            unsupported!("image buffers");
         }
         let (r, w) = c.image_access.get(&key).copied().unwrap_or((true, true));
         let access = match (r, w) {

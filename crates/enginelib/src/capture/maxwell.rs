@@ -159,6 +159,23 @@ pub fn sust_2d(rs: u64, ra: u64, mask: u64, handle: u64) -> u64 {
     (0x1D65 << 51) | (handle << 36) | (DIM_2D << 33) | (mask << 20) | PT | (ra << 8) | rs
 }
 
+const DIM_BUFFER: u64 = 1;
+
+/// SUST.P.BUFFER image(Ra) = Rs.. (the components of `mask`, one register each).
+pub fn sust_buffer(rs: u64, ra: u64, mask: u64, handle: u64) -> u64 {
+    (0x1D65 << 51) | (handle << 36) | (DIM_BUFFER << 33) | (mask << 20) | PT | (ra << 8) | rs
+}
+
+/// SULD.P.BUFFER Rd.. = image(Ra) (the components of `mask`, one register each).
+pub fn suld_buffer(rd: u64, ra: u64, mask: u64, handle: u64) -> u64 {
+    (0b11101011000010 << 50) | (handle << 36) | (DIM_BUFFER << 33) | (mask << 20) | PT | (ra << 8) | rd
+}
+
+/// SUATOM.<op>.D (32-bit, the image's own format) Rd, [image(Ra)], Rb on a buffer image: the old value into Rd.
+pub fn suatom_buffer(op: u64, rd: u64, ra: u64, rb: u64, handle: u64) -> u64 {
+    (0xEA << 56) | (6 << 51) | (handle << 36) | (DIM_BUFFER << 33) | (op << 29) | (rb << 20) | PT | (ra << 8) | rd
+}
+
 /// A compute shader binary: the 0x100-byte header, then the code.
 pub fn compute(code: &[u64]) -> Vec<u8> {
     let mut out = vec![0u8; 0x100];

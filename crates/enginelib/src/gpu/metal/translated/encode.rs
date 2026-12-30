@@ -1533,6 +1533,16 @@ impl Gfx {
                     extra_samplers.push((tb.binding as usize - EXTRA_SAMPLER_BASE, s));
                 }
             }
+            for tb in &cached.images {
+                let Some(tex) = resolved_tex.iter().find(|r| r.0 == nvn_stage && r.1 == tb.binding).and_then(|r| r.2.clone()) else { continue };
+                if is_vs {
+                    if let Some(i) = texture_slot(tb.binding as usize) {
+                        env.cx.ec.vtex(&enc, &tex, i);
+                    }
+                } else {
+                    env.cx.ec.ftex(&enc, &tex, tb.binding as usize);
+                }
+            }
             if let Some((buf, off)) = self.extra_sampler_buffer(&mut *env.cx, &extra_samplers) {
                 if is_vs {
                     if let Some(i) = buffer_slot(EXTRA_SAMPLER_BUFFER) {

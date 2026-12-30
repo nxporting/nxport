@@ -35,21 +35,37 @@ impl Gfx {
         }
         // The GPU reads the guest's memory itself: the early-fence guard keeps the game from overwriting it meanwhile.
         super::fence_guard::note_read(crate::nvn::api::translate_virtual(t.storage), texels * info.bytes as usize);
-        let key = (t.storage, texels, pf.0 as usize, triple);
+        let image = t.flags & 0x4 != 0;
+        let key = (t.storage, texels, pf.0 as usize, triple, image);
         if let Some(x) = tc.buffer_textures.1.get(&key) {
             return Some(x.clone());
         }
         let bytes = texels * info.bytes as usize;
+        let mut unaligned = false;
         let made = (|| {
             let (buffer, offset) = self.pool_buffer(t.storage as u64, bytes)?;
-            if offset % self.device.minimumTextureBufferAlignmentForPixelFormat(pf).max(1) != 0 {
-                return None;
-            }
+            let (buffer, offset) = if offset % self.device.minimumTextureBufferAlignmentForPixelFormat(pf).max(1) != 0 {
+                // Memory a texture buffer cannot start at: a read-only binding reads a copy of it as it is now (not cached: the
+                // memory is the game's to change); writes through an image would not reach it.
+                if image {
+                    return None;
+                }
+                let guest = crate::nvn::api::translate_virtual(t.storage);
+                let copy = self.device.newBufferWithBytes_length_options(
+                    std::ptr::NonNull::new(guest as *mut std::ffi::c_void)?,
+                    bytes,
+                    objc2_metal::MTLResourceOptions::StorageModeShared,
+                )?;
+                unaligned = true;
+                (copy, 0)
+            } else {
+                (buffer, offset)
+            };
             let desc = MTLTextureDescriptor::textureBufferDescriptorWithPixelFormat_width_resourceOptions_usage(
                 pf,
                 texels,
                 buffer.resourceOptions(),
-                MTLTextureUsage::ShaderRead,
+                if image { MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite } else { MTLTextureUsage::ShaderRead },
             );
             let tex = buffer.newTextureWithDescriptor_offset_bytesPerRow(&desc, offset, bytes)?;
             tex.setLabel(Some(&objc2_foundation::NSString::from_str(&super::translated::buffer_texture_label(layout::texel_class(format), triple))));
@@ -60,7 +76,9 @@ impl Gfx {
             return None;
         };
         BUFFER_TEXTURES_MADE.fetch_add(1, Ordering::Relaxed);
-        tc.buffer_textures.1.insert(key, tex.clone());
+        if !unaligned {
+            tc.buffer_textures.1.insert(key, tex.clone());
+        }
         Some(tex)
     }
 
