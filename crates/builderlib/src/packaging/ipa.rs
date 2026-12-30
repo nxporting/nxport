@@ -297,7 +297,7 @@ pub fn build(o: &Options, log: &dyn Fn(IpaBuildPhase)) -> Result<PathBuf, String
     mkdir(&app.join("Settings.bundle/en.lproj"))?;
     write(&app.join("Settings.bundle/en.lproj/Root.strings"), "")?;
     // The Settings app's page: the switches every game has, then the running game's own (host/display/ios_env.rs reads them).
-    let game_settings = if id.profile.is_some_and(|p| p.title_id == nxport_enginelib::profile::TOTK_TITLE_ID) { include_str!("ipa_files/SettingsTotK.plist") } else { "" };
+    let game_settings = if id.profile.is_some_and(|p| p.title_id == nxport_enginelib::profile::games::totk::TITLE_ID) { include_str!("ipa_files/SettingsTotK.plist") } else { "" };
     let page = include_str!("ipa_files/Settings.plist").replace("<!-- game -->", game_settings.trim_start());
     write(&app.join("Settings.bundle/Root.plist"), &settings_page_defaults(&page, &s))?;
 

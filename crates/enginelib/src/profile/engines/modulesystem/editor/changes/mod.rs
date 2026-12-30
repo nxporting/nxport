@@ -4,3 +4,4 @@ pub mod changes_panel;
 pub mod journal;
 pub mod mod_changes;
 pub mod mod_problems;
+pub mod revert;

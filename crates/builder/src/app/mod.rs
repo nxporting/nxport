@@ -1352,7 +1352,7 @@ mod tests {
         b.game = Some(Game {
             name: "Kirby and the Forgotten Land".to_string(),
             version: Some("1.0.0".to_string()),
-            title_id: nxport_enginelib::profile::KIRBY_TITLE_ID,
+            title_id: nxport_enginelib::profile::games::kirby::TITLE_ID,
             profile: Some(&nxport_enginelib::profile::games::kirby::PROFILE),
             is_32bit: false,
         });

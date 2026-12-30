@@ -477,11 +477,11 @@ fn changes(ui: &Ui, st: &mut State) {
                 saved.iter().try_for_each(|c| {
                     let placed = placed(c.hash).or((!matches!(c.what, crate::profile::engines::modulesystem::editor::changes::mod_changes::What::Moved | crate::profile::engines::modulesystem::editor::changes::mod_changes::What::Added)).then_some(transform::IDENTITY));
                     let placed = placed.ok_or("go to where it is first: its map file is placed when it is loaded")?;
-                    crate::profile::engines::modulesystem::editor::changes::mod_changes::revert_entry(project, out, c, &placed)
+                    crate::profile::engines::modulesystem::editor::changes::revert::revert_entry(project, out, c, &placed)
                 })
             }),
         },
-        Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| crate::profile::engines::modulesystem::editor::changes::mod_changes::revert_file(project, out, &file)),
+        Some(changes_panel::Ask::RevertFile(file)) => st.take_out(move |project, out, _| crate::profile::engines::modulesystem::editor::changes::revert::revert_file(project, out, &file)),
     }
 }
 

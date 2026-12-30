@@ -42,7 +42,7 @@ pub static DEBUG_SWITCHES: &[crate::profile::Switch] = &[
     crate::profile::Switch { label: "Blood moons", get: wm::blood_moon::allowed, set: wm::blood_moon::allow, editing: false, remember: Some(wm::blood_moon::remember) },
 ];
 
-use crate::profile::{Game, GameProfile, MenuOption, TOTK_TITLE_ID};
+use crate::profile::{Game, GameProfile, MenuOption};
 
 fn options() -> crate::settings::SettingsPatch {
     let mut s = crate::settings::SettingsPatch::default();
@@ -99,11 +99,13 @@ impl Game for Totk {
     }
 }
 
+pub const TITLE_ID: u64 = 0x0100_F2C0_115B_6000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Totk,
     name: "The Legend of Zelda: Tears of the Kingdom",
     short_name: "totk",
-    title_id: TOTK_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[v1_0_0::PROFILE, v1_1_2::PROFILE],

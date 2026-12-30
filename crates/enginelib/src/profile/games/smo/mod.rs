@@ -1,6 +1,6 @@
 // Profile definition for Super Mario Odyssey.
 
-use crate::profile::{game::Other, GameProfile, VersionProfile, SMO_TITLE_ID};
+use crate::profile::{game::Other, GameProfile, VersionProfile};
 
 pub static V1_4_1: VersionProfile = VersionProfile {
     version_string: "1.4.1",
@@ -22,11 +22,13 @@ fn options() -> crate::settings::SettingsPatch {
     s
 }
 
+pub const TITLE_ID: u64 = 0x0100_0000_0001_0000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Other,
     name: "Super Mario Odyssey",
     short_name: "smo",
-    title_id: SMO_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[V1_4_1],

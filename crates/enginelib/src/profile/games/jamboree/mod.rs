@@ -1,6 +1,6 @@
 // Profile definition for Super Mario Party Jamboree.
 
-use crate::profile::{game::Other, GameProfile, JAMBOREE_TITLE_ID};
+use crate::profile::{game::Other, GameProfile};
 
 fn options() -> crate::settings::SettingsPatch {
     let mut s = crate::settings::SettingsPatch::default();
@@ -11,11 +11,13 @@ fn options() -> crate::settings::SettingsPatch {
     s
 }
 
+pub const TITLE_ID: u64 = 0x0100_9650_1733_8000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Other,
     name: "Super Mario Party Jamboree",
     short_name: "jamboree",
-    title_id: JAMBOREE_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[],

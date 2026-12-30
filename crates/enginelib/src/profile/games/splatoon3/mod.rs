@@ -1,7 +1,7 @@
 // Profile definition for Splatoon 3.
 
 use crate::profile::libs::sead::projection_aspect;
-use crate::profile::{Game, GameProfile, VersionProfile, SPLATOON3_TITLE_ID};
+use crate::profile::{Game, GameProfile, VersionProfile};
 
 pub mod enhancements;
 pub mod game;
@@ -75,11 +75,13 @@ impl Game for Splatoon3 {
     }
 }
 
+pub const TITLE_ID: u64 = 0x0100_C250_0FC2_0000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Splatoon3,
     name: "Splatoon 3",
     short_name: "splatoon3",
-    title_id: SPLATOON3_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[V1_0_0],

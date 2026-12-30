@@ -1,6 +1,6 @@
 // Profile definition for The Legend of Zelda: Breath of the Wild.
 
-use crate::profile::{Game, GameProfile, MenuOption, VersionProfile, BOTW_TITLE_ID};
+use crate::profile::{Game, GameProfile, MenuOption, VersionProfile};
 
 use crate::profile::libs::sead::projection_aspect as aspect;
 pub mod enhancements;
@@ -129,11 +129,13 @@ impl Game for Botw {
     }
 }
 
+pub const TITLE_ID: u64 = 0x0100_7EF0_0011_E000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Botw,
     name: "The Legend of Zelda: Breath of the Wild",
     short_name: "botw",
-    title_id: BOTW_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[V1_0_0, V1_5_0, V1_6_0, V1_9_0],

@@ -1,6 +1,6 @@
 // Profile definition for Mario Kart 8 Deluxe.
 
-use crate::profile::{Game, GameProfile, VersionProfile, MK8D_TITLE_ID};
+use crate::profile::{Game, GameProfile, VersionProfile};
 
 pub mod enhancements;
 pub mod options;
@@ -39,11 +39,13 @@ impl Game for Mk8d {
     }
 }
 
+pub const TITLE_ID: u64 = 0x0100_1520_0002_2000;
+
 pub static PROFILE: GameProfile = GameProfile {
     game: &Mk8d,
     name: "Mario Kart 8 Deluxe",
     short_name: "mk8d",
-    title_id: MK8D_TITLE_ID,
+    title_id: TITLE_ID,
     lower_left_window_origin: false,
     compute_has_preamble: true,
     versions: &[V3_0_4],
