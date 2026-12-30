@@ -202,7 +202,11 @@ pub fn remove_node(ir: &mut Ir, n: NodeId) {
                 continue;
             }
             if ir.opnd_mut(src).use_ops.remove(&node) && ir.use_ops(src).is_empty() {
-                nodes.push_back(ir.asg_op(src).expect("no assignment"));
+                // An atomic stays whatever happens to its result, and keeps its own operands.
+                let def = ir.asg_op(src).expect("no assignment");
+                if !has_side_effects(ir, def) {
+                    nodes.push_back(def);
+                }
             }
         }
     }
