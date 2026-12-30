@@ -1,5 +1,6 @@
 // Message files (.msbt, "MsgStdBn"): a file's messages by label, to be read, changed and written again. Everything but the
-// text itself (labels, attributes, styles) is kept as it is in the file.
+// text itself (labels, attributes, styles) is kept as it is in the file. The game's own look-up gives one label's text of a
+// file it has loaded: neither a file's labels nor a way to write one.
 
 const MAGIC: &[u8; 8] = b"MsgStdBn";
 const HEADER: usize = 0x20;

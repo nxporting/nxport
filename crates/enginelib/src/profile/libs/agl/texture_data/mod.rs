@@ -1,5 +1,6 @@
 // The games' texture files as surfaces to be read and put back: TexToGo's (.txtg, "6PK0") and BNTX (.bntx) with one 2D
-// texture in it. Everything but the surfaces' texels stays as it is in the file.
+// texture in it. Everything but the surfaces' texels stays as it is in the file. The game hands these files to the GPU as
+// they are and has no code that gives their pixels, which taking a picture out and putting one in need.
 
 pub mod block_codec;
 
