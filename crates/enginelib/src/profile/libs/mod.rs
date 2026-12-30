@@ -26,6 +26,8 @@ pub mod hk_tagfile;
 #[cfg(nx_runtime)]
 pub mod gsys;
 #[cfg(nx_runtime)]
+pub mod hkai_silhouette;
+#[cfg(nx_runtime)]
 pub mod hkai_world;
 pub mod hknp_compound_data;
 #[cfg(nx_runtime)]

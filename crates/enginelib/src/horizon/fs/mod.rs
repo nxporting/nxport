@@ -12,6 +12,7 @@ pub mod mod_writer;
 pub(crate) mod romfs;
 pub(crate) mod romfs_patch;
 mod dirs;
+mod save_journal;
 mod storage;
 pub(crate) mod posix;
 pub use mods::*;
@@ -127,6 +128,9 @@ pub(crate) unsafe fn register_writable_mount(kind: &str, name: *const c_char) {
         .into_owned();
     println!("[+] HLE: nn::fs::{} name='{}'", kind, name);
     note_mounted(&name);
+    if matches!(kind, "MountSaveData" | "MountDeviceSaveData" | "MountCacheStorage") {
+        open_journal(&name);
+    }
     if name != "save" && name != "data" {
         // A mounted storage's root exists on the console: TotK creates savc:/icon at mount time and saves its icons
         // there.
@@ -144,6 +148,66 @@ pub(crate) unsafe fn register_writable_mount(kind: &str, name: *const c_char) {
             mounts.push(name);
         }
     }
+}
+
+/// The journals of the mounts whose changes last only once they are committed, by mount name.
+static JOURNALS: Mutex<std::collections::BTreeMap<String, save_journal::Journal>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// The name a mount's journal goes by: "save:" and "data:" are one folder and have one.
+fn journal_of(mount: &str) -> &str {
+    if mount == "data" {
+        "save"
+    } else {
+        mount
+    }
+}
+
+/// An unmount drops what the game did not commit, unless the folder is still mounted by its other name.
+fn discard_uncommitted(name: &str) {
+    if MOUNTED.lock().unwrap().iter().any(|m| journal_of(m) == journal_of(name)) {
+        return;
+    }
+    match JOURNALS.lock().unwrap().get_mut(journal_of(name)).map(|j| j.discard()) {
+        Some(Ok(n)) if n > 0 => println!("[+] Save data '{name}': unmounted with {n} changes not committed, taken back"),
+        Some(Err(e)) => println!("[!] Save data '{name}': its changes that are not committed cannot be taken back: {e}"),
+        _ => {}
+    }
+}
+
+/// Starts the journal of a mount, putting back what an earlier run changed and never committed. A mount that has one keeps it.
+fn open_journal(name: &str) {
+    let name = journal_of(name);
+    let mut journals = JOURNALS.lock().unwrap();
+    if journals.contains_key(name) {
+        return;
+    }
+    match save_journal::Journal::open(Path::new(save_root()), name) {
+        Ok((journal, back)) => {
+            if back > 0 {
+                println!("[+] Save data '{name}': {back} changes the last run did not commit were taken back");
+            }
+            journals.insert(name.to_string(), journal);
+        }
+        Err(e) => println!("[!] Save data '{name}': no journal ({e}); its changes last at once"),
+    }
+}
+
+/// To be called before a call changes what is at `host`, the file of the guest path `guest`: the Result to give the game if what
+/// is there cannot be kept.
+fn before_change(guest: &str, host: &Path) -> Result<(), i32> {
+    let mount = guest.trim_start_matches('/').split(':').next().unwrap_or("");
+    let mut journals = JOURNALS.lock().unwrap();
+    let Some(journal) = journals.get_mut(journal_of(mount)) else { return Ok(()) };
+    journal.before_change(host).map_err(|e| {
+        println!("[!] Save data: '{guest}' cannot be kept before a change: {e}");
+        errno_to_result(&e)
+    })
+}
+
+/// Whether the entry `name` of the host folder `dir` is another mount's folder: the "save:" / "data:" mounts are the save
+/// folder itself, which has the folders of the others (register_writable_mount) and of the journals. They are no files of the game's there.
+fn is_other_mount(save_root: &Path, dir: &Path, name: &str) -> bool {
+    (name.starts_with("mount_") || name == save_journal::FOLDER) && dir.components().eq(save_root.components())
 }
 
 /// Read-only mounts of host directories (system data): mount name -> directory.
@@ -213,6 +277,16 @@ struct OpenFile {
     base: u64,
     /// The OpenMode the game passed (GetFileOpenMode).
     mode: i32,
+}
+
+/// before_change for an open file. Not under OPEN_FILES: keeping a file waits on the disk, and every other file call of the
+/// game would wait with it.
+fn before_change_of(handle: u64) -> Result<(), i32> {
+    let path = match OPEN_FILES.lock().unwrap().get(handle.wrapping_sub(1) as usize) {
+        Some(Some(f)) if is_save_path(&f.path) => f.path.clone(),
+        _ => return Ok(()),
+    };
+    resolve_path(&path).map_or(Ok(()), |host| before_change(&path, &host))
 }
 
 static OPEN_FILES: Mutex<Vec<Option<OpenFile>>> = Mutex::new(Vec::new());
@@ -653,12 +727,22 @@ pub unsafe extern "C" fn get_entry_type(out_type: *mut i32, path: *const c_char)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn commit(_name: *const c_char) -> i32 {
-    0
+pub unsafe extern "C" fn commit(name: *const c_char) -> i32 {
+    if name.is_null() {
+        return 0;
+    }
+    let name = CStr::from_ptr(name).to_string_lossy();
+    match JOURNALS.lock().unwrap().get_mut(journal_of(&name)).map(|j| j.commit()) {
+        Some(Err(e)) => {
+            println!("[!] Save data '{name}': commit: {e}");
+            errno_to_result(&e)
+        }
+        _ => 0,
+    }
 }
 
 /// nn::fs::Commit(const char* const* names, int count): commits several mounts together; each is committed as
-/// `commit` does (save writes reach the host files directly, so there is nothing held back to commit).
+/// `commit` does.
 pub unsafe extern "C" fn commit_many(names: *const *const c_char, count: i32) -> i32 {
     for i in 0..count.max(0) as usize {
         let r = commit(*names.add(i));
@@ -674,6 +758,7 @@ pub unsafe extern "C" fn unmount(name: *const c_char) -> i32 {
     if !name.is_null() {
         let name = CStr::from_ptr(name).to_string_lossy();
         MOUNTED.lock().unwrap().retain(|n| *n != name);
+        discard_uncommitted(&name);
     }
     0
 }
@@ -688,6 +773,9 @@ pub unsafe extern "C" fn write_file(
 ) -> i32 {
     if handle == 0 || (buffer.is_null() && size != 0) {
         return RESULT_PATH_NOT_FOUND;
+    }
+    if let Err(r) = before_change_of(handle) {
+        return r;
     }
     let mut files = OPEN_FILES.lock().unwrap();
     match files.get_mut((handle - 1) as usize) {
@@ -734,6 +822,9 @@ pub unsafe extern "C" fn flush_file(handle: u64) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn set_file_size(handle: u64, size: i64) -> i32 {
+    if let Err(r) = before_change_of(handle) {
+        return r;
+    }
     let mut files = OPEN_FILES.lock().unwrap();
     match files.get_mut((handle.wrapping_sub(1)) as usize) {
         Some(Some(entry)) => match &entry.data {
@@ -759,6 +850,14 @@ mod tests {
 
     /// A file that is there but cannot be opened is locked, not missing.
     #[cfg(unix)]
+    #[test]
+    fn other_mounts_are_no_entries_of_the_save_mount() {
+        let root = Path::new("/saves/game");
+        assert!(is_other_mount(root, Path::new("/saves/game/"), "mount_sd"));
+        assert!(!is_other_mount(root, Path::new("/saves/game"), "slot_00"));
+        assert!(!is_other_mount(root, Path::new("/saves/game/slot_00"), "mount_sd"));
+    }
+
     #[test]
     fn a_file_without_permission_is_not_missing() {
         use std::os::unix::fs::PermissionsExt;

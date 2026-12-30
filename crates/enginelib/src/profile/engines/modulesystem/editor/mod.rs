@@ -23,6 +23,8 @@ pub mod drawn_object;
 pub mod freeze;
 pub mod ground_collision;
 pub mod height_edit;
+pub mod material_edit;
+pub mod material_save;
 pub mod height_save;
 pub mod reset;
 pub mod live_edits;
@@ -34,6 +36,7 @@ pub mod model_view;
 pub mod assets;
 pub mod objects;
 pub mod navmesh_draw;
+pub mod nav_obstacles;
 pub mod new_stage;
 pub mod pack_catalog;
 pub mod physics_draw;
@@ -490,12 +493,15 @@ impl ModuleSystemEditor {
 
     pub fn set_transform(&self, id: u64, hash: u64, transform: Transform) {
         crate::profile::game_thread::post(move || {
-            // The map file may have been unloaded since: only the same entry.
             let ours = is_entry(id);
             let p = PreActor(id);
             if ours && p.hash() == Some(hash) {
+                let was = p.transform();
                 p.set_transform(&transform);
-                live_edits::moved(p, hash, &transform);
+                live_edits::moved(p, hash, &transform, was);
+            } else {
+                // One just added, or whose map file was unloaded since.
+                live_edits::place(hash, &transform);
             }
         });
     }

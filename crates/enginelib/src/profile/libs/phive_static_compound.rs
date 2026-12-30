@@ -9,9 +9,6 @@ use crate::profile::libs::hknp_compound_shape::HknpCompoundShape;
 /// A handle with no entry.
 const NONE: u64 = u64::MAX;
 
-/// How many body groups a set has (a list of each).
-const GROUPS: u64 = 0x40;
-
 /// A static compound set.
 #[derive(Clone, Copy, PartialEq)]
 pub struct StaticCompoundSet(pub u64);
@@ -27,12 +24,6 @@ impl StaticCompoundSet {
     fn by_id(id: u32) -> Option<Self> {
         let at = AT.get()?;
         Self::find(|set| read_u32(set + at.set_id) == Some(id))
-    }
-
-    /// The live set made from `file`, if there is one.
-    pub fn of_file(file: StaticCompoundFile) -> Option<Self> {
-        let at = AT.get()?;
-        Self::find(|set| read_u64(set + at.set_info) == Some(file.0))
     }
 
     /// The object that owns the sets and the records of the sections they were made for.
@@ -197,20 +188,6 @@ pub fn section_files(field: &str, area: [f32; 4]) -> Vec<String> {
 pub struct StaticCompoundFile(pub u64);
 
 impl StaticCompoundFile {
-    /// The file a loaded resource is, checked against the class's type info as the game checks before it makes a set.
-    pub fn of_resource(resource: u64) -> Option<Self> {
-        let at = AT.get()?;
-        (resource != 0).then_some(())?;
-        // The type info is made on first use; the game has made sets by the time the editor saves.
-        let guard = read_u64(in_main(at.file_type_guard as usize)).and_then(read_u32)?;
-        let info = read_u64(in_main(at.file_type_info as usize))?;
-        (guard & 1 != 0).then_some(())?;
-        let check = read_u64(read_u64(resource)?)?;
-        // SAFETY: the resource's own first virtual, the cast the game makes with this type info.
-        let cast = unsafe { crate::guest::call(check as usize, &[resource, info]) };
-        (cast != 0).then_some(Self(cast))
-    }
-
     // Members.
 
     /// Where it is in memory and its size: the game loads it in place, so an instance record of it is at its file offset
@@ -263,36 +240,6 @@ impl StaticCompoundFile {
     }
 
     // Added methods.
-
-    /// The compound shapes and Havok instance ids of entry `entry`, from the file alone: the bodies a set would make of it,
-    /// in the order it makes them, picked as the set picks them (`StaticCompoundSet::entry_instances`).
-    pub fn entry_instances(&self, entry: u64) -> Vec<(HknpCompoundShape, u16)> {
-        let Some(at) = AT.get() else { return Vec::new() };
-        let file = self.0;
-        self.instances_by(entry, |layer, _, record| {
-            let (Some(bodies), Some(kind)) = (read_u64(file + at.bodies), read_u32(record + at.record_kind)) else { return 0 };
-            let (kind, wanted) = ((kind & 0xff) as u8, ((kind >> 8) & 0xff) as u8 as i8);
-            let (Some(entities), Some(sensors)) = (read_u32(bodies + at.entity_count), read_u32(bodies + at.sensor_count)) else {
-                return 0;
-            };
-            // With neither, the set makes one body of its own, not from these lists.
-            let (list, count, first) = if kind == 0 { (bodies, entities, 0) } else { (bodies + at.sensors, sensors, entities) };
-            // A group past the last one is group 0, where the set lists and looks up bodies.
-            let group_of = |g: u64| if g < GROUPS { g } else { 0 };
-            let picked = (0..count.min(at.list_capacity)).find(|&k| {
-                let Some(d) = read_u32(list + u64::from(k) * 4) else { return false };
-                let (group, collision) = (u64::from((d >> 16) & 0xff), ((d >> 24) & 0xff) as u8 as i8);
-                group_of(group) == group_of(layer) && i32::from(collision) & 0x3f == i32::from(wanted)
-            });
-            let (Some(k), Some(count), Some(parts)) =
-                (picked, read_u32(file + at.part_count), read_u64(file + at.parts)) else { return 0 };
-            let k = first + k;
-            if k >= count {
-                return 0;
-            }
-            read_u64(parts + u64::from(k) * 8).unwrap_or(0)
-        })
-    }
 
     /// The compound shapes the bodies of a set of it are made with. On the game's thread.
     pub fn shapes(&self) -> Vec<HknpCompoundShape> {
@@ -359,9 +306,6 @@ pub struct At {
     pub set_info: u64,
     pub file_base: u64,
     pub file_size: u64,
-    /// The file class's type info (a pointer to it) and the guard of its first use (a pointer to it).
-    pub file_type_info: u64,
-    pub file_type_guard: u64,
     /// The file's entries (count, array, size, the u16 that picks the bodies, the map entry's hash) and instance records
     /// (count, array, size, the Havok instance id in one, its body kind and collision layer bytes).
     pub entry_count: u64,
@@ -373,7 +317,6 @@ pub struct At {
     pub instances: u64,
     pub instance_size: u64,
     pub instance_id: u64,
-    pub record_kind: u64,
     /// The entries' hash table: keys (u64, 0 = empty), entry indices (u16) and its size.
     pub hash_keys: u64,
     pub hash_indices: u64,
@@ -382,10 +325,6 @@ pub struct At {
     /// the room in each, and how many entries the lists cover. A list item is 4 bytes, its group in byte 2 and its
     /// collision layer in byte 3.
     pub bodies: u64,
-    pub entity_count: u64,
-    pub sensor_count: u64,
-    pub sensors: u64,
-    pub list_capacity: u32,
     pub listed_entries: u64,
     /// What each body of a set is made from, in the order the set makes them (count, array).
     pub part_count: u64,

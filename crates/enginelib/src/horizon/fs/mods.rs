@@ -398,7 +398,7 @@ pub(crate) fn mod_romfs_layers() -> &'static [RomfsLayer] {
     static LAYERS: std::sync::OnceLock<Vec<RomfsLayer>> = std::sync::OnceLock::new();
     LAYERS.get_or_init(|| {
         let mut v = Vec::new();
-        // What is saved into the default mod while the game runs.
+        // What is saved while the game runs.
         #[cfg(any(nx_native, windows))]
         if let Some(dir) = super::mod_writer::Project::current(super::mod_writer::DEFAULT_MOD).shown() {
             v.push(RomfsLayer::Dir(dir.join("romfs")));

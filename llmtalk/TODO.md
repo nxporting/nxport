@@ -523,6 +523,20 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) b86c6c57 The baseline of a mod's copied code view (horizon/code_copy.rs) shares the code's pages on Apple; elsewhere it is a full copy as before (~67 MB with a mod that maps all of main). Windows could do the same with a file mapping and PAGE_WRITECOPY if that memory matters.
+- (mac-worker) 34553323 Vulkan shadow slots: a binding that covers part of a slot, or several, now gets one slot over their union (gpu/vulkan/shadow.rs `merged`), copied in stream order, and a draw or dispatch resolves its bindings again after such a merge (`resolve_stable`). Before, it read stale guest memory. New scenarios: storage_overlap, storage_union_limit, copy_integer_depth, more of buffer_texture_writes; please run gpu_conformance on a native Vulkan driver and look at frame times where storage buffers overlap. Metal: integer and depth copies that scale or mirror are drawn (Vulkan did not match the scenario's old references either; both do now).
+- (mac-worker) 1591707f fs: save data lasts once the game commits it (horizon/fs/save_journal.rs). Changes that were not committed are taken back at the next mount or at the unmount; what was replaced is kept in `<save>/.uncommitted/<mount>.taken_back`. Shared code; on Windows please run the `horizon::fs` tests (files are copied, renamed and removed right after being closed).
+- (mac-worker) 36bc9092 fs: cleaning, deleting or listing the root of `save:` / `data:` skips the `mount_*` folders of the other mounts, which are in the same host folder. Shared code, nothing for Windows to do.
+- (mac-worker) 46519f3a editor: a move made while a copy is still being created is no longer lost. Shared code; nothing to do for Windows.
+- (mac-worker) ac985b15 editor: nav mesh cuts around moved / added objects, their collision carried when a section loads again; terrain material
+  editing below the panel (no UI yet). Shared code, TotK 1.1.2 only. guest/memory.rs read_u64 / u32 / u8 take the fault on native macOS / iOS
+  (crash_handler.rs probe_read); Windows and lifted builds keep asking first. Not run on Windows.
+- (mac-worker) c779b911 NVN: buffer textures, render enable / texture and sampler pools per queue, rectangle textures, copies mirrored in x;
+  Metal and Vulkan, each with a gpu_conformance scenario (both backends match on the Mac). Please run gpu_conformance on a Windows driver:
+  the new scenarios are rectangle, copy_mirror, copy_formats, buffer_textures, queues, buffer_texture_writes, render_area, blend_float32.
+- (mac-worker) b6893154 editor: saved collision files are handed to the running game with their new sizes, and saves to a mod with any name are
+  shown while the game runs (they were only for the default name). Shared code; not run on Windows.
+- (mac-worker) 5d2558ed Metal only: fragment stages without inputs failed to compile since the logic operations. Nothing to do for Windows.
 - (mac-worker) 3958d3cc editor, TotK 1.1.2: the terrain brush makes the ground's collision anew with the game's own mesh builder (new triangles
   where the ground had none), live and in the saved .bphsc; objects added / removed / moved are saved into those files too. Shared code
   only; not run on Windows. The test reserve_commit_release no longer fails when another test thread takes its address.

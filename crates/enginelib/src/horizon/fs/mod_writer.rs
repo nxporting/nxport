@@ -105,9 +105,10 @@ impl Project {
         Some(self.saves()?.join("previous"))
     }
 
-    /// What the running game is given of the saves, in place of the mod's and its own files.
+    /// What the running game is given of the saves, in place of the mods' and its own files: one folder for every mod saved
+    /// to, as the game's files are looked up in the same places from its start to its end.
     pub fn shown(&self) -> Option<PathBuf> {
-        Some(self.saves()?.join("shown"))
+        Some(self.dir.as_ref()?.with_file_name(format!(".{DEFAULT_MOD}")).join("shown"))
     }
 
     /// What a file of the game's (RomFS path, ".zs" or not) was last made from: as staged, else as saved. None if this
@@ -298,6 +299,13 @@ mod tests {
         assert_eq!(in_mod("a"), Some(vec![7]));
         assert_eq!(std::fs::read(root.join(".edits/previous/romfs/a")).ok(), Some(vec![6]));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_game_is_given_the_saves_of_any_mod() {
+        let project = |name: &str| Project { romfs: PathBuf::new(), dir: Some(Path::new("mods").join(name)) };
+        assert_eq!(project("another").shown(), project(DEFAULT_MOD).shown());
+        assert_ne!(project("another").saves(), project(DEFAULT_MOD).saves());
     }
 
     #[test]

@@ -93,14 +93,14 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     Ok(())
 }
 
-/// Gives the running game the map files in `staged`, for when it loads them again: an area come back to is as saved. `allow`
-/// has the game make room for a file of a size (the game's table of them is read at the start). Returns the files it
-/// did not.
+/// Gives the running game the map files in `staged`, and the collision files of their sections, for when it loads them again:
+/// an area come back to is as saved. `allow` has the game make room for a file of a size (the game's table of them is read at
+/// the start). Returns the files it did not.
 pub fn show(project: &Project, staged: &ModBuilder, allow: &dyn Fn(&str, u32) -> bool) -> Vec<String> {
-    let sizes = resource_size_table::path(&project.romfs).and_then(|t| resource_size_table::ResourceSizeTable::parse(staged.source(&t)?).ok());
+    let sizes = resource_size_table::path(&project.romfs).and_then(|t| resource_size_table::ResourceSizeTable::parse(&base(staged, project, &t)?).ok());
     let dir = project.shown();
     let mut later = Vec::new();
-    for path in staged.paths().filter(|p| p.ends_with(".bcett.byml.zs")) {
+    for path in staged.paths().filter(|p| p.ends_with(".bcett.byml.zs") || p.ends_with(".bphsc.zs")) {
         let file = game_path(path.strip_prefix("romfs/").unwrap_or(path));
         let shown = || -> Option<()> {
             if !allow(file, sizes.as_ref()?.get(file)?) {

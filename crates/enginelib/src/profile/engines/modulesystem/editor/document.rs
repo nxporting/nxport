@@ -861,6 +861,11 @@ impl Document {
         Ok(())
     }
 
+    /// The entries of map files moved since the last save, and where they are.
+    pub fn moved(&self) -> impl Iterator<Item = (u64, Transform)> + '_ {
+        self.items.iter().filter(|(_, i)| i.changed() && i.exists_saved && i.exists_now && i.now != i.saved).map(|(&hash, i)| (hash, i.now))
+    }
+
     /// Entries removed or added since the last save, in the section collision files that bake the objects of the types the game
     /// draws only: removed ones lose their collision, added ones (copies of an entry with it, or of the same actor type) get it.
     fn stage_baked(&self, staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
