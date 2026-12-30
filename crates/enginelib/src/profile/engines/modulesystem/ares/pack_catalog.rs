@@ -73,7 +73,8 @@ fn start() {
             }
         }
     }
-    packs.sort();
+    // Those of the whole game first, before those of a scene or an actor, one folder down.
+    packs.sort_by_cached_key(|p| (p.matches('/').count(), p.clone()));
     packs.dedup();
     CATALOG.lock().unwrap().total = packs.len();
     packs.reverse();

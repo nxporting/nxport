@@ -82,7 +82,10 @@ pub fn chain(ui: &Ui, files: &[ParamFile], classes: &[Fields], docs: &mut Docume
             }
         }
         if let ParamFile::Resident(_, doc) = f {
-            ui.text_disabled("From a pack the game keeps loaded, shared by other actor types: read only here.");
+            ui.text_disabled(match pack_catalog::complete() {
+                true => "From a pack the game keeps loaded, shared by other actor types: read only here.",
+                false => "Read only until its pack is found: the packs are still being read.",
+            });
             let _off = ui.begin_disabled_with_cond(true);
             match doc {
                 Ok(doc) => drop(fields(ui, &mut doc.clone(), class)),

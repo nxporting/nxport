@@ -1,6 +1,6 @@
 // An actor type's pack: its parameter files, whose values they take from their $parent's where they have none of their own.
-// The game's registry of parameter files names each file and its parents; the text rules below serve what it has no file
-// for (a version without the registry here, or a reference that is no parameter file).
+// The game's registry of parameter files names each file and its parents; the text rules below serve what it keeps no file
+// of: Phive's parameters, those a component reads for itself, and references that are no parameter file.
 
 use crate::profile::engines::modulesystem::ares::param_registry::ParamFile;
 use crate::profile::engines::modulesystem::ares::Handle;
