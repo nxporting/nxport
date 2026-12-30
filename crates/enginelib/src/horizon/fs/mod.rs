@@ -848,8 +848,6 @@ pub(crate) unsafe extern "C" fn set_priority_on_current_thread(_prio: i32) {}
 mod tests {
     use super::*;
 
-    /// A file that is there but cannot be opened is locked, not missing.
-    #[cfg(unix)]
     #[test]
     fn other_mounts_are_no_entries_of_the_save_mount() {
         let root = Path::new("/saves/game");
@@ -858,6 +856,8 @@ mod tests {
         assert!(!is_other_mount(root, Path::new("/saves/game/slot_00"), "mount_sd"));
     }
 
+    /// A file that is there but cannot be opened is locked, not missing.
+    #[cfg(unix)]
     #[test]
     fn a_file_without_permission_is_not_missing() {
         use std::os::unix::fs::PermissionsExt;
