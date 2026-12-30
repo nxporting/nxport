@@ -4,6 +4,7 @@
 // game has loaded. On the game's main thread, between frames; the bodies get theirs before the physics world's next step, or at
 // once while the world is frozen and has none.
 
+use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 use crate::profile::engines::modulesystem::ares::resource_size_table::ModSizes;
 use crate::profile::engines::modulesystem::engine::physics::bphsc;
 use crate::profile::engines::modulesystem::terrain::ground_materials::{self, usage, Elsewhere, Entry, Palette, Shipped};
@@ -219,7 +220,7 @@ impl GroundCollision {
         let mut grown = None;
         if !painted.is_empty() {
             if !self.shipped.contains_key(path) {
-                let shipped = bphsc::shipped(path)?.map(|f| Shipped::read(&f)).transpose()?.flatten();
+                let shipped = ZsDic::instance()?.shipped(path)?.map(|f| Shipped::read(&f)).transpose()?.flatten();
                 self.shipped.insert(path.to_string(), shipped);
             }
             if let Some(shipped) = &self.shipped[path] {
@@ -261,7 +262,7 @@ impl GroundCollision {
         files.sort();
         files.dedup();
         for (field, path) in files {
-            let Some((was, dictionary)) = bphsc::source(staged, project, &path)? else { continue };
+            let Some(was) = bphsc::source(staged, project, &path)? else { continue };
             let Some((_, made, entries)) = self.shape(&was, &path, &field, edit, paint, true)? else { continue };
             let mut file = Bphsc::parse(&was)?;
             if !self.parts.contains_key(&path) {
@@ -282,7 +283,7 @@ impl GroundCollision {
             let file = file.write();
             if file != was {
                 sizes.give(staged, game_path(&path), file.len())?;
-                bphsc::put(staged, &path, file, &dictionary)?;
+                bphsc::put(staged, project, &path, file)?;
             }
         }
         sizes.stage(staged)

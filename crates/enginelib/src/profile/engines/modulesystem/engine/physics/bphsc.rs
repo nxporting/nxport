@@ -5,15 +5,11 @@
 use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
 use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic};
+use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic::ZsDic};
 use crate::profile::libs::hknp::compound_shape;
 use crate::profile::libs::phive::static_compound::{section_files, StaticCompoundSet};
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::BTreeMap;
-
-/// The game's dictionaries, and the one its static compound files are compressed with.
-const DICTIONARIES: &str = "Pack/ZsDic.pack";
-const DICTIONARY: &str = "zs.zsdic";
 
 /// The files a map file may have its collision in (RomFS paths, ".zs"), as the loader names them: for a section of a field,
 /// by the field, the section's letter and number, and a quarter of it in each direction; for any other map (a dungeon), the
@@ -35,30 +31,13 @@ fn candidates(map_file: &str) -> Vec<String> {
         .collect()
 }
 
-/// The static compound file `path` (RomFS, ".zs") as an edit starts from it (the mod's as last made, else the game's), and the
-/// dictionary it is compressed with. None if there is none.
-pub fn source(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
-    let dictionary = dictionary()?;
-    if let Some(file) = project.saved_source(staged, path) {
-        return Ok(Some((file, dictionary)));
+/// The static compound file `path` (RomFS, ".zs") as an edit starts from it: the mod's as last made, else the game's. None if
+/// there is none.
+pub fn source(staged: &ModBuilder, project: &Project, path: &str) -> Result<Option<Vec<u8>>, String> {
+    match project.saved_source(staged, path) {
+        Some(file) => Ok(Some(file)),
+        None => ZsDic::of(&project.romfs)?.shipped(path),
     }
-    Ok(shipped_in(&project.romfs, path, &dictionary)?.map(|file| (file, dictionary)))
-}
-
-/// The static compound file `path` (RomFS, ".zs") as the game ships it, whatever mods change. None if it has none.
-pub fn shipped(path: &str) -> Result<Option<Vec<u8>>, String> {
-    shipped_in(crate::game::romfs(), path, &dictionary()?)
-}
-
-fn shipped_in(romfs: &std::path::Path, path: &str, dictionary: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let Ok(z) = std::fs::read(romfs.join(path)) else { return Ok(None) };
-    let size = zstd::zstd_safe::get_frame_content_size(&z).ok().flatten().ok_or_else(|| format!("{path}: its size is not known"))?;
-    let file = zstd::bulk::Decompressor::with_dictionary(dictionary).and_then(|mut d| d.decompress(&z, size as usize)).map_err(|e| format!("{path}: {e}"))?;
-    Ok(Some(file))
-}
-
-fn dictionary() -> Result<Vec<u8>, String> {
-    crate::profile::engines::modulesystem::ares::file_in_archive(DICTIONARIES, DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
 }
 
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.
@@ -70,8 +49,8 @@ pub struct Moved<'a> {
 }
 
 /// The compressed file and what it is made from, into `staged`.
-pub fn put(staged: &mut ModBuilder, path: &str, file: Vec<u8>, dictionary: &[u8]) -> Result<(), String> {
-    staged.set(format!("romfs/{}.zs", game_path(path)), zs_dic::compress_with_dict(&file, dictionary, zs_dic::LEVEL)?);
+pub fn put(staged: &mut ModBuilder, project: &Project, path: &str, file: Vec<u8>) -> Result<(), String> {
+    staged.set(format!("romfs/{}.zs", game_path(path)), ZsDic::of(&project.romfs)?.compress(path, &file)?);
     staged.set_source(path, file);
     Ok(())
 }
@@ -96,20 +75,19 @@ pub struct Added<'a> {
 struct Files<'a> {
     staged: &'a ModBuilder,
     project: &'a Project,
-    dictionary: Vec<u8>,
     read: BTreeMap<String, Option<Bphsc>>,
     changed: Vec<String>,
 }
 
 impl<'a> Files<'a> {
-    fn new(staged: &'a ModBuilder, project: &'a Project) -> Result<Self, String> {
-        Ok(Files { staged, project, dictionary: dictionary()?, read: BTreeMap::new(), changed: Vec::new() })
+    fn new(staged: &'a ModBuilder, project: &'a Project) -> Self {
+        Files { staged, project, read: BTreeMap::new(), changed: Vec::new() }
     }
 
     fn get(&mut self, path: &str) -> Result<Option<&mut Bphsc>, String> {
         if !self.read.contains_key(path) {
             let file = match source(self.staged, self.project, path)? {
-                Some((bytes, _)) => Some(Bphsc::parse(&bytes).map_err(|e| format!("{path}: {e}"))?),
+                Some(bytes) => Some(Bphsc::parse(&bytes).map_err(|e| format!("{path}: {e}"))?),
                 None => None,
             };
             self.read.insert(path.to_string(), file);
@@ -130,12 +108,11 @@ impl<'a> Files<'a> {
         Ok(None)
     }
 
-    /// The files that changed, written, and the dictionary they are compressed with.
-    fn finish(mut self) -> (Vec<(String, Vec<u8>)>, Vec<u8>) {
+    /// The files that changed, written.
+    fn finish(mut self) -> Vec<(String, Vec<u8>)> {
         self.changed.sort();
         self.changed.dedup();
-        let out = self.changed.iter().map(|p| (p.clone(), self.read[p].as_ref().expect("changed").write())).collect();
-        (out, self.dictionary)
+        self.changed.iter().map(|p| (p.clone(), self.read[p].as_ref().expect("changed").write())).collect()
     }
 }
 
@@ -157,7 +134,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
     if moved.is_empty() {
         return Ok(());
     }
-    let mut files = Files::new(staged, project)?;
+    let mut files = Files::new(staged, project);
     for m in moved {
         // In none of its section's files: the entry has no static collision.
         let Some(path) = files.holding(&candidates(&m.entry.file), m.hash)? else { continue };
@@ -169,11 +146,11 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, moved: &[Moved]) -> Res
         }
         files.changed.push(path);
     }
-    let (files, dictionary) = files.finish();
+    let files = files.finish();
     let mut sizes = ModSizes::read(staged, project)?;
     for (path, bytes) in files {
         sizes.give(staged, game_path(&path), bytes.len())?;
-        put(staged, &path, bytes, &dictionary)?;
+        put(staged, project, &path, bytes)?;
     }
     sizes.stage(staged)?;
     Ok(())
@@ -203,7 +180,7 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
     if removed.is_empty() && added.is_empty() {
         return Ok(Vec::new());
     }
-    let mut files = Files::new(staged, project)?;
+    let mut files = Files::new(staged, project);
     for r in removed {
         let paths = candidates(&r.entry.file);
         if let Some(path) = files.holding(&paths, r.hash)? {
@@ -243,11 +220,11 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
             left.push(a.hash);
         }
     }
-    let (out, dictionary) = files.finish();
+    let out = files.finish();
     let mut sizes = ModSizes::read(staged, project)?;
     for (path, bytes) in out {
         sizes.give(staged, game_path(&path), bytes.len())?;
-        put(staged, &path, bytes, &dictionary)?;
+        put(staged, project, &path, bytes)?;
     }
     sizes.stage(staged)?;
     Ok(left)

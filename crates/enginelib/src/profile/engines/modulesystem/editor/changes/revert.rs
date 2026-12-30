@@ -16,7 +16,7 @@ use crate::profile::engines::modulesystem::ares::resource_size_table;
 /// On the game's main thread.
 pub fn revert_entry(project: &Project, staged: &mut ModBuilder, change: &EntryChange, placed: &[f32; 12]) -> Result<(), String> {
     let mut work = staged.clone();
-    let shipped_of = |f: &str| shipped(&project.romfs, f);
+    let shipped_of = |f: &str| bcett::shipped(&project.romfs, f);
     let files = reverted_files(project, &work, change, &shipped_of)?;
     for (file, doc, was) in files {
         stage_map(project, &mut work, &file, &doc, was.as_ref())?;
@@ -49,7 +49,7 @@ pub fn revert_file(project: &Project, staged: &mut ModBuilder, file: &FileChange
         let game = game_path(path.strip_prefix("romfs/").unwrap_or(path)).to_string();
         match bcett::STORAGE.get() {
             Some(Storage::ScenePack(..)) => {
-                let doc = shipped(&project.romfs, &game)?.ok_or_else(|| format!("the game has no {game}"))?;
+                let doc = bcett::shipped(&project.romfs, &game)?.ok_or_else(|| format!("the game has no {game}"))?;
                 bcett::stage(&mut work, project, &format!("{game}.zs"), &doc)?;
             }
             _ => remove_file(&mut work, &format!("romfs/{game}.zs")),

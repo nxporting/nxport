@@ -197,7 +197,7 @@ impl MaterialEdit {
         let mut out = Vec::new();
         for (place, edited) in tiles {
             if !shipped.contains_key(place) {
-                let file = crate::profile::engines::modulesystem::terrain::height_save::game_file(crate::game::romfs(), "mate", place).ok_or("a material tile of the game's was not found")?;
+                let file = crate::profile::engines::modulesystem::terrain::height_save::shipped_file("mate", place).ok_or("a material tile of the game's was not found")?;
                 shipped.insert(place.clone(), MaterialKind::decode(&tree, &file, &edited.grid)?);
             }
             out.push(PaintedTile { grid: edited.grid, now: edited.texels.clone(), shipped: shipped[place].clone() });

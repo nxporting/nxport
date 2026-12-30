@@ -5,7 +5,6 @@
 use crate::profile::engines::modulesystem::engine::component;
 use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
-use crate::profile::given::in_main;
 
 /// Where the version keeps it: the component's slot, its vtable (main +
 /// offset), and the links: where they start, their number and size.

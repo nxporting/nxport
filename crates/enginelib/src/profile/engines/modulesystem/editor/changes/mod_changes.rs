@@ -10,8 +10,7 @@ use crate::profile::libs::sead::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::resource_size_table;
-use crate::profile::engines::modulesystem::ares::zs_dic;
-use crate::profile::libs::sead::archive_writer;
+use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RailChange {
@@ -86,7 +85,7 @@ pub struct Changes {
 
 /// What the mod at `project` changes. Reads files only; on any thread.
 pub fn read(project: &Project) -> Result<Changes, String> {
-    read_with(project, &ModBuilder::default(), &|path| shipped(&project.romfs, path))
+    read_with(project, &ModBuilder::default(), &|path| bcett::shipped(&project.romfs, path))
 }
 
 /// The mod with `staged` in it, against the shipped map file `shipped` gives for a path (RomFS, without ".zs"; None if the
@@ -174,43 +173,14 @@ pub(super) fn map_files(paths: &[String]) -> BTreeSet<String> {
     found
 }
 
-/// A map file (RomFS path, without ".zs") as `romfs`'s game ships it, whichever way the game stores it. None: it has none.
-pub fn shipped(romfs: &std::path::Path, path: &str) -> Result<Option<Byml>, String> {
-    let read = |p: &str| -> Result<Option<Vec<u8>>, String> {
-        match std::fs::read(romfs.join(p)) {
-            Ok(b) => Ok(Some(b)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{p}: {e}")),
-        }
-    };
-    map_from(romfs, path, &|p| read(p))
-}
-
-/// A map file out of the files `read` gives (RomFS paths, ".zs"): loose, else in its scene's pack.
-pub(super) fn map_from(romfs: &std::path::Path, path: &str, read: &dyn Fn(&str) -> Result<Option<Vec<u8>>, String>) -> Result<Option<Byml>, String> {
-    match bcett::STORAGE.get().unwrap_or(&Storage::Loose) {
-        Storage::Loose => {
-            let Some(z) = read(&format!("{path}.zs"))? else { return Ok(None) };
-            let source = zs_dic::decompress_with_dict(&z, &bcett::dictionary(romfs)?)?;
-            byml::parse(&source).map(Some)
-        }
-        &Storage::ScenePack(before, after) => {
-            let scene = bcett::scene_of(path).ok_or_else(|| format!("{path} is no scene's map file"))?;
-            let pack = format!("{before}{scene}{after}.zs");
-            let Some(z) = read(&pack)? else { return Ok(None) };
-            let archive = zstd::stream::decode_all(&z[..]).map_err(|e| format!("{pack}: {e}"))?;
-            let (files, _) = archive_writer::read(&archive).map_err(|e| format!("{pack}: {e}"))?;
-            files.iter().find(|f| f.name == path).map(|f| byml::parse(&f.data)).transpose()
-        }
-    }
-}
-
 /// The map file as the mod has it: as the editor last made it, else read from the mod's own file (a mod made elsewhere).
 pub(super) fn mine(project: &Project, staged: &ModBuilder, file: &str) -> Result<Option<Byml>, String> {
     if let Some(source) = project.saved_source(staged, file) {
         return byml::parse(&source).map(Some);
     }
-    map_from(&project.romfs, file, &|p| Ok(project.mod_file(staged, &format!("romfs/{p}")))).map_err(|e| format!("cannot be compared: {e}"))
+    let zs = ZsDic::of(&project.romfs)?;
+    let read = |p: &str| project.mod_file(staged, &format!("romfs/{p}.zs")).map(|z| zs.decompress(&z)).transpose();
+    bcett::from(file, &read).map_err(|e| format!("cannot be compared: {e}"))
 }
 
 /// The other file of a map file's area, as in the document.

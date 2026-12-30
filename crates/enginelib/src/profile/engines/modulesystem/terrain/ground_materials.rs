@@ -4,11 +4,11 @@
 // was there gets the entry the game itself uses for that material; ground that has the same one as before, or none painted, has
 // the tag the game shipped it with.
 
+use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
 pub use crate::profile::libs::hknp::mesh_shape_file::Entry;
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp::mesh_shape_file::materials;
-use crate::profile::engines::modulesystem::engine::physics::bphsc;
 use crate::profile::libs::phive::static_compound::{ground_mesh, section_files};
 use crate::profile::libs::phive::static_compound_file::Bphsc;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -157,7 +157,7 @@ impl Elsewhere {
             },
             |path| {
                 if !self.used.contains_key(path) {
-                    let used = match bphsc::shipped(path)? {
+                    let used = match ZsDic::instance()?.shipped(path)? {
                         Some(file) => used_in(&file)?,
                         None => HashMap::new(),
                     };

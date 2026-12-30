@@ -6,6 +6,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use dear_imgui_rs::Ui;
 
+use crate::profile::engines::modulesystem::engine::banc::bcett;
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::editor::document::{self, Document};
 use crate::profile::engines::modulesystem::editor::changes::mod_changes::{self, Changes, EntryChange, FileChange, Kind, RailChange, What};
@@ -66,7 +67,7 @@ impl Panel {
         let (project, staged) = (project.clone(), staged.clone());
         let (done, answer) = channel();
         std::thread::spawn(move || {
-            let _ = done.send(mod_changes::read_with(&project, &staged, &|path| mod_changes::shipped(&project.romfs, path)));
+            let _ = done.send(mod_changes::read_with(&project, &staged, &|path| bcett::shipped(&project.romfs, path)));
         });
         self.reading = Some(answer);
     }

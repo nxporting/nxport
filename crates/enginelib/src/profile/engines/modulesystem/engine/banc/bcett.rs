@@ -3,12 +3,9 @@
 // files with, and the file's size put in the resource size table, so the game makes room for it.
 
 use crate::profile::libs::byaml::byml::{self, Byml};
-use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table, zs_dic};
+use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table, zs_dic::ZsDic};
+use crate::profile::libs::sead::archive_writer;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-
-/// The game's dictionaries, and the one its map files are compressed with.
-const DICTIONARIES: &str = "Pack/ZsDic.pack";
-const DICTIONARY: &str = "bcett.byml.zsdic";
 
 /// Where a version keeps its map files.
 pub enum Storage {
@@ -31,38 +28,36 @@ pub fn open(staged: &ModBuilder, project: &Project, path: &str) -> Result<Byml, 
     byml::parse(&source)
 }
 
-/// The game's own map file `path` (without ".zs"), as shipped, whatever mods put in its place. None: it has none of that
-/// name. Read from the RomFS here: the game's own load gives a mod's file, and is not to be used on all of its threads.
-pub fn shipped(path: &str) -> Result<Option<Byml>, String> {
-    let romfs = crate::game::romfs();
-    if !romfs.join(format!("{path}.zs")).is_file() {
-        return Ok(None);
-    }
-    let dictionary = dictionary(romfs)?;
-    let compressed = std::fs::read(romfs.join(format!("{path}.zs"))).map_err(|e| format!("{path}.zs: {e}"))?;
-    byml::parse(&zs_dic::decompress_with_dict(&compressed, &dictionary)?).map(Some)
+/// The game's own map file `path` (without ".zs"), as shipped, whatever mods put in its place. None: it has none.
+pub fn shipped(romfs: &std::path::Path, path: &str) -> Result<Option<Byml>, String> {
+    let zs = ZsDic::of(romfs)?;
+    from(path, &|p| zs.shipped(p))
 }
 
-/// The dictionary the game's map files are compressed with, from the RomFS at `romfs`.
-pub fn dictionary(romfs: &std::path::Path) -> Result<Vec<u8>, String> {
-    let read = |p: &str| std::fs::read(romfs.join(p)).map_err(|e| format!("{p}: {e}"));
-    let pack = zstd::stream::decode_all(read(&format!("{DICTIONARIES}.zs"))?.as_slice()).map_err(|e| format!("{DICTIONARIES}: {e}"))?;
-    let (files, _) = crate::profile::libs::sead::archive_writer::read(&pack)?;
-    let dictionary = files.into_iter().find(|f| f.name == DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
-    Ok(dictionary.data)
+/// The map file `path` out of the files `read` gives (RomFS paths, not compressed): its own, else in its scene's pack.
+pub fn from(path: &str, read: &dyn Fn(&str) -> Result<Option<Vec<u8>>, String>) -> Result<Option<Byml>, String> {
+    match STORAGE.get().unwrap_or(&Storage::Loose) {
+        Storage::Loose => read(path)?.map(|source| byml::parse(&source)).transpose(),
+        &Storage::ScenePack(before, after) => {
+            let scene = scene_of(path).ok_or_else(|| format!("{path} is no scene's map file"))?;
+            let pack = format!("{before}{scene}{after}");
+            let Some(archive) = read(&pack)? else { return Ok(None) };
+            let source = archive_writer::file(&archive, path).map_err(|e| format!("{pack}: {e}"))?;
+            source.map(|source| byml::parse(&source)).transpose()
+        }
+    }
 }
 
 /// Adds the map file `path`, changed to `doc`, to `staged`, with its size in the resource size table. On the game's main
 /// thread.
 pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml) -> Result<(), String> {
     let mut sizes = resource_size_table::ModSizes::read(staged, project)?;
+    let zs = ZsDic::of(&project.romfs)?;
     let source = byml::write(doc);
     let file = game_path(path);
     match STORAGE.get().unwrap_or(&Storage::Loose) {
         Storage::Loose => {
-            let dictionary = crate::profile::engines::modulesystem::ares::file_in_archive(DICTIONARIES, DICTIONARY)
-                .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
-            staged.set(format!("romfs/{file}.zs"), zs_dic::compress_with_dict(&source, &dictionary, zs_dic::LEVEL)?);
+            staged.set(format!("romfs/{file}.zs"), zs.compress(file, &source)?);
             sizes.give(staged, file, source.len())?;
         }
         &Storage::ScenePack(before, after) => {
@@ -71,8 +66,8 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
             let pack = format!("{before}{scene}{after}");
             let pack_zs = format!("{pack}.zs");
             let was = file_to_edit(staged, project, &pack_zs).ok_or_else(|| format!("{pack_zs} not found"))?;
-            let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;
-            staged.set(format!("romfs/{pack_zs}"), zs_dic::compress(&now, zs_dic::LEVEL)?);
+            let now = archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({pack})"))?;
+            staged.set(format!("romfs/{pack_zs}"), zs.compress(&pack, &now)?);
             sizes.give(staged, &pack, now.len())?;
             staged.set_source(&pack_zs, now);
         }

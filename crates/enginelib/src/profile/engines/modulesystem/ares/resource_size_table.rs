@@ -8,7 +8,7 @@
 // searched); then name_count entries {char name[string_block_size], u32 size} for paths kept by name (collisions).
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::zs_dic;
+use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 use crate::profile::libs::sead::hash_crc32::calc_hash;
 
 pub struct ResourceSizeTable {
@@ -130,7 +130,7 @@ impl<'a> ModSizes<'a> {
     pub fn read(staged: &ModBuilder, project: &'a Project) -> R<Self> {
         let path = path(&project.romfs).ok_or("the resource size table was not found")?;
         let now = super::file_to_edit(staged, project, &path).ok_or_else(|| format!("{path} not found"))?;
-        let shipped = std::fs::read(project.romfs.join(&path)).and_then(|z| zstd::stream::decode_all(&z[..])).map_err(|e| format!("{path}: {e}"))?;
+        let shipped = ZsDic::of(&project.romfs)?.shipped(&path)?.ok_or_else(|| format!("{path} not found"))?;
         Ok(ModSizes { project, shipped: ResourceSizeTable::parse(&shipped)?, now: ResourceSizeTable::parse(&now)?, path, changed: false })
     }
 
@@ -173,8 +173,8 @@ impl<'a> ModSizes<'a> {
             return Ok(());
         }
         let table = self.now.write();
-        // Without a dictionary, as the game ships it: it reads the table before it has loaded its dictionaries.
-        staged.set(format!("romfs/{}.zs", game_path(&self.path)), zs_dic::compress(&table, zs_dic::LEVEL)?);
+        let compressed = ZsDic::of(&self.project.romfs)?.compress(&self.path, &table)?;
+        staged.set(format!("romfs/{}.zs", game_path(&self.path)), compressed);
         staged.set_source(&self.path, table);
         Ok(())
     }

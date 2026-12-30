@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table::ModSizes, zs_dic};
+use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table::ModSizes, zs_dic::ZsDic};
 use crate::profile::given::Given;
 use crate::profile::libs::sead::archive_writer;
 
@@ -72,13 +72,14 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
     }
     let now = archive_writer::write(&files, align);
 
+    let zs = ZsDic::of(&project.romfs)?;
     let mut sizes = ModSizes::read(edited, project)?;
     sizes.give_new(&new_pack, now.len(), &pack, was.len());
     for (old, new) in &renamed {
         sizes.copy(new, old);
     }
     let pack_zs = format!("{new_pack}.zs");
-    out.set(format!("romfs/{pack_zs}"), zs_dic::compress(&now, zs_dic::LEVEL)?);
+    out.set(format!("romfs/{pack_zs}"), zs.compress(&new_pack, &now)?);
     out.set_source(&pack_zs, now);
     out.set_source(&new_banc, map);
 
@@ -100,7 +101,7 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         let data = byml::write(&Byml::Array(rows));
         let file = game_path(t.path);
         sizes.give(edited, file, data.len())?;
-        out.set(format!("romfs/{file}.zs"), zs_dic::compress(&data, zs_dic::LEVEL)?);
+        out.set(format!("romfs/{file}.zs"), zs.compress(file, &data)?);
         out.set_source(t.path, data);
     }
 
@@ -109,7 +110,7 @@ pub fn stage(out: &mut ModBuilder, edited: &ModBuilder, project: &Project, scene
         let data = tag_row(&source, scene, name).map_err(|e| format!("{path}: {e}"))?;
         let file = game_path(path);
         sizes.give(edited, file, data.len())?;
-        out.set(format!("romfs/{file}.zs"), zs_dic::compress(&data, zs_dic::LEVEL)?);
+        out.set(format!("romfs/{file}.zs"), zs.compress(file, &data)?);
         out.set_source(path, data);
     }
 

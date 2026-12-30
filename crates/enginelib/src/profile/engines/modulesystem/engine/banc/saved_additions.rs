@@ -28,7 +28,7 @@ fn read() -> HashSet<u64> {
     for (path, source) in crate::horizon::fs::mod_writer::sources_under("Banc") {
         let entries = byml::parse(&source).map(|d| hashes(&d));
         // A map the game does not have (a new one) is all added.
-        let own = match bcett::shipped(&path) {
+        let own = match bcett::shipped(crate::game::romfs(), &path) {
             Ok(Some(own)) => hashes(&own),
             Ok(None) => HashSet::new(),
             Err(e) => {
