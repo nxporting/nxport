@@ -17,6 +17,7 @@ use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub use self::grid::{Grid, Texel};
+pub(crate) use self::grid::Triangle;
 use self::grid::*;
 
 /// A tile's place: the field, the depth, and the cell of that depth. The game loads a tile's resource and lets it go as the
@@ -244,14 +245,8 @@ impl Changed<'_> {
     /// Whether the change somewhere inside a triangle (x, z of its corners) is more than `by` metres from the plane through the
     /// changes at its corners: what moving its corners alone leaves out.
     pub fn bends_in(&self, corners: [[f32; 2]; 3], by: f32) -> bool {
-        let [a, b, c] = corners;
-        let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if twice == 0.0 {
-            return false;
-        }
-        let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
-        let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
-        let area = [low[0], low[1], high[0], high[1]];
+        let Some(triangle) = Triangle::new(corners) else { return false };
+        let area = triangle.area;
         let mut at_corners = None;
         self.tiles.iter().filter(|t| t.grid.meets(area)).any(|t| {
             let (g, was) = (&t.grid, &t.files[0].0);
@@ -264,15 +259,7 @@ impl Changed<'_> {
                 return false;
             }
             let [ha, hb, hc] = *at_corners.get_or_insert_with(|| corners.map(|p| self.at(p[0], p[1])));
-            (first[1]..end[1]).any(|row| {
-                (first[0]..end[0]).any(|col| {
-                    let p = g.position(col, row);
-                    let v = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / twice;
-                    let w = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / twice;
-                    let inside = v >= 0.0 && w >= 0.0 && v + w <= 1.0;
-                    inside && (self.at(p[0], p[1]) - (ha + v * (hb - ha) + w * (hc - ha))).abs() > by
-                })
-            })
+            g.inside(&triangle).any(|(p, [v, w])| (self.at(p[0], p[1]) - (ha + v * (hb - ha) + w * (hc - ha))).abs() > by)
         })
     }
 }

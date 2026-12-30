@@ -1,5 +1,6 @@
 // The terrain's material table: the field's .tscb file lists the materials a tile's texels name by index. Each has the layer
 // of the material texture arrays it is drawn from, the texture scale and an average colour.
+// Read from the file: it is none of the types the game's file loader has (TotK 1.1.2 main+0xef2e8c lists them).
 
 use crate::horizon::fs::romfs::resolve_to_file;
 use std::collections::BTreeMap;

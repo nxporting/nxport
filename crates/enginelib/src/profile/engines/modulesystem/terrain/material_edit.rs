@@ -7,6 +7,7 @@
 use crate::profile::engines::modulesystem::terrain::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
 use std::collections::{BTreeSet, HashMap};
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
+use crate::profile::engines::modulesystem::terrain::height_edit::Triangle;
 use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
 
@@ -159,29 +160,12 @@ impl Painted {
     /// Whether the physics material the paint gives is not the same all over the triangle (x, z of its corners): its border is
     /// where the paint's is.
     pub fn mixed(&self, corners: [[f32; 2]; 3]) -> bool {
-        let [a, b, c] = corners;
-        let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        if twice == 0.0 {
-            return false;
-        }
-        let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
-        let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
-        let area = [low[0], low[1], high[0], high[1]];
+        let Some(triangle) = Triangle::new(corners) else { return false };
         let mut first: Option<Option<u32>> = None;
-        self.tiles.iter().filter(|t| t.grid.meets(area)).any(|t| {
-            let g = &t.grid;
-            let [from, end] = g.texels_in(area);
-            (from[1]..end[1]).any(|row| {
-                (from[0]..end[0]).any(|col| {
-                    let p = g.position(col, row);
-                    let v = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / twice;
-                    let w = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / twice;
-                    if !(v >= 0.0 && w >= 0.0 && v + w <= 1.0) {
-                        return false;
-                    }
-                    let here = self.target(p[0], p[1]).flatten();
-                    *first.get_or_insert(here) != here
-                })
+        self.tiles.iter().filter(|t| t.grid.meets(triangle.area)).any(|t| {
+            t.grid.inside(&triangle).any(|(p, _)| {
+                let here = self.target(p[0], p[1]).flatten();
+                *first.get_or_insert(here) != here
             })
         })
     }

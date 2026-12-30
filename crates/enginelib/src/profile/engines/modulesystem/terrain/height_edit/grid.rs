@@ -43,6 +43,34 @@ pub struct Grid {
     pub(crate) border: u32,
 }
 
+/// A triangle on the ground (x, z).
+pub(crate) struct Triangle {
+    corners: [[f32; 2]; 3],
+    /// Twice its area, by the way round its corners go.
+    twice: f32,
+    /// The rectangle around it.
+    pub(crate) area: [f32; 4],
+}
+
+impl Triangle {
+    /// None for one without an area.
+    pub(crate) fn new(corners: [[f32; 2]; 3]) -> Option<Self> {
+        let [a, b, c] = corners;
+        let twice = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let low: [f32; 2] = std::array::from_fn(|k| a[k].min(b[k]).min(c[k]));
+        let high: [f32; 2] = std::array::from_fn(|k| a[k].max(b[k]).max(c[k]));
+        (twice != 0.0).then_some(Triangle { corners, twice, area: [low[0], low[1], high[0], high[1]] })
+    }
+
+    /// The weights of the second and the third corner at `p`, if it is inside.
+    fn weights(&self, p: [f32; 2]) -> Option<[f32; 2]> {
+        let [a, b, c] = self.corners;
+        let v = ((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) / self.twice;
+        let w = ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / self.twice;
+        (v >= 0.0 && w >= 0.0 && v + w <= 1.0).then_some([v, w])
+    }
+}
+
 impl Grid {
     pub(super) fn of(tile: &Tile, view: &View) -> Self {
         Grid { center: tile.center, size: tile.size, inner: view.inner_width, border: (view.width - view.inner_width) / 2 }
@@ -85,6 +113,14 @@ impl Grid {
     pub(crate) fn meets(&self, area: [f32; 4]) -> bool {
         let reach = self.size * 0.5 + self.border as f32 * self.spacing();
         (0..2).all(|k| self.center[k] - reach <= area[k + 2] && area[k] <= self.center[k] + reach)
+    }
+
+    /// The texels in the triangle: where each is, and its weights of the second and the third corner.
+    pub(crate) fn inside<'a>(&'a self, triangle: &'a Triangle) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + 'a {
+        let [first, end] = self.texels_in(triangle.area);
+        (first[1]..end[1])
+            .flat_map(move |row| (first[0]..end[0]).map(move |col| self.position(col, row)))
+            .filter_map(|p| Some((p, triangle.weights(p)?)))
     }
 
     /// The cell of quarter `q` (bit 0 the side of larger x, bit 1 of larger z), whose tile has as many texels.
