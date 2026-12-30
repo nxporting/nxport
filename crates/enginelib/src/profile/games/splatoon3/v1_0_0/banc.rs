@@ -98,8 +98,17 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
                 entry_scale: 0x18,
                 entry_hash: 0x38,
                 fill_in: 0x3d01298,
-                // Its loader's entry record has not been read.
-                new: None,
+                // Its map loader's (main+0x3cfd608), which makes the record and the delegate as TotK 1.1.2's does.
+                new: Some(modulesystem::engine::banc::live_edits::NewAt {
+                    vtable: 0x575cdf0,
+                    delegate_size: 0x30,
+                    delegate_next: 0x8,
+                    entry_size: 0x80,
+                    entry_name: 0x30,
+                    entry_read_well: 0x75,
+                    read_entry: 0x3d03768,
+                    node: modulesystem::engine::banc::live_edits::NodeAt::Address,
+                }),
             },
         );
     }

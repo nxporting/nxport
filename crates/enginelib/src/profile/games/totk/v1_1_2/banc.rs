@@ -151,9 +151,9 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
                 delegate_next: 0x8,
                 entry_size: 0x80,
                 entry_name: 0x30,
-                entry_dynamic: 0x50,
-                entry_phive: 0x60,
                 entry_read_well: 0x75,
+                read_entry: 0xb7d014,
+                node: modulesystem::engine::banc::live_edits::NodeAt::Offset,
             }),
         },
     );
