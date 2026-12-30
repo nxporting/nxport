@@ -104,6 +104,8 @@ struct State {
     documents_panel: super::documents_panel::Panel,
     /// The documents' changes a save on its way writes.
     saving_documents: Vec<super::documents::Change>,
+    /// The actors' parameter files being saved, as they are written.
+    saving_params: Vec<(String, String, Byml)>,
     /// The Add actor window.
     palette: super::palette::Panel,
     /// The Actor parameters window.
@@ -161,6 +163,7 @@ impl Default for State {
             documents: Default::default(),
             documents_panel: Default::default(),
             saving_documents: Vec::new(),
+            saving_params: Vec::new(),
             palette: Default::default(),
             params: Default::default(),
             systems: Default::default(),
@@ -881,6 +884,7 @@ impl State {
                 self.doc_changed = self.doc_changed && doc.as_ref() != self.doc.as_ref();
                 self.document.saved_as(&written);
                 self.documents.saved(std::mem::take(&mut self.saving_documents));
+                self.params.saved(&std::mem::take(&mut self.saving_params));
                 crate::profile::engines::modulesystem::terrain::sculpt::mark_saved();
                 self.changes.read_again();
                 self.status = if missing.is_empty() {
@@ -1032,7 +1036,7 @@ impl State {
         let documents = self.documents.changes();
         self.saving_documents = self.documents.changes();
         let params = self.params.changed();
-        self.params.saved();
+        self.saving_params = params.clone();
         self.saving = Some((self.out.clone(), changed.as_ref().map(|(_, d)| d.clone())));
         let (mut out, document, project) = (self.out.clone(), self.document.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();

@@ -84,14 +84,16 @@ impl Panel {
         shown.chain(self.kept.values()).flat_map(of).collect()
     }
 
-    /// Save took the changes.
-    pub fn saved(&mut self) {
-        self.kept.clear();
-        if let Some(Ok(p)) = &mut self.params {
-            for f in p.actor.iter_mut().chain(p.components.iter_mut().flat_map(|(_, _, f)| f.iter_mut())) {
-                f.edited = false;
+    /// `written` (as changed() gave it) is in the project. What was changed since stays to be saved.
+    pub fn saved(&mut self, written: &[(String, String, Byml)]) {
+        for p in self.params.iter_mut().flatten().chain(self.kept.values_mut()) {
+            let files = p.actor.iter_mut().chain(p.components.iter_mut().flat_map(|(_, _, f)| f.iter_mut()));
+            for f in files.filter(|f| f.edited) {
+                let now = f.doc.as_ref().ok();
+                f.edited = !written.iter().any(|(pack, path, doc)| *pack == p.pack && *path == f.path && Some(doc) == now);
             }
         }
+        self.kept.retain(|_, p| p.edited().next().is_some());
     }
 
     /// Shows the actor type `name`; the unsaved changes to the one shown before are kept.
@@ -253,4 +255,26 @@ fn files(pack: &ActorPack, reference: &str) -> Vec<ParamFile> {
             ParamFile { path, doc, edited: false, resident }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn params(pack: &str, value: i32) -> Params {
+        let file = ParamFile { path: "a".to_string(), doc: Ok(Byml::I32(value)), edited: true, resident: false };
+        Params { name: pack.to_string(), pack: pack.to_string(), actor: vec![file], components: Vec::new(), physics: None }
+    }
+
+    #[test]
+    fn only_what_was_written_is_saved() {
+        let mut panel = Panel { params: Some(Ok(params("shown", 1))), ..Default::default() };
+        panel.kept.insert("written".to_string(), params("written", 1));
+        panel.kept.insert("later".to_string(), params("later", 1));
+        let written = panel.changed();
+        assert_eq!(written.len(), 3);
+        panel.kept.get_mut("later").unwrap().actor[0].doc = Ok(Byml::I32(2));
+        panel.saved(&written);
+        assert_eq!(panel.changed(), vec![("later".to_string(), "a".to_string(), Byml::I32(2))]);
+    }
 }
