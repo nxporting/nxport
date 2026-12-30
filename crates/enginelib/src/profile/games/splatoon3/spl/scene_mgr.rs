@@ -2,8 +2,13 @@
 // stage alone is the Plaza's solo walk-through (Recon): the versus settings say walk-through, Turf War and an hour, then
 // the stage's scene is asked for.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
 use crate::guest::memory::{read_u32, read_u64, write_u32};
+use crate::profile::engines::modulesystem::ares::Handle;
 use crate::profile::given::{in_main, Given};
+use crate::profile::libs::byaml::iter::ByamlIter;
 
 /// Where a version keeps it (main + offset) and its members.
 pub struct At {
@@ -31,25 +36,39 @@ pub struct At {
     pub walk_single: u32,
     pub turf_war: u32,
     pub walk_time: u32,
-    /// The versus stages' scene names, and the table with a row for each (RomFS path, without ".zs").
+    /// The game's versus stages by their scenes' names: the menu bar, made before the game can read a file, lists them.
     pub stages: &'static [&'static str],
+    /// The table of the versus stages, a row for each by its scene's name (RomFS path, without ".zs").
     pub stage_table: &'static str,
 }
 
 pub static AT: Given<At> = Given::new();
 
-/// The versus stages a walk-through can load: the game's, then those made in the editor.
+/// The versus stages a walk-through can load: the game's, then, once its table was read, the rows a mod adds to that. One
+/// keeps its place in the list, which the menu knows it by.
 pub fn stages() -> &'static [&'static str] {
-    static ALL: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let Some(a) = AT.get() else { return &[] };
-    // Not known yet while the game's profile is being set up.
-    if crate::profile::engines::modulesystem::engine::banc::bcett::STORAGE.get().is_none() {
-        return a.stages;
+    static ALL: OnceLock<Vec<&'static str>> = OnceLock::new();
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ALL.get().is_none() && !ASKED.swap(true, Ordering::Relaxed) {
+        crate::profile::game_thread::post(|| {
+            if let Some(stages) = read_stages() {
+                let _ = ALL.set(stages);
+            }
+        });
     }
-    ALL.get_or_init(|| {
-        let made = crate::profile::engines::modulesystem::editor::new_stage::made_here(a.stage_table);
-        a.stages.iter().copied().chain(made.into_iter().map(|n| &*n.leak())).collect()
-    })
+    ALL.get().map_or(AT.get().map_or(&[], |a| a.stages), Vec::as_slice)
+}
+
+fn read_stages() -> Option<Vec<&'static str>> {
+    let at = AT.get()?;
+    let table = Handle::load(at.stage_table)?;
+    let rows = ByamlIter::new(table.data()).ok()?;
+    let name = |i| -> Option<&'static str> {
+        let row = rows.try_get_iter_by_index(i).ok()??;
+        let name = row.try_get_string_by_key("__RowId").ok()??;
+        (!at.stages.contains(&name)).then(|| &*name.to_string().leak())
+    };
+    Some(at.stages.iter().copied().chain((0..rows.get_size().ok()?).filter_map(name)).collect())
 }
 
 /// Walks the versus stage `scene` alone, as the Plaza's Recon does. On the game's thread. False if a change is under way

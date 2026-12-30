@@ -7,7 +7,7 @@
 use crate::profile::engines::modulesystem::terrain::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
 use std::collections::{BTreeSet, HashMap};
 use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
-use crate::profile::engines::modulesystem::terrain::material_table::{Material, MaterialTable};
+use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
 use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
 
 /// The material maps.
@@ -209,7 +209,8 @@ impl MaterialEdit {
 
 #[cfg(test)]
 mod tests {
-    use super::{dominant, known, painted, Material, MaterialTable, Painted, PaintedTile};
+    use super::{dominant, known, painted, MaterialTable, Painted, PaintedTile};
+    use crate::profile::engines::modulesystem::terrain::material_table::Material;
     use crate::profile::engines::modulesystem::terrain::height_edit::Grid;
 
     /// A tile of 8 m, a texel each 0.5 m, with material 5 (class 2) everywhere shipped and the left half painted 9 (class 3).
