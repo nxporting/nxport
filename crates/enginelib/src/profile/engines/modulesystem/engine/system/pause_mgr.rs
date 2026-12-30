@@ -4,7 +4,7 @@
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::guest::memory::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{method, read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
 /// The game's PauseMgr.
@@ -38,8 +38,7 @@ impl PauseMgr {
     /// What it tells when a type is asked for or released: (delegate, its function).
     fn told(&self) -> Option<(u64, usize)> {
         let at = self.0 + AT.get()?.told;
-        let f = read_u64(read_u64(at)?).filter(|&f| readable_exec(f as usize))?;
-        Some((at, f as usize))
+        Some((at, method(at, 0)?))
     }
 
     // Methods.

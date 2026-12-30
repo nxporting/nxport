@@ -2,7 +2,7 @@
 // and past the first two are extra ones, which its cutscenes set to load what they show next. The actor system gives
 // them. The binary does not name this class.
 
-use crate::guest::memory::{read_u64, readable_exec};
+use crate::guest::memory::{method, read_u64};
 use crate::profile::given::{in_main, Given};
 
 /// The game's ReferencePositions.
@@ -48,12 +48,11 @@ impl ReferencePositions {
     }
 }
 
-/// Calls `object`'s method at vtable offset `method`.
-unsafe fn call(object: u64, method: u64, args: &[u64]) -> Option<u64> {
-    let f = read_u64(read_u64(object)? + method).filter(|&f| readable_exec(f as usize))?;
+/// Calls `object`'s method at vtable offset `offset`.
+unsafe fn call(object: u64, offset: u64, args: &[u64]) -> Option<u64> {
     let mut all = vec![object];
     all.extend(args);
-    Some(crate::guest::call(f as usize, &all))
+    Some(crate::guest::call(method(object, offset)?, &all))
 }
 
 /// Where a version keeps it (main + offset) and its members.

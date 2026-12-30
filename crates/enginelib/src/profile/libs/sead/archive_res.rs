@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use crate::guest::memory::{read_u32, read_u64};
+use crate::guest::memory::{method, read_u32};
 
 /// An archive, borrowed from the resource that holds it.
 pub struct ArchiveRes<'a> {
@@ -22,16 +22,12 @@ impl<'a> ArchiveRes<'a> {
         (this != 0 && AT.get().is_some()).then_some(ArchiveRes { this, held: PhantomData })
     }
 
-    fn method(&self, offset: u64) -> Option<usize> {
-        read_u64(read_u64(self.this)? + offset).map(|m| m as usize)
-    }
-
     /// The file at `path`.
     pub fn get_file(&self, path: &str) -> Option<&'a [u8]> {
         let text = std::ffi::CString::new(path).ok()?;
         let name = SafeString { text: text.as_ptr(), size: path.len() as u64 + 1 };
         let mut info = [0u32; 2];
-        let get = self.method(AT.get()?.get_file)?;
+        let get = method(self.this, AT.get()?.get_file)?;
         // SAFETY: the archive's getFileImpl_, given a path and the file info it fills in.
         let data = unsafe { crate::guest::call(get, &[self.this, &name as *const SafeString as u64, info.as_mut_ptr() as u64]) };
         // SAFETY: the file's bytes in the archive, which lives as long as its resource.
@@ -45,7 +41,7 @@ impl<'a> ArchiveRes<'a> {
     /// The path of file `index`.
     pub fn file_path(&self, index: usize) -> Option<String> {
         let mut out = SafeString { text: std::ptr::null(), size: 0 };
-        let get = self.method(AT.get()?.try_get_file_path)?;
+        let get = method(self.this, AT.get()?.try_get_file_path)?;
         // SAFETY: the archive's tryGetFilePathImpl_, which points `out` at the name in the archive.
         let found = unsafe { crate::guest::call(get, &[self.this, &mut out as *mut SafeString as u64, index as u64]) };
         (found & 1 != 0 && !out.text.is_null())

@@ -3,7 +3,7 @@
 // made so far); a node object has a state word the driver updates as it enters and leaves it. The binary does not name these
 // classes. Read only, as the driver reads them.
 
-use crate::guest::memory::{load, read_cstr, read_u32, read_u64, read_u8, readable};
+use crate::guest::memory::{load, method, read_cstr, read_u32, read_u64, read_u8, readable};
 use crate::profile::given::Given;
 
 /// An actor's graph instance.
@@ -166,9 +166,9 @@ fn node_of(file: u64, table: u64, index: usize, object: Option<u64>) -> Option<N
     // table's entry.
     let body = match object {
         Some(o) => {
-            let slot = read_u64(read_u64(o)? + at.object_body_slot)?;
+            let body = method(o, at.object_body_slot)?;
             // SAFETY: the node's own virtual, called between frames on the game's thread.
-            unsafe { crate::guest::call(slot as usize, &[o]) }
+            unsafe { crate::guest::call(body, &[o]) }
         }
         None => file + u64::from(read_u32(entry + at.entry_body)?),
     };

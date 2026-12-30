@@ -1,7 +1,7 @@
 // hknpWorld: Havok's physics world. Its body manager keeps every body in one array, indexed by the low bits of a body
 // id; a slot is in use while its body carries that id and is added to the world.
 
-use crate::guest::memory::{load, read_u32, read_u64, readable};
+use crate::guest::memory::{load, method, read_u32, read_u64, readable};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp::shape::HknpShape;
 use crate::profile::libs::phive::rigid_body::PhiveRigidBody;
@@ -131,7 +131,7 @@ impl HknpWorld {
         let main = crate::guest::loader::main_base() as u64;
         let class = read_u64(main + at.ray_collector).filter(|&c| c != 0)?;
         let init = read_u64(class + at.ray_collector_init).filter(|&f| f != 0)?;
-        let cast = read_u64(read_u64(self.0)? + at.cast_ray).filter(|&f| f != 0)?;
+        let cast = method(self.0, at.cast_ray)?;
         let consts = read_u64(main + at.ray_constants).filter(|&c| c != 0)?;
         let f = |o: u64| read_u32(consts + o).map(f32::from_bits);
         let one = [f(at.ray_unit)?, f(at.ray_unit + 4)?, f(at.ray_unit + 8)?, f(at.ray_unit + 12)?];

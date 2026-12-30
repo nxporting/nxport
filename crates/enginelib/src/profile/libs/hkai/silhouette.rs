@@ -101,8 +101,7 @@ impl HkaiWorld {
         // takes a reference), and the release of the reference the generator was made with.
         unsafe {
             crate::guest::call(in_main(at.bounds_over as usize) as usize, &[ptr, u64::from(count), generator + at.bounds]);
-            let table = read_u64(generator)?;
-            crate::guest::call(read_u64(table + at.shape_changed_slot)? as usize, &[generator]);
+            crate::guest::call(crate::guest::memory::method(generator, at.shape_changed_slot)?, &[generator]);
             crate::guest::call(in_main(at.add as usize) as usize, &[self.0, generator]);
             crate::guest::call(in_main(at.release as usize) as usize, &[generator]);
         }

@@ -200,8 +200,8 @@ impl Handle {
                 // (its first virtual), as the game's code checks before it uses a resource as an archive.
                 let derived = unsafe {
                     let info = crate::guest::call(in_main(type_info) as usize, &[]);
-                    let check = read_u64(read_u64(self.resource)?)?;
-                    crate::guest::call(check as usize, &[self.resource, info]) & 1 != 0
+                    let check = crate::guest::memory::method(self.resource, 0)?;
+                    crate::guest::call(check, &[self.resource, info]) & 1 != 0
                 };
                 if derived { self.resource } else { 0 }
             }

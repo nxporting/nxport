@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use crate::guest::memory::{read_cstr, read_u64};
+use crate::guest::memory::{method, read_cstr, read_u64};
 use crate::profile::given::in_main;
 use crate::profile::engines::modulesystem::pp::typed_param::{Fields, TypedParam};
 
@@ -52,9 +52,9 @@ impl ParamFile {
             }
             PathOf::Parts { name, type_slot } => {
                 let content = read_u64(object + at.content)?;
-                let function = read_u64(read_u64(content)? + type_slot)?;
+                let function = method(content, type_slot)?;
                 // SAFETY: the content's type name, a virtual function of no other argument.
-                let kind = unsafe { crate::guest::call(function as usize, &[content]) };
+                let kind = unsafe { crate::guest::call(function, &[content]) };
                 Some(format!("{}.{}.bgyml", read_cstr(read_u64(object + name)?, 0x100)?, read_cstr(kind, 0x100)?))
             }
         }

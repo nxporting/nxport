@@ -6,7 +6,7 @@ pub mod model_bind;
 
 use std::ffi::{c_char, CStr};
 
-use crate::guest::memory::{read_u32, read_u64, readable_exec};
+use crate::guest::memory::{method, read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
 /// The component in `slot` of `actor`, whose class has its method table at main + `class`.
@@ -46,8 +46,8 @@ pub fn class(component: u64) -> Option<usize> {
 /// # Safety
 /// A live component, on one of the game's threads.
 pub unsafe fn name(component: u64) -> Option<String> {
-    let method = read_u64(read_u64(component)? + AT.get()?.tell.as_ref()?.name).filter(|&f| readable_exec(f as usize))?;
-    let text = crate::guest::call(method as usize, &[component]);
+    let name = method(component, AT.get()?.tell.as_ref()?.name)?;
+    let text = crate::guest::call(name, &[component]);
     // The method returns a string of the game's own (UTF-8).
     (text != 0).then(|| CStr::from_ptr(text as *const c_char).to_string_lossy().into_owned())
 }

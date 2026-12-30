@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::guest::memory::{read_cstr, read_f32, read_u32, read_u64, read_u8};
+use crate::guest::memory::{method, read_cstr, read_f32, read_u32, read_u64, read_u8};
 use crate::profile::given::{in_main, Given};
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::libs::byaml::iter::ByamlIter;
@@ -185,8 +185,8 @@ unsafe extern "C" fn list_plain(visitor: u64, field: u64) -> u64 {
     let read = || {
         let name = read_cstr(read_u64(field + at.name)?, 0x100)?;
         let accessor = read_u64(field + at.object)?;
-        let read = read_u64(read_u64(accessor)? + at.read_slot)?;
-        let kind = at.kinds.iter().find(|k| in_main(k.0) as u64 == read)?.1;
+        let read = method(accessor, at.read_slot)?;
+        let kind = at.kinds.iter().find(|k| in_main(k.0) as usize == read)?.1;
         let own = read_u8(read_u64(field + at.flags)?)? & 1 != 0;
         let without = match lister.parent.and_then(|p| p.now(&name)) {
             Some(v) => v.clone(),
@@ -209,7 +209,7 @@ unsafe extern "C" fn list_inner(visitor: u64, field: u64) -> u64 {
         let name = read_cstr(read_u64(field + at.name)?, 0x100)?;
         let object = read_u64(field + at.object)?;
         let mut fields = TypedParam(object).fields(lister.parent.and_then(|p| p.under(&name)));
-        if read_u64(read_u64(object)? + at.read_slot)? == in_main(at.objects.read) as u64 {
+        if method(object, at.read_slot)? == in_main(at.objects.read) as usize {
             let entries = Entries::of(object, &at.objects)?;
             fields.entries = (0..entries.count).map(|i| Some(TypedParam(entries.object(i)?).fields(None))).collect::<Option<_>>()?;
         }
@@ -248,14 +248,14 @@ impl TypedParam {
 
     /// Whether its class is read through its visits. The method table of one that reads itself need not have them.
     fn is_visited(self) -> bool {
-        let read = |at: &At| Some(read_u64(read_u64(self.0)? + at.read_slot)? == in_main(at.read) as u64);
+        let read = |at: &At| Some(method(self.0, at.read_slot)? == in_main(at.read) as usize);
         AT.get().and_then(read).unwrap_or(false)
     }
 
     /// Has the object show `visitor` its fields.
     fn visit(self, slot: u64, visitor: u64) -> Option<()> {
         // SAFETY: the object's own visit of its fields, with a visitor on the stack as the game's read has them.
-        unsafe { crate::guest::call(read_u64(read_u64(self.0)? + slot)? as usize, &[self.0, visitor]) };
+        unsafe { crate::guest::call(method(self.0, slot)?, &[self.0, visitor]) };
         Some(())
     }
 

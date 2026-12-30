@@ -3,7 +3,7 @@
 // culls with, and in the dev tools the other way, encodes them. It also keeps a tile's range of heights, which a node of
 // the tile tree holds in 1/16384 units of the range of the whole tree.
 
-use crate::guest::memory::{read_u32, read_u64};
+use crate::guest::memory::{method, read_u32};
 use crate::profile::given::Given;
 
 /// The object of the type, or a copy of it.
@@ -28,13 +28,8 @@ impl HeightMapResource {
         let at = AT.get()?;
         let mut copy = vec![0u64; at.copy_size / 8];
         // SAFETY: the type's own method, which fills the buffer given and returns it.
-        let r = unsafe { crate::guest::call(self.method(at.clone_slot)? as usize, &[self.0, copy.as_mut_ptr() as u64]) };
+        let r = unsafe { crate::guest::call(method(self.0, at.clone_slot * 8)?, &[self.0, copy.as_mut_ptr() as u64]) };
         (r == copy.as_ptr() as u64).then_some(copy)
-    }
-
-    /// The code of virtual method `slot` of an object of the type.
-    fn method(&self, slot: u64) -> Option<u64> {
-        read_u64(read_u64(self.0)? + slot * 8)
     }
 
     fn header(at: &At, side: u32, border: u32) -> [u8; HEADER_SIZE] {
@@ -60,7 +55,7 @@ impl HeightMapResource {
         // The pyramid starts after the heights.
         let pyramid_at = 2 * n * n;
         // SAFETY: the type's own methods, on a copy and buffers with the room they need.
-        unsafe { crate::guest::call(this.method(at.offsets_slot).ok_or("no offsets method")? as usize, &[this.0, sizes.as_mut_ptr() as u64, header.as_ptr() as u64]) };
+        unsafe { crate::guest::call(method(this.0, at.offsets_slot * 8).ok_or("no offsets method")?, &[this.0, sizes.as_mut_ptr() as u64, header.as_ptr() as u64]) };
         let offsets: Vec<usize> = (0..levels).map(|l| read_u32(this.0 + at.level_offsets + 4 * l as u64).unwrap_or(0) as usize).collect();
         let room = pyramid_at + offsets.iter().copied().max().unwrap_or(0) + (side as usize / 2) * (side as usize / 2) * 4;
         let mut dest = vec![0u8; room];
@@ -69,7 +64,7 @@ impl HeightMapResource {
         // SAFETY: as above.
         let ok = unsafe {
             crate::guest::call(
-                this.method(at.decode_slot).ok_or("no decode method")? as usize,
+                method(this.0, at.decode_slot * 8).ok_or("no decode method")?,
                 &[this.0, dest.as_mut_ptr() as u64, src.as_ptr() as u64, file.len() as u64, pyramid_at as u64, header.as_ptr() as u64],
             )
         };
@@ -100,7 +95,7 @@ impl HeightMapResource {
         let levels = (side as f32).log2() as usize;
         let mut sizes = [0u32; 2];
         // SAFETY: as in decode.
-        unsafe { crate::guest::call(this.method(at.offsets_slot).ok_or("no offsets method")? as usize, &[this.0, sizes.as_mut_ptr() as u64, header.as_ptr() as u64]) };
+        unsafe { crate::guest::call(method(this.0, at.offsets_slot * 8).ok_or("no offsets method")?, &[this.0, sizes.as_mut_ptr() as u64, header.as_ptr() as u64]) };
         let pyramid_at = 2 * n * n;
         let tail = sizes[1] as usize;
         let reach = (0..=levels).map(|l| read_u32(this.0 + at.texture_offsets + 4 * l as u64).unwrap_or(0) as usize).max().unwrap_or(0);
@@ -109,7 +104,7 @@ impl HeightMapResource {
         // SAFETY: as above.
         let ok = unsafe {
             crate::guest::call(
-                this.method(at.encode_slot).ok_or("no encode method")? as usize,
+                method(this.0, at.encode_slot * 8).ok_or("no encode method")?,
                 &[this.0, out.as_mut_ptr() as u64, heights.as_ptr() as u64, 0, pyramid_at as u64, header.as_ptr() as u64],
             )
         };
@@ -125,7 +120,7 @@ impl HeightMapResource {
         let at = AT.get()?;
         let mut info = [0u32; 16];
         // SAFETY: the type's own getter, filling a record of the size the game's callers give it.
-        unsafe { crate::guest::call(self.method(at.range_get_slot)? as usize, &[self.0, info.as_mut_ptr() as u64, entry]) };
+        unsafe { crate::guest::call(method(self.0, at.range_get_slot * 8)?, &[self.0, info.as_mut_ptr() as u64, entry]) };
         Some((f32::from_bits(info[at.info_low as usize / 4]), f32::from_bits(info[at.info_high as usize / 4])))
     }
 
@@ -136,7 +131,7 @@ impl HeightMapResource {
         info[at.info_low as usize / 4] = low.to_bits();
         info[at.info_high as usize / 4] = high.to_bits();
         // SAFETY: as in range.
-        unsafe { crate::guest::call(self.method(at.range_set_slot)? as usize, &[self.0, entry, info.as_ptr() as u64]) };
+        unsafe { crate::guest::call(method(self.0, at.range_set_slot * 8)?, &[self.0, entry, info.as_ptr() as u64]) };
         Some(())
     }
 }

@@ -1,7 +1,7 @@
 // engine::event::EventSettingParam: what the game parsed of an event's setting file (Event/EventSetting/<name>
 // .engine__event__EventSettingParam.gyml). The event table keeps one record per event in a tree keyed by the name's hash.
 
-use crate::guest::memory::{read_cstr, read_u32, read_u64, read_u8};
+use crate::guest::memory::{method, read_cstr, read_u32, read_u64, read_u8};
 use crate::profile::given::{in_main, Given};
 
 /// An event's setting: the fields the Event flow window shows.
@@ -49,9 +49,9 @@ fn text(p: Option<u64>) -> String {
 }
 
 fn setting(at: &At, record: u64) -> Option<Setting> {
-    let slot = read_u64(read_u64(record)? + at.param_slot)?;
+    let param = method(record, at.param_slot)?;
     // SAFETY: the record's own accessor, on the game's thread.
-    let p = unsafe { crate::guest::call(slot as usize, &[record]) };
+    let p = unsafe { crate::guest::call(param, &[record]) };
     if p == 0 {
         return None;
     }

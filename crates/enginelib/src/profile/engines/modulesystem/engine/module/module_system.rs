@@ -11,7 +11,7 @@ use std::ffi::{c_char, CStr};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use crate::guest::memory::{read_u32, read_u64, readable, readable_exec};
+use crate::guest::memory::{method, read_u32, read_u64, readable};
 use crate::profile::given::{in_main, Given};
 
 static STEP: AtomicUsize = AtomicUsize::new(0);
@@ -66,7 +66,7 @@ unsafe fn draw_debug_views(d: &crate::profile::libs::gsys::model_scene::DebugDra
     let Some(at) = MODULES_AT.get() else { return };
     let on = DEBUG_VIEWS.lock().unwrap().clone();
     for module in on {
-        if let Some(draw) = module.method(at.draw) {
+        if let Some(draw) = method(module.0, at.draw) {
             // It takes the place of the RenderInfo's address.
             crate::guest::call(draw, &[module.0, std::ptr::from_ref(&d.info) as u64]);
         }
@@ -108,14 +108,10 @@ impl Module {
         Some(read_u64(self.0)?.checked_sub(in_main(0))? as usize)
     }
 
-    fn method(&self, offset: u64) -> Option<usize> {
-        read_u64(read_u64(self.0)? + offset).map(|f| f as usize).filter(|&f| readable_exec(f))
-    }
-
     /// # Safety
     /// A live module, on one of the game's threads.
-    unsafe fn text(&self, method: u64) -> String {
-        let text = self.method(method).map_or(0, |f| crate::guest::call(f, &[self.0]));
+    unsafe fn text(&self, offset: u64) -> String {
+        let text = method(self.0, offset).map_or(0, |f| crate::guest::call(f, &[self.0]));
         if text == 0 {
             return String::new();
         }
@@ -142,7 +138,7 @@ impl Module {
 
     /// Its colour in the tools (red, green, blue, alpha from the highest byte).
     pub unsafe fn color(&self) -> Option<u32> {
-        self.method(MODULES_AT.get()?.color).map(|f| crate::guest::call(f, &[self.0]) as u32)
+        method(self.0, MODULES_AT.get()?.color).map(|f| crate::guest::call(f, &[self.0]) as u32)
     }
 
     fn flags(&self) -> Option<&AtomicU32> {

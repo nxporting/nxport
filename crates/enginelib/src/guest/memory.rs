@@ -162,6 +162,11 @@ pub(crate) fn write_f32(addr: u64, val: f32) -> bool {
     write_u32(addr, val.to_bits())
 }
 
+/// The code of `object`'s virtual method at byte `offset` of its class's method table.
+pub(crate) fn method(object: u64, offset: u64) -> Option<usize> {
+    read_u64(read_u64(object)? + offset).map(|f| f as usize).filter(|&f| readable_exec(f))
+}
+
 /// Whether the 4-byte instruction at `addr` is the game's code: natively a mapped, executable region (prot bit 2); where
 /// guest code is lifted its pages are data to the host, so the loaded modules' code ranges, which stay mapped while the
 /// game runs. Answered without VirtualQuery, whose cost grows with the length of the region it is asked about.

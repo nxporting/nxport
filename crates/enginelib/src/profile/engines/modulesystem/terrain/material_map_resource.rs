@@ -3,7 +3,7 @@
 // holds the four as planes, each row as the changes along it; the type's decode makes the interleaved texels, its encode the
 // file (the game's tool writes it). There is no pyramid and nothing else derived from a file.
 
-use crate::guest::memory::read_u64;
+use crate::guest::memory::method;
 use crate::profile::given::Given;
 
 /// The object of the type.
@@ -14,11 +14,6 @@ pub struct MaterialMapResource(pub u64);
 pub type Texel = [u8; 4];
 
 impl MaterialMapResource {
-    /// The code of virtual method `slot` of the object.
-    fn method(&self, slot: u64) -> Option<u64> {
-        read_u64(read_u64(self.0)? + slot * 8)
-    }
-
     /// The header the type's methods read the tile size from: the side (u16) and the border (u8).
     fn header(at: &At, side: u32, border: u32) -> [u8; 0x20] {
         let mut header = [0u8; 0x20];
@@ -38,7 +33,7 @@ impl MaterialMapResource {
         let mut texels = vec![0u8; 4 * n * n];
         // SAFETY: the type's own method, which reads the header and the file and fills the buffer, which has the room.
         let ok = unsafe {
-            crate::guest::call(self.method(at.decode_slot).ok_or("no decode method")? as usize, &[self.0, texels.as_mut_ptr() as u64, file.as_ptr() as u64, file.len() as u64, 0, header.as_ptr() as u64])
+            crate::guest::call(method(self.0, at.decode_slot * 8).ok_or("no decode method")?, &[self.0, texels.as_mut_ptr() as u64, file.as_ptr() as u64, file.len() as u64, 0, header.as_ptr() as u64])
         };
         if ok & 1 == 0 {
             return Err("the game's decode failed".into());
@@ -58,7 +53,7 @@ impl MaterialMapResource {
         let mut file = vec![0u8; 4 * n * n];
         // SAFETY: as in decode.
         let ok = unsafe {
-            crate::guest::call(self.method(at.encode_slot).ok_or("no encode method")? as usize, &[self.0, file.as_mut_ptr() as u64, flat.as_ptr() as u64, 0, 0, header.as_ptr() as u64])
+            crate::guest::call(method(self.0, at.encode_slot * 8).ok_or("no encode method")?, &[self.0, file.as_mut_ptr() as u64, flat.as_ptr() as u64, 0, 0, header.as_ptr() as u64])
         };
         if ok & 1 == 0 {
             return Err("the game's encode failed".into());
