@@ -53,7 +53,7 @@ pub struct ParamShape {
 }
 
 /// A read parameter value.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ParamValue {
     Bool(bool),
     F32(f32),

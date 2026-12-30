@@ -32,6 +32,7 @@ mod mod_choice;
 mod outliner;
 mod save;
 mod shown;
+mod undo;
 pub(crate) mod widgets;
 
 use self::widgets::{draw_icon, icon_pad};
@@ -90,6 +91,7 @@ struct State {
     /// What the Details window shows.
     details: Details,
     document: Document,
+    history: super::undo::History,
     /// The Details window's.
     selected_panel: actor_panel::Panel,
     /// What the game is doing for the editor (it saves the files): its answer, when it has one.
@@ -151,6 +153,7 @@ impl Default for State {
             visibility: Default::default(),
             details: Details::Selection,
             document: Document::default(),
+            history: Default::default(),
             selected_panel: Default::default(),
             pending: None,
             saving: None,
@@ -275,8 +278,11 @@ static TOOLS: Tools = Tools {
 
 /// The Terrain window; Save to mod saves everything changed, the terrain with it.
 fn terrain(ui: &Ui, st: &mut State) {
-    if crate::profile::engines::modulesystem::terrain::sculpt_panel::draw(ui) {
-        st.save();
+    use crate::profile::engines::modulesystem::terrain::sculpt_panel::{self, Ask};
+    match sculpt_panel::draw(ui, st.history.can_undo()) {
+        Some(Ask::Save) => st.save(),
+        Some(Ask::Undo) => st.undo(),
+        None => {}
     }
 }
 
@@ -304,7 +310,7 @@ fn selected_window(ui: &Ui, st: &mut State) {
             Some(o) => {
                 ui.text(&o.label);
                 ui.separator();
-                return inspector_fields(ui, id);
+                return inspector_fields(ui, st, id);
             }
             None => st.details = Details::Selection,
         },
@@ -350,6 +356,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     // A drag ends when no widget is held any more. Dear ImGui reports Cmd as Ctrl on a Mac.
     if !ui.is_any_item_active() && !st.gizmo.dragging() {
         st.document.finish_drag();
+        st.gather_changes();
     }
     st.document.update();
     st.take_done();
@@ -370,12 +377,10 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     line_thickness_keys(ui);
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
         if ui.is_key_pressed(Key::Z) {
-            if crate::profile::engines::modulesystem::terrain::sculpt_panel::active() && crate::profile::engines::modulesystem::terrain::sculpt::output().strokes > 0 {
-                crate::profile::engines::modulesystem::terrain::sculpt::undo();
-            } else if io.key_shift() {
-                st.document.redo();
+            if io.key_shift() {
+                st.redo();
             } else {
-                st.document.undo();
+                st.undo();
             }
         }
         if ui.is_key_pressed(Key::S) {

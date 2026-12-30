@@ -1,6 +1,8 @@
 // The Outliner and the live parameters of what is selected in it.
 
+use super::super::undo::Param;
 use super::*;
+use crate::profile::libs::agl::utl::parameter::ParamValue;
 
 /// The Outliner: what is in the world, or the entries of any map file, loaded or not.
 pub(super) fn outliner(ui: &Ui, st: &mut State) {
@@ -98,7 +100,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
 }
 
 /// The fields of an object of the Outliner that is not an actor.
-pub(super) fn inspector_fields(ui: &Ui, id: u64) {
+pub(super) fn inspector_fields(ui: &Ui, st: &mut State, id: u64) {
     for f in super::super::with(|b| b.fields(id)).unwrap_or_default() {
         // The game editor's label where known, with the parameter's own name after it.
         let title = match &f.label {
@@ -106,9 +108,18 @@ pub(super) fn inspector_fields(ui: &Ui, id: u64) {
             _ => f.name.clone(),
         };
         // An agl parameter is edited in place: the running game reads it from its next read on.
-        let set = |v: crate::profile::libs::agl::utl::parameter::ParamValue| {
-            if let Some(h) = f.hash {
-                super::super::with(|b| b.set_param(id, h, v));
+        let before = match &f.value {
+            FieldValue::Bool(v) => ParamValue::Bool(*v),
+            FieldValue::Int(v) => ParamValue::Int(*v as i32),
+            FieldValue::Float(v) => ParamValue::F32(*v),
+            FieldValue::Vec2(v) => ParamValue::Vec(v.to_vec()),
+            FieldValue::Vec3(v) => ParamValue::Vec(v.to_vec()),
+            FieldValue::Vec4(v) | FieldValue::Color(v) => ParamValue::Vec(v.to_vec()),
+            FieldValue::Text(_) | FieldValue::Opaque(_) => ParamValue::Other(0),
+        };
+        let mut set = |after: ParamValue| {
+            if let Some(hash) = f.hash {
+                st.set_param(Param { object: id, hash, before: before.clone(), after });
             }
         };
         let label = format!("{title}##{:x}{}", id, f.name);
@@ -116,39 +127,39 @@ pub(super) fn inspector_fields(ui: &Ui, id: u64) {
         match f.value {
             FieldValue::Bool(mut v) if f.hash.is_some() => {
                 if ui.checkbox(&label, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Bool(v));
+                    set(ParamValue::Bool(v));
                 }
             }
             FieldValue::Int(v) if f.hash.is_some() => {
                 let mut i = v as i32;
                 if ui.drag_int_config(&label).range(lo as i32, hi as i32).build(ui, &mut i) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Int(i));
+                    set(ParamValue::Int(i));
                 }
             }
             FieldValue::Float(mut v) if f.hash.is_some() => {
                 let speed = if f.range.is_some() { (hi - lo) / 200.0 } else { (v.abs() / 100.0).max(0.001) };
                 if ui.drag_float_config(&label).range(lo, hi).speed(speed).build(ui, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::F32(v));
+                    set(ParamValue::F32(v));
                 }
             }
             FieldValue::Vec3(mut v) if f.hash.is_some() => {
                 if ui.drag_float3(&label, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
+                    set(ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec2(mut v) if f.hash.is_some() => {
                 if ui.drag_float2(&label, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
+                    set(ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec4(mut v) if f.hash.is_some() => {
                 if ui.drag_float4(&label, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
+                    set(ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Color(mut v) if f.hash.is_some() => {
                 if ui.color_edit4(&label, &mut v) {
-                    set(crate::profile::libs::agl::utl::parameter::ParamValue::Vec(v.to_vec()));
+                    set(ParamValue::Vec(v.to_vec()));
                 }
             }
             FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),

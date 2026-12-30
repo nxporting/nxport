@@ -88,6 +88,10 @@ pub struct Document {
     /// The changes made, oldest first; those from `done` on are undone.
     changes: Vec<Change>,
     done: usize,
+    /// How many of them `take_made` has told of.
+    told: usize,
+    /// The last change is over: more of the same is a change of its own.
+    closed: bool,
     /// The last change is a drag that goes on: more of it extends that change.
     dragging: bool,
     /// Something changed since `take_touched`.
@@ -303,7 +307,7 @@ impl Document {
             return;
         }
         // Typing on in the same field is one change.
-        if self.done == self.changes.len() {
+        if self.done == self.changes.len() && !self.closed {
             if let Some(Change { hash: h, what: What::Parameter { name: n, after, .. } }) = self.changes.last_mut() {
                 if *h == hash && n == name {
                     *after = to.clone();
@@ -407,9 +411,31 @@ impl Document {
     }
 
     fn changed(&mut self, hash: u64, what: What) {
-        self.changes.truncate(self.done);
+        self.forget_undone();
+        self.closed = false;
         self.changes.push(Change { hash, what });
         self.done += 1;
+    }
+
+    /// How many changes were made since the last call, but for a drag that goes on.
+    pub fn take_made(&mut self) -> usize {
+        if self.dragging {
+            return 0;
+        }
+        let made = self.changes.len() - self.told;
+        self.told = self.changes.len();
+        made
+    }
+
+    /// Something else was changed: the last change is over.
+    pub fn close_change(&mut self) {
+        self.closed = true;
+    }
+
+    /// The changes taken back cannot be made again.
+    pub fn forget_undone(&mut self) {
+        self.changes.truncate(self.done);
+        self.told = self.told.min(self.done);
     }
 
     /// Ends a drag: what changes next is a change of its own.

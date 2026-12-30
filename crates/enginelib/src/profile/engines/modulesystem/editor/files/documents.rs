@@ -84,17 +84,24 @@ pub struct Document {
     /// The file as it was read or last saved.
     pub read: Vec<u8>,
     pub content: Result<Content, String>,
-    /// Counts the changes; `saved` is the count at the last save.
+    /// The number of the change it is as now; `saved` is that of the last save.
     revision: u64,
     saved: u64,
     /// In a tab. A changed document whose tab was closed stays, to be saved.
     pub shown: bool,
+    /// The number of the last change.
+    last: u64,
+    /// The file after each change, with its number, oldest first, from before the first; `at` is the one it is as now.
+    states: Vec<(Vec<u8>, u64)>,
+    at: usize,
+    /// It was changed since that one: a change that goes on.
+    changing: bool,
 }
 
 impl Document {
     fn new(key: Key, form: Form, bytes: Vec<u8>) -> Document {
         let content = Content::read(bytes.clone(), form);
-        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true }
+        Document { key, form, read: bytes, content, revision: 0, saved: 0, shown: true, last: 0, states: Vec::new(), at: 0, changing: false }
     }
 
     pub fn changed(&self) -> bool {
@@ -106,8 +113,34 @@ impl Document {
         self.revision
     }
 
+    /// The content was changed; changes until `end_change` are one.
     pub fn touch(&mut self) {
-        self.revision += 1;
+        if self.states.is_empty() {
+            self.states.push((self.read.clone(), self.revision));
+        }
+        self.last += 1;
+        self.revision = self.last;
+        self.changing = true;
+    }
+
+    /// Ends a change. Whether there was one.
+    fn end_change(&mut self) -> bool {
+        if !std::mem::take(&mut self.changing) {
+            return false;
+        }
+        self.states.truncate(self.at + 1);
+        self.states.push((self.bytes(), self.revision));
+        self.at += 1;
+        true
+    }
+
+    /// Takes the last change back, or with `again` makes the next one taken back again. Whether there was one.
+    fn step(&mut self, again: bool) -> bool {
+        let to = if again { Some(self.at + 1) } else { self.at.checked_sub(1) };
+        let Some((bytes, revision)) = to.and_then(|t| self.states.get(t)) else { return false };
+        (self.content, self.revision) = (Content::read(bytes.clone(), self.form), *revision);
+        self.at = to.unwrap_or_default();
+        true
     }
 
     /// The file as it is now.
@@ -143,9 +176,9 @@ impl Document {
 
     /// The file as it was read or last saved again.
     pub fn revert(&mut self) {
+        self.touch();
         self.content = Content::read(self.read.clone(), self.form);
-        self.revision += 1;
-        self.saved = self.revision;
+        self.revision = self.saved;
     }
 }
 
@@ -215,7 +248,27 @@ impl Documents {
             Err(_) => false,
         });
         self.open.append(&mut got);
-        self.open.retain(|d| d.shown || d.changed());
+        self.open.retain(|d| d.shown || d.changed() || !d.states.is_empty());
+    }
+
+    /// Ends the changes under way. Returns the files changed.
+    pub fn end_changes(&mut self) -> Vec<Key> {
+        self.open.iter_mut().filter_map(|d| d.end_change().then(|| d.key.clone())).collect()
+    }
+
+    /// Takes the last change of the file `key` back, or with `again` makes the next one again, and brings it to the front where
+    /// it is shown. Whether there was one.
+    pub fn step(&mut self, key: &Key, again: bool) -> bool {
+        let Some(d) = self.open.iter_mut().find(|d| d.key == *key) else { return false };
+        if d.shown {
+            self.front = Some(key.clone());
+        }
+        d.step(again)
+    }
+
+    /// The changes taken back cannot be made again.
+    pub fn forget_undone(&mut self) {
+        self.open.iter_mut().for_each(|d| d.states.truncate(d.at + 1));
     }
 
     pub fn changes(&self) -> Vec<Change> {
@@ -297,6 +350,34 @@ mod tests {
         d.saved(saving);
         assert!(!d.open[0].changed());
         assert_eq!(d.open[0].bytes(), data(3));
+    }
+
+    #[test]
+    fn changes_go_back_and_come_again() {
+        let mut docs = Documents { open: vec![document("A.byml", data(1))], ..Default::default() };
+        let key = docs.open[0].key.clone();
+        for n in [2, 3] {
+            docs.open[0].replace(data(n)).unwrap();
+            assert_eq!(docs.end_changes(), [key.clone()]);
+        }
+        let saving = docs.changes();
+        docs.saved(saving);
+        docs.open[0].revert();
+        docs.open[0].replace(data(4)).unwrap();
+        docs.open[0].replace(data(5)).unwrap();
+        assert_eq!((docs.end_changes().len(), docs.end_changes().len()), (1, 0), "what goes on is one change");
+        let mut step = |again| {
+            assert!(docs.step(&key, again));
+            (docs.open[0].bytes(), docs.open[0].changed())
+        };
+        assert_eq!(step(false), (data(3), false), "as saved");
+        assert_eq!(step(false), (data(2), true));
+        assert_eq!(step(false), (data(1), true), "the mod has another");
+        assert_eq!((step(true), step(true), step(true)), ((data(2), true), (data(3), false), (data(5), true)));
+        assert!(!docs.step(&key, true));
+        docs.step(&key, false);
+        docs.forget_undone();
+        assert!(!docs.step(&key, true));
     }
 
     #[test]

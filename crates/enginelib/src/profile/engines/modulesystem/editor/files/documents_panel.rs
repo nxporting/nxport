@@ -413,6 +413,10 @@ fn messages(ui: &Ui, key: &Key, m: &mut Msbt, search: &mut String, shown: &mut O
         ui.text_disabled("Click a message to edit it.");
         return false;
     };
+    // As it is now, where it changed otherwise.
+    if let (None, false, Some(now)) = (&error, ui.is_any_item_active(), m.message(*index)) {
+        *text = msbt::to_edit(&now);
+    }
     let mut changed = false;
     let room = ui.content_region_avail();
     if ui.input_text_multiline("##message", text, [room[0], room[1] - ui.text_line_height_with_spacing()]).build() {

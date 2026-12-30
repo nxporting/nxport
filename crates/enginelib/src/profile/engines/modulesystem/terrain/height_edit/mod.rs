@@ -475,25 +475,28 @@ impl<K: Kind> TileEdit<K> {
     }
 
     /// Puts back what `undo` overwrote, in the tiles that are loaded now and in the others for when they are; `refresh_tiles`
-    /// makes what is derived again.
-    pub fn restore(&mut self, undo: &TileUndo<K::Texel>) -> Result<(), String> {
+    /// makes what is derived again. Returns what this overwrote.
+    pub fn restore(&mut self, undo: &TileUndo<K::Texel>) -> Result<TileUndo<K::Texel>, String> {
         self.edits += 1;
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let tree = TileTree::current();
+        let mut overwritten = TileUndo::default();
         let field = crate::profile::libs::phive::static_compound::field();
         for (place, was) in &undo.tiles {
             let Some(edited) = self.tiles.get_mut(place) else { continue };
-            was.iter().for_each(|(&i, &texel)| edited.texels[i] = texel);
+            let now = was.iter().map(|(&i, &texel)| (i, std::mem::replace(&mut edited.texels[i], texel))).collect();
+            overwritten.tiles.insert(place.clone(), now);
             edited.tell_apart();
-            let Some(tile) = edited.loaded::<K>(&tree, place).filter(|_| Some(&place.0) == field.as_ref()) else { continue };
+            let Some(tree) = &tree else { continue };
+            let Some(tile) = edited.loaded::<K>(tree, place).filter(|_| Some(&place.0) == field.as_ref()) else { continue };
             let view = tile.resource.view(0).ok_or("a tile has no view")?;
-            write_texels(&tree, &tile, &view, was.iter().map(|(&i, &t)| (i, t)));
+            write_texels(tree, &tile, &view, was.iter().map(|(&i, &t)| (i, t)));
         }
-        Ok(())
+        Ok(overwritten)
     }
 
     /// Makes what the game derives from the texels of the tiles `undo` holds again, where they are loaded.
     pub fn refresh_tiles(&mut self, undo: &TileUndo<K::Texel>) -> Result<(), String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let Some(tree) = TileTree::current() else { return Ok(()) };
         let field = crate::profile::libs::phive::static_compound::field();
         let tiles: Vec<Tile> =
             undo.tiles.keys().filter(|p| Some(&p.0) == field.as_ref()).filter_map(|p| self.tiles.get(p)?.loaded::<K>(&tree, p)).collect();

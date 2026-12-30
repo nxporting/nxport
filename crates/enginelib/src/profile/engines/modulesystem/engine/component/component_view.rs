@@ -104,29 +104,14 @@ pub struct Change {
     pub after: Value,
 }
 
-/// Changes made, the last last.
-static HISTORY: Mutex<Vec<Change>> = Mutex::new(Vec::new());
-
-/// Sets a field of a component of `actor`, through the component's own calls; kept for undo.
-pub fn set(actor: u64, component: &str, field: &str, to: Value) -> Result<(), String> {
+/// Sets a field of a component of `actor`, through the component's own calls. Returns the change.
+pub fn set(actor: u64, component: &str, field: &str, to: Value) -> Result<Change, String> {
     let (viewer, view) = viewers().find_map(|v| Some((v, (v.view)(actor).filter(|w| w.component == component)?))).ok_or("it has no such component")?;
     let f = view.fields.iter().find(|f| f.name == field).ok_or("the component has no such field")?;
     f.edit.clone()?;
     (viewer.set)(actor, field, &to)?;
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    HISTORY.lock().unwrap().push(Change { actor, component: view.component, field: field.to_string(), before: f.value.clone(), after: to });
-    Ok(())
-}
-
-/// Undoes the last change: the field back to its value before, through the same calls.
-pub fn undo() -> Result<Change, String> {
-    let c = HISTORY.lock().unwrap().pop().ok_or("nothing to undo")?;
-    if let Err(e) = set(c.actor, c.component, &c.field, c.before.clone()) {
-        HISTORY.lock().unwrap().push(c);
-        return Err(e);
-    }
-    HISTORY.lock().unwrap().pop();
-    Ok(c)
+    Ok(Change { actor, component: view.component, field: field.to_string(), before: f.value.clone(), after: to })
 }
 
 /// How many changes of fields were made.

@@ -46,11 +46,11 @@ pub(super) fn menus(ui: &Ui, st: &mut State) {
         }
     });
     ui.menu("Edit", || {
-        if ui.menu_item_enabled_selected_with_shortcut("Undo", undo, false, st.document.can_undo()) {
-            st.document.undo();
+        if ui.menu_item_enabled_selected_with_shortcut("Undo", undo, false, st.history.can_undo()) {
+            st.undo();
         }
-        if ui.menu_item_enabled_selected_with_shortcut("Redo", redo, false, st.document.can_redo()) {
-            st.document.redo();
+        if ui.menu_item_enabled_selected_with_shortcut("Redo", redo, false, st.history.can_redo()) {
+            st.redo();
         }
     });
 }

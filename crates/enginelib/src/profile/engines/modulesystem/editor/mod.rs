@@ -25,6 +25,8 @@ mod actor_panel;
 pub mod changes;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
+/// The changes of all kinds, in order.
+mod undo;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod gizmo;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]

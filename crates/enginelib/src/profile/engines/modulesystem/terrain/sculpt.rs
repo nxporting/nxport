@@ -79,16 +79,17 @@ pub struct Output {
     /// While painting: the ground's texel under the cursor, and the materials used in its tile.
     pub texel: Option<[u8; 4]>,
     pub nearby: Arc<Vec<u8>>,
-    /// The tiles edited, the strokes that can be undone, and what went wrong.
+    /// The tiles edited, and what went wrong.
     pub tiles: usize,
-    pub strokes: usize,
     pub status: String,
 }
 
 static INPUT: Mutex<Option<Input>> = Mutex::new(None);
 static OUTPUT: Mutex<Option<Output>> = Mutex::new(None);
-/// Undo requests made, and answered.
-static UNDOS: AtomicUsize = AtomicUsize::new(0);
+/// What is asked of the strokes, in order.
+static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
+/// Strokes made since `take_made`.
+static MADE: AtomicUsize = AtomicUsize::new(0);
 /// Changes made (strokes and undos), the count when staged and when that was saved.
 static CHANGES: AtomicUsize = AtomicUsize::new(0);
 static STAGED: AtomicUsize = AtomicUsize::new(0);
@@ -102,9 +103,22 @@ pub fn output() -> Output {
     OUTPUT.lock().unwrap().clone().unwrap_or_default()
 }
 
-/// Asks for the last stroke to be undone.
-pub fn undo() {
-    UNDOS.fetch_add(1, Ordering::Relaxed);
+pub enum Ask {
+    /// The last stroke taken back.
+    Undo,
+    /// The last one taken back made again.
+    Redo,
+    /// Those taken back are not made again.
+    ForgetUndone,
+}
+
+pub fn ask(what: Ask) {
+    ASKED.lock().unwrap().push(what);
+}
+
+/// How many strokes were made since the last call.
+pub fn take_made() -> usize {
+    MADE.swap(0, Ordering::Relaxed)
 }
 
 /// Whether a change is not in the mod yet.
@@ -163,10 +177,11 @@ pub struct Game {
     pub paint: MaterialEdit,
     collision: GroundCollision,
     stroke: Option<Stroke>,
+    /// What each stroke overwrote, and what taking each back did.
     done: Vec<Overwritten>,
+    undone: Vec<Overwritten>,
     /// The tile `nearby` is of (its depth and cell), and the changes there were then.
     nearby_of: Option<((u32, u32), usize)>,
-    undos_answered: usize,
     was_on: bool,
 }
 
@@ -351,8 +366,23 @@ fn end_stroke(g: &mut Game) -> Result<(), String> {
         g.edit.refresh_tiles(undo)?;
     }
     g.done.push(stroke.undo);
+    g.undone.clear();
+    MADE.fetch_add(1, Ordering::Relaxed);
     CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(())
+}
+
+/// Puts back what `was` overwrote. Returns what that overwrote.
+fn put_back(g: &mut Game, was: &Overwritten) -> Result<Overwritten, String> {
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+    Ok(match was {
+        Overwritten::Heights(was) => {
+            let now = g.edit.restore(was)?;
+            g.edit.refresh_tiles(was)?;
+            Overwritten::Heights(now)
+        }
+        Overwritten::Ground(was) => Overwritten::Ground(g.paint.restore(was)?),
+    })
 }
 
 /// What the sculpting does between two frames, on the game's main thread.
@@ -363,6 +393,22 @@ pub fn step() {
     let mut out = output();
     out.status.clear();
     let mut run = || -> Result<(), String> {
+        // Once no stroke is under way.
+        for ask in if g.stroke.is_none() { std::mem::take(&mut *ASKED.lock().unwrap()) } else { Vec::new() } {
+            match ask {
+                Ask::Undo => {
+                    let Some(was) = g.done.pop() else { continue };
+                    let now = put_back(g, &was)?;
+                    g.undone.push(now);
+                }
+                Ask::Redo => {
+                    let Some(was) = g.undone.pop() else { continue };
+                    let now = put_back(g, &was)?;
+                    g.done.push(now);
+                }
+                Ask::ForgetUndone => g.undone.clear(),
+            }
+        }
         let tree = TileTree::current();
         if let Some(tree) = &tree {
             g.edit.keep(tree)?;
@@ -376,28 +422,12 @@ pub fn step() {
             if g.was_on {
                 g.was_on = false;
                 end_stroke(g)?;
-                out = Output { tiles: out.tiles, strokes: g.done.len(), ..Default::default() };
+                out = Output { tiles: out.tiles, ..Default::default() };
             }
             return Ok(());
         }
         g.was_on = true;
         let tree = tree.ok_or("No terrain is loaded.")?;
-        // An undo asked for while no stroke is under way.
-        let asked = UNDOS.load(Ordering::Relaxed);
-        if asked != g.undos_answered {
-            let count = asked - std::mem::replace(&mut g.undos_answered, asked);
-            for _ in 0..if g.stroke.is_none() { count } else { 0 } {
-                let Some(undo) = g.done.pop() else { break };
-                match &undo {
-                    Overwritten::Heights(undo) => {
-                        g.edit.restore(undo)?;
-                        g.edit.refresh_tiles(undo)?;
-                    }
-                    Overwritten::Ground(undo) => g.paint.restore(undo)?,
-                }
-                CHANGES.fetch_add(1, Ordering::Relaxed);
-            }
-        }
         let heights = Heights::new(&tree).ok_or("the terrain's height range could not be read")?;
         if let Some((eye, way)) = input.ray {
             let far = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
@@ -460,6 +490,5 @@ pub fn step() {
     let ran = run();
     out.status = ran.err().or_else(|| g.collision.problem().map(str::to_string)).unwrap_or_default();
     out.tiles = g.edit.tiles().map(|t| t.0).chain(g.paint.tiles().map(|t| t.0)).collect::<std::collections::BTreeSet<_>>().len();
-    out.strokes = g.done.len();
     publish(out);
 }

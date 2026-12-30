@@ -43,8 +43,14 @@ pub fn active() -> bool {
     panel().on
 }
 
-/// The Terrain window. True where Save to mod was pressed.
-pub fn draw(ui: &Ui) -> bool {
+/// What the Terrain window asks of the editor.
+pub enum Ask {
+    Save,
+    Undo,
+}
+
+/// The Terrain window. `can_undo`: something was changed in the editor.
+pub fn draw(ui: &Ui, can_undo: bool) -> Option<Ask> {
     let mut p = panel();
     let out = sculpt::output();
     ui.checkbox("Edit terrain", &mut p.on);
@@ -81,15 +87,12 @@ pub fn draw(ui: &Ui) -> bool {
     }
     ui.separator();
     ui.text(format!("Tiles edited: {}", out.tiles));
-    let save = {
+    let asked = {
         ui.same_line();
-        let save = ui.button("Save to mod");
+        let save = ui.button("Save to mod").then_some(Ask::Save);
         ui.same_line();
-        let _off = ui.begin_disabled_with_cond(out.strokes == 0);
-        if ui.button("Undo") {
-            sculpt::undo();
-        }
-        save
+        let _off = ui.begin_disabled_with_cond(!can_undo);
+        ui.button("Undo").then_some(Ask::Undo).or(save)
     };
     if !out.status.is_empty() {
         ui.text_wrapped(&out.status);
@@ -100,7 +103,7 @@ pub fn draw(ui: &Ui) -> bool {
         "Left drag sculpts; Shift is the opposite brush; Ctrl flattens to the height under the press."
     });
     ui.text_disabled("The ground's collision follows when a stroke ends.");
-    save
+    asked
 }
 
 const BRUSHES: [(&str, Brush); 4] = [("Raise", Brush::Raise), ("Lower", Brush::Lower), ("Smooth", Brush::Smooth), ("Flatten", Brush::Flatten)];
