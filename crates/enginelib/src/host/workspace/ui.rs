@@ -192,13 +192,13 @@ fn style_editor(ui: &Ui) {
     ui.window("Style editor").opened(&mut open).build(|| {
         if ui.button("Keep this style") {
             // SAFETY: the current context's style, on its thread.
-            if let Err(e) = crate::host::ui_theme::save(unsafe { &*imgui::sys::igGetStyle() }) {
+            if let Err(e) = crate::host::ui::theme::save(unsafe { &*imgui::sys::igGetStyle() }) {
                 eprintln!("[!] Style editor: not saved: {e}");
             }
         }
         ui.same_line();
         if ui.button("Use the default at the next start") {
-            crate::host::ui_theme::forget();
+            crate::host::ui::theme::forget();
         }
         ui.separator();
         ui.show_default_style_editor();

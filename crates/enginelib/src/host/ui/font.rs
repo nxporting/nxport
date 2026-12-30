@@ -30,5 +30,5 @@ pub fn load(ctx: &mut imgui::Context, paths: &[&str], points: f32) {
     }
     ctx.font_atlas().add_font(&sources);
     ctx.style_mut().set_font_size_base(points);
-    crate::host::ui_theme::apply(ctx);
+    crate::host::ui::theme::apply(ctx);
 }

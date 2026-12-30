@@ -1,13 +1,13 @@
 // The window on Windows, through SDL3: the process main thread creates it and runs SDL's event loop, the Vulkan backend
 // presents into its HWND from the thread that submits the game's frames (vulkan/window.rs), and the guest runs on its
-// own threads (lib.rs), as on macOS (host/display.rs).
+// own threads (lib.rs), as on macOS (host/display/mac.rs).
 //
 // The event loop also does what AppKit and the 250 Hz controller timer do there: keys go to host/input as macOS
 // virtual key codes (the bindings in controls.cfg are those codes on every host), the left mouse button is the touch
-// screen, game controllers are read every 4 ms and given the game's rumble (host/rumble_sdl.rs), and the title shows
+// screen, game controllers are read every 4 ms and given the game's rumble (host/rumble/sdl.rs), and the title shows
 // the presented frame rate. F11 or Alt+Enter toggles full screen (borderless, at the desktop's resolution), F9 asks for a
 // frame capture. Guest threads never call SDL. The window's menu bar holds the switches of the macOS app menu that apply
-// here (the menu module below).
+// here (host/menu/win.rs).
 //
 // Set --headless to skip the window entirely.
 
@@ -21,6 +21,7 @@ use sdl3::mouse::MouseButton;
 use sdl3::video::FullscreenType;
 
 use crate::host::input::{self, PadElem};
+use crate::host::menu::win as menu;
 use crate::host::rumble::Rumbler;
 
 static WINDOW_UP: AtomicBool = AtomicBool::new(false);
@@ -127,7 +128,7 @@ pub fn run_main_thread() -> ! {
     let mut pump = sdl.event_pump().unwrap_or_else(|e| fail("SDL events", &e));
     let mut host = Host { window, gamepads, pads: Vec::new(), windowed_size: (w as u32, h as u32), mouse: sdl.mouse(), mouse_held: false, capture_base: None, text: video.text_input(), steering: false };
     if s.display.editor_viewports {
-        crate::host::viewports_sdl::install_main(video.clone(), &host.window);
+        crate::host::ui::viewports_sdl::install_main(video.clone(), &host.window);
     }
     host.hold_mouse(input::mouse_look_on());
     // Mouse look can be switched in the menu: the window takes or gives back the mouse when it is.
@@ -150,7 +151,7 @@ pub fn run_main_thread() -> ! {
             host.event(e);
         }
         host.poll_controllers();
-        crate::host::viewports_sdl::pump(&host.window);
+        crate::host::ui::viewports_sdl::pump(&host.window);
         if input::mouse_look_on() != mouse_look {
             mouse_look = !mouse_look;
             host.hold_mouse(mouse_look);
@@ -172,7 +173,7 @@ pub fn run_main_thread() -> ! {
             // And its scale setting, which can also change while the window stays.
             set_window_scale(host.window.display_scale());
             if s.display.editor_viewports {
-                crate::host::viewports_sdl::refresh_monitors(&video);
+                crate::host::ui::viewports_sdl::refresh_monitors(&video);
             }
         }
         // Debug: --debug-close-after=N closes the window after N seconds, as its close button does.
@@ -201,17 +202,17 @@ fn quit() -> ! {
 
 impl Host {
     fn event(&mut self, e: Event) {
-        // The workspace's windows outside the game window (host/viewports_sdl.rs): their window events are theirs alone (the
+        // The workspace's windows outside the game window (host/ui/viewports_sdl.rs): their window events are theirs alone (the
         // close button is Dear ImGui's to answer; a window already closed may still report), the rest of their events are the
         // workspace's, as the game window's while it has focus, and nothing otherwise.
         if let Event::Window { window_id, ref win_event, .. } = e {
             if window_id != self.window.id() {
                 if matches!(win_event, WindowEvent::CloseRequested) {
-                    crate::host::viewports_sdl::close_requested(window_id);
+                    crate::host::ui::viewports_sdl::close_requested(window_id);
                 }
                 return;
             }
-        } else if e.get_window_id().is_some_and(|id| id != self.window.id() && crate::host::viewports_sdl::owns(id)) {
+        } else if e.get_window_id().is_some_and(|id| id != self.window.id() && crate::host::ui::viewports_sdl::owns(id)) {
             let f7 = matches!(e, Event::KeyDown { scancode: Some(Scancode::F7), repeat: false, .. });
             if !f7 && !crate::host::workspace::is_active() {
                 return;
@@ -426,7 +427,7 @@ impl Host {
             let (w, h) = self.window.size();
             return InputEvent::MousePos(x / w.max(1) as f32, y / h.max(1) as f32);
         }
-        let (ox, oy) = if window_id == self.window.id() { self.window.position() } else { crate::host::viewports_sdl::position_px(window_id).unwrap_or((0, 0)) };
+        let (ox, oy) = if window_id == self.window.id() { self.window.position() } else { crate::host::ui::viewports_sdl::position_px(window_id).unwrap_or((0, 0)) };
         let k = window_scale() as f32;
         InputEvent::MouseScreen((ox as f32 + x) / k, (oy as f32 + y) / k)
     }
@@ -496,7 +497,7 @@ impl Host {
                 true
             }
             Event::MouseWheel { x, y, .. } => {
-                // Dear ImGui's horizontal sense is SDL's reversed (as host/ui_sdl.rs).
+                // Dear ImGui's horizontal sense is SDL's reversed (as host/ui/sdl.rs).
                 push_input(InputEvent::MouseWheel(-x, y));
                 true
             }
@@ -607,9 +608,6 @@ impl Host {
         }
     }
 }
-
-#[path = "menu_win.rs"]
-mod menu;
 
 /// SDL reports the sticks' raw positions, which rest a few percent off centre; GameController removes that before
 /// macOS sees the values. A radial dead zone does the same here, rescaled so the stick still reaches 1 at its edge.

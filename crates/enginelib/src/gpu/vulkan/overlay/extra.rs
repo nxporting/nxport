@@ -1,4 +1,4 @@
-// The workspace's windows outside the game window, on Vulkan (host/workspace/viewports.rs, host/viewports_sdl.rs): each has a
+// The workspace's windows outside the game window, on Vulkan (host/workspace/viewports.rs, host/ui/viewports_sdl.rs): each has a
 // swapchain on its own HWND, and the overlay's pipeline and textures draw its Dear ImGui viewport into the image on a
 // background colour. Nothing here waits: a window whose image or slot is not free is skipped for the frame, so a window
 // that is slow to show or covered never holds back the game's present (window.rs).

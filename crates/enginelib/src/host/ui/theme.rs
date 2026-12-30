@@ -1,9 +1,9 @@
-// The look of the Dear ImGui windows: the built-in style (ui_style.txt), then the one the user kept in the style editor.
+// The look of the Dear ImGui windows: the built-in style (style.txt), then the one the user kept in the style editor.
 
 use dear_imgui_rs::{sys, Context};
 
 /// The built-in style (the same format the style editor keeps).
-const DEFAULT: &str = include_str!("ui_style.txt");
+const DEFAULT: &str = include_str!("style.txt");
 
 pub fn apply(ctx: &mut Context) {
     use dear_imgui_rs::internal::RawWrapper;
@@ -17,7 +17,7 @@ pub fn apply(ctx: &mut Context) {
 
 /// The style the user made in the style editor (View > Style editor), over the defaults above.
 fn file() -> Option<std::path::PathBuf> {
-    Some(crate::config::support_dir()?.join("ui_style.txt"))
+    Some(crate::config::support_dir()?.join("style.txt"))
 }
 
 /// The style's sizes a file keeps (pairs are two numbers), by their Dear ImGui names.

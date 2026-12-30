@@ -189,7 +189,7 @@ pub struct Surfaces {
 }
 
 /// The extension that makes surfaces on the host's windows (vulkan/window.rs): on the CAMetalLayer of Apple hosts, on the
-/// HWND of Windows (host/display_sdl.rs).
+/// HWND of Windows (host/display/sdl.rs).
 #[cfg(target_vendor = "apple")]
 const PLATFORM_SURFACE: &CStr = ash::ext::metal_surface::NAME;
 #[cfg(windows)]

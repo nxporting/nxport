@@ -265,7 +265,7 @@ pub fn run(layers: Vec<settings::SettingsPatch>) -> Result<(), Box<dyn std::erro
     // The engine has no main-thread special cases: stack bounds come from the current pthread,
     // guest TLS is per-thread, and the nn::os thread object is thread-local.
     // iOS: the executor runs from the guest's first submit; the window's layer is attached once UIKit has created it
-    // (host/display_ios.rs). macOS creates its window before the guest submits anything.
+    // (host/display/ios.rs). macOS creates its window before the guest submits anything.
     #[cfg(target_os = "ios")]
     if !host::display::headless() {
         crate::gpu::metal::init(
@@ -634,7 +634,7 @@ fn resolve_settings(layers: Vec<settings::SettingsPatch>) -> settings::Settings 
     use settings::profiles::{self, PLATFORM};
     #[cfg(target_os = "ios")]
     let (platform_env, user) = {
-        let (env, user) = host::ios_env::setup();
+        let (env, user) = host::display::ios_env::setup();
         (Some(env), user)
     };
     #[cfg(not(target_os = "ios"))]
@@ -1235,7 +1235,7 @@ pub fn run(_layers: Vec<settings::SettingsPatch>) -> Result<(), Box<dyn std::err
 /// Runs a game whose code is lifted: resolves the settings as the native run does, loads and
 /// patches the game, then runs its entry chain in the guest library `files.guest_library` (nxport-builder lift-game and
 /// compile-guest, with the same settings: the code was lifted as these patch it). The main thread then runs the window
-/// (host/display_sdl.rs) and never returns; with --headless it returns when nnMain does.
+/// (host/display/sdl.rs) and never returns; with --headless it returns when nnMain does.
 #[cfg(all(nx_runtime, not(nx_native)))]
 pub fn run(layers: Vec<settings::SettingsPatch>) -> Result<(), Box<dyn std::error::Error>> {
     let s = with_game_files(layers)?;

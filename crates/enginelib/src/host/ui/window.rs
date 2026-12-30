@@ -495,5 +495,5 @@ fn load_font(ctx: &mut imgui::Context, points: f32) {
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
     ];
-    crate::host::ui_font::load(ctx, &paths, points);
+    crate::host::ui::font::load(ctx, &paths, points);
 }

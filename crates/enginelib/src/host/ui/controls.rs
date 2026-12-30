@@ -3,7 +3,7 @@
 // (in the window, outside the buttons) or controller button / stick direction; Esc cancels, Delete clears. Changes apply
 // and save immediately (host/input/bindings.rs owns the bindings and the file).
 //
-// The mouse, as on Windows (host/display_sdl.rs): with mouse look (Input menu) the window holds it (hidden, its movement
+// The mouse, as on Windows (host/display/sdl.rs): with mouse look (Input menu) the window holds it (hidden, its movement
 // turns the camera, its buttons are keys controls.cfg can bind); F8 frees it, and a freed mouse is the touch screen (left
 // button), so menus drawn for touch take its clicks; F8 holds it again. With direct mouse access the game reads the mouse
 // itself. Keys also reach nn::hid's keyboard state (direct keyboard access) by their USB usage.
@@ -260,7 +260,7 @@ impl GameView {
     }
 
     /// Where the game's picture is in the view: its corner, width and height. While the workspace shows the game in its
-    /// Game window, what is drawn fills the view (host/display.rs content_size_changed).
+    /// Game window, what is drawn fills the view (host/display/mac.rs content_size_changed).
     fn picture(&self) -> Option<(f64, f64, f64, f64)> {
         let b = self.bounds();
         if b.size.width <= 0.0 || b.size.height <= 0.0 {

@@ -183,7 +183,7 @@ mod render_impl {
                     "/System/Library/Fonts/SFNS.ttf",
                     "/System/Library/Fonts/Helvetica.ttc",
                 ];
-                crate::host::ui_font::load(&mut ctx, &font_paths, 14.0);
+                crate::host::ui::font::load(&mut ctx, &font_paths, 14.0);
 
                 let renderer = match Renderer::new(device, &mut ctx, MTLPixelFormat::BGRA8Unorm) {
                     Ok(r) => r,
@@ -195,13 +195,13 @@ mod render_impl {
                         return;
                     }
                 };
-                crate::host::node_canvas::register(&ctx);
+                crate::host::ui::node_canvas::register(&ctx);
                 *lock = Some(OverlayState { ctx, renderer, viewports });
             }
 
             let Some(state) = lock.as_mut() else { return };
 
-            // The workspace's canvas is the window in pixels (host/display.rs content_size_changed): Dear ImGui lays out
+            // The workspace's canvas is the window in pixels (host/display/mac.rs content_size_changed): Dear ImGui lays out
             // in points and draws its fonts at the display's density. The overlays over the game's picture are drawn at
             // the picture's own resolution.
             let scale = if workspace { crate::host::display::window_scale() as f32 } else { 1.0 };
@@ -253,9 +253,9 @@ mod render_impl {
     }
 
     /// Drop this thread's overlay/Dear ImGui state, so another thread may create the single allowed context: the
-    /// startup-indicator thread hands the context off to the guest present thread this way (host/overlay.rs, present.rs).
+    /// startup-indicator thread hands the context off to the guest present thread this way (host/overlay/metal.rs, present.rs).
     pub fn drop_thread_state() {
-        crate::host::node_canvas::release();
+        crate::host::ui::node_canvas::release();
         OVERLAY_STATE.with(|st| {
             #[cfg(target_os = "macos")]
             if let Some(state) = st.borrow_mut().as_mut().filter(|s| s.viewports) {

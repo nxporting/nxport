@@ -95,7 +95,7 @@ define_class!(
             }
         }
 
-        // Every menu item (host/menu.rs) by its tag.
+        // Every menu item (host/menu/mod.rs) by its tag.
         #[unsafe(method(menuCommand:))]
         fn menu_command(&self, sender: &NSMenuItem) {
             let mtm = MainThreadMarker::from(self);
@@ -108,7 +108,7 @@ define_class!(
                 }
                 Err(crate::host::menu::Action::Size(h)) => set_window_height(mtm, h as f64),
                 Err(crate::host::menu::Action::Controls) | Err(crate::host::menu::Action::Bind(_)) => {
-                    crate::host::controls_ui::open(mtm)
+                    crate::host::ui::controls::open(mtm)
                 }
             }
         }
@@ -146,7 +146,7 @@ impl AppDelegate {
     }
 }
 
-/// Check marks, availability and the frame-rate limits' labels of a menu item (host/menu.rs) from the current values.
+/// Check marks, availability and the frame-rate limits' labels of a menu item (host/menu/mod.rs) from the current values.
 fn validate(item: &NSMenuItem) -> bool {
     use crate::host::menu::{self, id};
     if item.action() != Some(sel!(menuCommand:)) {
@@ -198,7 +198,7 @@ fn update_layer() {
     }
 }
 
-/// The menu bar: the menus every desktop host shares (host/menu.rs bar), each item sending menuCommand: with its id as
+/// The menu bar: the menus every desktop host shares (host/menu/mod.rs bar), each item sending menuCommand: with its id as
 /// the tag. What is the Mac's own: key equivalents, Controls as a window, and "Controls…" (⌘,) atop the app menu.
 fn install_menu(app: &NSApplication, mtm: MainThreadMarker) {
     use crate::host::menu::{self, id, Entry};
@@ -376,8 +376,8 @@ pub fn run_main_thread() -> ! {
         let _: () = msg_send![&layer, setBackgroundColor: black];
     }
 
-    // The content view takes keyboard input for the game (host/controls_ui.rs).
-    let view = crate::host::controls_ui::GameView::new(mtm, rect);
+    // The content view takes keyboard input for the game (host/ui/controls.rs).
+    let view = crate::host::ui::controls::GameView::new(mtm, rect);
     view.setWantsLayer(true);
     view.setLayer(Some(&layer));
     window.setContentView(Some(&view));
@@ -386,7 +386,7 @@ pub fn run_main_thread() -> ! {
     window.setAcceptsMouseMovedEvents(true);
     window.makeKeyAndOrderFront(None);
     app.activate();
-    crate::host::controls_ui::install(mtm, Some(&window));
+    crate::host::ui::controls::install(mtm, Some(&window));
     if crate::settings::get().display.editor_viewports && crate::settings::get().graphics.gpu != crate::settings::GpuBackend::Vulkan {
         crate::host::ui::viewports::install_main(mtm, &window);
     }

@@ -1,5 +1,5 @@
 // Window output: each presented texture is blitted into an image of a swapchain on the display's CAMetalLayer
-// (host/display.rs) or HWND (host/display_sdl.rs), cropped to what the game presents and flipped for NVN's lower-left
+// (host/display/mac.rs) or HWND (host/display/sdl.rs), cropped to what the game presents and flipped for NVN's lower-left
 // window origin.
 //
 // On macOS the drawable takes the game's shape and the layer fits it into the window. A Win32 surface is the window's
@@ -261,7 +261,7 @@ impl Window {
             }
             None => (0, 0, full_w, full_h),
         };
-        // That area's shape for a game that renders at it (macOS: host/display.rs follow_window_shape).
+        // That area's shape for a game that renders at it (macOS: host/display/mac.rs follow_window_shape).
         #[cfg(not(target_os = "macos"))]
         crate::host::live::screen_shape(aw as f64 / ah as f64);
         // The picture's place in the image: all of it on macOS (the drawable has the picture's shape), else the largest

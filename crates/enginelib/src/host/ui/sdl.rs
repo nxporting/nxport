@@ -25,7 +25,7 @@ pub const CLEAR: sdl3::pixels::Color = sdl3::pixels::Color::RGB(23, 23, 26);
 
 fn load_font(ctx: &mut imgui::Context, points: f32) {
     let paths = ["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"];
-    crate::host::ui_font::load(ctx, &paths, points);
+    crate::host::ui::font::load(ctx, &paths, points);
 }
 
 pub fn new_context() -> imgui::Context {

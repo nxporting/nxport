@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 #[path = "audio_queue.rs"]
 mod device;
 #[cfg(not(target_vendor = "apple"))]
-#[path = "audio_sdl.rs"]
+#[path = "sdl.rs"]
 mod device;
 
 const RATE: u32 = 48000;

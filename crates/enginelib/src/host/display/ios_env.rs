@@ -159,7 +159,7 @@ fn preferences() -> crate::settings::SettingsPatch {
         prefs.system.handheld =
             Some(!ns_string(val).is_some_and(|m| m.eq_ignore_ascii_case("docked")));
 
-        // The switches the desktop menus have (host/menu.rs), as the settings they start from: only those the user
+        // The switches the desktop menus have (host/menu/mod.rs), as the settings they start from: only those the user
         // set in the Settings app; the others keep what the app was built with (its settings.toml).
         let set = |key: &str| {
             let k = objc2_foundation::NSString::from_str(key);
@@ -174,7 +174,7 @@ fn preferences() -> crate::settings::SettingsPatch {
             })
         };
         if let Some(fps) = number("frame_limit") {
-            // 30: the console's own timing (the menus' Frame Rate Limit, host/menu.rs).
+            // 30: the console's own timing (the menus' Frame Rate Limit, host/menu/mod.rs).
             if fps == 30 {
                 prefs.system.fps = Some(crate::settings::FpsMode::Stock30);
             } else {

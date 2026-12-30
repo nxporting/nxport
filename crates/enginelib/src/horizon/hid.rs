@@ -329,7 +329,7 @@ pub(crate) unsafe extern "C" fn send_vibration_value(
     handle: *const u32,
     val: *const [f32; 4],
 ) -> i32 {
-    // nn::hid::VibrationValue: amplitudeLow, frequencyLow, amplitudeHigh, frequencyHigh (host/rumble.rs plays it).
+    // nn::hid::VibrationValue: amplitudeLow, frequencyLow, amplitudeHigh, frequencyHigh (host/rumble/core_haptics.rs plays it).
     if !handle.is_null() && !val.is_null() {
         send_vibration(*handle, std::ptr::read_unaligned(val));
     }

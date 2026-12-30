@@ -1,5 +1,5 @@
 // The game window's menus, the same on every desktop host: what each item is, whether it is checked or available, and
-// what choosing it does. The hosts draw them (host/menu_win.rs with Win32, host/display.rs with AppKit) and add what is
+// what choosing it does. The hosts draw them (host/menu/win.rs with Win32, host/display/mac.rs with AppKit) and add what is
 // their platform's own (the Mac's app and Window menus, Windows' File > Exit). The menus are by task:
 //
 //   nxport / File  quitting (the Mac adds About, Controls…, Hide)
@@ -12,6 +12,9 @@
 //   Help           the log and the game's folders
 //
 // Switches apply at once and are kept in the game's settings file (host/live.rs, config::remember).
+
+#[cfg(windows)]
+pub mod win;
 
 use crate::host::{input, live, overlay};
 use crate::settings::FpsMode;
@@ -102,8 +105,8 @@ pub const CHEATS: u16 = 1024;
 /// Room for the mods' ids.
 pub const MODS: u16 = 256;
 
-/// One entry of the menu bar, declared once here and drawn by each desktop host (host/display.rs with AppKit,
-/// host/menu_win.rs with Win32). What a host adds is its own: shortcuts by command id, and how Controls looks.
+/// One entry of the menu bar, declared once here and drawn by each desktop host (host/display/mac.rs with AppKit,
+/// host/menu/win.rs with Win32). What a host adds is its own: shortcuts by command id, and how Controls looks.
 pub enum Entry {
     /// A command: its label and id; `choice` when it is one of a group of values (Windows draws a radio mark; AppKit's
     /// check mark already shows the chosen one).
@@ -117,7 +120,7 @@ pub enum Entry {
     Note(String),
     Separator,
     Sub(String, Vec<Entry>),
-    /// The key and controller bindings: on macOS a window (host/controls_ui.rs), on Windows a submenu binding each input
+    /// The key and controller bindings: on macOS a window (host/ui/controls.rs), on Windows a submenu binding each input
     /// in turn. Followed by the command that resets them.
     Controls,
 }

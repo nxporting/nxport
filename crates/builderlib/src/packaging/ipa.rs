@@ -296,7 +296,7 @@ pub fn build(o: &Options, log: &dyn Fn(IpaBuildPhase)) -> Result<PathBuf, String
     write(&app.join("Info.plist"), &app_plist(&name, &bundle_id, icons))?;
     mkdir(&app.join("Settings.bundle/en.lproj"))?;
     write(&app.join("Settings.bundle/en.lproj/Root.strings"), "")?;
-    // The Settings app's page: the switches every game has, then the running game's own (host/ios_env.rs reads them).
+    // The Settings app's page: the switches every game has, then the running game's own (host/display/ios_env.rs reads them).
     let game_settings = if id.profile.is_some_and(|p| p.is_totk()) { include_str!("ipa_files/SettingsTotK.plist") } else { "" };
     let page = include_str!("ipa_files/Settings.plist").replace("<!-- game -->", game_settings.trim_start());
     write(&app.join("Settings.bundle/Root.plist"), &settings_page_defaults(&page, &s))?;
@@ -440,7 +440,7 @@ fn framework_plist(bundle_id: &str) -> String {
 }
 
 /// The Settings page with each choice's default set to what the app is built with. iOS keeps no value for a choice the
-/// player never changed, and the engine then takes the app's own setting (host/ios_env.rs), so a default that differs
+/// player never changed, and the engine then takes the app's own setting (host/display/ios_env.rs), so a default that differs
 /// would show one thing and do another.
 fn settings_page_defaults(page: &str, s: &settings::Settings) -> String {
     let flag = |on: bool| if on { "<true/>".to_string() } else { "<false/>".to_string() };

@@ -1,4 +1,4 @@
-// The performance overlay's numbers and window, shared by its renderers: Metal in host/overlay.rs, Vulkan in vulkan/overlay.rs.
+// The performance overlay's numbers and window, shared by its renderers: Metal in host/overlay/metal.rs, Vulkan in vulkan/overlay.rs.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

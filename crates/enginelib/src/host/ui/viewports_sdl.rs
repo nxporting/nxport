@@ -5,7 +5,7 @@
 // (gpu/vulkan/overlay/extra.rs), which holds a swapchain on it until it has let go (`set_gpu`).
 //
 // Platform space is the desktop's SDL coordinates in points: SDL's pixels divided by the game window's display scale, the
-// scale the workspace lays out in (host/display_sdl.rs window_scale). One scale serves every window.
+// scale the workspace lays out in (host/display/sdl.rs window_scale). One scale serves every window.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

@@ -1,7 +1,7 @@
 // Settings that change while the game runs: each starts from the resolved settings, the window's menu changes it, and
 // the change is kept in the game's own settings file (config::remember), a layer above the app's, so the next run
 // starts with it. The engine reads these here, not settings::get(), wherever it reads them per frame or per sample.
-// The switches are the desktop menus' (host/menu.rs); iOS sets some at launch.
+// The switches are the desktop menus' (host/menu/mod.rs); iOS sets some at launch.
 #![cfg_attr(target_os = "ios", allow(dead_code))]
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -317,7 +317,7 @@ fn apply_dynamic_aspect(on: bool) {
 static SHAPE_REPORTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The screen's shape (width / height of what the game is shown in), from every host as it presents or lays out: the
-/// macOS window (host/display.rs), the Vulkan window (vulkan/window.rs) and the iOS view (host/display_ios.rs). With
+/// macOS window (host/display/mac.rs), the Vulkan window (vulkan/window.rs) and the iOS view (host/display/ios.rs). With
 /// the dynamic aspect ratio on, a game that renders at the screen's shape follows it. Whether it was passed on.
 pub fn screen_shape(aspect: f64) -> bool {
     // One thread at a time: the present and the workspace's layout both report it.

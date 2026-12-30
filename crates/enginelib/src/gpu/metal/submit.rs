@@ -114,7 +114,7 @@ pub(super) fn wait_or_abort(cb: &ProtocolObject<dyn MTLCommandBuffer>, labels: &
 }
 
 /// iOS refuses GPU work from an app that is not active (the command buffer fails, which halts rendering for good):
-/// host/display_ios.rs sets this while the app is inactive, and submits and presents wait for it to clear, stalling the
+/// host/display/ios.rs sets this while the app is inactive, and submits and presents wait for it to clear, stalling the
 /// guest's presentation thread like a paused console.
 pub static SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

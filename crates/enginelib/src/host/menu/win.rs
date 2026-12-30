@@ -1,4 +1,4 @@
-// The game window's menu bar (Win32's: SDL has none), drawn from the menus every desktop host shares (host/menu.rs).
+// The game window's menu bar (Win32's: SDL has none), drawn from the menus every desktop host shares (host/menu/mod.rs).
 // Its commands reach the window procedure while SDL pumps messages, on the main thread: the procedure is wrapped to see
 // them, and what needs the SDL window is handed to the main loop (take_request). SDL swallows the Alt and F10 menu
 // activation, so game keys never open the menu.
@@ -177,7 +177,7 @@ fn command(cmd: u16) -> bool {
             REQUEST.store(h, Ordering::Relaxed);
             true
         }
-        // The next key, mouse button or controller button in the window sets it (host/display_sdl.rs).
+        // The next key, mouse button or controller button in the window sets it (host/display/sdl.rs).
         Err(menu::Action::Bind(i)) => {
             input::begin_capture(i);
             true

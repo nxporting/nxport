@@ -1,9 +1,9 @@
 // Player input: keyboard and game controllers mapped onto one Switch Npad (nn::hid::NpadFullKeyState).
 //
 // Every Switch input (buttons, +Control Pad, each stick direction) has one keyboard binding and one controller
-// binding; both are active at once. Bindings are edited in the Controls window (host/controls_ui.rs, Cmd-,) and saved to
+// binding; both are active at once. Bindings are edited in the Controls window (host/ui/controls.rs, Cmd-,) and saved to
 // ~/Library/Application Support/nxport/controls.cfg (--controls-file overrides the path). Windows reads the same file
-// from %APPDATA%\nxport\controls.cfg: keys are macOS virtual key codes there too (host/display_sdl.rs translates SDL's
+// from %APPDATA%\nxport\controls.cfg: keys are macOS virtual key codes there too (host/display/sdl.rs translates SDL's
 // scancodes into them), so a controls file means the same keys on both. Past them, codes 128 to 132 are the mouse's
 // buttons (MOUSE_KEYS: key=MouseLeft and so on in the file), pressed while mouse look holds the mouse.
 //
@@ -11,7 +11,7 @@
 // 250 Hz timer polls controllers), and guest threads must not call into Objective-C (they clobber thread-local state
 // libobjc relies on). The main thread therefore folds keyboard + controller state through the bindings into a finished
 // Npad state kept in atomics, which nn::hid::GetNpadStates (horizon/hid.rs) reads. On Windows SDL's event loop on the
-// main thread does the same (host/display_sdl.rs).
+// main thread does the same (host/display/sdl.rs).
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;

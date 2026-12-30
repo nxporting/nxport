@@ -1,7 +1,7 @@
 // Rumble on Windows: the game's HD Rumble values (nn::hid::SendVibrationValue[s], HLE'd in horizon/hid.rs) drive the
-// controllers' motors through SDL (host/display_sdl.rs polls controllers on the main thread).
+// controllers' motors through SDL (host/display/sdl.rs polls controllers on the main thread).
 //
-// As on macOS (host/rumble.rs), each Switch motor (handle 1 = left, 2 = right) becomes one intensity: the larger band
+// As on macOS (host/rumble/core_haptics.rs), each Switch motor (handle 1 = left, 2 = right) becomes one intensity: the larger band
 // amplitude, scaled by --rumble-scale. SDL controllers have a heavy low-frequency motor on the left and a light
 // high-frequency one on the right (Xbox, DualShock, DualSense; SDL emulates the pair on Switch controllers), so the Switch's
 // left motor drives the low-frequency one and its right motor the other, as Core Haptics' left and right handle

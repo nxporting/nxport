@@ -1,4 +1,4 @@
-// The output device where guest code is lifted (host/audio.rs): an SDL3 audio stream on the default playback device,
+// The output device where guest code is lifted (host/audio/mod.rs): an SDL3 audio stream on the default playback device,
 // whose callback asks for samples on SDL's audio thread and gets them from the ring. Only the audio subsystem is
 // initialised here; the window and input layer initialises its own subsystems on the same SDL instance.
 

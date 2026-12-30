@@ -1,5 +1,5 @@
 
-// The output device on macOS and iOS (host/audio.rs): an AudioQueue (AudioToolbox) whose callback refills its buffers
+// The output device on macOS and iOS (host/audio/mod.rs): an AudioQueue (AudioToolbox) whose callback refills its buffers
 // from the ring.
 
 use std::ffi::c_void;

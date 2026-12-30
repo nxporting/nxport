@@ -1,4 +1,4 @@
-// iOS presentation (host/display.rs is the macOS one; same interface): UIApplicationMain on the process main thread, one
+// iOS presentation (host/display/mac.rs is the macOS one; same interface): UIApplicationMain on the process main thread, one
 // full-screen landscape window whose root view hosts a CAMetalLayer, handed to gpu::metal like the macOS window's layer.
 // Game controllers are polled on the main thread at input::POLL_HZ (host/input/controllers.rs, GameController.framework).
 

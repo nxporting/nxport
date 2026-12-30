@@ -1,4 +1,4 @@
-// The overlays on Vulkan (host/overlay.rs: the performance window; the shader progress bar): Dear ImGui's draw data
+// The overlays on Vulkan (host/overlay/metal.rs: the performance window; the shader progress bar): Dear ImGui's draw data
 // drawn over the swapchain image, in the command buffer that blits the frame to it. Nothing here runs until one is shown.
 
 use std::cell::RefCell;
@@ -73,7 +73,7 @@ struct Overlay {
     ctx: imgui::Context,
     consumer: SynchronousRendererConsumer,
     gpu: Gpu,
-    /// The workspace's windows may leave the game window (host/workspace/viewports.rs, host/viewports_sdl.rs).
+    /// The workspace's windows may leave the game window (host/workspace/viewports.rs, host/ui/viewports_sdl.rs).
     #[cfg(windows)]
     viewports: bool,
     /// The windows outside the game window that have a swapchain, by viewport id.
@@ -98,7 +98,7 @@ thread_local! {
 /// ("cannot access a Thread Local Storage value during or after destruction"; Metal's is host::overlay).
 pub(super) fn drop_thread_state() {
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
-    crate::host::node_canvas::release();
+    crate::host::ui::node_canvas::release();
     let _ = STATE.try_with(|st| {
         let mut st = st.borrow_mut();
         // The windows outside the game window close with the context; their swapchains go with the process (the device is
@@ -106,7 +106,7 @@ pub(super) fn drop_thread_state() {
         #[cfg(windows)]
         if let Some(o) = st.as_mut().filter(|o| o.viewports) {
             crate::host::workspace::viewports::shutdown(&mut o.ctx);
-            o.extras.keys().for_each(|&id| crate::host::viewports_sdl::set_gpu(id, false));
+            o.extras.keys().for_each(|&id| crate::host::ui::viewports_sdl::set_gpu(id, false));
         }
         st.take()
     });
@@ -495,7 +495,7 @@ unsafe fn make(dev: &Dev, slots: usize, workspace: bool, gpu: Option<Gpu>) -> Re
     }
     #[cfg(not(windows))]
     let _ = workspace;
-    // Where the workspace's windows are: read and kept up by Dear ImGui (as host/overlay.rs on Metal).
+    // Where the workspace's windows are: read and kept up by Dear ImGui (as host/overlay/metal.rs on Metal).
     let layout = crate::config::support_dir().filter(|d| d.is_dir()).map(|d| d.join("editor_layout.ini"));
     #[cfg(windows)]
     let layout = if viewports { layout.map(|f| crate::host::workspace::viewports::layout_file(&f)) } else { layout };
@@ -507,7 +507,7 @@ unsafe fn make(dev: &Dev, slots: usize, workspace: bool, gpu: Option<Gpu>) -> Re
     let fonts = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf"];
     #[cfg(not(any(windows, target_vendor = "apple")))]
     let fonts = ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf"];
-    crate::host::ui_font::load(&mut ctx, &fonts, 14.0);
+    crate::host::ui::font::load(&mut ctx, &fonts, 14.0);
     ctx.set_renderer_name(Some("nxport-vulkan-overlay")).map_err(|e| e.to_string())?;
     let mut flags = ctx.io().backend_flags();
     flags.insert(BackendFlags::RENDERER_HAS_TEXTURES);
@@ -523,7 +523,7 @@ unsafe fn make(dev: &Dev, slots: usize, workspace: bool, gpu: Option<Gpu>) -> Re
         None => Gpu::new(dev, slots)?,
     };
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
-    crate::host::node_canvas::register(&ctx);
+    crate::host::ui::node_canvas::register(&ctx);
     Ok(Overlay {
         ctx,
         consumer,
@@ -556,7 +556,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         // with them when the workspace opens.
         #[cfg(windows)]
         let earlier = if st.as_ref().is_some_and(|o| !o.viewports) && wants_viewports(workspace) {
-            crate::host::node_canvas::release();
+            crate::host::ui::node_canvas::release();
             st.take().map(|o| o.gpu)
         } else {
             None
@@ -577,7 +577,7 @@ pub(super) unsafe fn record(dev: &Dev, cb: vk::CommandBuffer, image: vk::Image, 
         o.gpu.age_staging(dev);
         let (stats, times, count) = crate::host::overlay::snapshot();
         // The workspace's canvas is the window in pixels: Dear ImGui lays out in points and draws its fonts at the display's
-        // density (host/overlay.rs). The overlays over the game's picture are drawn in pixels.
+        // density (host/overlay/metal.rs). The overlays over the game's picture are drawn in pixels.
         let scale = if workspace { crate::host::display::window_scale() as f32 } else { 1.0 };
         let (w, h) = (extent.width as f32 / scale, extent.height as f32 / scale);
         let io = o.ctx.io_mut();
@@ -653,7 +653,7 @@ pub(super) unsafe fn present_extras(dev: &Dev) {
                 if let Some(mut e) = o.extras.remove(&id) {
                     e.destroy(dev);
                 }
-                crate::host::viewports_sdl::set_gpu(id, false);
+                crate::host::ui::viewports_sdl::set_gpu(id, false);
             }
         }
         for (surface, raw) in live {
@@ -662,12 +662,12 @@ pub(super) unsafe fn present_extras(dev: &Dev) {
                 continue;
             }
             if !o.extras.contains_key(&surface.id) {
-                let hwnd = crate::host::viewports_sdl::hwnd_of(&surface);
+                let hwnd = crate::host::ui::viewports_sdl::hwnd_of(&surface);
                 if hwnd == 0 {
                     continue;
                 }
                 let Some(e) = extra::Extra::new(dev, surface.clone(), hwnd) else { continue };
-                crate::host::viewports_sdl::set_gpu(surface.id, true);
+                crate::host::ui::viewports_sdl::set_gpu(surface.id, true);
                 o.extras.insert(surface.id, e);
             }
             if state.minimized || state.hidden {

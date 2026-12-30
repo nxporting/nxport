@@ -8,7 +8,7 @@ use dear_imgui_rs::{MouseButton, Ui};
 use dear_node_editor::{FlowDirection, LinkId, NodeEditorUiExt, NodeId, PinId, PinKind, StyleColor, StyleVar};
 
 use super::graph_layout::{self, Edge};
-use crate::host::node_canvas;
+use crate::host::ui::node_canvas;
 
 /// How a node is drawn.
 #[derive(Clone, Copy, PartialEq)]

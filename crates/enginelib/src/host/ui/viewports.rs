@@ -348,20 +348,20 @@ define_class!(
 
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, e: &NSEvent) {
-            crate::host::controls_ui::workspace_scroll(e);
+            crate::host::ui::controls::workspace_scroll(e);
         }
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, e: &NSEvent) {
-            crate::host::controls_ui::workspace_key_down(e);
+            crate::host::ui::controls::workspace_key_down(e);
         }
         #[unsafe(method(keyUp:))]
         fn key_up(&self, e: &NSEvent) {
-            crate::host::controls_ui::workspace_key(e, false);
+            crate::host::ui::controls::workspace_key(e, false);
         }
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, e: &NSEvent) {
-            crate::host::controls_ui::workspace_mods(e);
+            crate::host::ui::controls::workspace_mods(e);
         }
     }
 );

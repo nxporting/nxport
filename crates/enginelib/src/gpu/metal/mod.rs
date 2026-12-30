@@ -156,7 +156,7 @@ fragment float4 blit_fs(VOut in [[stage_in]], texture2d<float> t [[texture(0)]],
 
 
 
-/// Called once by host/display.rs after the window and layer exist.
+/// Called once by host/display/mac.rs after the window and layer exist.
 pub fn init(device: Device, layer: Option<Retained<CAMetalLayer>>) {
     crate::gpu::pipeline_list::fetch();
     pipeline_archive::preload(&device);
