@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap", "storage_union_limit", "image_buffer_compute", "image_buffer_fragment", "image_buffer_atomic", "image_buffer_components", "buffer_texture_unaligned", "image_buffer_bounds"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap", "storage_union_limit", "image_buffer_compute", "image_buffer_fragment", "image_buffer_atomic", "image_buffer_components", "buffer_texture_unaligned", "image_buffer_bounds", "virtual_unmapped"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -2053,6 +2053,54 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 let x = -0.95 + index as f32 * 0.5;
                 e.draw(p, &quad_uv(x, -0.5, x + 0.45, 0.5, 0.0, 1.0));
             }
+            e.end();
+            (t, vec![])
+        }
+        // Storage bindings of a virtual pool: its mapped half takes the writes, its unmapped half reads zero and drops them.
+        "virtual_unmapped" => {
+            const POINTS: i32 = 0;
+            const ORDER_PRIMITIVES: i32 = 0x2;
+            const VIRTUAL: i32 = 0x200;
+            const CPU_NO_ACCESS: i32 = 0x1;
+            const HALF: usize = 0x4000;
+            let (physical_offset, physical) = e.pool_alloc(HALF, HALF);
+            std::ptr::write_bytes(physical as *mut u8, 0, HALF);
+            let builder = e.alloc(0x100) as *mut nvn::NvnMemoryPoolBuilder;
+            nvn::hle_nvnMemoryPoolBuilderSetDefaults(builder);
+            nvn::hle_nvnMemoryPoolBuilderSetDevice(builder, e.device);
+            nvn::hle_nvnMemoryPoolBuilderSetStorage(builder, 0, 2 * HALF);
+            nvn::hle_nvnMemoryPoolBuilderSetFlags(builder, VIRTUAL | CPU_NO_ACCESS);
+            let virtual_pool = e.alloc(0x100) as *mut nvn::NvnMemoryPool;
+            assert!(nvn::hle_nvnMemoryPoolInitialize(virtual_pool, builder) != 0, "virtual pool");
+            let base = (*virtual_pool).memory as u64;
+            let request = e.alloc(0x40) as *mut nvn::NvnMappingRequest;
+            *request = nvn::NvnMappingRequest {
+                physical_pool: e.pool as *const nvn::NvnMemoryPool,
+                physical_offset: physical_offset as i64,
+                virtual_offset: 0,
+                size: HALF as u64,
+                storage_class: 0,
+            };
+            assert!(nvn::hle_nvnMemoryPoolMapVirtual(virtual_pool, 1, request) != 0, "map virtual");
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            let write_code = vec![mx::ald(0, attr(0), 4), mx::ald(4, attr(1), 4), mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64), mx::ldc(12, 0, mx::sb_desc(0, 1), mx::B64), mx::stg(4, 8, 0, mx::B32), mx::stg(5, 12, 0, mx::B32), mx::ast(POSITION, 0, 4), mx::exit()];
+            let writes = e.program(&mx::vertex(&write_code), &varying_fs());
+            let read_code = vec![mx::ald(0, attr(0), 4), mx::ldc(8, 0, mx::sb_desc(0, 0), mx::B64), mx::ldc(12, 0, mx::sb_desc(0, 1), mx::B64), mx::ldg(4, 8, 0, mx::B32), mx::ldg(5, 12, 0, mx::B32), mx::movf(6, 0.0), mx::movf(7, 1.0), mx::ast(POSITION, 0, 4), mx::ast(attr(0), 4, 4), mx::exit()];
+            let reads = e.program(&mx::vertex(&read_code), &varying_fs());
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 1.0, 1.0]);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 0, base, HALF);
+            cmd::hle_typed_cb_BindStorageBuffer(e.cmd, 0, 1, base + HALF as u64, HALF);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, writes, STAGES_VERTEX_FRAGMENT);
+            e.vertices(&[vtx(0.0, 0.0, 0.0, [0.5, 0.75, 0.0, 1.0])]);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 1);
+            cmd::hle_nvnCommandBufferDrawArrays(e.cmd, POINTS, 0, 1);
+            cmd::hle_nvnCommandBufferSetRasterizerDiscard(e.cmd, 0);
+            cmd::hle_typed_cb_Barrier(e.cmd, ORDER_PRIMITIVES);
+            e.draw(reads, &quad(-0.5, -0.5, 0.5, 0.5, 0.0, [0.0; 4]));
             e.end();
             (t, vec![])
         }

@@ -619,6 +619,39 @@ pub fn translate_virtual(addr: usize) -> usize {
     })
 }
 
+/// NVN_MEMORY_POOL_FLAGS_VIRTUAL_BIT.
+const POOL_VIRTUAL: i32 = 0x200;
+
+/// `[addr, addr + len)` lies in a virtual pool and no page of it is mapped: the GPU reads zero there and its writes go
+/// nowhere.
+pub fn virtual_hole(addr: usize, len: usize) -> bool {
+    thread_local! {
+        static HOLES: std::cell::RefCell<(u64, Vec<(usize, usize)>, Vec<(usize, usize)>)> = const { std::cell::RefCell::new((0, Vec::new(), Vec::new())) };
+    }
+    let gen = pools_gen();
+    HOLES.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.0 != gen {
+            let pools: Vec<(usize, usize)> = MEMORY_POOLS
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, p)| p.flags & POOL_VIRTUAL != 0)
+                .map(|(k, _)| (k.0, k.0 + k.1 .0))
+                .collect();
+            let mut maps: Vec<(usize, usize)> = VIRTUAL_MAPS.lock().unwrap().iter().map(|&(v, s, _)| (v, v + s)).collect();
+            maps.sort_unstable();
+            *h = (gen, pools, maps);
+        }
+        let end = addr + len.max(1);
+        if !h.1.iter().any(|&(s, e)| addr >= s && end <= e) {
+            return false;
+        }
+        let i = h.2.partition_point(|&(v, _)| v < end);
+        !i.checked_sub(1).is_some_and(|i| h.2[i].1 > addr)
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn hle_nvnMemoryPoolMapVirtual(
     pool: *const NvnMemoryPool,

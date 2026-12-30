@@ -1814,6 +1814,12 @@ impl Ctx {
     /// from the game's own buffers are sized up to 1 MiB past their address and cover unrelated textures).
     unsafe fn storage_buffer(&mut self, addr: usize, size: usize, write: bool) -> Option<vk::DescriptorBufferInfo> {
         let a = crate::nvn::api::translate_virtual(addr);
+        if crate::nvn::api::virtual_hole(a, size) {
+            // Unmapped pages of a virtual pool: zeros that nothing reads back.
+            let (buf, off, p) = self.arena.alloc(&self.dev, size)?;
+            std::ptr::write_bytes(p, 0, size);
+            return Some(vk::DescriptorBufferInfo { buffer: buf, offset: off, range: size as u64 });
+        }
         if write {
             self.gpu_write_added(a, a + size);
             // GPU writes cannot fault: pages the write tracking protected would lose them.

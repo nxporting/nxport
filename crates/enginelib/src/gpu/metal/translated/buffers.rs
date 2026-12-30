@@ -134,11 +134,28 @@ impl Gfx {
         addr: u64,
         len: usize,
     ) -> Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)> {
+        if let Some(zeros) = self.virtual_hole_buffer(cx, addr, len) {
+            return zeros;
+        }
         // The GPU may write this memory and its writes cannot fault: stop write-tracking it.
         let host = crate::nvn::api::translate_virtual(addr as usize);
         crate::guest::dirty_track::release_for_gpu(host, len);
         super::fence_guard::note_write(host, len);
         self.guest_buffer_rw(sh, cx, addr, len, true)
+    }
+
+    /// Unmapped pages of a virtual pool: zeros in a copy of this encode, so reads give zero and writes are dropped.
+    /// None when the range is not one.
+    unsafe fn virtual_hole_buffer(
+        &self,
+        cx: &mut EncodeCtx,
+        addr: u64,
+        len: usize,
+    ) -> Option<Option<(Retained<ProtocolObject<dyn MTLBuffer>>, usize)>> {
+        if !crate::nvn::api::virtual_hole(addr as usize, len) {
+            return None;
+        }
+        Some(if len > ARENA_CHUNK / 2 { None } else { cx.arena.alloc(&self.device, &vec![0u8; len]) })
     }
 
     /// guest_buffer for memory the GPU only reads (vertex, index and uniform buffers, copy sources): its pages may stay
