@@ -18,13 +18,11 @@ const LEAF: u8 = 1;
 impl Chunk {
     /// The chunk at the start of `bytes` and its size.
     fn parse(bytes: &[u8]) -> Result<(Chunk, usize), String> {
-        let head: [u8; 8] = bytes.get(..8).and_then(|b| b.try_into().ok()).ok_or("a tagfile chunk is cut off")?;
-        let word = u32::from_be_bytes(head[..4].try_into().unwrap());
-        let (size, flags) = ((word & 0x3fff_ffff) as usize, (word >> 30) as u8);
+        let tag: [u8; 4] = bytes.get(4..8).and_then(|b| b.try_into().ok()).ok_or("a tagfile chunk is cut off")?;
+        let (size, flags) = head(bytes).ok_or("a tagfile chunk is cut off")?;
         if size < 8 || size > bytes.len() {
-            return Err(format!("a tagfile chunk {} has the size {size:#x}", String::from_utf8_lossy(&head[4..])));
+            return Err(format!("a tagfile chunk {} has the size {size:#x}", String::from_utf8_lossy(&tag)));
         }
-        let tag = [head[4], head[5], head[6], head[7]];
         let inner = &bytes[8..size];
         if flags & LEAF != 0 {
             return Ok((Chunk { tag, flags, body: inner.to_vec(), children: Vec::new() }, size));
@@ -60,6 +58,25 @@ impl Chunk {
     fn child_mut(&mut self, tag: &[u8; 4]) -> Option<&mut Chunk> {
         self.children.iter_mut().find(|c| &c.tag == tag)
     }
+}
+
+/// A chunk's size and flags, from its first word.
+fn head(bytes: &[u8]) -> Option<(usize, u8)> {
+    let word = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+    Some(((word & 0x3fff_ffff) as usize, (word >> 30) as u8))
+}
+
+/// Where in the tagfile at the start of `bytes` its DATA is, without reading the rest.
+pub fn data_at(bytes: &[u8]) -> Option<usize> {
+    let end = head(bytes)?.0.min(bytes.len());
+    let mut at = 8;
+    while at + 8 <= end {
+        if &bytes[at + 4..at + 8] == b"DATA" {
+            return Some(at + 8);
+        }
+        at += head(&bytes[at..])?.0.max(8);
+    }
+    None
 }
 
 /// An entry of ITEM: what is at `offset` in DATA, `count` of it. The type is in the low 24 bits of `kind` (from 1, the order of

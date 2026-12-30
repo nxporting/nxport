@@ -124,40 +124,6 @@ pub fn field() -> Option<String> {
     crate::guest::memory::read_cstr(read_u64(sections()? + at.field_name).filter(|&p| p != 0)?, 64)
 }
 
-/// The ground of a map section's static compound file: where the file has its hknpMeshShape, and the corner and the size of the
-/// section it is of (x and z). None for a file without one.
-pub fn ground_mesh(file: &[u8]) -> Option<(usize, [f32; 2], [f32; 2])> {
-    const MAGIC: &[u8] = b"Phive\0";
-    /// Where a file has the offsets of its parts, and which of them is the section's box (its size, then its centre).
-    const PARTS: usize = 0xc;
-    const BOX: usize = 7;
-    let word = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize);
-    let float = |at: usize| word(at).map(|v| f32::from_bits(v as u32));
-    file.starts_with(MAGIC).then_some(())?;
-    // The part that is a file of its own is the ground; its first part is a Havok file.
-    let parts = (0..).map(|i| word(PARTS + i * 4)).take_while(|&o| o.is_some_and(|o| o != 0 && o < file.len()));
-    let ground = parts.flatten().find(|&o| file[o..].starts_with(MAGIC))?;
-    let tagfile = ground + word(ground + PARTS)?;
-    // A Havok file: parts within parts, each its size (big-endian, the top bits flags) and its name; the first object of DATA is
-    // the shape.
-    let mut at = tagfile + 8;
-    let end = tagfile + part_size(file, tagfile)?;
-    while at + 8 <= end.min(file.len()) {
-        if &file[at + 4..at + 8] == b"DATA" {
-            let of = word(PARTS + BOX * 4)?;
-            let size = [float(of)?, float(of + 8)?];
-            let centre = [float(of + 12)?, float(of + 20)?];
-            return Some((at + 8, [centre[0] - size[0] * 0.5, centre[1] - size[1] * 0.5], size));
-        }
-        at += part_size(file, at)?.max(8);
-    }
-    None
-}
-
-fn part_size(file: &[u8], at: usize) -> Option<usize> {
-    Some((u32::from_be_bytes(file.get(at..at + 4)?.try_into().ok()?) & 0x3fff_ffff) as usize)
-}
-
 /// The files of the sections of `field` that have ground in the rectangle (x0, z0, x1, z1), as the loader names them: by the
 /// section's letter along x and its number along z, and the quarter of it in each direction.
 pub fn section_files(field: &str, area: [f32; 4]) -> Vec<String> {

@@ -19,6 +19,8 @@ const ENTRIES: usize = 1;
 const KEYS: usize = 2;
 const INDICES: usize = 3;
 const RECORDS: usize = 4;
+/// The box of the section it is of: its size, then its centre (three floats and a word each).
+const SECTION_BOX: usize = 7;
 
 /// In the bodies section: the lists of entity and sensor bodies (u32 each: a group in byte 2, a collision layer in byte 3), their
 /// room, and the counters after them.
@@ -526,6 +528,22 @@ impl Work {
     }
 }
 
+/// The ground of a map section's file: where the file has its hknpMeshShape, and the corner and the size of the section it is of
+/// (x and z). None for a file without one.
+pub fn ground_mesh(file: &[u8]) -> Option<(usize, [f32; 2], [f32; 2])> {
+    let word = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?) as usize);
+    let float = |at: usize| word(at).map(|v| f32::from_bits(v as u32));
+    file.starts_with(MAGIC).then_some(())?;
+    // The part that is a file of its own is the ground; its first part is a tagfile, whose first object is the shape.
+    let parts = (0..SLOTS).map_while(|i| word(OFFSETS + i * 4).filter(|&o| o != 0 && o < file.len()));
+    let ground = parts.into_iter().find(|&o| file[o..].starts_with(MAGIC))?;
+    let tagfile = ground + word(ground + OFFSETS)?;
+    let shape = tagfile + crate::profile::libs::hk::tagfile::data_at(file.get(tagfile..)?)?;
+    let of = word(OFFSETS + SECTION_BOX * 4)?;
+    let (size, centre) = ([float(of)?, float(of + 8)?], [float(of + 12)?, float(of + 20)?]);
+    Some((shape, [centre[0] - size[0] * 0.5, centre[1] - size[1] * 0.5], size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,7 +591,6 @@ mod tests {
     fn shipped_grounds_keep_their_materials() {
         use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
         use crate::profile::libs::hknp::mesh_shape_file::{materials, shape_file_with};
-        use crate::profile::libs::phive::static_compound::ground_mesh;
         let Some(files) = shipped() else { return };
         let mut grounds = 0;
         for path in &files {

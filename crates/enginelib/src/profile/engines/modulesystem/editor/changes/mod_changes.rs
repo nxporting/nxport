@@ -493,6 +493,7 @@ mod tests {
 
     #[test]
     fn reverting_through_the_files_gives_the_shipped_file() {
+        let _ = crate::settings::try_install(Default::default());
         let shipped = shipped_map();
         let mut mine = shipped.clone();
         let Byml::Dict(root) = &mut mine else { unreachable!() };
