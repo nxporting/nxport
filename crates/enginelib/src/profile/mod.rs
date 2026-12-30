@@ -438,7 +438,7 @@ pub fn debug_switches() -> &'static [Switch] {
 pub fn debug_scenes() -> &'static [&'static str] {
     match active().kind {
         #[cfg(nx_runtime)]
-        GameKind::Splatoon3 => games::splatoon3::scene_mgr::stages(),
+        GameKind::Splatoon3 => games::splatoon3::spl::scene_mgr::stages(),
         _ => &[],
     }
 }
@@ -447,7 +447,7 @@ pub fn debug_scenes() -> &'static [&'static str] {
 pub fn walk_stage(name: &str) -> bool {
     #[cfg(nx_runtime)]
     if active().kind == GameKind::Splatoon3 {
-        return debug_scenes().iter().find(|s| **s == name).is_some_and(|s| games::splatoon3::scene_mgr::walk_stage(s));
+        return debug_scenes().iter().find(|s| **s == name).is_some_and(|s| games::splatoon3::spl::scene_mgr::walk_stage(s));
     }
     #[cfg(not(nx_runtime))]
     let _ = name;

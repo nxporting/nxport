@@ -1,11 +1,12 @@
 // Profile definition for The Legend of Zelda: Tears of the Kingdom.
 
 pub mod enhancements;
-pub mod game_data;
 #[cfg(nx_runtime)]
 pub mod npc_names;
 pub mod options;
 pub mod mods;
+#[cfg(nx_runtime)]
+pub mod component;
 #[cfg(nx_runtime)]
 pub mod scene;
 #[cfg(nx_runtime)]

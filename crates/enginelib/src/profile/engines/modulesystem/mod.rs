@@ -9,4 +9,6 @@ pub mod editor;
 #[cfg(nx_runtime)]
 pub mod engine;
 #[cfg(nx_runtime)]
+pub mod gmd;
+#[cfg(nx_runtime)]
 pub mod terrain;

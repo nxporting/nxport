@@ -203,7 +203,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         rotation: 0x298,
     });
     crate::profile::engines::modulesystem::editor::picking::install();
-    super::locator_info::AT.give(super::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
+    crate::profile::games::splatoon3::game::locator_info::AT.give(crate::profile::games::splatoon3::game::locator_info::At { path: "RSDB/LocatorInfo.Product.100.rstbl.byml" });
     // Rail manager: static main+0x59a9100, the same layout as TotK 1.1.2's (slots of 0x60, rails of 0x48, points of 0x50
     // with Translate +0x10 and Control1 +0x1c, as the point parser main+0x3db8f44 stores them). Lookup by hash
     // main+0x3db8268; the slot lock's write lock / unlock main+0x3e9c160 / main+0x3e9c170, as the builder main+0x3db85c4
@@ -261,7 +261,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     }
     // Gear: spl::PlayerCustomPart behind the gear component (slot 24); a hat's bind matrix +0x380 (read by
     // PlayerCustomHead's placement main+0x26e613c) and model +0x3f0 (world matrix +0x238).
-    super::player_custom_part::AT.give(super::player_custom_part::At {
+    crate::profile::games::splatoon3::spl::player_custom_part::AT.give(crate::profile::games::splatoon3::spl::player_custom_part::At {
         components: 0x208,
         component_count: 0x200,
         gear_component: 0xc0,
@@ -271,7 +271,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         model: 0x3f0,
         model_world: 0x238,
     });
-    crate::profile::engines::modulesystem::editor::live_edits::ATTACHED.give(super::player_custom_part::attached);
+    crate::profile::engines::modulesystem::editor::live_edits::ATTACHED.give(crate::profile::games::splatoon3::spl::player_custom_part::attached);
     // The gear holder: component 39, vtable main+0x5585378 (seen live on the player and plaza NPC players; main+0x1453040
     // installs into it each update); slots +0xf8, 18 of 0x40 bytes: request
     // +0, gear id +8, variation +0xc; a request's actor link +0x28 (main+0x1452bcc reads it). Requests: count +0xd8, array +0xe0; kind +0x10, gear id
@@ -282,7 +282,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // main+0x264bb38), count +0xa8, entries +0xb0, an entry's player link +0x8 (seen live). Asked for: head, clothes and
     // shoes, which the player's gear change asks for and nothing more; hair, bottom and eyebrows (it changes a bottom's
     // variation alone) and weapons (it rebuilds the weapon state) are shown only.
-    super::gear_holder::AT.give(super::gear_holder::At {
+    crate::profile::games::splatoon3::spl::gear_holder::AT.give(crate::profile::games::splatoon3::spl::gear_holder::At {
         components: 0x208,
         component_count: 0x200,
         component: 39 * 8,
@@ -312,10 +312,10 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         kinds: &[(0, "Hair"), (1, "Main"), (2, "Sub"), (3, "Special"), (4, "Head"), (5, "Clothes"), (6, "Shoes"), (8, "Bottom"), (17, "Eyebrow")],
         asked: &[4, 5, 6],
     });
-    crate::profile::engines::modulesystem::engine::component::component_view::GAME_VIEWERS.give(&super::gear_holder::VIEWERS);
+    crate::profile::engines::modulesystem::engine::component::component_view::GAME_VIEWERS.give(&crate::profile::games::splatoon3::spl::gear_holder::VIEWERS);
     // The scene's interrupts as the versus replay pause menu asks for DebugReset (main+0x30a1b70..0x30a1bac).
-    super::sequence_interrupt::AT.give(super::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
-    crate::profile::engines::modulesystem::editor::reset::RESET.give(super::sequence_interrupt::debug_reset);
+    crate::profile::games::splatoon3::game::sequence_interrupt::AT.give(crate::profile::games::splatoon3::game::sequence_interrupt::At { current_scene: 0x1323040, request: 0x1320f30, delegate_vtable: 0x57955d0 });
+    crate::profile::engines::modulesystem::editor::reset::RESET.give(crate::profile::games::splatoon3::game::sequence_interrupt::debug_reset);
     // The screen manager as TotK 1.1.2's (screen +0x170: drawn), and the HUD's screens (in-match and in-field layouts:
     // versus, Salmon Run, hero mode, the hub's; not menus, talk windows, fades or results).
     #[cfg(nx_runtime)]
@@ -426,7 +426,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
     // SplSceneMgr (static main+0x582d908, change request main+0x3028c04 as the sequences' SplSeqChangeScene and the
     // Plaza's walk-through call it), the engine scene manager's pending flag, and the versus settings the Plaza's
     // walk-through sets (main+0x2ff1c00: mode 2, Turf War, 3600 s) under its lock.
-    super::scene_mgr::AT.give(super::scene_mgr::At {
+    crate::profile::games::splatoon3::spl::scene_mgr::AT.give(crate::profile::games::splatoon3::spl::scene_mgr::At {
         instance: 0x582d908,
         change: 0x3028c04,
         busy: 0x2a9,
@@ -462,7 +462,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         tags: Some("RSDB/Tag.Product.100.rstbl.byml"),
     });
     // The editor's stand-in shapes for model-less actors: the game's locator table (no primitive models named here).
-    crate::profile::engines::modulesystem::engine::banc::banc_primitive::STAND_IN.give(super::locator_info::stand_in);
+    crate::profile::engines::modulesystem::engine::banc::banc_primitive::STAND_IN.give(crate::profile::games::splatoon3::game::locator_info::stand_in);
     // agl's DevTools and sead::GraphicsContext as TotK 1.1.2's (the same constructor and apply; beginDrawImm takes agl's
     // draw_imm program at index 58 of its shader table, TotK's 60); the editor's debug drawing into the world layer "Main".
     #[cfg(nx_runtime)]
@@ -743,9 +743,9 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         crate::profile::libs::sead::archive_res::AT.give(crate::profile::libs::sead::archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
     }
     // The editor's camera takes the main camera as the game's states do (main+0x1010de0 has 31 callers).
-    super::camera_module::install(
+    crate::profile::games::splatoon3::game::camera_module::install(
         mem_space,
-        super::camera_module::At {
+        crate::profile::games::splatoon3::game::camera_module::At {
             module: 0x580c3b0,
             main_camera: 0xe8,
             set_controller: 0x1010de0,
