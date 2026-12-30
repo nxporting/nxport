@@ -271,7 +271,7 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
         model: 0x3f0,
         model_world: 0x238,
     });
-    crate::profile::engines::modulesystem::editor::live_edits::ATTACHED.give(crate::profile::games::splatoon3::spl::player_custom_part::attached);
+    crate::profile::engines::modulesystem::engine::component::model_bind::ATTACHED.give(crate::profile::games::splatoon3::spl::player_custom_part::attached);
     // The gear holder: component 39, vtable main+0x5585378 (seen live on the player and plaza NPC players; main+0x1453040
     // installs into it each update); slots +0xf8, 18 of 0x40 bytes: request
     // +0, gear id +8, variation +0xc; a request's actor link +0x28 (main+0x1452bcc reads it). Requests: count +0xd8, array +0xe0; kind +0x10, gear id
@@ -478,12 +478,13 @@ pub unsafe fn install_hooks(base: usize, mem_space: &mut crate::guest::loader::G
             draw_line_imm: 0x35edd34,
             draw_axis_imm: 0x35eed94,
         });
-        crate::profile::engines::modulesystem::editor::debug_draw::install(crate::profile::engines::modulesystem::editor::debug_draw::At {
+        crate::profile::libs::gsys::model_scene::LAYER_AT.give(crate::profile::libs::gsys::model_scene::LayerAt {
             world_layer: "Main",
             camera_matrix: 0x8,
             camera_position: 0x38,
             projection_matrix: 0xc,
         });
+        crate::profile::engines::modulesystem::editor::debug_draw::install();
         // DevTools::drawPointLight (main+0x35ef8b4): agl's program "dev_util" and how it is drawn (PrimitiveShape's
         // vertex attribute 6, a position and a normal; the line width as drawLineImm sets it).
         crate::profile::libs::agl::utl::dev_tools::DEV_UTIL.give(crate::profile::libs::agl::utl::dev_tools::DevUtil {

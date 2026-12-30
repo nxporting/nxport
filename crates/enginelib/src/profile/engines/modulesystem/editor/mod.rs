@@ -25,6 +25,7 @@ pub mod session;
 pub mod systems;
 pub mod test_run;
 mod tool_icon;
+pub mod world_ray;
 
 // The editor's windows in the workspace. The rest of the editor uses no imgui and no host code, and no files but the mod's.
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -54,14 +55,14 @@ mod palette;
 use crate::profile::libs::byaml::byml;
 use crate::profile::engines::modulesystem::engine::component::component_view;
 use crate::profile::engines::modulesystem::terrain::sculpt;
-use crate::profile::engines::modulesystem::engine::physics::world_ray;
 use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, Snapshot};
 use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
 use crate::profile::libs::gsys::model_scene::{ModelScene, SceneSlots};
 use crate::profile::libs::agl::lyr::renderer::Renderer;
-use self::objects::{CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, Picked, PlacedActor, View};
+use self::objects::{CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, Picked, PlacedActor};
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::libs::sead::camera::View;
 use crate::profile::libs::sead::transform::Transform;
 
 /// What the game's profile gives the editor.
@@ -200,14 +201,6 @@ impl ModuleSystemEditor {
         out
     }
 
-    pub fn file(&self, path: &str) -> Option<Vec<u8>> {
-        Some(crate::profile::engines::modulesystem::ares::Handle::load(path)?.data().to_vec())
-    }
-
-    pub fn file_in_archive(&self, archive: &str, path: &str) -> Option<Vec<u8>> {
-        Some(crate::profile::engines::modulesystem::ares::Handle::load(archive)?.archive()?.get_file(path)?.to_vec())
-    }
-
     pub fn allow_file_size(&self, path: &str, size: u32) -> bool {
         crate::profile::engines::modulesystem::ares::SizeTable::instance().is_some_and(|t| t.allow(path, size))
     }
@@ -227,7 +220,7 @@ impl ModuleSystemEditor {
 
     /// None where the game's debug drawing is not set up.
     pub fn primitives_shown(&self) -> Option<bool> {
-        debug_draw::AT.get()?;
+        crate::profile::libs::gsys::model_scene::LAYER_AT.get()?;
         Some(crate::profile::engines::modulesystem::editor::debug_draw::shown())
     }
 
@@ -327,7 +320,7 @@ impl ModuleSystemEditor {
 
     /// The camera the picture on screen was drawn from (so handles drawn over it stay on what it shows), else the
     /// camera's live state.
-    pub fn view(&self) -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
+    pub fn view(&self) -> Option<crate::profile::libs::sead::camera::View> {
         main_view::drawn_view().or_else(|| (camera::CAMERA.get()?.view)())
     }
 

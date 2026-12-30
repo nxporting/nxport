@@ -4,7 +4,8 @@
 // changes, and an NPC player's every update. Splatoon 3 1.0.0.
 
 use crate::guest::memory::{read_u32, read_u64};
-use crate::profile::engines::modulesystem::editor::live_edits::{read34, Attached};
+use crate::profile::engines::modulesystem::engine::component::model_bind::Attached;
+use crate::profile::libs::sead::transform::read34;
 use crate::profile::given::{in_main, Given};
 
 /// Where a version keeps it.

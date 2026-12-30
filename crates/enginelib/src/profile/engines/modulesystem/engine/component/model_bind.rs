@@ -54,6 +54,28 @@ pub fn offset(component: u64) -> Option<u64> {
     Some(component + AT.get()?.offset)
 }
 
+/// An actor attached to another (held, worn, carried): the matrix placing it in what it hangs from (3x4 by rows: world =
+/// what it hangs from * this), and where it is in the world now (3x4).
+#[derive(Clone, Copy)]
+pub struct Attached {
+    pub offset: u64,
+    pub world: [f32; 12],
+}
+
+/// A version's own ways of attaching (beyond the engine's ModelBind): what an actor is attached by, if anything.
+pub static ATTACHED: Given<fn(u64) -> Option<Attached>> = Given::new();
+
+/// What `actor` is attached by: the engine's ModelBind while it is bound, else the version's own.
+pub fn attached(actor: u64) -> Option<Attached> {
+    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
+    if let Some(offset) = bound(actor).and_then(offset) {
+        let (p, r) = (Actor(actor).position()?, Actor(actor).rotation()?);
+        let world = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
+        return Some(Attached { offset, world });
+    }
+    ATTACHED.get()?(actor)
+}
+
 /// What it is bound to, as its fields hold it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bind {
@@ -74,7 +96,7 @@ pub fn read(component: u64) -> Option<Bind> {
         bone,
         bind_type: read_u32(component + a.bind_type)?,
         entity: read_u32(component + a.flags)? & 1 != 0,
-        offset: crate::profile::engines::modulesystem::editor::live_edits::read34(component + a.offset)?,
+        offset: crate::profile::libs::sead::transform::read34(component + a.offset)?,
     })
 }
 

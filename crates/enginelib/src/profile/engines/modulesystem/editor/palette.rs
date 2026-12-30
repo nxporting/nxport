@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use crate::profile::engines::modulesystem::engine::actor::actor_types::Type;
 use super::browse;
 use super::document::Document;
-use super::objects::View;
+use crate::profile::libs::sead::camera::View;
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
 use crate::profile::libs::sead::transform::Transform;
 use crate::horizon::fs::mod_writer::Project;
@@ -144,7 +144,7 @@ impl Panel {
         }
         if !ui.is_mouse_down(dear_imgui_rs::MouseButton::Left) {
             self.dragging = None;
-            crate::profile::engines::modulesystem::engine::physics::world_ray::forget_probe();
+            crate::profile::engines::modulesystem::editor::world_ray::forget_probe();
         }
         if let Some(name) = self.dragging.clone().filter(|_| game.drag_over) {
             self.ghost(ui, game, &name);
@@ -172,14 +172,14 @@ impl Panel {
         let [x, y, w, h] = crate::host::workspace::picture_rect(game.area);
         let view = super::with(|b| b.view()).flatten()?;
         let mouse = ui.io().mouse_pos();
-        Some((view, crate::profile::engines::modulesystem::engine::physics::world_ray::through_point(&view, [mouse[0] - x, mouse[1] - y], [w, h])))
+        Some((view, crate::profile::engines::modulesystem::editor::world_ray::through_point(&view, [mouse[0] - x, mouse[1] - y], [w, h])))
     }
 
     /// Marks where the dragged type would go: the world point under the cursor, asked of the game every frame.
     fn ghost(&self, ui: &Ui, game: &Game, name: &str) {
         let Some((view, way)) = self.ray_under_cursor(ui, game) else { return };
-        crate::profile::engines::modulesystem::engine::physics::world_ray::probe(view, way);
-        let Some(hit) = crate::profile::engines::modulesystem::engine::physics::world_ray::probed() else { return };
+        crate::profile::engines::modulesystem::editor::world_ray::probe(view, way);
+        let Some(hit) = crate::profile::engines::modulesystem::editor::world_ray::probed() else { return };
         let [x, y, w, h] = crate::host::workspace::picture_rect(game.area);
         let Some(p) = view.project(hit, [w, h]).map(|p| [p[0] + x, p[1] + y]) else { return };
         let draw = ui.get_foreground_draw_list();

@@ -58,7 +58,7 @@ fn shipped_in(romfs: &std::path::Path, path: &str, dictionary: &[u8]) -> Result<
 }
 
 fn dictionary() -> Result<Vec<u8>, String> {
-    crate::profile::engines::modulesystem::editor::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY)).flatten().ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
+    crate::profile::engines::modulesystem::ares::file_in_archive(DICTIONARIES, DICTIONARY).ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))
 }
 
 /// A map entry the mod has moved: its hash, its map file entry, and where the mod had it and has it now.

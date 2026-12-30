@@ -11,6 +11,23 @@ pub struct Transform {
 /// The placement that leaves things where they are.
 pub const IDENTITY: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
+/// A 3x4 matrix of guest memory (by rows), if finite.
+pub fn read34(at: u64) -> Option<[f32; 12]> {
+    let mut m = [0.0f32; 12];
+    for (k, v) in m.iter_mut().enumerate() {
+        *v = crate::guest::memory::read_f32(at + 4 * k as u64)?;
+    }
+    m.iter().all(|v| v.is_finite()).then_some(m)
+}
+
+/// a * b, 3x4 affine by rows.
+pub fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
+    std::array::from_fn(|i| {
+        let (r, c) = (i / 4, i % 4);
+        (0..3).map(|k| a[r * 4 + k] * b[k * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
+    })
+}
+
 impl Transform {
     /// This place in the world, as seen from something placed at `placed` (a 3x4 matrix, by rows). None if that scales.
     pub fn relative_to(&self, placed: &[f32; 12]) -> Option<Transform> {

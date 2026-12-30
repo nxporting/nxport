@@ -3,6 +3,7 @@
 #[cfg(nx_runtime)]
 pub mod archive_res;
 pub mod archive_writer;
+pub mod camera;
 #[cfg(nx_runtime)]
 pub mod exp_heap;
 pub mod hash_crc32;

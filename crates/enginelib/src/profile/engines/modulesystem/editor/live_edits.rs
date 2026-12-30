@@ -4,6 +4,8 @@
 // the files it has read a good while, so what was saved since is not in them. All on the game's main thread, but for what
 // reads the lists and the loader's delegate.
 
+use crate::profile::engines::modulesystem::engine::component::model_bind::attached;
+use crate::profile::libs::sead::transform::{mul34, read34};
 use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -647,46 +649,6 @@ pub struct RuntimePlaced {
     pub set_by_game: bool,
     /// Attached to another: moved through the matrix placing it in what it hangs from instead of a placement.
     attached: bool,
-}
-
-/// An actor attached to another (held, worn, carried): the matrix placing it in what it hangs from (3x4 by rows: world =
-/// what it hangs from * this), and where it is in the world now (3x4).
-#[derive(Clone, Copy)]
-pub struct Attached {
-    pub offset: u64,
-    pub world: [f32; 12],
-}
-
-/// A version's own ways of attaching (beyond the engine's ModelBind): what an actor is attached by, if anything.
-pub static ATTACHED: Given<fn(u64) -> Option<Attached>> = Given::new();
-
-/// What `actor` is attached by: the engine's ModelBind while it is bound, else the version's own.
-fn attached(actor: u64) -> Option<Attached> {
-    use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
-    use crate::profile::engines::modulesystem::engine::component::model_bind;
-    if let Some(offset) = model_bind::bound(actor).and_then(model_bind::offset) {
-        let (p, r) = (Actor(actor).position()?, Actor(actor).rotation()?);
-        let world = std::array::from_fn(|i| if i % 4 == 3 { p[i / 4] } else { r[i / 4 * 3 + i % 4] });
-        return Some(Attached { offset, world });
-    }
-    ATTACHED.get()?(actor)
-}
-
-/// A 3x4 matrix of guest memory (by rows), if finite.
-pub fn read34(at: u64) -> Option<[f32; 12]> {
-    let mut m = [0.0f32; 12];
-    for (k, v) in m.iter_mut().enumerate() {
-        *v = crate::guest::memory::read_f32(at + 4 * k as u64)?;
-    }
-    m.iter().all(|v| v.is_finite()).then_some(m)
-}
-
-/// a * b, 3x4 affine by rows.
-fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
-    std::array::from_fn(|i| {
-        let (r, c) = (i / 4, i % 4);
-        (0..3).map(|k| a[r * 4 + k] * b[k * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
-    })
 }
 
 /// The inverse of a 3x4 affine matrix (None if singular).

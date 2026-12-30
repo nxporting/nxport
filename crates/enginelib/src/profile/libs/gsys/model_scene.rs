@@ -155,6 +155,38 @@ pub struct DebugDraw {
     pub projection: u64,
 }
 
+/// The world's layer (others: the inventory's 3D models, ...), and the members a debug drawer reads.
+pub struct LayerAt {
+    pub world_layer: &'static str,
+    /// sead::LookAtCamera: its view matrix (3x4 by rows) and position.
+    pub camera_matrix: u64,
+    pub camera_position: u64,
+    /// sead::Projection: its matrix (4x4), kept up to date by the game before the layer draws.
+    pub projection_matrix: u64,
+}
+
+pub static LAYER_AT: Given<LayerAt> = Given::new();
+
+/// Whether `layer` is the world's.
+pub fn is_world_layer(layer: &str) -> bool {
+    LAYER_AT.get().is_some_and(|a| layer == a.world_layer)
+}
+
+impl DebugDraw {
+    /// The camera's view (3x4 by rows), the projection (4x4) and where the camera is.
+    ///
+    /// # Safety
+    /// While the layer draws.
+    pub unsafe fn view(&self) -> Option<(*const [f32; 12], *const [f32; 16], [f32; 3])> {
+        let a = LAYER_AT.get()?;
+        Some((
+            (self.camera + a.camera_matrix) as *const [f32; 12],
+            (self.projection + a.projection_matrix) as *const [f32; 16],
+            *((self.camera + a.camera_position) as *const [f32; 3]),
+        ))
+    }
+}
+
 /// A debug drawer: whether it has something to draw in the layer named so, and its drawing.
 pub struct Drawer {
     pub wants: fn(&str) -> bool,

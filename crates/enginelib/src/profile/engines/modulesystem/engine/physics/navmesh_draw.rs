@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use crate::profile::engines::modulesystem::editor::debug_draw;
+use crate::profile::libs::gsys::model_scene::is_world_layer;
 use crate::profile::engines::modulesystem::engine::physics::physics_draw::{self, LineSet};
 use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::phive::config::{Layer, Layers, Passage};
@@ -251,11 +251,11 @@ const OWNER: u8 = 1;
 
 /// Whether there is something to draw in the layer named `layer`: in the world's, while the nav mesh is shown.
 fn wants(layer: &str) -> bool {
-    SHOW.load(Ordering::Relaxed) && debug_draw::is_world_layer(layer)
+    SHOW.load(Ordering::Relaxed) && is_world_layer(layer)
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
-    let Some((view, projection, _)) = debug_draw::view(d) else { return };
+    let Some((view, projection, _)) = d.view() else { return };
     // Depth-tested, as the collision lines: hidden behind what stands in front of it.
     physics_draw::draw_line_sets(d.ctx, OWNER, |_| true, false, view, projection);
 }

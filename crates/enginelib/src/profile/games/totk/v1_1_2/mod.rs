@@ -465,7 +465,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
         base,
         mem_space,
         0x2aef370,
-        crate::profile::engines::modulesystem::editor::debug_draw::is_world_layer,
+        crate::profile::libs::gsys::model_scene::is_world_layer,
     );
     // What the systems' own steps ask the pause about: Attention main+0xa57ed0, Perception main+0x191453c, Effect
     // main+0xc232b8 and GameEffect main+0xb8722c, Sound main+0x9b1ad8 and GameSound main+0x125bdfc, GameBalance
@@ -1152,14 +1152,13 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
                 apply_env_set: 0x11828d4,
             },
         );
-        crate::profile::engines::modulesystem::editor::debug_draw::install(
-            crate::profile::engines::modulesystem::editor::debug_draw::At {
+        crate::profile::libs::gsys::model_scene::LAYER_AT.give(crate::profile::libs::gsys::model_scene::LayerAt {
                 world_layer: "Main_3D_0",
                 camera_matrix: 0x8,
                 camera_position: 0x38,
                 projection_matrix: 0xc,
-            },
-        );
+            });
+        crate::profile::engines::modulesystem::editor::debug_draw::install();
         // DevTools::drawCapsule (main+0x13ac858): agl's program "draw_capsule" and how it is drawn.
         crate::profile::libs::agl::utl::dev_tools::CAPSULE.give(crate::profile::libs::agl::utl::dev_tools::Capsule {
             programs: 0x4634e40,

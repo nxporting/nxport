@@ -219,7 +219,7 @@ fn select_point(st: &mut State) {
 
 /// Whether point `i` of a rail is seen where it was clicked, in a picture `height` high: nothing drawn there is in front of
 /// it, give or take the size it is drawn with (it may be halfway in the ground it is on).
-fn point_seen(doc: &Document, view: &objects::View, height: f32, file: &str, rail: u64, i: usize) -> bool {
+fn point_seen(doc: &Document, view: &crate::profile::libs::sead::camera::View, height: f32, file: &str, rail: u64, i: usize) -> bool {
     let Some((_, placed)) = doc.rail_files().into_iter().find(|f| f.0 == file) else { return false };
     let rails = doc.rails(file).unwrap_or_default();
     let Some(rail) = rails.iter().find(|r| crate::profile::engines::modulesystem::engine::banc::rails::hash(r) == Some(rail)) else { return false };

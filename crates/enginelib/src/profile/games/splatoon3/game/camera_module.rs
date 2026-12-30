@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::guest::memory::{read_f32, read_u64, readable_exec};
-use crate::profile::engines::modulesystem::editor::objects::View;
+use crate::profile::libs::sead::camera::View;
 use crate::profile::given::{in_main, Given};
 use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag};
 

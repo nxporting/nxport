@@ -13,7 +13,7 @@ const PACK_DICTIONARY: &str = "pack.zsdic";
 
 /// Compressed as the game ships such a file: with its dictionary where the game has one, else plain.
 fn compress(data: &[u8], dictionary: &str) -> Result<Vec<u8>, String> {
-    match super::with(|b| b.file_in_archive(DICTIONARIES, dictionary)).flatten() {
+    match crate::profile::engines::modulesystem::ares::file_in_archive(DICTIONARIES, dictionary) {
         Some(dict) => zs_dic::compress_with_dict(data, &dict, zs_dic::LEVEL),
         None => zs_dic::compress(data, zs_dic::LEVEL),
     }

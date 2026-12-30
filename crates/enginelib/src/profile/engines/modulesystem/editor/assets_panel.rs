@@ -564,8 +564,7 @@ fn open(path: &str, archive: Option<&str>, kind: Kind, form: Option<Form>) -> Op
 fn read_archive(path: String) -> std::sync::mpsc::Receiver<(String, Result<Vec<String>, String>)> {
     let (done, answer) = std::sync::mpsc::channel();
     crate::profile::game_thread::post(move || {
-        let files = super::with(|b| b.file(&path))
-            .flatten()
+        let files = crate::profile::engines::modulesystem::ares::file(&path)
             .ok_or_else(|| "the game does not load it".to_string())
             .and_then(|b| crate::profile::libs::sead::archive_writer::read(&b).map(|(files, _)| files.into_iter().map(|f| f.name).collect()));
         let _ = done.send((path, files));

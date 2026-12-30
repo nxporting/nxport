@@ -138,13 +138,13 @@ pub fn eye() -> Option<[f32; 3]> {
 }
 
 /// How the view is seen, as of the last frame.
-static VIEW: std::sync::Mutex<Option<crate::profile::engines::modulesystem::editor::objects::View>> = std::sync::Mutex::new(None);
+static VIEW: std::sync::Mutex<Option<crate::profile::libs::sead::camera::View>> = std::sync::Mutex::new(None);
 
-pub fn view() -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
+pub fn view() -> Option<crate::profile::libs::sead::camera::View> {
     *VIEW.lock().unwrap()
 }
 
-fn seen() -> Option<crate::profile::engines::modulesystem::editor::objects::View> {
+fn seen() -> Option<crate::profile::libs::sead::camera::View> {
     let (eye, ahead) = ray([0.0, 0.0])?;
     let sub = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
     let length = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
@@ -153,7 +153,7 @@ fn seen() -> Option<crate::profile::engines::modulesystem::editor::objects::View
     let (across, up) = (length(right), length(top));
     let (r, u) = (right.map(|v| v / across), top.map(|v| v / up));
     let axes = [r[0], r[1], r[2], u[0], u[1], u[2], -ahead[0], -ahead[1], -ahead[2]];
-    (up > 0.0 && across > 0.0).then_some(crate::profile::engines::modulesystem::editor::objects::View { eye, axes, up, aspect: across / up })
+    (up > 0.0 && across > 0.0).then_some(crate::profile::libs::sead::camera::View { eye, axes, up, aspect: across / up })
 }
 
 /// The ray through a place of the view's picture (x right, y up, from -1 to 1): from where, and which way. On the game's

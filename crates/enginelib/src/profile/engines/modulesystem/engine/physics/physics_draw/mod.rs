@@ -21,7 +21,8 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::profile::engines::modulesystem::editor::debug_draw;
+use crate::profile::libs::gsys::model_scene::is_world_layer;
+pub(crate) use crate::profile::libs::sead::transform::mul34;
 use crate::profile::libs::agl::utl::dev_tools::DevTools;
 use crate::profile::libs::agl::gpu_mem_block::GpuMemBlock;
 use crate::profile::libs::agl::index_stream::{self, IndexStream};
@@ -1073,13 +1074,6 @@ pub(crate) fn instance_matrix(q: [f32; 4], t: Vec3, s: Vec3) -> [f32; 12] {
     std::array::from_fn(|k| if k % 4 == 3 { t[k / 4] } else { r[k / 4 * 3 + k % 4] * s[k % 4] })
 }
 
-pub(crate) fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
-    std::array::from_fn(|k| {
-        let (r, c) = (k / 4, k % 4);
-        (0..3).map(|j| a[r * 4 + j] * b[j * 4 + c]).sum::<f32>() + if c == 3 { a[r * 4 + 3] } else { 0.0 }
-    })
-}
-
 pub(crate) fn apply34(m: &[f32; 12], p: Vec3) -> Vec3 {
     std::array::from_fn(|r| m[r * 4] * p[0] + m[r * 4 + 1] * p[1] + m[r * 4 + 2] * p[2] + m[r * 4 + 3])
 }
@@ -1194,11 +1188,11 @@ fn line_width() -> f32 {
 
 /// Whether there is something to draw in the layer named `layer`: in the world's, while collision is shown.
 fn wants(layer: &str) -> bool {
-    SHOW.load(Ordering::Relaxed) && debug_draw::is_world_layer(layer)
+    SHOW.load(Ordering::Relaxed) && is_world_layer(layer)
 }
 
 unsafe fn draw(d: &crate::profile::libs::gsys::model_scene::DebugDraw) {
-    let Some((view, projection, _eye)) = debug_draw::view(d) else { return };
+    let Some((view, projection, _eye)) = d.view() else { return };
     {
         let lines = LINES.lock().unwrap();
         if !lines.is_empty() && DevTools::apply_line_state(d.ctx, false) && DevTools::begin_draw_imm(d.ctx, view, projection) {

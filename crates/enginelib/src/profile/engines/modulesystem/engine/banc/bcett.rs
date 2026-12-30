@@ -28,7 +28,7 @@ pub fn scene_of(file: &str) -> Option<&str> {
 /// A file of the game's (RomFS path, ".zs" or not) as an edit starts from it: as the mod last made it, else as the game
 /// loads it (a mod's, else its own). The game's load is on its main thread.
 pub(crate) fn base(staged: &ModBuilder, project: &Project, path: &str) -> Option<Vec<u8>> {
-    project.saved_source(staged, path).or_else(|| crate::profile::engines::modulesystem::editor::with(|b| b.file(game_path(path))).flatten())
+    project.saved_source(staged, path).or_else(|| crate::profile::engines::modulesystem::ares::file(game_path(path)))
 }
 
 /// A map file (RomFS path) as an edit starts from it. On the game's main thread.
@@ -68,8 +68,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project, path: &str, doc: &Byml)
     let file = game_path(path);
     match STORAGE.get().unwrap_or(&Storage::Loose) {
         Storage::Loose => {
-            let dictionary = crate::profile::engines::modulesystem::editor::with(|b| b.file_in_archive(DICTIONARIES, DICTIONARY))
-                .flatten()
+            let dictionary = crate::profile::engines::modulesystem::ares::file_in_archive(DICTIONARIES, DICTIONARY)
                 .ok_or_else(|| format!("{DICTIONARY} not found in {DICTIONARIES}"))?;
             staged.set(format!("romfs/{file}.zs"), zs_dic::compress_with_dict(&source, &dictionary, zs_dic::LEVEL)?);
             // The file and some room; never less than the game gives it.

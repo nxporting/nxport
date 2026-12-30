@@ -221,6 +221,16 @@ impl Handle {
     }
 }
 
+/// The bytes of the file at `path`, as the game loads it. On its main thread.
+pub fn file(path: &str) -> Option<Vec<u8>> {
+    Some(Handle::load(path)?.data().to_vec())
+}
+
+/// The bytes of `path` in the archive at `archive`, as the game loads it. On its main thread.
+pub fn file_in_archive(archive: &str, path: &str) -> Option<Vec<u8>> {
+    Some(Handle::load(archive)?.archive()?.get_file(path)?.to_vec())
+}
+
 impl Drop for Handle {
     fn drop(&mut self) {
         let Some(a) = AT.get() else { return };
