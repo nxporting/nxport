@@ -193,10 +193,11 @@ pub fn stage_changes(staged: &mut ModBuilder, project: &Project, removed: &[Remo
         let paths = candidates(&a.entry.file);
         let at = a.to.position;
         // The file of the section it is placed in, among the ones its map file has.
-        let target = match paths.len() {
-            1 => paths.clone(),
-            _ => {
-                let field = paths[0].split('/').nth(2).unwrap_or_default();
+        let target = match &paths[..] {
+            // Its map has no such file (none of Splatoon 3's do): it keeps its own bodies.
+            [] | [_] => paths.clone(),
+            [first, ..] => {
+                let field = first.split('/').nth(2).unwrap_or_default();
                 let wanted = section_files(field, [at[0], at[2], at[0], at[2]]);
                 paths.iter().filter(|p| wanted.contains(p)).cloned().collect()
             }
