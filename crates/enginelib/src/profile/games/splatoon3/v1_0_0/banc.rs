@@ -55,12 +55,15 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             ask_spawn: placement_mgr::AskSpawn::Spawn,
             take_out: placement_mgr::TakeOut::Inline { flags: 0xa8, taken_out: 1 << 23, hidden: 0x80_0700, hide: 0x3ce4ec0 },
             show: 0x3ce4ba0,
-            group_count: 0x78,
-            groups: 0x80,
+            group_tables: [(0x78, 0x80), (0x88, 0x90)],
             group_stride: 0x50,
             group_capacity: 0,
             group_pre_actors: 8,
             no_group: 0xffff_ffff,
+            // The loader asks at main+0x3cfb31c.
+            by_distance: 0x59a3e90,
+            by_distance_flags: 0xf4,
+            by_distance_sort: [0x4000, 0x800],
         });
         pre_actor::AT.give(pre_actor::At {
             size: 0x110,
@@ -74,6 +77,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             flags_hidden: 0x80_0700,
             flag_of_entry: 1 << 28,
             in_use: 0x110,
+            group: Some(0x100),
             // SRTHash, the entry's Dynamic and Phive (document, node), its GroupGUID index, its Name.
             copied: [(0xa0, 4), (0xb0, 16), (0xc0, 16), (0x10c, 2), (0xf8, 8)],
             static_compound: 0x108,
@@ -115,6 +119,8 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         ring_start: 0x2b4,
         ring_count: 0x2b8,
         ring_stride: 0x10,
+        // As the loader's job claims one and says how far it is (main+0x3cfb1ec; 3: to be placed, 4: being placed).
+        group: Some(modulesystem::engine::banc::banc_module::GroupAt { group: 0x290, no_group: 0x8000_0000, state: 0x2e8, state_bits: 7 }),
     });
     // Map files are in their scene's pack ("Pack/Scene/%s.pack", main+0x49079d5).
     modulesystem::engine::banc::bcett::STORAGE.give(modulesystem::engine::banc::bcett::Storage::ScenePack("Pack/Scene/", ".pack"));

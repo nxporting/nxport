@@ -29,12 +29,20 @@ struct Added {
     hash: u64,
     /// The entry it is a copy of, and its hash; none for one made from a type alone.
     from: Option<(PreActor, u64)>,
+    /// It was added in its map file's group.
+    grouped: bool,
 }
 
 impl Added {
-    /// Whether it is there still: the game lets go of one whose actor goes (broken, eaten, ...).
+    /// Whether it is there still: one of a map file's group goes with the file, one of none with its actor (broken, eaten,
+    /// far away, ...).
     fn lives(&self) -> bool {
-        self.pre_actor.hash() == Some(self.hash) && self.pre_actor.in_use()
+        self.pre_actor.hash() == Some(self.hash) && (!self.is_loose() || self.pre_actor.in_use())
+    }
+
+    /// Whether it is in no map file's group.
+    fn is_loose(&self) -> bool {
+        !self.grouped
     }
 }
 
@@ -73,6 +81,8 @@ pub struct Shown {
     /// It is, or was saved, elsewhere than the map files loaded have it.
     pub moved: bool,
     pub made: Option<Made>,
+    /// The map file (a RomFS path) it is in, where known.
+    pub file: Option<String>,
     /// A new one's fields besides its name, hash and place.
     pub fields: Fields,
 }
@@ -85,6 +95,11 @@ struct Edit {
     out: bool,
     /// What it is made from: no map section's static compound has its collision.
     made: Option<Made>,
+    /// The map file it is in, and a new one's fields.
+    file: Option<String>,
+    fields: Fields,
+    /// It is to be added once its file's entries are placed.
+    waits: bool,
     /// Where the map file places it, once the editor has moved it.
     original: Option<Transform>,
     /// Where the map file the game last loaded it from places it: where its collision is when its section is loaded.
@@ -223,7 +238,7 @@ pub fn added(hash: u64) -> Option<PreActor> {
     WORLD.lock().unwrap().added.iter().find(|a| a.hash == hash && a.lives()).map(|a| a.pre_actor)
 }
 
-/// The PreActor added whose actor is `actor`. It is in no map file's group, where the PreActors of loaded files are.
+/// The PreActor added whose actor is `actor`.
 pub fn added_with(actor: u64) -> Option<PreActor> {
     WORLD.lock().unwrap().added.iter().find(|a| a.lives() && a.pre_actor.actor() == Some(actor)).map(|a| a.pre_actor)
 }
@@ -244,9 +259,9 @@ pub fn displaced() -> Vec<(PreActor, u64)> {
         .collect()
 }
 
-/// The PreActors added.
+/// The PreActors added in no map file's group, where the PlacementMgr's lists miss them.
 pub fn all() -> Vec<PreActor> {
-    WORLD.lock().unwrap().added.iter().filter(|a| a.lives()).map(|a| a.pre_actor).collect()
+    WORLD.lock().unwrap().added.iter().filter(|a| a.is_loose() && a.lives()).map(|a| a.pre_actor).collect()
 }
 
 /// The PreActor of an entry of a loaded map file, or one added.
@@ -272,6 +287,9 @@ pub fn show(id: u64, hash: u64, to: Shown) {
     edit(hash, |e| {
         e.out = !to.exists;
         e.made = to.made.clone();
+        e.file = to.file.clone();
+        e.fields = to.fields.clone();
+        e.waits = false;
         if to.moved || to.made.is_some() || e.place.is_some() {
             e.place = Some(to.place);
         }
@@ -284,11 +302,7 @@ pub fn show(id: u64, hash: u64, to: Shown) {
             put_back(pre_actor);
             place(pre_actor, hash, to.place);
         }
-        None => match &to.made {
-            Some(Made::CopyOf(from)) => make_copy(*from, hash, to.place),
-            Some(Made::New(type_name)) => make_new(type_name, hash, &to.place.at, &to.fields),
-            None => {}
-        },
+        None => make(hash),
     }
 }
 
@@ -301,9 +315,40 @@ pub fn is_entry(p: PreActor) -> bool {
     }
 }
 
-fn make_copy(from_hash: u64, hash: u64, to: Place) {
+/// Adds the entry `hash` that the map files loaded do not have; later, while its file's entries are being placed or the
+/// file is not loaded.
+fn make(hash: u64) {
+    let Some(e) = WORLD.lock().unwrap().edits.get(&hash).cloned() else { return };
+    let (Some(made), Some(place), false) = (e.made, e.place, e.out) else { return };
+    let banc = BancModule::instance();
+    let wait = |waits: bool| {
+        if let Some(e) = WORLD.lock().unwrap().edits.get_mut(&hash) {
+            e.waits = waits;
+        }
+    };
+    match made {
+        Made::CopyOf(from_hash) => {
+            // Once its original is loaded, `loaded` asks again.
+            let Some(from) = find(from_hash) else { return wait(false) };
+            let group = from.group();
+            if group.is_some_and(|g| !banc.is_some_and(|b| b.placed_all(g))) {
+                return wait(true);
+            }
+            wait(false);
+            make_copy(from, from_hash, group, hash, place);
+        }
+        Made::New(type_name) => {
+            let group = banc.zip(e.file).and_then(|(b, file)| b.group_of(&file));
+            wait(group.is_none());
+            if group.is_some() {
+                make_new(&type_name, group, hash, &place.at, &e.fields);
+            }
+        }
+    }
+}
+
+fn make_copy(from: PreActor, from_hash: u64, group: Option<u32>, hash: u64, to: Place) {
     let Some(mgr) = PlacementMgr::instance() else { return };
-    let Some(from) = find(from_hash) else { return };
     let (Some(name), Some(transform)) = (from.type_name_ptr(), to.in_world(from_hash)) else { return };
     let vtable = [FILL_IN.load(Ordering::Relaxed)];
     if vtable[0] == 0 {
@@ -314,10 +359,10 @@ fn make_copy(from_hash: u64, hash: u64, to: Place) {
     }
     let init = FillIn { vtable: vtable.as_ptr(), from, hash, transform };
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init` outlives the call.
-    match unsafe { mgr.add(name, &raw const init as u64) } {
+    match unsafe { mgr.add(group, name, &raw const init as u64) } {
         Some(pre_actor) => {
             EPOCH.fetch_add(1, Ordering::Relaxed);
-            WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: Some((from, from_hash)) });
+            WORLD.lock().unwrap().added.push(Added { pre_actor, hash, from: Some((from, from_hash)), grouped: pre_actor.group().is_some() });
         }
         None => println!("[!] Editor: the game would not make a copy of {from_hash:#x}"),
     }
@@ -355,7 +400,7 @@ unsafe extern "C" fn fill_in_nothing(_this: u64, _pre_actor: u64, _arg: u64, _ex
 /// Makes an entry of the type `type_name` as the map loader adds one it has read: its own delegate fills the PreActor in from
 /// an entry record (place, hash, name, and the Dynamic and Phive nodes of the entry's document). `fields` are the entry's
 /// fields besides its name, hash and place.
-fn make_new(type_name: &str, hash: u64, t: &Transform, fields: &Fields) {
+fn make_new(type_name: &str, group: Option<u32>, hash: u64, t: &Transform, fields: &Fields) {
     let Some(mgr) = PlacementMgr::instance() else { return };
     let (vtable, nothing) = (NEW_VTABLE.load(Ordering::Relaxed), NOTHING.load(Ordering::Relaxed));
     let Some((at, new)) = AT.get().and_then(|at| Some((at, at.new.as_ref()?))).filter(|_| vtable != 0 && nothing != 0) else { return };
@@ -393,11 +438,11 @@ fn make_new(type_name: &str, hash: u64, t: &Transform, fields: &Fields) {
     put(&mut init, at.delegate_placed, &(placed.as_ptr() as u64).to_le_bytes());
     // SAFETY: the game's functions and its live objects, on the thread that runs its scripts; `init`, `entry` and `placed`
     // outlive the call.
-    match unsafe { mgr.add(name.as_ptr() as u64, init.as_ptr() as u64) } {
+    match unsafe { mgr.add(group, name.as_ptr() as u64, init.as_ptr() as u64) } {
         Some(pre_actor) => {
             EPOCH.fetch_add(1, Ordering::Relaxed);
             let mut w = WORLD.lock().unwrap();
-            w.added.push(Added { pre_actor, hash, from: None });
+            w.added.push(Added { pre_actor, hash, from: None, grouped: pre_actor.group().is_some() });
             // The heap blocks do not move with the vectors / CString: the pointers handed over stay valid.
             w.held.push(Held { pre_actor, hash, _name: name, _document: document });
         }
@@ -408,10 +453,10 @@ fn make_new(type_name: &str, hash: u64, t: &Transform, fields: &Fields) {
 /// Takes the entry `hash` out of the world.
 fn hide(hash: u64) {
     let Some(mgr) = PlacementMgr::instance() else { return };
-    if let Some(pre_actor) = added(hash) {
+    if let Some(pre_actor) = added(hash).filter(|p| p.group().is_none()) {
         WORLD.lock().unwrap().added.retain(|x| x.hash != hash);
         remove_added(mgr, pre_actor);
-    } else if let Some(pre_actor) = mgr.find(hash) {
+    } else if let Some(pre_actor) = find(hash) {
         // SAFETY: on the thread that runs the game's scripts.
         unsafe { mgr.take_out(pre_actor) };
         pre_actor_renderer::show(pre_actor.0, false);
@@ -419,7 +464,7 @@ fn hide(hash: u64) {
     }
 }
 
-/// Removes a PreActor that was added: the game lets go of it with its actor, if it has one or had.
+/// Removes a PreActor that was added in no map file's group: the game lets go of it with its actor, if it has one or had.
 fn remove_added(mgr: PlacementMgr, pre_actor: PreActor) {
     if pre_actor.ever_had_actor() {
         pre_actor.delete_actor();
@@ -474,6 +519,9 @@ fn place(pre_actor: PreActor, hash: u64, to: Place) {
         return;
     }
     pre_actor.set_transform(&to);
+    if let Some(mgr) = PlacementMgr::instance() {
+        mgr.sort_by_place();
+    }
     edit(hash, |e| {
         e.place = Some(Place { at: to, in_file: false });
         e.original = e.original.or(was);
@@ -543,7 +591,9 @@ fn loaded(hash: u64) {
     // One added, and saved since.
     if let Some(pre_actor) = added(hash) {
         WORLD.lock().unwrap().added.retain(|x| x.hash != hash);
-        remove_added(mgr, pre_actor);
+        if pre_actor.group().is_none() {
+            remove_added(mgr, pre_actor);
+        }
     }
     let edits = WORLD.lock().unwrap().edits.clone();
     if edits.get(&hash).is_some_and(|e| e.out) {
@@ -555,16 +605,17 @@ fn loaded(hash: u64) {
 /// Adds the copies of an entry, and theirs.
 fn copy(mgr: PlacementMgr, from: u64, edits: &BTreeMap<u64, Edit>) {
     for (&hash, edit) in edits.iter().filter(|(_, e)| e.made == Some(Made::CopyOf(from))) {
-        if let (Some(place), false) = (edit.place, edit.out) {
+        if edit.place.is_some() && !edit.out {
             if added(hash).is_none() && mgr.find(hash).is_none() {
-                make_copy(from, hash, place);
+                make(hash);
                 copy(mgr, hash, edits);
             }
         }
     }
 }
 
-/// Each frame: removes the copies whose originals' map files have gone, and takes out again the entries taken out that the
+/// Each frame: adds the entries that waited for their map file, removes the loose copies whose originals' files have gone, and
+/// takes out again the entries taken out that the
 /// game put back (its reset to as placed clears the mark).
 pub fn update() {
     let out: Vec<u64> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| e.out).map(|(&h, _)| h).collect();
@@ -575,15 +626,24 @@ pub fn update() {
             }
         }
     }
-    WORLD.lock().unwrap().held.retain(|x| x.pre_actor.hash() == Some(x.hash) && x.pre_actor.in_use());
     let mut gone = Vec::new();
-    WORLD.lock().unwrap().added.retain(|x| {
-        let keep = x.lives() && x.from.is_none_or(|(p, h)| p.hash() == Some(h));
-        if !keep && x.lives() {
-            gone.push(x.pre_actor);
-        }
-        keep
-    });
+    {
+        let World { added, held, edits } = &mut *WORLD.lock().unwrap();
+        held.retain(|x| x.pre_actor.hash() == Some(x.hash) && (x.pre_actor.group().is_some() || x.pre_actor.in_use()));
+        added.retain(|x| {
+            let keep = x.lives() && (!x.is_loose() || x.from.is_none_or(|(p, h)| p.hash() == Some(h)));
+            if !keep && x.lives() {
+                gone.push(x.pre_actor);
+            }
+            // A new one's file has gone: it is added again with it.
+            if let Some(e) = edits.get_mut(&x.hash).filter(|e| !keep && x.grouped && matches!(e.made, Some(Made::New(_)))) {
+                e.waits = true;
+            }
+            keep
+        });
+    }
+    let waiting: Vec<u64> = WORLD.lock().unwrap().edits.iter().filter(|(_, e)| e.waits).map(|(&h, _)| h).collect();
+    waiting.into_iter().filter(|&h| find(h).is_none()).for_each(make);
     let Some(mgr) = PlacementMgr::instance() else { return };
     for pre_actor in gone {
         remove_added(mgr, pre_actor);

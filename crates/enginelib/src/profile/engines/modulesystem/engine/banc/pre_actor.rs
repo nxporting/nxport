@@ -173,6 +173,11 @@ impl PreActor {
         self.matrices()
     }
 
+    /// The group it is in, one of its map file's; none for one of no map file.
+    pub fn group(&self) -> Option<u32> {
+        crate::guest::memory::read_u32(self.0 + AT.get()?.group?).filter(|&g| g != u32::MAX)
+    }
+
     // Added methods.
 
     /// Moves its collision in its static compound set as its placement moved from `old` to `new` (position, rotation by
@@ -346,6 +351,8 @@ pub struct At {
     pub flag_of_entry: u32,
     /// Where one of no map file's group is in the list of those in use; nothing once the game has let go of it.
     pub in_use: u64,
+    /// The number of the group it is in, where known.
+    pub group: Option<u64>,
     /// What a copy of its entry takes from it: (offset, bytes).
     pub copied: [(u64, usize); 5],
     /// Its static compound handle.

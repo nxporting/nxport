@@ -59,6 +59,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         flags_hidden: 0x80_0783,
         flag_of_entry: 1 << 28,
         in_use: 0x100,
+        group: Some(0xa4),
         copied: [(0x90, 4), (0xb0, 13), (0xc0, 13), (0xac, 2), (0xf8, 8)],
         static_compound: 0xa8,
         own_bodies: Some((0x9c, 1)),
@@ -78,6 +79,8 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         ring_start: 0x2a4,
         ring_count: 0x2a8,
         ring_stride: 0x10,
+        // As the loader claims one (main+0xb77d70) and says how far it is (3: to be placed, 4: being placed, 5: going).
+        group: Some(modulesystem::engine::banc::banc_module::GroupAt { group: 0x278, no_group: 0x8000_0000, state: 0x2d8, state_bits: 7 }),
     });
     // Rail manager: static main+0x47239d8; slot count +0x8, slots +0x10 (0x60 each: rail capacity +0x0, rails +0x8,
     // reader / writer lock +0x30); a rail (0x48) has its point count at +0x10 and its points at +0x18 (0x50 each:
@@ -113,12 +116,15 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         ask_spawn: modulesystem::engine::banc::placement_mgr::AskSpawn::Call(0x124fb20),
         take_out: modulesystem::engine::banc::placement_mgr::TakeOut::Call(0x78cff0),
         show: 0xabe4bc,
-        group_count: 0xa8,
-        groups: 0xb0,
+        group_tables: [(0xa8, 0xb0), (0xb8, 0xc0)],
         group_stride: 0x68,
         group_capacity: 0,
         group_pre_actors: 8,
         no_group: 0xffff_ffff,
+        // Its worker (main+0x8abc80) sorts them (main+0x8b3990); the loader asks at main+0xb7836c.
+        by_distance: 0x471f498,
+        by_distance_flags: 0x11c,
+        by_distance_sort: [0x4000, 0x800],
     });
     // The map grid at +0xed00 of the map system (main+0xab2860's object; main+0xab32b8 maps places to areas "%c-%c" with
     // it): system 6 (its getter main+0x703b98).

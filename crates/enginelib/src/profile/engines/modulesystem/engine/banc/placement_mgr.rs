@@ -57,9 +57,11 @@ impl PlacementMgr {
     /// Its groups' PreActor arrays: (first PreActor, room).
     fn groups(&self) -> Vec<(u64, u64)> {
         let Some(at) = AT.get() else { return Vec::new() };
-        let (Some(count), Some(groups)) = (read_u32(self.0 + at.group_count), read_u64(self.0 + at.groups)) else {
-            return Vec::new();
-        };
+        at.group_tables.iter().flat_map(|&(count, groups)| self.groups_of(at, count, groups)).collect()
+    }
+
+    fn groups_of(&self, at: &At, count: u64, groups: u64) -> Vec<(u64, u64)> {
+        let (Some(count), Some(groups)) = (read_u32(self.0 + count), read_u64(self.0 + groups)) else { return Vec::new() };
         let count = count.min(4096) as u64;
         // The table is the game's, live while it holds the groups: checked once, then read as the game reads it.
         let whole = crate::guest::memory::readable(groups, count * at.group_stride);
@@ -173,15 +175,26 @@ impl PlacementMgr {
 
     // Methods.
 
-    /// Adds a PreActor of the type named `type_name` (a SafeString) in no map file's group, filled in by `fill_in` (a
-    /// delegate of the game's kind), and makes its actor. None if the game would not.
+    /// Adds a PreActor of the type named `type_name` (a SafeString), filled in by `fill_in` (a delegate of the game's kind).
+    /// In a map file's `group` it is as the file's own: the game makes its actor while the player is near, and keeps the
+    /// PreActor until the file goes. In none, or in a group that is full, its actor is made now, and the game lets go of
+    /// the PreActor with it. None if the game would not.
     /// # Safety
     /// On the thread that runs the game's scripts; `fill_in` stays valid for the call.
-    pub unsafe fn add(&self, type_name: u64, fill_in: u64) -> Option<PreActor> {
+    pub unsafe fn add(&self, group: Option<u32>, type_name: u64, fill_in: u64) -> Option<PreActor> {
         let at = AT.get()?;
-        let mut index = -1i32;
-        let args = [self.0, at.no_group, &raw const type_name as u64, fill_in, &raw mut index as u64, 1];
-        let added = crate::guest::call(in_main(at.add) as usize, &args);
+        let add = |group: u64| {
+            let mut index = -1i32;
+            let args = [self.0, group, &raw const type_name as u64, fill_in, &raw mut index as u64, 1];
+            crate::guest::call(in_main(at.add) as usize, &args)
+        };
+        if let Some(added) = group.map(|g| add(g as u64)).filter(|&p| p != 0) {
+            // The index of the files' PreActors does not have it.
+            INDEX.lock().unwrap().take();
+            self.sort_by_place();
+            return Some(PreActor(added));
+        }
+        let added = add(at.no_group);
         if added == 0 {
             return None;
         }
@@ -190,6 +203,18 @@ impl PlacementMgr {
             return None;
         }
         Some(PreActor(added))
+    }
+
+    /// Has the thread that asks for actors by distance sort the groups' PreActors by their places again, as the loader asks
+    /// it when it has placed a file's entries: it looks for each where it was at the last sorting.
+    pub fn sort_by_place(&self) {
+        let Some(at) = AT.get() else { return };
+        let Some(thread) = read_u64(in_main(at.by_distance)).filter(|&t| t != 0) else { return };
+        // SAFETY: a member of the live object, which the game changes atomically too.
+        let flags = unsafe { &*((thread + at.by_distance_flags) as *const std::sync::atomic::AtomicU32) };
+        for flag in at.by_distance_sort {
+            flags.fetch_or(flag, std::sync::atomic::Ordering::AcqRel);
+        }
     }
 
     /// Lets go of a PreActor it added that has no actor.
@@ -263,14 +288,19 @@ pub struct At {
     /// Takes a PreActor out of the world; shows it again: (PreActor)
     pub take_out: TakeOut,
     pub show: usize,
-    /// Its groups (count, array; one per loaded map file), and a group's room and PreActors.
-    pub group_count: u64,
-    pub groups: u64,
+    /// Its two tables of groups (count, array), a loaded map file having one of a table's; and a group's room and PreActors.
+    /// A group's number counts on from the first table into the second.
+    pub group_tables: [(u64, u64); 2],
     pub group_stride: u64,
     pub group_capacity: u64,
     pub group_pre_actors: u64,
     /// No map file's group.
     pub no_group: u64,
+    /// The static pointer to the thread that asks for the actors near the player, its flags, and those the loader sets, in
+    /// order, to have the PreActors sorted by place again.
+    pub by_distance: usize,
+    pub by_distance_flags: u64,
+    pub by_distance_sort: [u32; 2],
 }
 
 pub static AT: Given<At> = Given::new();

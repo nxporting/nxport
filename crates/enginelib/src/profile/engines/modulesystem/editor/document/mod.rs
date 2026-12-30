@@ -403,7 +403,7 @@ impl Document {
             _ => Fields::new(),
         };
         let moved = item.now != item.original || item.saved != item.original;
-        let shown = Shown { exists: item.exists_now, place: item.place(), moved, made: item.made.clone(), fields };
+        let shown = Shown { exists: item.exists_now, place: item.place(), moved, made: item.made.clone(), file: item.entry.as_ref().map(|e| e.file.clone()), fields };
         let id = item.id;
         crate::profile::game_thread::post(move || live_edits::show(id, hash, shown));
     }

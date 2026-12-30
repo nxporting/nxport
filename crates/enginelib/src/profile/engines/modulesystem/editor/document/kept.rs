@@ -89,10 +89,6 @@ impl Item {
         let place = |key| b.get(key).and_then(unpack_transform);
         let flag = |key| b.get(key).map(|v| matches!(v, Byml::Bool(true)));
         let dict = |key| b.get(key).and_then(Byml::as_dict).cloned();
-        // Older files kept only the Dynamic dictionary, as Parameters*.
-        let fields = |key, older| {
-            dict(key).or_else(|| dict(older).map(|d| Fields::from([("Dynamic".to_string(), Byml::Dict(d))])))
-        };
         let of = hash("Hash")?;
         let entry = b.get("File").and_then(Byml::as_str).and_then(|file| {
             Some(PlacedFile { file: file.to_string(), placed: b.get("Placed").and_then(floats)? })
@@ -101,7 +97,7 @@ impl Item {
         let exists_saved = flag("ExistsSaved")?;
         let new = b.get("NewType").and_then(Byml::as_str).map(|name| Made::New(name.to_string()));
         let made = new.or(hash("CopyOf").map(Made::CopyOf)).filter(|_| !exists_saved);
-        let parameters = match (fields("FieldsSaved", "ParametersSaved"), fields("FieldsNow", "ParametersNow"), &entry) {
+        let parameters = match (dict("FieldsSaved"), dict("FieldsNow"), &entry) {
             (Some(saved), Some(now), _) => Parameters::Read { saved, now },
             (_, _, Some(_)) if made.is_none() => Parameters::Reading,
             _ => Parameters::Unknown("not known".to_string()),

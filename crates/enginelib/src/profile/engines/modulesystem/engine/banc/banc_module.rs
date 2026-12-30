@@ -79,9 +79,27 @@ impl BancModule {
         let record = self.records()?.find(|r| r.path().as_deref() == Some(wanted.as_str()))?;
         Some(PlacedFile { file: format!("Banc/{name}.bcett.byml"), placed: record.placed()? })
     }
+
+    /// The group of the map file `file` (a RomFS path) in the PlacementMgr, while its entries are placed.
+    pub fn group_of(&self, file: &str) -> Option<u32> {
+        let wanted = format!("Work/{}", file.strip_suffix(".byml")?.replacen("Banc/", "Banc/Scene/", 1)) + ".json";
+        self.records()?.find(|r| r.path().as_deref() == Some(wanted.as_str()))?.group()
+    }
+
+    /// Whether the entries of the file of `group` are all placed (so what is added takes no room from them).
+    pub fn placed_all(&self, group: u32) -> bool {
+        self.records().is_some_and(|mut r| r.any(|r| r.group() == Some(group)))
+    }
 }
 
 impl Record {
+    /// Its file's group in the PlacementMgr, once all its entries are placed.
+    fn group(&self) -> Option<u32> {
+        let at = AT.get()?.group.as_ref()?;
+        let state = read_u32(self.0 + at.state)? & at.state_bits;
+        read_u32(self.0 + at.group).filter(|&g| g != at.no_group && state == 0)
+    }
+
     /// The file's path in the developers' tree ("Work/Banc/Scene/....json").
     fn path(&self) -> Option<String> {
         read_cstr(read_u64(self.0 + AT.get()?.record_path)?, 256)
@@ -131,6 +149,17 @@ pub struct At {
     pub ring_start: u64,
     pub ring_count: u64,
     pub ring_stride: u64,
+    /// Where a record has its file's group, if known.
+    pub group: Option<GroupAt>,
+}
+
+pub struct GroupAt {
+    /// The group's number; `no_group` before the file has one.
+    pub group: u64,
+    pub no_group: u32,
+    /// What is being done with the file (these bits; 0: nothing, its entries are placed).
+    pub state: u64,
+    pub state_bits: u32,
 }
 
 pub static AT: Given<At> = Given::new();
