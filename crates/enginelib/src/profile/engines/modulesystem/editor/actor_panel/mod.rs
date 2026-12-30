@@ -83,7 +83,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         ui.tooltip_text(format!("Hash {hash:#018x}"));
     }
     if !item.exists_now {
-        ui.text_disabled("Removed: Save takes it out of its Banc file.");
+        ui.text_disabled(if item.exists_saved { "Removed: Save takes it out of its Banc file." } else { "Removed." });
         return None;
     }
     match &actor {
