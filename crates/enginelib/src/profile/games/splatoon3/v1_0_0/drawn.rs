@@ -11,8 +11,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         // The model component is [actor+0x208]+8 and its model its method +0xc8 (e.g. main+0x14b56f0); main+0x14b5704 walks
         // the model's units: min(+0x28, u16 +0x288) entries of 0x40 bytes from [+0x30].
         actor_model: modulesystem::engine::model::drawn_object::ActorModel {
-            components: 0x208,
-            component: 0x8,
+            component: 1,
             method: 0xc8,
             units: modulesystem::engine::model::drawn_object::Units { count: 0x28, cap: 0x288, list: 0x30, stride: 0x40 },
         },

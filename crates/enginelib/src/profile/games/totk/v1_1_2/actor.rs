@@ -197,7 +197,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // Blackboard: the first component of [actor+0x228], its table at +0x10 (as the area renderer main+0x1581730 reads it).
     modulesystem::engine::component::blackboard::AT.give(
         modulesystem::engine::component::blackboard::At {
-            components: 0x228,
             table: 0x10,
             hash: 0x688b3c,
             find_s32: 0x10308c4,
@@ -207,9 +206,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     modulesystem::engine::component::AT.give(modulesystem::engine::component::At {
         count: 0x220,
         table: 0x228,
-        own_count: 0x230,
-        own: 0x238,
-        name: 0xc8,
+        tell: Some(modulesystem::engine::component::Tell { own_count: 0x230, own: 0x238, name: 0xc8 }),
     });
     // ModelBind: component 3 of [actor+0x228], vtable main+0x4600708 (its calc main+0x8ced90 at +0xe8, read by the actor
     // transform update main+0x9d465c after the bound check main+0x9d48a0 of +0x80); offset +0x40; bound-to link +0x70
@@ -219,8 +216,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     {
         use crate::profile::engines::modulesystem::engine::component::model_bind;
         model_bind::AT.give(model_bind::At {
-            components: 0x228,
-            component_count: Some(0x220),
             slot: 3,
             vtable: 0x4600708,
             bound: 0x70,
@@ -240,10 +235,10 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             going: 7..=8,
         });
     }
-    // EquipmentUser (TotK 1.1.2): component 70 of [actor+0x228] (offset 0x230), an object of 0x4750 bytes whose constructor
+    // EquipmentUser (TotK 1.1.2): component 70 of [actor+0x228], an object of 0x4750 bytes whose constructor
     // (main+0xfe4310) sets its vtable (main+0x43287b0) and initialises 21 actor links, each a vtable, a handle slot and an
     // id (0xffffffff for none), from +0x20 every 0x18 bytes (Player: Weapon_Spear_109, Weapon_Bow_104, Weapon_Shield_103,
     // the armour, Weapon_Quiver_001, accessories and PlayerRaulHand in them).
-    totk::component::equipment_user::AT.give(totk::component::equipment_user::At { components: 0x228, component: 0x230, vtable: 0x43287b0, links: 0x20, link_count: 21, link_size: 0x18 });
+    totk::component::equipment_user::AT.give(totk::component::equipment_user::At { component: 70, vtable: 0x43287b0, links: 0x20, link_count: 21, link_size: 0x18 });
     modulesystem::engine::component::component_view::GAME_VIEWERS.give(&totk::component::equipment_user::VIEWERS);
 }

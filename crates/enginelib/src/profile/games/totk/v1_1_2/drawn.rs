@@ -10,8 +10,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         buffer_nvn: 0xb8,
         // main+0x6883c0 walks a model's units so: min(+0x10, u16 +0x248) entries of 0x38 bytes from [+0x18].
         actor_model: modulesystem::engine::model::drawn_object::ActorModel {
-            components: 0x228,
-            component: 0x8,
+            component: 1,
             method: 0xe8,
             units: modulesystem::engine::model::drawn_object::Units { count: 0x10, cap: 0x248, list: 0x18, stride: 0x38 },
         },

@@ -8,9 +8,7 @@ pub(super) unsafe fn install(mem_space: &mut GuestMemorySpace) {
     // Gear: spl::PlayerCustomPart behind the gear component (slot 24); a hat's bind matrix +0x380 (read by
     // PlayerCustomHead's placement main+0x26e613c) and model +0x3f0 (world matrix +0x238).
     splatoon3::spl::player_custom_part::AT.give(splatoon3::spl::player_custom_part::At {
-        components: 0x208,
-        component_count: 0x200,
-        gear_component: 0xc0,
+        gear_component: 24,
         part: 0x20,
         head_vtable: 0x5641998,
         bind: 0x380,
@@ -28,9 +26,7 @@ pub(super) unsafe fn install(mem_space: &mut GuestMemorySpace) {
     // shoes, which the player's gear change asks for and nothing more; hair, bottom and eyebrows (it changes a bottom's
     // variation alone) and weapons (it rebuilds the weapon state) are shown only.
     splatoon3::spl::gear_holder::AT.give(splatoon3::spl::gear_holder::At {
-        components: 0x208,
-        component_count: 0x200,
-        component: 39 * 8,
+        component: 39,
         vtable: 0x5585378,
         slots: 0xf8,
         slot_count: 18,

@@ -2,15 +2,14 @@
 // actors that make up the gear (weapons, shield, bow, armour, accessories, the hand); a slot with no gear has an empty
 // link. The editor shows the slots and the actors they hold. TotK 1.1.2.
 
-use crate::guest::memory::read_u64;
+use crate::profile::engines::modulesystem::engine::component;
 use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
 use crate::profile::given::in_main;
 
-/// Where the version keeps it: the actor's component table and the component's place in it (offset), its vtable (main +
+/// Where the version keeps it: the component's slot, its vtable (main +
 /// offset), and the links: where they start, their number and size.
 pub struct At {
-    pub components: u64,
     pub component: u64,
     pub vtable: usize,
     pub links: u64,
@@ -25,8 +24,7 @@ pub static VIEWERS: [Viewer; 1] = [Viewer { view, set }];
 /// The component of `actor`, if it has one.
 pub fn of(actor: u64) -> Option<u64> {
     let a = AT.get()?;
-    let c = read_u64(read_u64(actor + a.components)? + a.component).filter(|&c| c != 0)?;
-    (read_u64(c)? == in_main(a.vtable) as u64).then_some(c)
+    component::of_class(actor, a.component, a.vtable)
 }
 
 /// The actors in its slots, by slot.

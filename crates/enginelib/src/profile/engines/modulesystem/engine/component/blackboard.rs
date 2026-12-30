@@ -16,8 +16,7 @@ impl Blackboard {
     /// The blackboard of the live actor `actor`: the component the actor's table starts with.
     pub fn of(actor: u64) -> Option<Self> {
         let at = AT.get()?;
-        let first = read_u64(read_u64(actor + at.components)?)?;
-        read_u64(first + at.table).filter(|&t| t != 0).map(Self)
+        read_u64(super::at(actor, 0)? + at.table).filter(|&t| t != 0).map(Self)
     }
 
     /// Its s32 parameter `name`, if it has one: the game's own lookup.
@@ -32,10 +31,9 @@ impl Blackboard {
     }
 }
 
-/// Where a version keeps it: the actor's component table, the blackboard's table in its component; and the game's hash of a
+/// Where a version keeps it: the blackboard's table in its component; and the game's hash of a
 /// name (char*, seed) and lookup (table, hash) -> s32*, null where it has none.
 pub struct At {
-    pub components: u64,
     pub table: u64,
     pub hash: usize,
     pub find_s32: usize,

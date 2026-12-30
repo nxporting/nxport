@@ -38,11 +38,10 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // main+0x3d4f760; its owners here, such as PlazaNpcPlayerHas main+0x2331484, bind once. Actor links as the link
     // getter main+0xf555c4 reads them: handle slot +0x8, id +0x10; a slot's actor +0x80, id +0x88; the actor's state +0x24,
     // states 7..11 going.
+    modulesystem::engine::component::AT.give(modulesystem::engine::component::At { count: 0x200, table: 0x208, tell: None });
     {
         use crate::profile::engines::modulesystem::engine::component::model_bind;
         model_bind::AT.give(model_bind::At {
-            components: 0x208,
-            component_count: Some(0x200),
             slot: 3,
             vtable: 0x57605c0,
             bound: 0x70,

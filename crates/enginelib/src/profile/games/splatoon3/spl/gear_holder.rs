@@ -4,6 +4,7 @@
 // letting a slot go deletes its actor. The editor shows the slots and changes them through those two calls, as the
 // player's gear change does. Splatoon 3 1.0.0.
 
+use crate::profile::engines::modulesystem::engine::component;
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::engines::modulesystem::engine::component::component_view::{Field, Value, View, Viewer};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
@@ -11,9 +12,7 @@ use crate::profile::given::{in_main, Given};
 
 /// Where a version keeps it.
 pub struct At {
-    /// The actor's component table and its size; the holder's slot in it (offset) and vtable (main + offset).
-    pub components: u64,
-    pub component_count: u64,
+    /// The holder's slot among the actor's components and its vtable (main + offset).
     pub component: u64,
     pub vtable: usize,
     /// The slots: where they start, their number and size; a slot's request, gear id and variation; a request's link to
@@ -58,11 +57,7 @@ pub static VIEWERS: [Viewer; 1] = [Viewer { view, set }];
 /// The holder of `actor`, if it wears gear.
 pub fn of(actor: u64) -> Option<u64> {
     let a = AT.get()?;
-    if read_u32(actor + a.component_count)? as u64 <= a.component / 8 {
-        return None;
-    }
-    let h = read_u64(read_u64(actor + a.components)? + a.component).filter(|&h| h != 0)?;
-    (read_u64(h)? == in_main(a.vtable) as u64).then_some(h)
+    component::of_class(actor, a.component, a.vtable)
 }
 
 /// A slot: the gear id and variation it wears (-1: none, as after letting it go, which keeps the ids) and the actor made

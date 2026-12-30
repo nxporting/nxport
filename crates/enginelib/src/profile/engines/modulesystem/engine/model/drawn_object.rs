@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::profile::engines::modulesystem::engine::component;
 use crate::guest::memory::{load, load_ptr, read_u64, readable_exec};
 
 /// What is drawn and is no model (the ground).
@@ -120,7 +121,7 @@ pub fn model_units(model: u64) -> Vec<u64> {
 pub fn actor_model(actor: u64) -> Option<u64> {
     let some = |a: u64| read_u64(a).filter(|&v| v != 0);
     let m = &AT.get()?.actor_model;
-    let component = some(some(actor + m.components)? + m.component)?;
+    let component = component::at(actor, m.component)?;
     let method = some(some(component)? + m.method).filter(|&f| readable_exec(f as usize))?;
     // SAFETY: a live actor's component, its own method.
     let model = unsafe { crate::guest::call(method as usize, &[component]) };
@@ -128,10 +129,9 @@ pub fn actor_model(actor: u64) -> Option<u64> {
 }
 
 /// Where a version keeps it (main + offset) and its members.
-/// How an actor reaches the units its model is drawn with: its components (+components), the model's (+component),
+/// How an actor reaches the units its model is drawn with: the model component's slot,
 /// that's method (vtable offset) for the model, and the model's units.
 pub struct ActorModel {
-    pub components: u64,
     pub component: u64,
     pub method: u64,
     pub units: Units,

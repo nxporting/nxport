@@ -7,12 +7,10 @@ use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::engines::modulesystem::engine::actor::actor_link::ActorLink;
 use crate::profile::given::{in_main, Given};
 
-/// Where a version keeps it: the actor's component table and its size (where known), the component's slot, its vtable
+/// Where a version keeps it: the component's slot, its vtable
 /// (main + offset), the link to what it is bound to and the link's handle id (none: !0), its offset matrix (3x4 by rows),
 /// the bone's name (a string's pointer), the bind type and the flags (bit 0 IsEntityBind).
 pub struct At {
-    pub components: u64,
-    pub component_count: Option<u64>,
     pub slot: u64,
     pub vtable: usize,
     pub bound: u64,
@@ -34,13 +32,7 @@ pub const BIND_TYPES: [&str; 6] = ["RotTrans", "RotYOnlyTrans", "ScaleRotTrans",
 /// The ModelBind of `actor`, bound or not.
 pub fn of(actor: u64) -> Option<u64> {
     let a = AT.get()?;
-    if let Some(count) = a.component_count {
-        if read_u32(actor + count)? as u64 <= a.slot {
-            return None;
-        }
-    }
-    let c = read_u64(read_u64(actor + a.components)? + a.slot * 8).filter(|&c| c != 0)?;
-    (read_u64(c)? == in_main(a.vtable) as u64).then_some(c)
+    super::of_class(actor, a.slot, a.vtable)
 }
 
 /// The ModelBind of `actor` while it is bound: its component.
