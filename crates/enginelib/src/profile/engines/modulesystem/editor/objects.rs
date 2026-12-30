@@ -1,22 +1,31 @@
 // What the editor works with: the running game's editable objects and their fields, where things are placed, how the
-// game's picture is seen, and what flies the free camera. 
+// game's picture is seen, and what flies the free camera.
 
 use std::sync::{Arc, Mutex};
 
 use crate::profile::engines::modulesystem::engine::banc::live_edits;
-use crate::profile::engines::modulesystem::engine::banc::placement_mgr::PlacementMgr;
-use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, Snapshot};
+use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::component::component_view;
 use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
 use crate::profile::libs::gsys::model_scene::SceneSlots;
 use crate::profile::libs::sead::transform::Transform;
 
-/// A live editable object the game exposes (a model unit, a parameter object, a placed actor, …).
+/// What an object of the running game is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// agl's: a light, a fog, ... of a scene (id: its agl ParameterObj).
+    EnvObj,
+    /// The actor of an entry of a map file (id: its PreActor).
+    Entry,
+    /// An actor the game spawned at run time (id: the actor).
+    Runtime,
+}
+
+/// An object of the running game.
 pub struct EditorObject {
-    /// A stable handle the editor can resolve back to the live object (e.g. a guest address).
+    /// Its guest address, by its kind.
     pub id: u64,
-    /// What kind of object it is ("ModelUnit", "ParameterObj", "Actor", …).
-    pub kind: &'static str,
+    pub kind: Kind,
     /// A human-readable name (an actor's Gyaml, a node name, …).
     pub label: String,
     /// The folders the object sits in, outermost first (the game's own grouping, where it has one).
@@ -36,32 +45,17 @@ pub struct Folder {
     pub known_as: Option<String>,
 }
 
-/// One field of an object.
+/// One parameter of an env object.
 pub struct Field {
     pub name: String,
-    /// The parameter's name hash, where the field is an agl parameter (it is written through it).
-    pub hash: Option<u32>,
-    /// What the game's editor called the field, where known.
+    pub hash: u32,
+    /// What the game's editor called it, where known.
     pub label: Option<String>,
     /// The range the game's editor gave its slider.
     pub range: Option<(f32, f32)>,
-    pub value: FieldValue,
-}
-
-#[allow(dead_code)]
-#[derive(Debug)]
-pub enum FieldValue {
-    Bool(bool),
-    Int(i64),
-    Float(f32),
-    Vec2([f32; 2]),
-    Vec3([f32; 3]),
-    Vec4([f32; 4]),
-    /// Red, green, blue and alpha.
-    Color([f32; 4]),
-    Text(String),
-    /// A value of another type, shown as text.
-    Opaque(String),
+    pub value: ParamValue,
+    /// Its four numbers are red, green, blue and alpha.
+    pub color: bool,
 }
 
 /// An entry of a loaded map file: its hash, where it is placed, and whether its actor exists now.
@@ -117,7 +111,7 @@ fn list() -> Vec<EditorObject> {
             for (label, id) in folder.objs {
                 out.push(EditorObject {
                     id,
-                    kind: "EnvObj",
+                    kind: Kind::EnvObj,
                     label,
                     path: vec![scene_folder.clone(), type_folder.clone()],
                     icon: folder.obj_icon.clone(),
@@ -144,7 +138,7 @@ fn list() -> Vec<EditorObject> {
         let [x, y, z] = s.position;
         out.push(EditorObject {
             id: s.pre_actor,
-            kind: "Actor",
+            kind: Kind::Entry,
             label: format!("{x:.0}, {y:.0}, {z:.0}"),
             path: match group {
                 Some((_, group)) => vec![actors.clone(), Folder { name: group.to_string(), icon: None, known_as: None }, of_type],
@@ -172,7 +166,7 @@ fn list() -> Vec<EditorObject> {
     for (name, actor, [x, y, z]) in spawned {
         out.push(EditorObject {
             id: actor,
-            kind: "Runtime",
+            kind: Kind::Runtime,
             label: format!("{x:.0}, {y:.0}, {z:.0}"),
             path: vec![runtime.clone(), Folder { name, icon: None, known_as: None }],
             icon: None,
@@ -181,9 +175,9 @@ fn list() -> Vec<EditorObject> {
     }
     // What the actors' components link: each shown under the actor it hangs from.
     let actor_of = |o: &EditorObject| match o.kind {
-        "Actor" => crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(o.id).actor(),
-        "Runtime" => Some(o.id),
-        _ => None,
+        Kind::Entry => crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor(o.id).actor(),
+        Kind::Runtime => Some(o.id),
+        Kind::EnvObj => None,
     };
     let ids: std::collections::BTreeMap<u64, u64> = out.iter().filter_map(|o| Some((actor_of(o)?, o.id))).collect();
     let under = component_view::shown_under(&ids.keys().copied().collect::<Vec<_>>());
@@ -193,11 +187,8 @@ fn list() -> Vec<EditorObject> {
     out
 }
 
-/// The fields of the object `id`.
+/// The parameters of the env object `id`.
 pub fn fields(id: u64) -> Vec<Field> {
-    if PlacementMgr::instance().is_some() && live_edits::is_entry(PreActor(id)) {
-        return PreActor(id).read().map(pre_actor_fields).unwrap_or_default();
-    }
     parameter::ParameterObj(id).params().into_iter().filter_map(param_field).collect()
 }
 
@@ -234,34 +225,16 @@ pub fn placed_actor(id: u64) -> Option<PlacedActor> {
     Some(PlacedActor { hash: p.hash, transform: p.transform, spawned: p.position.is_some() })
 }
 
-/// One Parameter node as a field: its name (resolved from the game's own rodata, else the raw hash) and typed value.
+/// One parameter as a field: its name is the game's own, found by its hash, else the hash.
 fn param_field(n: parameter::ParameterBase) -> Option<Field> {
-    let (ty, v) = (n.shape()?.ty, n.value()?);
-    let hash = n.name_hash();
-    let name = hash.map(|h| parameter::ParameterBase::resolve_name(h).unwrap_or_else(|| format!("{h:#010x}"))).unwrap_or_else(|| "?".into());
-    let text = hash.map(crate::profile::libs::agl::utl::labels::lookup).unwrap_or_default();
-    let value = match v {
-        ParamValue::Bool(b) => FieldValue::Bool(b),
-        ParamValue::F32(f) => FieldValue::Float(f),
-        ParamValue::Int(i) => FieldValue::Int(i as i64),
-        ParamValue::Vec(c) if c.len() == 2 => FieldValue::Vec2([c[0], c[1]]),
-        ParamValue::Vec(c) if c.len() == 3 => FieldValue::Vec3([c[0], c[1], c[2]]),
-        ParamValue::Vec(c) if c.len() == 4 && ty == parameter::ParamType::Color => FieldValue::Color([c[0], c[1], c[2], c[3]]),
-        ParamValue::Vec(c) if c.len() == 4 => FieldValue::Vec4([c[0], c[1], c[2], c[3]]),
-        ParamValue::Vec(c) => FieldValue::Text(c.iter().map(|x| format!("{x:.3}")).collect::<Vec<_>>().join(", ")),
-        ParamValue::Text(s) => FieldValue::Text(s),
-        ParamValue::Other(e) => FieldValue::Opaque(format!("type {e:#x}")),
-    };
-    let range = text.min.zip(text.max);
-    Some(Field { name, hash, label: text.label, range, value })
-}
-
-fn pre_actor_fields(p: Snapshot) -> Vec<Field> {
-    let field = |name: &str, value| Field { name: name.to_string(), hash: None, label: None, range: None, value };
-    vec![
-        field("Hash", FieldValue::Text(format!("{:#018x}", p.hash))),
-        field("Position", p.position.map_or(FieldValue::Text("not spawned".into()), FieldValue::Vec3)),
-        field("Placed position", FieldValue::Vec3(p.transform.position)),
-        field("Scale", FieldValue::Vec3(p.transform.scale)),
-    ]
+    let hash = n.name_hash()?;
+    let text = crate::profile::libs::agl::utl::labels::lookup(hash);
+    Some(Field {
+        name: parameter::ParameterBase::resolve_name(hash).unwrap_or_else(|| format!("{hash:#010x}")),
+        hash,
+        label: text.label,
+        range: text.min.zip(text.max),
+        value: n.value()?,
+        color: n.shape()?.ty == parameter::ParamType::Color,
+    })
 }

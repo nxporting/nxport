@@ -15,7 +15,7 @@ use crate::host::workspace::{Game, Side, Tab, Tools, Window};
 
 use super::actor_panel;
 use crate::profile::engines::modulesystem::editor::changes::changes_panel;
-use super::objects::{self, FieldValue};
+use super::objects;
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use super::document::Document;
 use super::gizmo::{Gizmo, Mode, Part, Shape, Snap};

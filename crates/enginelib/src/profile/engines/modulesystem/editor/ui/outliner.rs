@@ -82,21 +82,21 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     let (id, kind) = (o.id, o.kind);
     st.insp_sel = Some(id);
     let details = match kind {
-        "Actor" => {
+        objects::Kind::Entry => {
             st.document.select(id, o.path.last().map_or("", |f| f.name.as_str()), &Project::current(&st.mod_name));
             Details::Selection
         }
         // An actor the game spawned: selected as a click on it in the world selects it.
-        "Runtime" => {
+        objects::Kind::Runtime => {
             st.document.select_runtime(id);
             Details::Selection
         }
-        _ => Details::Object(id),
+        objects::Kind::EnvObj => Details::Object(id),
     };
     show_details(st, details);
 }
 
-/// The fields of an object of the Outliner that is not an actor.
+/// The parameters of an env object, edited in place: the running game reads each from its next read on.
 pub(super) fn inspector_fields(ui: &Ui, st: &mut State, id: u64) {
     for f in objects::fields(id) {
         // The game editor's label where known, with the parameter's own name after it.
@@ -104,69 +104,38 @@ pub(super) fn inspector_fields(ui: &Ui, st: &mut State, id: u64) {
             Some(l) if *l != f.name => format!("{l} ({})", f.name),
             _ => f.name.clone(),
         };
-        // An agl parameter is edited in place: the running game reads it from its next read on.
-        let before = match &f.value {
-            FieldValue::Bool(v) => ParamValue::Bool(*v),
-            FieldValue::Int(v) => ParamValue::Int(*v as i32),
-            FieldValue::Float(v) => ParamValue::F32(*v),
-            FieldValue::Vec2(v) => ParamValue::Vec(v.to_vec()),
-            FieldValue::Vec3(v) => ParamValue::Vec(v.to_vec()),
-            FieldValue::Vec4(v) | FieldValue::Color(v) => ParamValue::Vec(v.to_vec()),
-            FieldValue::Text(_) | FieldValue::Opaque(_) => ParamValue::Other(0),
-        };
-        let mut set = |after: ParamValue| {
-            if let Some(hash) = f.hash {
-                st.set_param(Param { object: id, hash, before: before.clone(), after });
-            }
-        };
         let label = format!("{title}##{:x}{}", id, f.name);
         let (lo, hi) = f.range.unwrap_or((0.0, 0.0));
-        match f.value {
-            FieldValue::Bool(mut v) if f.hash.is_some() => {
-                if ui.checkbox(&label, &mut v) {
-                    set(ParamValue::Bool(v));
-                }
-            }
-            FieldValue::Int(v) if f.hash.is_some() => {
-                let mut i = v as i32;
-                if ui.drag_int_config(&label).range(lo as i32, hi as i32).build(ui, &mut i) {
-                    set(ParamValue::Int(i));
-                }
-            }
-            FieldValue::Float(mut v) if f.hash.is_some() => {
+        let mut after = f.value.clone();
+        let changed = match &mut after {
+            ParamValue::Bool(v) => ui.checkbox(&label, v),
+            ParamValue::Int(v) => ui.drag_int_config(&label).range(lo as i32, hi as i32).build(ui, v),
+            ParamValue::F32(v) => {
                 let speed = if f.range.is_some() { (hi - lo) / 200.0 } else { (v.abs() / 100.0).max(0.001) };
-                if ui.drag_float_config(&label).range(lo, hi).speed(speed).build(ui, &mut v) {
-                    set(ParamValue::F32(v));
+                ui.drag_float_config(&label).range(lo, hi).speed(speed).build(ui, v)
+            }
+            ParamValue::Vec(v) => {
+                if let Ok(v) = <&mut [f32; 2]>::try_from(&mut v[..]) {
+                    ui.drag_float2(&label, v)
+                } else if let Ok(v) = <&mut [f32; 3]>::try_from(&mut v[..]) {
+                    ui.drag_float3(&label, v)
+                } else if let Ok(v) = <&mut [f32; 4]>::try_from(&mut v[..]) {
+                    if f.color { ui.color_edit4(&label, v) } else { ui.drag_float4(&label, v) }
+                } else {
+                    false
                 }
             }
-            FieldValue::Vec3(mut v) if f.hash.is_some() => {
-                if ui.drag_float3(&label, &mut v) {
-                    set(ParamValue::Vec(v.to_vec()));
-                }
+            ParamValue::Text(v) => {
+                ui.text(format!("{title}: {v}"));
+                false
             }
-            FieldValue::Vec2(mut v) if f.hash.is_some() => {
-                if ui.drag_float2(&label, &mut v) {
-                    set(ParamValue::Vec(v.to_vec()));
-                }
+            ParamValue::Other(ty) => {
+                ui.text_disabled(format!("{title}: type {ty:#x}"));
+                false
             }
-            FieldValue::Vec4(mut v) if f.hash.is_some() => {
-                if ui.drag_float4(&label, &mut v) {
-                    set(ParamValue::Vec(v.to_vec()));
-                }
-            }
-            FieldValue::Color(mut v) if f.hash.is_some() => {
-                if ui.color_edit4(&label, &mut v) {
-                    set(ParamValue::Vec(v.to_vec()));
-                }
-            }
-            FieldValue::Vec2(v) => ui.text(format!("{title}: [{}, {}]", v[0], v[1])),
-            FieldValue::Vec4(v) | FieldValue::Color(v) => ui.text(format!("{title}: [{}, {}, {}, {}]", v[0], v[1], v[2], v[3])),
-            FieldValue::Bool(v) => ui.text(format!("{title}: {v}")),
-            FieldValue::Int(v) => ui.text(format!("{title}: {v}")),
-            FieldValue::Float(v) => ui.text(format!("{title}: {v}")),
-            FieldValue::Vec3(v) => ui.text(format!("{title}: [{}, {}, {}]", v[0], v[1], v[2])),
-            FieldValue::Text(v) => ui.text(format!("{title}: {v}")),
-            FieldValue::Opaque(v) => ui.text_disabled(format!("{title}: {v}")),
+        };
+        if changed {
+            st.set_param(Param { object: id, hash: f.hash, before: f.value, after });
         }
     }
 }

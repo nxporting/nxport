@@ -52,7 +52,7 @@ pub fn position(point: &Byml) -> Option<Vec3> {
 /// The rail's curve, piece by piece from each point to the next (the last back to the first where it is closed), as the
 /// game's rail curve makes it (TotK 1.1.2 main+0x248d9b8): the point, its handle after it (Control1), the next point's
 /// Control1 mirrored through that point, the next point. The game never reads Control0. A point without a handle is its
-/// own.
+/// own. (The game's gives one place at a time on a rail it has loaded; this is for a document's rail, loaded or not.)
 pub fn curve(rail: &Byml) -> Vec<[Vec3; 4]> {
     let points = points(rail);
     let n = points.len();
