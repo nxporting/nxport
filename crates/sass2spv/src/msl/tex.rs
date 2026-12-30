@@ -533,7 +533,7 @@ fn image_coords(c: &mut Ctx, srcs: &mut Srcs, tex: AstTexture) -> R<Vec<String>>
         None => (vector("int", coords), None),
     };
     let mut out = vec![match base {
-        SamplerType::TEXTURE_1D => format!("uint({tc})"),
+        SamplerType::TEXTURE_1D | SamplerType::TEXTURE_BUFFER => format!("uint({tc})"),
         SamplerType::TEXTURE_2D => format!("uint2({tc})"),
         SamplerType::TEXTURE_3D => format!("uint3({tc})"),
         _ => unsupported!("image of type {}", base.0),

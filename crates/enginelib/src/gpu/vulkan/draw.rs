@@ -613,7 +613,7 @@ impl Ctx {
     /// The view of the buffer texture `handle` names over its guest memory, in place (a null view when it names no buffer
     /// texture, which reads zero). Three-component 32-bit formats are single components, three to a texel. Views live until
     /// their submit completed.
-    unsafe fn texel_buffer_view(&mut self, handle: Option<u64>) -> vk::BufferView {
+    unsafe fn texel_buffer_view(&mut self, handle: Option<u64>, write: bool) -> vk::BufferView {
         use crate::nvn::layout;
         let null = vk::BufferView::null();
         let Some(h) = handle else { return null };
@@ -632,17 +632,20 @@ impl Ctx {
         }
         // Memory this submit's GPU work writes is read where it wrote it (its shadow), as vertex data is.
         let address = crate::nvn::api::translate_virtual(t.storage);
-        let shadow = self.shadow(address, bytes as usize, false);
-        let Some((buffer, offset)) = shadow.or_else(|| self.imports.find(&self.dev, address, bytes as usize)) else {
-            self.warn("a buffer texture is in memory that cannot be imported: its bindings read zero");
+        if write {
+            self.gpu_write_added(address, address + bytes as usize);
+            crate::guest::dirty_track::release_for_gpu(address, bytes as usize);
+            crate::gpu::vulkan::guard::note_write(address, bytes as usize);
+        }
+        let shadow = self.shadow(address, bytes as usize, write);
+        let align = self.dev.limits.min_texel_buffer_offset_alignment.max(1);
+        // Memory a view cannot start at is bound through a slot (offsets of slots are aligned for every binding kind).
+        let found = shadow.or_else(|| self.imports.find(&self.dev, address, bytes as usize)).filter(|(_, o)| o % align == 0);
+        let Some((buffer, offset)) = found.or_else(|| self.shadow_slot(address, bytes as usize, write).filter(|(_, o)| o % align == 0)) else {
+            self.warn("a buffer texture is in memory that cannot be imported or copied for a texel buffer view: its bindings read zero");
             return null;
         };
         crate::gpu::vulkan::guard::note_read(crate::nvn::api::translate_virtual(t.storage), bytes as usize);
-        let align = self.dev.limits.min_texel_buffer_offset_alignment.max(1);
-        if offset % align != 0 {
-            self.warn("a buffer texture is not aligned for a texel buffer view: its bindings read zero");
-            return null;
-        }
         let key = (buffer, offset, bytes, format);
         if let Some(&v) = self.texel_views.get(&key) {
             return v;
@@ -1679,7 +1682,7 @@ impl Ctx {
                 Feed::Texture { cbuf_slot, handle_index, buffer: true, count: 1, .. } => {
                     let me = &*self;
                     let handle = texture_handle(&|k| me.st.textures.get(stage, k), &mut |s| cbuf(me, s), *cbuf_slot, *handle_index, 0);
-                    let view = self.texel_buffer_view(handle);
+                    let view = self.texel_buffer_view(handle, false);
                     texels.push((b.binding, b.ty, view));
                 }
                 Feed::Texture { cbuf_slot, handle_index, view, count, buffer, slot, shadow } => {
@@ -1765,7 +1768,12 @@ impl Ctx {
                     } else {
                         None
                     };
-                    let v = if *buffer { vk::ImageView::null() } else { self.image_binding(handle, *view) };
+                    if *buffer {
+                        let view = self.texel_buffer_view(handle, true);
+                        texels.push((b.binding, b.ty, view));
+                        continue;
+                    }
+                    let v = self.image_binding(handle, *view);
                     images.push((b.binding, b.ty, smallvec::smallvec![vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: v, image_layout: vk::ImageLayout::GENERAL }]));
                 }
             }

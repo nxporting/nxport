@@ -264,7 +264,7 @@ pub(crate) struct TexCache {
     pub(super) dummy_textures: HashMap<String, Tex>,
     /// Buffer textures over guest memory by (storage, components, pixel format, three to a texel), valid for the pool
     /// generation (nvn::api::pools_gen) they were made in.
-    pub(super) buffer_textures: (u64, HashMap<(usize, usize, usize, bool), Tex>),
+    pub(super) buffer_textures: (u64, HashMap<(usize, usize, usize, bool, bool), Tex>),
     /// Write generation (guest/dirty_track.rs) each write-tracked texture description was last hashed at.
     pub(super) tex_track_gen: HashMap<TexDesc, u64>,
     /// Gfx::texture's fast path: (nvn::api::tex_table_epoch, nvn::api::texture_dirty_gen, generation) when the object last resolved

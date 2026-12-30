@@ -659,6 +659,17 @@ impl Gfx {
             // A depth twin of a GPU-written texture may need a copy before a later draw: resolve those every time.
             st.tex_reuse = (st.tc.twin_uses == twins_before).then(|| (key, resolved.clone()));
         }
+        // Storage images of the stages (resolved every draw: BindImage changes them without a texture-table change).
+        for (nvn_stage, cached) in [(STAGE_VERTEX, Some(vs)), (STAGE_FRAGMENT, fs), (STAGE_GEOMETRY, gs)] {
+            let Some(cached) = cached else { continue };
+            for tb in &cached.images {
+                let unit = (tb.handle_index.wrapping_sub(8) / 2) as i32 - 32;
+                match self.bound_image(st, nvn_stage, unit, tb.declared, &cached.entry) {
+                    Some(t) => resolved.push((nvn_stage, tb.binding, Some(t), None, None)),
+                    None => warn_once(format!("kimg-{}-{}", cached.entry, unit), format!("{} image unit {} has no usable image bound", cached.entry, unit)),
+                }
+            }
+        }
         if !st.tc.twin_pending.is_empty() {
             self.refresh_depth_twins(st);
         }

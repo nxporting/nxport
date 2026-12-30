@@ -12,7 +12,7 @@ use crate::nvn::api as nvn;
 use crate::nvn::cmd as cmd;
 use crate::nvn::state;
 
-pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap", "storage_union_limit"];
+pub const NAMES: &[&str] = &["clear", "triangle", "blend", "depth", "scissor", "texture", "render_to_texture", "downsample", "formats", "draw_texture", "draw_texture_view", "disabled_stage", "packed_textures", "view_swizzle", "clear_texture", "clear_texture_region", "masked_clears", "vertex_bounds", "provoking_vertex", "provoking_vertex_first", "vertex_writes", "wide_lines", "geometry", "viewports", "indirect", "multi_draw_indirect", "alpha_test", "alpha_test_targets", "early_tests_discard", "sample_mask", "alpha_to_coverage", "unwritten_attributes", "disabled_attributes", "packed_integer_attributes", "depth_stencil_data", "stencil_sampling", "border_colors", "border_filters", "logic_op", "image_atomics", "rectangle", "copy_mirror", "copy_formats", "buffer_textures", "queues", "buffer_texture_writes", "render_area", "blend_float32", "copy_integer_depth", "storage_overlap", "storage_union_limit", "image_buffer_compute", "image_buffer_fragment", "image_buffer_atomic", "image_buffer_components", "buffer_texture_unaligned", "image_buffer_bounds"];
 
 const BASE: usize = 0x6_0000_0000;
 const OBJECTS: usize = 0x100_0000;
@@ -531,6 +531,22 @@ fn discarding_fs(reads: u64) -> Vec<u8> {
 /// Fragment shader: color target 0 = the texture bound at fragment slot 0, sampled at varying 0's xy.
 fn texture_fs() -> Vec<u8> {
     mx::fragment(&[mx::ipa(4, attr(0)), mx::ipa(5, attr(0) + 4), mx::texs_2d(0, 2, 4, 5, 8), mx::exit()], &[(0, mx::IMAP_PERSPECTIVE)], 0xF)
+}
+
+/// Draws one quad per texel index, each showing that texel of the buffer texture `handle` (integers as value / 32).
+unsafe fn show_buffer_texels(e: &mut Env, handle: u64, indices: &[u32], integer: bool) {
+    for (n, &index) in indices.iter().enumerate() {
+        let code: Vec<u64> = if integer {
+            vec![mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8), mx::u2f(0, 0), mx::fmul32i(0, 0, 1.0 / 32.0), mx::movf(1, 0.0), mx::movf(2, 0.0), mx::movf(3, 1.0), mx::exit()]
+        } else {
+            vec![mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8), mx::exit()]
+        };
+        let p = e.program(&passthrough_vs(), &mx::fragment(&code, &[], 0xF));
+        cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+        let w = 1.9 / indices.len() as f32;
+        let x = -0.95 + n as f32 * w;
+        e.draw(p, &quad_uv(x, -0.5, x + w * 0.9, 0.5, 0.0, 1.0));
+    }
 }
 
 unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>), String> {
@@ -2036,6 +2052,177 @@ unsafe fn build(name: &str, e: &mut Env) -> Result<(usize, Vec<(usize, usize)>),
                 cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
                 let x = -0.95 + index as f32 * 0.5;
                 e.draw(p, &quad_uv(x, -0.5, x + 0.45, 0.5, 0.0, 1.0));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // A compute stage stores into a buffer texture through an image; later draws fetch its texels.
+        "image_buffer_compute" => {
+            const IMAGE: i32 = 0x4;
+            let texture = e.texture_with(8, 1, RGBA8, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(texture as *const nvn::NvnTexture)).storage;
+            std::ptr::write_bytes(storage as *mut u8, 0x40, 32);
+            let image = e.image(texture);
+            // Texel x = (x / 8, 0.5, 0.25, 1).
+            let code = [mx::s2r(0, mx::SR_TID_X), mx::u2f(4, 0), mx::fmul32i(4, 4, 1.0 / 8.0), mx::movf(5, 0.5), mx::movf(6, 0.25), mx::movf(7, 1.0), mx::sust_buffer(4, 0, 0xF, mx::IMAGE_HANDLE), mx::exit()];
+            let store = e.compute_program(&mx::compute(&code), &mx::compute_control([8, 1, 1]));
+            let handle = e.sampled(texture);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 0, image);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, store, STAGE_BITS_COMPUTE);
+            cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            for index in 0..8 {
+                let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::tlds_1d(0, 2, 4, 8), mx::exit()], &[], 0xF));
+                cmd::hle_nvnCommandBufferBindTexture(e.cmd, STAGE_FRAGMENT, 0, handle);
+                let x = -0.95 + index as f32 * 0.24;
+                e.draw(p, &quad_uv(x, -0.5, x + 0.22, 0.5, 0.0, 1.0));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // A fragment stage loads texels of a buffer texture through an image.
+        "image_buffer_fragment" => {
+            const IMAGE: i32 = 0x4;
+            let texture = e.texture_with(8, 1, RGBA8, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(texture as *const nvn::NvnTexture)).storage;
+            let texels: Vec<u8> = (0..8u32).flat_map(|i| [(i * 32) as u8, (255 - i * 32) as u8, 128, 255]).collect();
+            std::ptr::copy_nonoverlapping(texels.as_ptr(), storage as *mut u8, texels.len());
+            let image = e.image(texture);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_FRAGMENT, 0, image);
+            for index in 0..8 {
+                let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::suld_buffer(0, 4, 0xF, mx::IMAGE_HANDLE), mx::exit()], &[], 0xF));
+                let x = -0.95 + index as f32 * 0.24;
+                e.draw(p, &quad(x, -0.5, x + 0.22, 0.5, 0.0, [1.0, 1.0, 1.0, 1.0]));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // Atomic adds on texels of an integer buffer texture from a compute stage.
+        "image_buffer_atomic" => {
+            const R32I: i32 = 12;
+            const IMAGE: i32 = 0x4;
+            let texture = e.texture_with(4, 1, R32I, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(texture as *const nvn::NvnTexture)).storage;
+            let init: Vec<u8> = [4u32, 5, 6, 7].iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::ptr::copy_nonoverlapping(init.as_ptr(), storage as *mut u8, 16);
+            let image = e.image(texture);
+            // Every invocation adds 3 to texel 1 and its own index to texel 2, two atomics in one program.
+            let code = [
+                mx::s2r(0, mx::SR_TID_X),
+                mx::mov32i(1, 1),
+                mx::mov32i(2, 3),
+                mx::suatom_buffer(mx::ATOM_ADD, 3, 1, 2, mx::IMAGE_HANDLE),
+                mx::mov32i(4, 2),
+                mx::suatom_buffer(mx::ATOM_ADD, 5, 4, 0, mx::IMAGE_HANDLE),
+                mx::exit(),
+            ];
+            let program = e.compute_program(&mx::compute(&code), &mx::compute_control([8, 1, 1]));
+            let handle = e.sampled(texture);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 0, image);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, program, STAGE_BITS_COMPUTE);
+            cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            show_buffer_texels(e, handle, &[0, 1, 2, 3], true);
+            e.end();
+            (t, vec![])
+        }
+        // A one-component buffer texture written and read through images: only its component exists.
+        "image_buffer_components" => {
+            const IMAGE: i32 = 0x4;
+            let texture = e.texture_with(8, 1, R32F, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(texture as *const nvn::NvnTexture)).storage;
+            std::ptr::write_bytes(storage as *mut u8, 0, 32);
+            let image = e.image(texture);
+            let code = [mx::s2r(0, mx::SR_TID_X), mx::u2f(4, 0), mx::fmul32i(4, 4, 1.0 / 8.0), mx::movf(5, 0.5), mx::movf(6, 0.25), mx::movf(7, 1.0), mx::sust_buffer(4, 0, 0xF, mx::IMAGE_HANDLE), mx::exit()];
+            let store = e.compute_program(&mx::compute(&code), &mx::compute_control([8, 1, 1]));
+            let handle = e.sampled(texture);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 0, image);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, store, STAGE_BITS_COMPUTE);
+            cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            // The texels through the sampled view, and through an image load (fragment).
+            show_buffer_texels(e, handle, &[0, 1, 2, 3, 4, 5, 6, 7], false);
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_FRAGMENT, 0, image);
+            for index in [2u32, 6] {
+                let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::suld_buffer(0, 4, 0xF, mx::IMAGE_HANDLE), mx::exit()], &[], 0xF));
+                let x = if index == 2 { -0.9 } else { 0.1 };
+                e.draw(p, &quad(x, 0.6, x + 0.8, 0.9, 0.0, [1.0, 1.0, 1.0, 1.0]));
+            }
+            e.end();
+            (t, vec![])
+        }
+        // A buffer texture whose memory starts four bytes past a boundary no host texel view can start at.
+        "buffer_texture_unaligned" => {
+            let texture = e.texture_with(8, 1, RGBA8, 0, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let aligned = (*(texture as *const nvn::NvnTexture)).storage;
+            let texels: Vec<u8> = (0..8u32).flat_map(|i| [(i * 32) as u8, (255 - i * 32) as u8, 128, 255]).collect();
+            std::ptr::copy_nonoverlapping(texels.as_ptr(), (aligned + 4) as *mut u8, texels.len());
+            (*(texture as *mut nvn::NvnTexture)).storage = aligned + 4;
+            let handle = e.sampled(texture);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            show_buffer_texels(e, handle, &[0, 1, 2, 3, 4, 5, 6, 7], false);
+            e.end();
+            (t, vec![])
+        }
+        // Stores past the end of a buffer image: ignored (the instructions' clamp mode); the memory behind keeps its bytes.
+        "image_buffer_bounds" => {
+            const IMAGE: i32 = 0x4;
+            let whole = e.texture_with(16, 1, RGBA8, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            let storage = (*(whole as *const nvn::NvnTexture)).storage;
+            std::ptr::write_bytes(storage as *mut u8, 0x40, 64);
+            // The first eight texels of the same memory.
+            let part = e.texture_with(8, 1, RGBA8, IMAGE, 1, |b| nvn::hle_nvnTextureBuilderSetTarget(b, TARGET_BUFFER));
+            (*(part as *mut nvn::NvnTexture)).storage = storage;
+            let image = e.image(part);
+            let code = [mx::s2r(0, mx::SR_TID_X), mx::u2f(4, 0), mx::fmul32i(4, 4, 1.0 / 16.0), mx::movf(5, 1.0), mx::movf(6, 0.0), mx::movf(7, 1.0), mx::sust_buffer(4, 0, 0xF, mx::IMAGE_HANDLE), mx::exit()];
+            let store = e.compute_program(&mx::compute(&code), &mx::compute_control([16, 1, 1]));
+            let handle = e.sampled(whole);
+            let t = e.texture(size, size, RGBA8, TEXTURE_COMPRESSIBLE);
+            e.begin();
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_COMPUTE, 0, image);
+            cmd::hle_nvnCommandBufferBindProgram(e.cmd, store, STAGE_BITS_COMPUTE);
+            cmd::hle_typed_cb_DispatchCompute(e.cmd, 1, 1, 1);
+            cmd::hle_typed_cb_Barrier(e.cmd, BARRIER_ALL);
+            e.targets(&[t], 0);
+            e.viewport(0, 0, size, size);
+            e.default_state();
+            e.clear(0, [0.0, 0.0, 0.5, 1.0]);
+            // Loads past the end read zero: a fragment loads texels 6..9 of the eight-texel image.
+            show_buffer_texels(e, handle, &[0, 4, 7, 8, 11, 15], false);
+            cmd::hle_typed_cb_BindImage(e.cmd, STAGE_FRAGMENT, 0, image);
+            for (n, index) in [6u32, 7, 8, 9].into_iter().enumerate() {
+                let p = e.program(&passthrough_vs(), &mx::fragment(&[mx::mov32i(4, index), mx::suld_buffer(0, 4, 0xF, mx::IMAGE_HANDLE), mx::exit()], &[], 0xF));
+                let x = -0.9 + n as f32 * 0.46;
+                e.draw(p, &quad(x, 0.6, x + 0.4, 0.9, 0.0, [1.0, 1.0, 1.0, 1.0]));
             }
             e.end();
             (t, vec![])

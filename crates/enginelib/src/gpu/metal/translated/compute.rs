@@ -416,15 +416,7 @@ impl Gfx {
         // (byte 0x120 + 8i, after the 32 texture entries), which BindImage fills.
         for tb in &cached.images {
             let unit = (tb.handle_index.wrapping_sub(8) / 2) as i32 - 32;
-            let tex = st.images_bound.get(&(STAGE_COMPUTE, unit)).copied().and_then(|handle| {
-                let (tex_addr, view) = crate::nvn::api::lookup_pool_texture((handle & 0xFFFFF) as i32)?;
-                let t = self.texture(&mut st.tc, tex_addr)?;
-                if !t.usage().contains(MTLTextureUsage::ShaderWrite) {
-                    warn_once(format!("kimg-usage-{:x}", tex_addr), format!("image {:#x} bound for {} was not created with NVN_TEXTURE_FLAGS_IMAGE", tex_addr, cached.entry));
-                    return None;
-                }
-                texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(tb.declared as _), [2, 3, 4, 5], 0, false)
-            });
+            let tex = self.bound_image(st, STAGE_COMPUTE, unit, tb.declared, &cached.entry);
             let Some(tex) = tex else {
                 warn_once(
                     format!("kimg-{}-{}", cached.entry, unit),
@@ -435,7 +427,6 @@ impl Gfx {
                 );
                 continue;
             };
-            st.tc.mark_gpu_written(super::storage_id(&tex)); // contents now differ from guest memory
             if want_notes {
                 notes.push(format!(
                     "img b{} unit {} -> {:?} {}x{}x{} {:?}",
@@ -472,5 +463,34 @@ impl Gfx {
         }
         st.issuer.push(super::issuer::Op::CLinger);
         st.stats.passes += 1;
+    }
+}
+
+impl Gfx {
+    /// The texture bound as image `unit` of NVN stage `stage`, as a shader declaring `declared` (an MTLTextureType) uses
+    /// it: a buffer texture is a texture buffer over its memory; the contents then differ from guest memory.
+    pub(super) unsafe fn bound_image(&self, st: &mut State, stage: i32, unit: i32, declared: usize, entry: &str) -> Option<Tex> {
+        let mut buffer_written: Option<(u64, usize)> = None;
+        let tex = st.images_bound.get(&(stage, unit)).copied().and_then(|handle| {
+            let (tex_addr, view) = crate::nvn::api::lookup_pool_texture((handle & 0xFFFFF) as i32)?;
+            if let Some((_, snap)) = super::tex_info(tex_addr).filter(|(_, s)| s.target == crate::nvn::layout::NVN_TARGET_BUFFER) {
+                let t = self.buffer_texture(&mut st.tc, &snap)?;
+                buffer_written = Some((crate::nvn::api::translate_virtual(snap.storage as usize) as u64, t.width() * crate::nvn::layout::format_info(snap.format)?.bytes as usize));
+                return Some(t);
+            }
+            let t = self.texture(&mut st.tc, tex_addr)?;
+            if !t.usage().contains(MTLTextureUsage::ShaderWrite) {
+                warn_once(format!("kimg-usage-{:x}", tex_addr), format!("image {:#x} bound for {} was not created with NVN_TEXTURE_FLAGS_IMAGE", tex_addr, entry));
+                return None;
+            }
+            texture_for_binding(&mut st.tc.view_cache, &t, view.as_ref(), MTLTextureType(declared as _), [2, 3, 4, 5], 0, false)
+        });
+        let tex = tex?;
+        if let Some((a, bytes)) = buffer_written {
+            super::note_gpu_guest_write(super::GuestWrite::Storage, a, bytes);
+            super::mark_gpu_dirty(st, a, a + bytes as u64);
+        }
+        st.tc.mark_gpu_written(super::storage_id(&tex)); // contents now differ from guest memory
+        Some(tex)
     }
 }
