@@ -1,12 +1,12 @@
 // HUD switch: the HUD hidden, as the games' scripts hide it (TotK's Sequence/SetVisibleHUD, CloseHUD): the screen
 // manager's HUD screens (each game names its own, At::names) made invisible one by one, their draw flag cleared (their
-// update goes on). Menus, messages and movies still show.
+// update goes on). Menus, messages and movies still show. The scripts' step for one screen (SeqOneShotSetScreenVisible,
+// TotK 1.1.2 main+0x19cb8ac) finds it by its name's hash and writes that flag itself, so there is no function to call.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::guest::memory::{read_u32, read_u64, readable_exec};
-
 
 /// Whether the HUD is shown (the game's own way), and the screens hidden now.
 static SHOWN: AtomicBool = AtomicBool::new(true);
