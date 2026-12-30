@@ -1,7 +1,8 @@
 // hkaiPhysicsBodySilhouetteGeneratorBase: a silhouette generator of Havok AI's world, a shape the world cuts out of the nav
-// mesh sections it has loaded. The game makes one (of a class of its own that extends this one) for each object that blocks the mesh, from the object's collision. The world keeps a reference to a generator it
-// was given; its cutter takes the faces the outline covers out of the loaded sections (the border lying where the world's
-// cutter puts it, the game's own generators' too) and gives them back when the generator is taken out.
+// mesh sections it has loaded. The game makes one (of a class of its own that extends this one) for each object that blocks
+// the mesh, from the object's collision. The world keeps a reference to a generator it was given; its cutter takes the faces
+// the outline covers out of the loaded sections (the border lying where the world's cutter puts it, the game's own
+// generators' too) and gives them back when the generator is taken out.
 
 use crate::guest::memory::{read_u32, read_u64, write_f32, write_u32, write_u8};
 use crate::profile::given::{in_main, Given};
