@@ -14,6 +14,7 @@ use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::phive::config::{Layer, Layers, Passage};
 use crate::profile::libs::phive::nav_mesh_mgr::{Files, NavMeshMgr};
 use crate::profile::libs::phive::system::PhiveSystem;
+use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 
 type Vec3 = [f32; 3];
 
@@ -267,3 +268,61 @@ pub struct At {
 }
 
 pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::new();
+
+/// The nav mesh as it is shown: the kind of character it is seen as, the sections loaded, and each material (in the colour
+/// it is drawn in, with how many of the drawn faces are in it and what it is to that character).
+pub struct NavMeshDraw;
+
+pub enum Property {
+    Source(Source),
+    ViewAs(Option<usize>),
+}
+
+impl Reflexible for NavMeshDraw {
+    type Property = Property;
+
+    fn gen_message(&self, ctx: &mut Context<Property>) {
+        if !shown() {
+            ctx.note("The nav mesh is hidden (View).");
+            return;
+        }
+        let (sections, materials) = stats();
+        ctx.text(&format!("Sections loaded: {sections}"));
+        for (source, n) in sources().into_iter().flat_map(|counts| Source::ALL.into_iter().zip(counts)) {
+            let (label, about) = match source {
+                Source::Tile => ("Field tiles", "The field's own nav mesh, the tiles loaded now"),
+                Source::Stage => ("Stage mesh", "The stage's one nav mesh"),
+                Source::Object => ("Objects' meshes", "Made while playing, for single objects"),
+            };
+            ctx.check_box(Property::Source(source), &format!("{label}  ({n})"), about, source_shown(source));
+        }
+        let characters = characters();
+        if !characters.is_empty() {
+            let name = |v: Option<usize>| v.and_then(|i| characters.get(i)).map_or("Material", |n| n.as_str());
+            let all = std::iter::once(None).chain((0..characters.len()).map(Some));
+            let about = "By material, or by where a kind of character can go: the costs its paths are found with.";
+            ctx.combo_box("View as", about, name(view_as()), all.map(|v| (Property::ViewAs(v), name(v).to_string())));
+        }
+        ctx.separator();
+        ctx.scrolled(|ctx| {
+            for (name, color, count, passage) in materials {
+                ctx.colors(&[color]);
+                let passage = match passage {
+                    None => String::new(),
+                    Some(Passage::Cost(c)) => format!("  cost x{c}"),
+                    Some(Passage::LeaveOnly) => "  only left, not entered".to_string(),
+                    Some(Passage::Closed) => "  closed".to_string(),
+                };
+                ctx.text(&format!("{name}  ({count}){passage}"));
+            }
+        });
+    }
+
+    fn listen_property_event(&mut self, event: PropertyEvent<Property>) {
+        match event {
+            PropertyEvent::Checked(Property::Source(source), on) => show_source(source, on),
+            PropertyEvent::Chosen(Property::ViewAs(character)) => set_view_as(character),
+            _ => {}
+        }
+    }
+}

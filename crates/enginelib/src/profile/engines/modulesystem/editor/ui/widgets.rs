@@ -4,20 +4,7 @@ use super::*;
 
 /// A square of a colour at the start of a line.
 pub(crate) fn swatch(ui: &Ui, color: [f32; 4]) {
-    swatches(ui, &[color]);
-}
-
-/// A square at the start of a line, divided among `colors` from left to right.
-pub(super) fn swatches(ui: &Ui, colors: &[[f32; 4]]) {
-    let (at, h) = (ui.cursor_screen_pos(), ui.text_line_height());
-    let width = h * 0.6 / colors.len().max(1) as f32;
-    let list = ui.get_window_draw_list();
-    for (i, &color) in colors.iter().enumerate() {
-        let x = at[0] + width * i as f32;
-        list.add_rect([x, at[1] + h * 0.2], [x + width, at[1] + h * 0.8], color).filled(true).build();
-    }
-    ui.dummy([h * 0.8, h]);
-    ui.same_line();
+    crate::profile::libs::sead::hostio::swatches(ui, &[color]);
 }
 
 /// Label space left for an icon drawn in front of the text: spaces covering the icon (one line height) and a gap.

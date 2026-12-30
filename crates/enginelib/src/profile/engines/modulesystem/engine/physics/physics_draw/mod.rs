@@ -12,6 +12,9 @@
 // (entities, which collide, and sensors, which only overlap), by kind (Kind: what a body is for, each with its own line
 // style and, where the config gives a layer no colour, its own colour) and by layer.
 
+mod message;
+pub use message::PhysicsDraw;
+
 use std::collections::BTreeSet;
 
 use rustc_hash::{FxHashMap as HashMap, FxHashSet};

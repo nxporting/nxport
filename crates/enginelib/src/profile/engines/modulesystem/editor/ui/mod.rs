@@ -29,11 +29,13 @@ mod outliner;
 mod shown;
 pub(crate) mod widgets;
 
-use self::widgets::{draw_icon, field_widget, icon_pad, swatch, swatches, vec3};
+use self::widgets::{draw_icon, field_widget, icon_pad, vec3};
 use self::handles::handles;
 use self::clicks::click_select;
 use self::fly::Camera;
-use self::shown::{THICKNESS_RANGE, collision, drawn_rails, line_thickness_keys, navmesh, set_line_thickness, visibility};
+use self::shown::{drawn_rails, line_thickness_keys, set_line_thickness, THICKNESS_RANGE};
+use crate::profile::engines::modulesystem::engine::physics::{navmesh_draw::NavMeshDraw, physics_draw::PhysicsDraw};
+use crate::profile::libs::sead::hostio;
 use self::outliner::{inspector_fields, outliner};
 
 struct State {
@@ -82,8 +84,7 @@ struct State {
     modal_click: bool,
     /// Where the middle button went down during a keyboard transform (it picks the axis while held).
     pick_from: Option<[f32; 2]>,
-    /// The Visibility window's search.
-    vis_filter: String,
+    visibility: super::debug_draw::Visibility,
     /// What the Details window shows.
     details: Details,
     document: Document,
@@ -151,7 +152,7 @@ impl Default for State {
             show_rails: true,
             modal_click: false,
             pick_from: None,
-            vis_filter: String::new(),
+            visibility: Default::default(),
             details: Details::Selection,
             document: Document::default(),
             selected_panel: Default::default(),
@@ -185,10 +186,10 @@ fn state() -> &'static Mutex<State> {
 static TOOLS: Tools = Tools {
     windows: &[
         Window { id: "ed_world", title: "Outliner", side: Side::Left, draw: |ui, _| with(|st| outliner(ui, st)) },
-        Window { id: "ed_visibility", title: "Visibility", side: Side::Left, draw: |ui, _| with(|st| visibility(ui, st)) },
-        Window { id: "ed_collision", title: "Collision", side: Side::Left, draw: |ui, _| collision(ui) },
+        Window { id: "ed_visibility", title: "Visibility", side: Side::Left, draw: |ui, _| with(|st| hostio::show(ui, &mut st.visibility)) },
+        Window { id: "ed_collision", title: "Collision", side: Side::Left, draw: |ui, _| hostio::show(ui, &mut PhysicsDraw) },
         Window { id: "ed_terrain", title: "Terrain", side: Side::Left, draw: |ui, _| with(|st| terrain(ui, st)) },
-        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| navmesh(ui) },
+        Window { id: "ed_navmesh", title: "Navmesh", side: Side::Left, draw: |ui, _| hostio::show(ui, &mut NavMeshDraw) },
         Window { id: "ed_systems", title: "Systems", side: Side::Left, draw: |ui, _| with(|st| st.systems.draw(ui)) },
         Window { id: "ed_selected", title: "Details", side: Side::Right, draw: |ui, _| with(|st| selected_window(ui, st)) },
         Window { id: "ed_actor", title: "Actor", side: Side::Right, draw: |ui, _| with(|st| st.params.draw(ui)) },

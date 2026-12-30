@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 use crate::profile::engines::modulesystem::engine::physics::physics_draw;
 use crate::profile::engines::modulesystem::engine::banc::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
@@ -694,4 +695,53 @@ pub static AT: crate::profile::given::Given<At> = crate::profile::given::Given::
 
 fn l() -> &'static At {
     AT.get().expect("debug_draw: not given")
+}
+
+/// The actor types shown as primitive models (things without a model of their own), each with how many are spawned and
+/// whether it is drawn; a search narrows the list.
+#[derive(Default)]
+pub struct Visibility {
+    search: String,
+}
+
+pub enum Property {
+    Search,
+    All(bool),
+    Type(String),
+}
+
+impl Visibility {
+    fn listed(&self) -> impl Iterator<Item = (String, usize, bool)> {
+        let search = self.search.to_lowercase();
+        types().into_iter().filter(move |t| search.is_empty() || t.0.to_lowercase().contains(&search))
+    }
+}
+
+impl Reflexible for Visibility {
+    type Property = Property;
+
+    fn gen_message(&self, ctx: &mut Context<Property>) {
+        if super::with(|b| b.primitives_shown()).flatten() != Some(true) {
+            ctx.note("BancPrimitiveModel is hidden (View).");
+            return;
+        }
+        ctx.text_box(Property::Search, "Search", &self.search);
+        ctx.buttons([(Property::All(true), "Show all"), (Property::All(false), "Hide all")]);
+        ctx.separator();
+        ctx.scrolled(|ctx| {
+            for (name, count, hidden) in self.listed() {
+                let label = format!("{name}  ({count})");
+                ctx.check_box(Property::Type(name), &label, "", !hidden);
+            }
+        });
+    }
+
+    fn listen_property_event(&mut self, event: PropertyEvent<Property>) {
+        match event {
+            PropertyEvent::Text(Property::Search, to) => self.search = to,
+            PropertyEvent::Chosen(Property::All(on)) => self.listed().for_each(|t| set_hidden(&t.0, !on)),
+            PropertyEvent::Checked(Property::Type(name), on) => set_hidden(&name, !on),
+            _ => {}
+        }
+    }
 }

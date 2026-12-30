@@ -6,6 +6,8 @@ pub mod archive_writer;
 #[cfg(nx_runtime)]
 pub mod exp_heap;
 pub mod hash_crc32;
+#[cfg(nx_runtime)]
+pub mod hostio;
 pub mod math;
 pub mod projection;
 pub mod projection_aspect;
