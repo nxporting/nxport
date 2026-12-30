@@ -86,7 +86,7 @@ fn read_files(module: u64, class: usize, staged: &ModBuilder, project: &Project)
 static STOPPED: Mutex<BTreeSet<&'static CStr>> = Mutex::new(BTreeSet::new());
 
 /// Has the game's pause manager stop `thing` alone, or lets it go on: a pause type of that name, which the game has none
-/// of. On the game's main thread.
+/// of. Between two frames.
 fn stop(thing: &'static CStr, on: bool) {
     let mut stopped = STOPPED.lock().unwrap();
     if stopped.contains(thing) == on {
@@ -289,7 +289,7 @@ impl Panel {
                 ui.separator();
                 let mut on = STOPPED.lock().unwrap().contains(thing);
                 if ui.checkbox("Stop this system", &mut on) {
-                    crate::profile::game_thread::post(move || stop(thing, on));
+                    crate::profile::game_thread::post_between_frames(move || stop(thing, on));
                 }
                 if ui.is_item_hovered() {
                     let mut text = format!("The game's own pause of {}.", thing.to_string_lossy());

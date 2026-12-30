@@ -80,15 +80,20 @@ pub fn available() -> bool {
 /// Wants the world to stand still, or no more.
 pub fn freeze(on: bool) {
     if available() && WANTED.swap(on, Ordering::Relaxed) != on {
-        crate::profile::game_thread::post(apply);
+        crate::profile::game_thread::post_between_frames(apply);
     }
 }
 
-/// Has the world stand still as wanted, or go on. It stands still on, after the editor lets go, while what was loaded
+/// Whether the world is to stand still now: as wanted. It stands still on, after the editor lets go, while what was loaded
 /// around the player is not back (he would stand over ground that is not there). On the game's main thread.
-fn apply() {
+fn to_freeze() -> bool {
     let wanted = WANTED.load(Ordering::Relaxed) || (frozen() && crate::profile::engines::modulesystem::engine::actor::load_around::player_area_pending());
-    let on = wanted && !game_resets();
+    wanted && !game_resets()
+}
+
+/// Has it so. Between two frames.
+fn apply() {
+    let on = to_freeze();
     if frozen() == on {
         return;
     }
@@ -151,7 +156,9 @@ static GO_ON: Mutex<BTreeMap<Actor, u64>> = Mutex::new(BTreeMap::new());
 
 /// Each frame: actors waiting to start and moved ones go on while the world stands still; the rest get their groups back.
 pub fn update() {
-    apply();
+    if to_freeze() != frozen() {
+        crate::profile::game_thread::post_between_frames(apply);
+    }
     let mut taken_out = TAKEN_OUT.lock().unwrap();
     let frozen = frozen();
     taken_out.retain(|&actor, t| {

@@ -42,6 +42,7 @@ impl Manager {
 
     /// Adds a type of slow motion named `name` (a string that lives as long as the game) in which everything goes at
     /// `rate`, if it is not there yet. (The game takes no rate of 0: it divides by it.)
+    /// Between two frames: during one, the game looks through its types on several threads.
     pub fn add_type(&self, name: &'static CStr, rate: f32) -> Option<()> {
         let types = self.types()?;
         if types.iter().any(|t| t.name == name.as_ptr() as u64) {
@@ -51,7 +52,7 @@ impl Manager {
         more.push(Type { name: name.as_ptr() as u64, asked: 0, rates: [rate; 16], _end: 0 });
         let more = more.leak();
         let m = AT.get()?;
-        // SAFETY: the game's own fields, written whole. It looks through them on other threads: never past the end of either.
+        // SAFETY: the game's own fields, written whole.
         unsafe {
             (*((self.0 + m.types) as *const AtomicU64)).store(more.as_ptr() as u64, Ordering::SeqCst);
             (*((self.0 + m.type_count) as *const AtomicU32)).store(more.len() as u32, Ordering::SeqCst);

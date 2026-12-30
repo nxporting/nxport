@@ -68,7 +68,8 @@ impl PauseMgr {
 
     /// Adds a type that stops these things (hashes of their names), if the game has none of that name. The game builds
     /// its types once at boot from PauseConfig, which has none for editing the map; the new one goes into the table
-    /// built from it, kept sorted by hash as the game keeps it.
+    /// built from it, kept sorted by hash as the game keeps it. Between two frames: during one, the game looks through
+    /// its types on several threads.
     pub fn add_type(&self, hash: u32, stops: &[u32]) -> Option<()> {
         let m = AT.get()?;
         let types = self.types()?;
@@ -79,7 +80,6 @@ impl PauseMgr {
         t[m.type_stops..m.type_stops + 8 * m.stop_words].copy_from_slice(&bits[..8 * m.stop_words]);
         let mut more = types.to_vec();
         more.insert(at, t);
-        // The game looks through them on other threads: never past the end of either.
         let more = more.leak();
         // SAFETY: the game's own fields, written whole.
         unsafe {
