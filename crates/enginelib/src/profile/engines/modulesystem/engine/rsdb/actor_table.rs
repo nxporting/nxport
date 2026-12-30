@@ -1,5 +1,6 @@
 // engine::rsdb::ActorTable: the engine's table of actor types (RSDB/ActorInfo), one row per type with what the build
-// resolved from its parameters ($parent chain and all): its category, radii and model.
+// resolved from its parameters ($parent chain and all): its category, radii and model. Read from the file, which the
+// game loads for us and whose keys are the same in every version; the rows the game parses from it are laid out per version.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
