@@ -35,8 +35,8 @@ impl Scene {
         read_u64(owner + at.tree).filter(|&t| t != 0).map(Self)
     }
 
-    /// The object that owns the tree: the terrain's image resource manager, which also keeps the requests and the cache of
-    /// the images.
+    /// The object that keeps the scenes by their names, and the one in use. The binaries searched do not name its class; it
+    /// is neither the ImageResourceMgr nor the object the scenes are made through.
     pub fn owner() -> Option<u64> {
         read_u64(in_main(AT.get()?.owner as usize)).and_then(read_u64)
     }

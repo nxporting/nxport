@@ -1,6 +1,7 @@
 // StaticCompound: the collision of a loaded .bphsc file (one per map section), whose entries are map entries'
 // collision as instances in Havok compound shapes. A map entry names its own by a handle (set id, entry). The file is a
-// resource of its own, which the set is made from and keeps. The name is the one Breath of the Wild's has, whose class is both; StaticCompoundFile is ours.
+// resource of its own, which the set is made from and keeps. The name is the one Breath of the Wild's has, whose class is
+// both; StaticCompoundFile is ours.
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
