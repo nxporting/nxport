@@ -26,7 +26,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-use crate::profile::libs::sead::projection::PerspectiveProjection;
+use crate::profile::libs::sead::gfx::projection::PerspectiveProjection;
 use crate::profile::libs::nn_ui2d::layout::{Layout as UiLayout, Pane};
 use crate::profile::readable;
 

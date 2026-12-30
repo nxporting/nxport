@@ -2,5 +2,6 @@
 
 #[cfg(nx_runtime)]
 pub mod camera_module;
+#[path = "LocatorInfo.rs"]
 pub mod locator_info;
 pub mod sequence_interrupt;

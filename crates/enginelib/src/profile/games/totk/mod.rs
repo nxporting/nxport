@@ -17,8 +17,8 @@ pub mod v1_1_2;
 pub use options::{Options, OptionsPatch};
 
 /// Where the game's sead keeps a PerspectiveProjection's members (1.0.0 and 1.1.2).
-pub const SEAD_PROJECTION: crate::profile::libs::sead::projection::At =
-    crate::profile::libs::sead::projection::At { dirty: 0x8, fovy: 0xa0, aspect: 0xb0, near: 0x98, far: 0x9c, made_of: 0x98..0xbc };
+pub const SEAD_PROJECTION: crate::profile::libs::sead::gfx::projection::At =
+    crate::profile::libs::sead::gfx::projection::At { dirty: 0x8, fovy: 0xa0, aspect: 0xb0, near: 0x98, far: 0x9c, made_of: 0x98..0xbc };
 
 /// Where the game's nn::ui2d keeps a layout's and a pane's members (1.0.0 and 1.1.2).
 pub const UI2D: crate::profile::libs::nn_ui2d::layout::At = crate::profile::libs::nn_ui2d::layout::At {

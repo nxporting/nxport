@@ -13,7 +13,7 @@ pub fn stage_bytes(staged: &mut ModBuilder, project: &Project, archive: Option<&
     if let Some(archive) = archive {
         let archive_zs = format!("{archive}.zs");
         let was = file_to_edit(staged, project, &archive_zs).ok_or_else(|| format!("{archive_zs} not found"))?;
-        let now = crate::profile::libs::sead::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
+        let now = crate::profile::libs::sead::resource::archive_writer::with_file(&was, file, &source).map_err(|e| format!("{e} ({archive})"))?;
         if crate::profile::engines::modulesystem::editor::files::documents::ships_plain(project, archive) {
             staged.set(format!("romfs/{archive}"), now.clone());
         } else {

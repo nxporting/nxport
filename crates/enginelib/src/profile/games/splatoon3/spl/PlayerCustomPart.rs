@@ -6,7 +6,7 @@
 use crate::profile::engines::modulesystem::engine::component;
 use crate::guest::memory::read_u64;
 use crate::profile::engines::modulesystem::engine::component::model_bind::Attached;
-use crate::profile::libs::sead::transform::read34;
+use crate::profile::libs::sead::math::transform::read34;
 use crate::profile::given::{in_main, Given};
 
 /// Where a version keeps it.

@@ -17,7 +17,7 @@ use crate::profile::libs::gsys::model_scene::{is_world_layer, DebugDraw};
 use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 use crate::profile::engines::modulesystem::engine::banc::banc_primitive::{self, Primitive, Shape, Vec3};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
-use crate::profile::libs::agl::utl::dev_tools::{self as dev, DevTools};
+use crate::profile::libs::agl::utility::dev_tools::{self as dev, DevTools};
 
 /// What is not selected.
 const COLOR: dev::Color = [0.7, 0.7, 0.7, 1.0];

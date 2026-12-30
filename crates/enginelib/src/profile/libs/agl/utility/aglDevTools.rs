@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::profile::given::{in_main, Given};
 
-pub use crate::profile::libs::sead::vector::Vec3;
+pub use crate::profile::libs::sead::math::vector::Vec3;
 pub type Color = [f32; 4];
 
 /// agl::utl::DevTools (static functions only).
@@ -469,8 +469,8 @@ impl DevTools {
     /// both diffuse colours the same.
     pub unsafe fn draw_mesh(
         ctx: u64,
-        buffer: &mut crate::profile::libs::agl::vertex_buffer::VertexBuffer,
-        indices: &mut crate::profile::libs::agl::index_stream::IndexStream,
+        buffer: &mut crate::profile::libs::agl::common::vertex_buffer::VertexBuffer,
+        indices: &mut crate::profile::libs::agl::common::index_stream::IndexStream,
         world: &[f32; 12],
         view: *const [f32; 12],
         projection: *const [f32; 16],

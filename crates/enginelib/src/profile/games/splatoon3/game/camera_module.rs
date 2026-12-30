@@ -4,15 +4,15 @@
 // projection of that. The editor's camera is one more controller: it takes the main camera as the game's states do,
 // flies a copy of the camera with agl's controls, and gives the controller it took the camera from back.
 
-use crate::profile::libs::sead::vector::{cross, dot};
+use crate::profile::libs::sead::math::vector::{cross, dot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::guest::memory::read_u64;
-use crate::profile::libs::sead::camera::{LookAtCamera, View};
-use crate::profile::libs::sead::projection::PerspectiveProjection;
+use crate::profile::libs::sead::gfx::camera::{LookAtCamera, View};
+use crate::profile::libs::sead::gfx::projection::PerspectiveProjection;
 use crate::profile::given::{in_main, Given};
-use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag};
+use crate::profile::libs::agl::utility::dev_tools::{ControlType, DevTools, Drag};
 
 /// A sead::LookAtCamera's bytes: what is copied of the main camera's.
 const LOOK_AT_SIZE: usize = 0x90;
@@ -204,7 +204,7 @@ fn rotation_of(from: [f32; 3], to: [f32; 3], up: [f32; 3]) -> Option<([f32; 4], 
     let x = cross(y, z);
     // Its matrix by rows, the axes as columns.
     let m = [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]];
-    Some((crate::profile::libs::sead::transform::quaternion(&m), distance))
+    Some((crate::profile::libs::sead::math::transform::quaternion(&m), distance))
 }
 
 /// Where a version keeps it (main + offset) and its members.

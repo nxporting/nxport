@@ -124,7 +124,7 @@ unsafe extern "C" fn calculated(layout: usize, arg: u64) -> crate::guest::exec::
 
 /// Adjusts `layout`'s panes to the screen's shape (the game's own values while it is 16:9).
 fn calculate(layout: usize) {
-    let f = crate::profile::libs::sead::projection_aspect::rendered_aspect().map_or(1.0, |a| (a * 9.0 / 16.0) as f32);
+    let f = crate::profile::libs::sead::gfx::projection_aspect::rendered_aspect().map_or(1.0, |a| (a * 9.0 / 16.0) as f32);
     let ui = layout::Layout(layout);
     let (Some(root), Some(name_ptr), Some(size)) = (ui.root(), ui.name_ptr(), ui.size()) else { return };
     if root.0 == 0 {

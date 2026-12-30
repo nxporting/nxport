@@ -1,7 +1,12 @@
+#[path = "Actor.rs"]
 pub mod actor;
+#[path = "ActorLink.rs"]
 pub mod actor_link;
+#[path = "ActorLogic.rs"]
 pub mod actor_logic;
+#[path = "ActorMgr.rs"]
 pub mod actor_mgr;
+#[path = "HostIONodeCategorySetting.rs"]
 pub mod host_io_node_category_setting;
 pub mod reference_position;
 pub mod actor_icon;

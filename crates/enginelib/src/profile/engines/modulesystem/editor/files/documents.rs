@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::mpsc::Receiver;
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
-use crate::profile::libs::{agl::texture_data::TextureFile, lms::message::Msbt, sead::archive_writer};
+use crate::profile::libs::{agl::common::texture_data::TextureFile, lms::message::Msbt, sead::resource::archive_writer};
 
 use crate::profile::engines::modulesystem::ares::param_registry;
 use crate::profile::engines::modulesystem::editor::files::assets::Kind;

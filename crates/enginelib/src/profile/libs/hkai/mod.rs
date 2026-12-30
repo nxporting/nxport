@@ -3,4 +3,5 @@
 #[cfg(nx_runtime)]
 pub mod silhouette;
 #[cfg(nx_runtime)]
+#[path = "hkaiWorld.rs"]
 pub mod world;

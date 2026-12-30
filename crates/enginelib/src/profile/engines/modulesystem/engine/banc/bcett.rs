@@ -4,7 +4,7 @@
 
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table, zs_dic::ZsDic};
-use crate::profile::libs::sead::archive_writer;
+use crate::profile::libs::sead::resource::archive_writer;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 
 /// Where a version keeps its map files.

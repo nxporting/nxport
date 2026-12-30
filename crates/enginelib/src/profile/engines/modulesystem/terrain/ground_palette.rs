@@ -5,7 +5,7 @@
 use crate::profile::libs::byaml::byml;
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
-use crate::profile::libs::agl::texture_data::TextureFile;
+use crate::profile::libs::agl::common::texture_data::TextureFile;
 use std::sync::{Arc, Mutex};
 
 pub struct GroundMaterial {

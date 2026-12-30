@@ -1,7 +1,7 @@
 // Picking collision: the nearest triangle a ray meets, and whose it is.
 
 use super::*;
-use crate::profile::libs::sead::vector::{cross, dist2, dot, sub};
+use crate::profile::libs::sead::math::vector::{cross, dist2, dot, sub};
 
 /// What a click on collision found.
 #[derive(Clone, Debug)]

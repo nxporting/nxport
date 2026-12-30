@@ -88,7 +88,7 @@ pub fn read(component: u64) -> Option<Bind> {
         bone,
         bind_type: read_u32(component + a.bind_type)?,
         entity: read_u32(component + a.flags)? & 1 != 0,
-        offset: crate::profile::libs::sead::transform::read34(component + a.offset)?,
+        offset: crate::profile::libs::sead::math::transform::read34(component + a.offset)?,
     })
 }
 

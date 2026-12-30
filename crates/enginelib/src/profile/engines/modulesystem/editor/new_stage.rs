@@ -10,7 +10,7 @@ use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{file_to_edit, resource_size_table::ModSizes, zs_dic::ZsDic};
 use crate::profile::given::Given;
-use crate::profile::libs::sead::archive_writer;
+use crate::profile::libs::sead::resource::archive_writer;
 
 /// A table with a row per stage (BYML array of dictionaries by `__RowId`).
 pub struct Table {

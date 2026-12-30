@@ -10,9 +10,9 @@ mod snap;
 #[cfg(test)]
 mod tests;
 
-use crate::profile::libs::sead::camera::View;
-use crate::profile::libs::sead::transform::{mul33, rotation_angles, rotation_matrix, Transform};
-use crate::profile::libs::sead::vector::{add, cross, dot, hull_2d, normalize, scale, sub};
+use crate::profile::libs::sead::gfx::camera::View;
+use crate::profile::libs::sead::math::transform::{mul33, rotation_angles, rotation_matrix, Transform};
+use crate::profile::libs::sead::math::vector::{add, cross, dot, hull_2d, normalize, scale, sub};
 
 use self::math::*;
 pub use self::modal::Modal;

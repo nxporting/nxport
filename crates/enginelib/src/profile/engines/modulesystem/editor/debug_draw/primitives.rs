@@ -2,8 +2,8 @@
 // faces for the editor's clicks, and their drawing.
 
 use super::*;
-use crate::profile::libs::sead::transform::mul34;
-use crate::profile::libs::sead::vector::{add, cross, normalize, scale, sub};
+use crate::profile::libs::sead::math::transform::mul34;
+use crate::profile::libs::sead::math::vector::{add, cross, normalize, scale, sub};
 
 /// How far from the camera primitive models (and collision) are drawn.
 pub const DRAW_DISTANCE: f32 = 200.0;

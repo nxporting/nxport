@@ -5,7 +5,7 @@
 mod entry_links;
 mod entry_rails;
 
-use crate::profile::libs::sead::transform;
+use crate::profile::libs::sead::math::transform;
 use dear_imgui_rs::Ui;
 
 use crate::profile::libs::byaml::byml::Byml;

@@ -3,7 +3,7 @@
 
 use crate::guest::memory::{read_f32, method};
 use crate::profile::given::Given;
-use crate::profile::libs::sead::projection::PerspectiveProjection;
+use crate::profile::libs::sead::gfx::projection::PerspectiveProjection;
 
 /// A sead::LookAtCamera.
 #[derive(Clone, Copy)]

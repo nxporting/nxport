@@ -9,7 +9,7 @@
 
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
-use crate::profile::libs::sead::hash_crc32::calc_hash;
+use crate::profile::libs::sead::codec::hash_crc32::calc_hash;
 
 pub struct ResourceSizeTable {
     pub version: u32,

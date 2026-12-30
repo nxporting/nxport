@@ -1,7 +1,9 @@
 // An actor's components: the parts it is made of (its model, its bind to another, ...), in a table on the actor.
 
+#[path = "Blackboard.rs"]
 pub mod blackboard;
 pub mod english_names;
+#[path = "ModelBind.rs"]
 pub mod model_bind;
 
 use std::ffi::{c_char, CStr};

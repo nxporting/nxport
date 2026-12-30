@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::guest::memory::{read_cstr, read_f32, read_u64, write_f32};
 use crate::profile::given::Given;
-use crate::profile::libs::sead::transform::{quaternion, quaternion_product, rotation_angles, rotation_matrix, Transform};
+use crate::profile::libs::sead::math::transform::{quaternion, quaternion_product, rotation_angles, rotation_matrix, Transform};
 
 /// A PreActor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

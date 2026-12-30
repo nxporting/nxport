@@ -12,11 +12,11 @@ use crate::profile::libs::gsys::model_scene::is_world_layer;
 use crate::profile::engines::modulesystem::engine::physics::physics_draw::{self, LineSet};
 use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::phive::config::{Layer, Layers, Passage};
-use crate::profile::libs::phive::nav_mesh_mgr::{Files, NavMeshMgr};
+use crate::profile::engines::modulesystem::scene::nav_mesh_mgr::{Files, NavMeshMgr};
 use crate::profile::libs::phive::system::PhiveSystem;
 use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 
-use crate::profile::libs::sead::vector::Vec3;
+use crate::profile::libs::sead::math::vector::Vec3;
 
 static SHOW: AtomicBool = AtomicBool::new(false);
 /// The materials (names, colours) and how many faces are in each; the sections loaded.

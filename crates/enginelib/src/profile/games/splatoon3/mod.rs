@@ -1,6 +1,6 @@
 // Profile definition for Splatoon 3.
 
-use crate::profile::libs::sead::projection_aspect;
+use crate::profile::libs::sead::gfx::projection_aspect;
 use crate::profile::{Game, GameProfile, VersionProfile};
 
 pub mod enhancements;

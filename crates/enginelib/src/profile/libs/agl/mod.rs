@@ -1,11 +1,6 @@
-// agl: Nintendo's graphics library.
+// agl: Nintendo's graphics library. Its folders are the library's own; the namespaces in them are shorter (agl::lyr is in
+// layer, agl::utl in utility).
 
-#[cfg(nx_runtime)]
-pub mod gpu_mem_block;
-#[cfg(nx_runtime)]
-pub mod index_stream;
-pub mod lyr;
-pub mod texture_data;
-pub mod utl;
-#[cfg(nx_runtime)]
-pub mod vertex_buffer;
+pub mod common;
+pub mod layer;
+pub mod utility;

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use crate::guest::memory::{method, read_cstr, read_f32, read_u32, read_u64, read_u8};
 use crate::profile::given::Given;
-use crate::profile::libs::sead::transform::{inverse34, mul34};
+use crate::profile::libs::sead::math::transform::{inverse34, mul34};
 
 /// Where a version's units keep what the views read: the vtable offsets of the methods, and the material table.
 pub struct UnitAt {

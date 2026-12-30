@@ -7,7 +7,7 @@ use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, PLACEMENT_AT};
 use crate::profile::engines::modulesystem::engine::component::model_bind::attached;
 use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
-use crate::profile::libs::sead::transform::{inverse34, matrix_of, mul33, mul34, read34, rotation_angles, rotation_matrix, transform_of, transposed33, turn, Transform};
+use crate::profile::libs::sead::math::transform::{inverse34, matrix_of, mul33, mul34, read34, rotation_angles, rotation_matrix, transform_of, transposed33, turn, Transform};
 
 /// The placement an actor the game spawned at run time was made from (the same kind of PreActor or record a map entry's
 /// actor has, pointed at by the actor), if it has one that is a placement: a position, a rotation with a determinant of 1

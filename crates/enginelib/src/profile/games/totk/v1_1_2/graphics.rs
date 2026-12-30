@@ -5,7 +5,7 @@ use crate::profile::libs;
 use crate::profile::games::totk::enhancements::aspect;
 
 pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
-    libs::agl::utl::dev_tools::AT.give(libs::agl::utl::dev_tools::At {
+    libs::agl::utility::dev_tools::AT.give(libs::agl::utility::dev_tools::At {
         context_size: 0x80,
         depth_test: 0x0,
         depth_write: 0x1,
@@ -16,7 +16,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         draw_line_imm: 0xd9a954,
         draw_axis_imm: 0x21eb234,
     });
-    libs::agl::utl::dev_tools::CONTROLLER.give(libs::agl::utl::dev_tools::Controller {
+    libs::agl::utility::dev_tools::CONTROLLER.give(libs::agl::utility::dev_tools::Controller {
         buttons_held: 0x114,
         left_stick: 0x120,
         right_stick: 0x128,
@@ -74,7 +74,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             projection_matrix: 0xc,
         });
     // DevTools::drawCapsule (main+0x13ac858): agl's program "draw_capsule" and how it is drawn.
-    libs::agl::utl::dev_tools::CAPSULE.give(libs::agl::utl::dev_tools::Capsule {
+    libs::agl::utility::dev_tools::CAPSULE.give(libs::agl::utility::dev_tools::Capsule {
         programs: 0x4634e40,
         program_array: 0x10,
         program_count: 0x8,
@@ -97,13 +97,13 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         command_buffer: 0xb8,
     });
     // As Phive's draw shapes (main+0x23144a0, main+0x2314c0c) make theirs.
-    libs::agl::gpu_mem_block::AT.give(libs::agl::gpu_mem_block::At {
+    libs::agl::common::gpu_mem_block::AT.give(libs::agl::common::gpu_mem_block::At {
         size: 0x40,
-        ctor: libs::agl::gpu_mem_block::Ctor::Call(0xc84a50),
-        alloc: libs::agl::gpu_mem_block::Alloc::Args(0x74ac2c),
+        ctor: libs::agl::common::gpu_mem_block::Ctor::Call(0xc84a50),
+        alloc: libs::agl::common::gpu_mem_block::Alloc::Args(0x74ac2c),
         dtor: 0x10ce6cc,
         alignment: 8,
-        addr: libs::agl::gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
+        addr: libs::agl::common::gpu_mem_block::Addr::Call { addr: 0xcade40, byte_offset: 0xcade88 },
         pool: 0x10,
         pool_memory: 0x100,
         // main+0x74ad68 takes an allocation's pool size over the allocator's and rounds it to pages; main+0xcb2b40
@@ -113,7 +113,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         heap_pools: 0x90,
         pool_size: None,
     });
-    libs::agl::vertex_buffer::AT.give(libs::agl::vertex_buffer::At {
+    libs::agl::common::vertex_buffer::AT.give(libs::agl::common::vertex_buffer::At {
         size: 0x120,
         ctor: 0xc84044,
         set_up_buffer: 0xc83650,
@@ -121,21 +121,21 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         nvn_buffer: 0x8,
         buffer_size: 0x118,
     });
-    libs::agl::index_stream::AT.give(libs::agl::index_stream::At {
+    libs::agl::common::index_stream::AT.give(libs::agl::common::index_stream::At {
         size: 0x60,
-        ctor: libs::agl::index_stream::Ctor::Call(0xc84a70),
+        ctor: libs::agl::common::index_stream::Ctor::Call(0xc84a70),
         set_up_stream: 0xff2c28,
-        draw: libs::agl::index_stream::Draw::Call(0x966e70),
+        draw: libs::agl::common::index_stream::Draw::Call(0x966e70),
         dtor: 0x13f1960,
         format: 0x8,
         primitive: 0xc,
     });
     if crate::settings::get().debug.agl_debug_heap {
-        libs::agl::lyr::renderer::install(
+        libs::agl::layer::renderer::install(
             base,
             mem_space,
-            libs::agl::lyr::renderer::At {
-                debug_heap: libs::agl::lyr::renderer::DebugHeap::InitArg {
+            libs::agl::layer::renderer::At {
+                debug_heap: libs::agl::layer::renderer::DebugHeap::InitArg {
                     call: 0xca6d24,
                     call_code: 0x9400_146f, // bl main+0xcabee0
                     initialize: 0xcabee0,
@@ -165,7 +165,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
             },
         );
     }
-    libs::agl::utl::parameter::AT.give(libs::agl::utl::parameter::At {
+    libs::agl::utility::parameter::AT.give(libs::agl::utility::parameter::At {
         slot_get_type: 0x38,
         slot_ptr: 0x58,
         next: 0x10,
@@ -188,5 +188,5 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     env_icon_names: 0x45b7178,
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
-    libs::agl::utl::parameter::install_env_apply(base, mem_space, libs::agl::utl::parameter::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
+    libs::agl::utility::parameter::install_env_apply(base, mem_space, libs::agl::utility::parameter::EnvApply { function: 0xf0b2e8, site: 0xf0aee8 });
 }

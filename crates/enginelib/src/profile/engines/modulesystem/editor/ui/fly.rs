@@ -119,7 +119,7 @@ impl Camera {
         debug_camera::fly(Some(self.steered()));
         let io = ui.io();
         if hovered {
-            use crate::profile::libs::agl::utl::dev_tools::Drag::{Dolly, Pan, Rotate};
+            use crate::profile::libs::agl::utility::dev_tools::Drag::{Dolly, Pan, Rotate};
             use debug_camera::drag;
             let (across, wheel) = (io.mouse_wheel_h(), io.mouse_wheel());
             if io.key_shift() && (across != 0.0 || wheel != 0.0) {

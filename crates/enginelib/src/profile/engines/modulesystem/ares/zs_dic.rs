@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use zstd::zstd_safe::{get_dict_id_from_dict, get_dict_id_from_frame};
 
 use crate::horizon::fs::mod_writer::game_path;
-use crate::profile::libs::sead::archive_writer;
+use crate::profile::libs::sead::resource::archive_writer;
 
 /// The level the editor compresses at. The game decompresses any level.
 const LEVEL: i32 = 16;

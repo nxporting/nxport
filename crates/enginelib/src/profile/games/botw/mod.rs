@@ -2,7 +2,7 @@
 
 use crate::profile::{Game, GameProfile, MenuOption, VersionProfile};
 
-use crate::profile::libs::sead::projection_aspect as aspect;
+use crate::profile::libs::sead::gfx::projection_aspect as aspect;
 pub mod enhancements;
 pub mod options;
 

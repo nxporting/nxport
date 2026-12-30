@@ -74,8 +74,8 @@ pub fn locate_by(a: &[u8], lists: &[u32], key: u32, value: &str, param: u32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::libs::agl::utl::parameter_writer::{write, Parameter, ParameterIo, ParameterList, ParameterObj, ParameterValue};
-    use crate::profile::libs::sead::hash_crc32::calc_hash;
+    use crate::profile::libs::agl::utility::parameter_writer::{write, Parameter, ParameterIo, ParameterList, ParameterObj, ParameterValue};
+    use crate::profile::libs::sead::codec::hash_crc32::calc_hash;
 
     fn archive() -> Vec<u8> {
         let mut root = ParameterList::named("param_root");

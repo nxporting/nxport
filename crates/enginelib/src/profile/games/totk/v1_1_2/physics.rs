@@ -145,7 +145,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // The AI world's holder: Havok AI's step (main+0xa5f390) is given its first member as the hkaiWorld. Members from
     // the game's own reflection data; instances read as Havok's accessors read them (main+0x2524868, main+0x25017f4).
     // As main+0x112e238 gets it; its slots as its update main+0x104e2a8 walks them (TotK 1.1.2).
-    libs::phive::nav_mesh_mgr::AT.give(libs::phive::nav_mesh_mgr::At {
+    modulesystem::scene::nav_mesh_mgr::AT.give(modulesystem::scene::nav_mesh_mgr::At {
         instance: || system_registry::system(8),
         files: 0x4c8,
         slots: 0x18,

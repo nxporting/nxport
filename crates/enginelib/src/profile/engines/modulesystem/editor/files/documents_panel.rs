@@ -7,7 +7,7 @@ use dear_imgui_rs::{ListClipper, TabItemFlags, Ui};
 
 use crate::host::file_panel;
 use crate::host::workspace::images;
-use crate::profile::libs::agl::{texture_data::TextureFile, utl::texture_data_png as png_file};
+use crate::profile::libs::agl::{common::texture_data::TextureFile, utility::texture_data_png as png_file};
 use crate::profile::libs::lms::message::{self as msbt, Msbt};
 
 use crate::profile::libs::byaml::byml::Byml;

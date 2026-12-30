@@ -1,6 +1,6 @@
 // Places in the world as the games keep them: position, rotation and scale, 3x4 matrices by rows, and quaternions.
 
-use super::vector::dot;
+use crate::profile::libs::sead::math::vector::dot;
 
 /// Where an object is: its position, its rotation (radians about x, then y, then z) and its scale.
 #[derive(Clone, Copy, PartialEq, Debug)]

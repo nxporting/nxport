@@ -33,11 +33,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::profile::libs::gsys::model_scene::is_world_layer;
-use crate::profile::libs::sead::transform::{affine, apply34, frustum, in_view, instance_matrix, mul34};
-use crate::profile::libs::agl::utl::dev_tools::DevTools;
-use crate::profile::libs::agl::gpu_mem_block::GpuMemBlock;
-use crate::profile::libs::agl::index_stream::{self, IndexStream};
-use crate::profile::libs::agl::vertex_buffer::VertexBuffer;
+use crate::profile::libs::sead::math::transform::{affine, apply34, frustum, in_view, instance_matrix, mul34};
+use crate::profile::libs::agl::utility::dev_tools::DevTools;
+use crate::profile::libs::agl::common::gpu_mem_block::GpuMemBlock;
+use crate::profile::libs::agl::common::index_stream::{self, IndexStream};
+use crate::profile::libs::agl::common::vertex_buffer::VertexBuffer;
 use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp::shape::{HknpShape, SurfaceGeometry};
 use crate::profile::libs::hknp::world::{HknpBody, MotionType};
@@ -45,9 +45,9 @@ use crate::profile::libs::phive::config::{Layer, Layers, PhiveConfig};
 use crate::profile::libs::phive::rigid_body::FilterInfo;
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::libs::phive::system::{CollisionFilter, PhiveSystem, WORLDS};
-use crate::profile::libs::sead::exp_heap::ExpHeap;
+use crate::profile::libs::sead::heap::exp_heap::ExpHeap;
 
-use crate::profile::libs::sead::vector::Vec3;
+use crate::profile::libs::sead::math::vector::Vec3;
 
 /// Immediate lines one pixel wide.
 const LINE_WIDTH: f32 = 1.0;

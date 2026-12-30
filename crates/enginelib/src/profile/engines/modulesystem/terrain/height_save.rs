@@ -7,7 +7,7 @@ use crate::profile::engines::modulesystem::terrain::height_edit::{HeightEdit, Pl
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic::ZsDic};
-use crate::profile::libs::sead::archive_writer;
+use crate::profile::libs::sead::resource::archive_writer;
 use std::collections::BTreeMap;
 
 /// The archive of a tile of the kind whose files end in `ext` (RomFS path, ".zs") and the end of its name in the archive: the

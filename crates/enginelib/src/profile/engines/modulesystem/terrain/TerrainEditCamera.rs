@@ -6,10 +6,10 @@ use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::guest::memory::read_u64;
-use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag};
-use crate::profile::libs::agl::lyr::renderer::Renderer;
-use crate::profile::libs::sead::camera::{LookAtCamera, View};
-use crate::profile::libs::sead::projection::PerspectiveProjection;
+use crate::profile::libs::agl::utility::dev_tools::{ControlType, DevTools, Drag};
+use crate::profile::libs::agl::layer::renderer::Renderer;
+use crate::profile::libs::sead::gfx::camera::{LookAtCamera, View};
+use crate::profile::libs::sead::gfx::projection::PerspectiveProjection;
 
 /// The actor retail games lack, and the one they have.
 const ACTOR: &CStr = c"TerrainEditCamera";

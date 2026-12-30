@@ -98,7 +98,7 @@ pub const RESOLUTIONS: [u32; 4] = [1, 2, 3, 4];
 
 /// <game> > Resolution as chosen this run (0: unchanged): it applies at the next launch.
 static RESOLUTION_CHOSEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// The field of view's choices, percent of the game's (profile::libs::sead::projection_aspect::FIELD_OF_VIEW).
+/// The field of view's choices, percent of the game's (profile::libs::sead::gfx::projection_aspect::FIELD_OF_VIEW).
 pub const FIELDS_OF_VIEW: [u32; 8] = [70, 80, 90, 100, 110, 120, 135, 150];
 /// Room for the cheats' ids: eight mods' files of dmnt's 0x7F cheats each.
 pub const CHEATS: u16 = 1024;
@@ -604,7 +604,7 @@ pub fn checked(cmd: u16) -> Option<bool> {
             UNITY_LOD_BIASES[(c - id::UNITY_LOD_BIAS) as usize] == live::unity().lod_bias_percent
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
-            (c - id::FIELD_OF_VIEW) as u32 == crate::profile::libs::sead::projection_aspect::field_of_view()
+            (c - id::FIELD_OF_VIEW) as u32 == crate::profile::libs::sead::gfx::projection_aspect::field_of_view()
         }
         id::MOUSE_LOOK => live::mouse_look(),
         id::STICK_TILT => live::stick_tilt(),
@@ -751,7 +751,7 @@ pub fn command(cmd: u16) -> Result<bool, Action> {
         }
         c if (id::FIELD_OF_VIEW..id::FIELD_OF_VIEW + 151).contains(&c) => {
             let p = (c - id::FIELD_OF_VIEW) as u32;
-            crate::profile::libs::sead::projection_aspect::set_field_of_view(p);
+            crate::profile::libs::sead::gfx::projection_aspect::set_field_of_view(p);
             crate::config::remember(|s| s.botw.enhancements.field_of_view = Some(p));
             println!("[+] Display: field of view {}", field_of_view_label(p));
         }

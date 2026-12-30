@@ -8,7 +8,7 @@ use crate::host::ui::cards;
 use crate::profile::engines::modulesystem::terrain::ground_palette::{self, GroundMaterial};
 use crate::profile::engines::modulesystem::terrain::material_edit::dominant;
 use crate::profile::engines::modulesystem::terrain::sculpt::{self, Brush, Falloff, Input, Mode, Output, Settings};
-use crate::profile::libs::sead::camera::View;
+use crate::profile::libs::sead::gfx::camera::View;
 use dear_imgui_rs::{Key, MouseButton, Ui};
 
 /// The radius or the strength being dragged: what it was, and where the circle's centre is in the picture and its radius in

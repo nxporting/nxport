@@ -2,12 +2,12 @@
 // for undo and redo. The windows show it and change entries through it; it has the game apply each change and stages them
 // for a mod's copies of the map files.
 
-use crate::profile::libs::sead::transform;
+use crate::profile::libs::sead::math::transform;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::profile::engines::modulesystem::engine::banc::banc_module::{self, PlacedFile};
-use crate::profile::libs::sead::transform::Transform;
+use crate::profile::libs::sead::math::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use crate::profile::libs::byaml::byml::Byml;
 use crate::profile::engines::modulesystem::engine::banc::links::{self, Kind};

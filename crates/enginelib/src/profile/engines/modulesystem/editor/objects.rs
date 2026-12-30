@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use crate::profile::engines::modulesystem::engine::banc::live_edits;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::component::component_view;
-use crate::profile::libs::agl::utl::parameter::{self, ParamValue};
+use crate::profile::libs::agl::utility::parameter::{self, ParamValue};
 use crate::profile::libs::gsys::model_scene::SceneSlots;
-use crate::profile::libs::sead::transform::Transform;
+use crate::profile::libs::sead::math::transform::Transform;
 
 /// What an object of the running game is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -200,7 +200,7 @@ pub fn set_param(id: u64, hash: u32, value: ParamValue) {
         // An env object takes its values from its manager's env-set archive whenever the set is applied: the value
         // goes there, and the set is applied again. Else (another kind of object) into the object itself.
         let obj = parameter::ParameterObj(id);
-        let name = obj.params().into_iter().find(|p| p.name_hash() == Some(crate::profile::libs::sead::hash_crc32::calc_hash(b"name")));
+        let name = obj.params().into_iter().find(|p| p.name_hash() == Some(crate::profile::libs::sead::codec::hash_crc32::calc_hash(b"name")));
         if let Some(ParamValue::Text(name)) = name.and_then(|p| p.value()).filter(|v| matches!(v, ParamValue::Text(t) if !t.is_empty())) {
             for (_, scene) in &scenes {
                 let Some(mgr) = scene.env_obj_mgr() else { continue };
@@ -228,7 +228,7 @@ pub fn placed_actor(id: u64) -> Option<PlacedActor> {
 /// One parameter as a field: its name is the game's own, found by its hash, else the hash.
 fn param_field(n: parameter::ParameterBase) -> Option<Field> {
     let hash = n.name_hash()?;
-    let text = crate::profile::libs::agl::utl::labels::lookup(hash);
+    let text = crate::profile::libs::agl::utility::labels::lookup(hash);
     Some(Field {
         name: parameter::ParameterBase::resolve_name(hash).unwrap_or_else(|| format!("{hash:#010x}")),
         hash,

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::engine::banc::live_edits;
 use super::physics_draw::level_of_detail;
-use crate::profile::libs::sead::transform::{affine, apply34, instance_matrix, mul34};
+use crate::profile::libs::sead::math::transform::{affine, apply34, instance_matrix, mul34};
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::libs::hkai::silhouette::Silhouette;
 use crate::profile::libs::hkai::world::HkaiWorld;
@@ -18,7 +18,7 @@ use crate::profile::libs::hknp::world::{HknpWorld, MotionType};
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::libs::phive::system::PhiveSystem;
 
-use crate::profile::libs::sead::vector::{hull_2d, Vec3};
+use crate::profile::libs::sead::math::vector::{hull_2d, Vec3};
 
 /// The cut of one entry: the placement it was made for (bits), and the generator in the world, if the entry has solid collision.
 struct Cut {

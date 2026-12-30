@@ -4,13 +4,13 @@
 // the files it has read a good while, so what was saved since is not in them. All on the game's main thread, but for what
 // reads the lists and the loader's delegate.
 
-use crate::profile::libs::sead::transform;
+use crate::profile::libs::sead::math::transform;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::profile::libs::byaml::byml::{self, Byml};
-use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
+use crate::profile::libs::sead::math::transform::{rotation_matrix, Transform};
 use crate::profile::libs::byaml::iter::ByamlIter;
 use crate::profile::engines::modulesystem::engine::banc::banc_module::BancModule;
 use crate::profile::engines::modulesystem::engine::banc::map_file::Fields;

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
-use crate::profile::libs::agl::texture_data::TextureFile;
+use crate::profile::libs::agl::common::texture_data::TextureFile;
 
 /// Side of the stored picture, in pixels.
 const SIDE: u32 = 64;

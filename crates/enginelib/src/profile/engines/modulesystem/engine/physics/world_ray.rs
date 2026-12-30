@@ -1,7 +1,7 @@
 // The world ray: where a ray from the camera meets the game's collision, found by Havok's own castRay on Phive's first
 // world (its bodies; sensors are not solid), cast as the game casts its rays. The editor places new entries with it.
 
-use crate::profile::libs::sead::camera::View;
+use crate::profile::libs::sead::gfx::camera::View;
 use crate::profile::libs::hknp::world::RayHit;
 use crate::profile::libs::phive::system::PhiveSystem;
 

@@ -142,7 +142,7 @@ pub fn load_debug_scene(name: &'static str) {
 /// Whether the game is drawn from agl's debug camera; None where the game has none.
 pub fn debug_camera() -> Option<bool> {
     #[cfg(nx_runtime)]
-    return libs::agl::lyr::renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
+    return libs::agl::layer::renderer::Renderer::instance().and_then(|r| r.debug_camera_state());
     #[cfg(not(nx_runtime))]
     None
 }
@@ -151,7 +151,7 @@ pub fn debug_camera() -> Option<bool> {
 pub fn set_debug_camera(on: bool) {
     #[cfg(nx_runtime)]
     super::game_thread::post_between_frames(move || {
-        if let Some(r) = libs::agl::lyr::renderer::Renderer::instance() {
+        if let Some(r) = libs::agl::layer::renderer::Renderer::instance() {
             r.set_debug_camera_state(on);
         }
     });

@@ -3,7 +3,7 @@
 // its collision in place.
 
 use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
-use crate::profile::libs::sead::transform::{rotation_matrix, Transform};
+use crate::profile::libs::sead::math::transform::{rotation_matrix, Transform};
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::{resource_size_table::ModSizes, zs_dic::ZsDic};
 use crate::profile::libs::hknp::compound_shape;

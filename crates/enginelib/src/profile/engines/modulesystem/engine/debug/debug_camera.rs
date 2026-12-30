@@ -1,10 +1,10 @@
 // The camera the editor flies: the one each game's own editor used (TotK: the terrain module's editor camera; Splatoon
 // 3: its camera module's main camera under an editor controller), given by the game's profile.
 
-use crate::profile::libs::sead::camera::View;
+use crate::profile::libs::sead::gfx::camera::View;
 use crate::profile::game_thread::post_between_frames;
-use crate::profile::libs::agl::lyr::renderer::Renderer;
-use crate::profile::libs::agl::utl::dev_tools::{ControlType, DevTools, Drag, Held};
+use crate::profile::libs::agl::layer::renderer::Renderer;
+use crate::profile::libs::agl::utility::dev_tools::{ControlType, DevTools, Drag, Held};
 
 pub struct Camera {
     /// Whether it has the view; None where it cannot be had now.

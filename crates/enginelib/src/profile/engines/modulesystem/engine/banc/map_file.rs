@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::links::{self, Kind};
 use super::rails;
 use crate::profile::libs::byaml::byml::Byml;
-use crate::profile::libs::sead::transform::Transform;
+use crate::profile::libs::sead::math::transform::Transform;
 
 /// A map entry's fields, by name.
 pub type Fields = BTreeMap<String, Byml>;

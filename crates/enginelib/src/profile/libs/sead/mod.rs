@@ -1,16 +1,10 @@
-// sead: Nintendo's standard library.
+// sead: Nintendo's standard library, in the library's own folders.
 
+pub mod codec;
+pub mod gfx;
 #[cfg(nx_runtime)]
-pub mod archive_res;
-pub mod archive_writer;
-pub mod camera;
-#[cfg(nx_runtime)]
-pub mod exp_heap;
-pub mod hash_crc32;
+pub mod heap;
 #[cfg(nx_runtime)]
 pub mod hostio;
 pub mod math;
-pub mod projection;
-pub mod projection_aspect;
-pub mod transform;
-pub mod vector;
+pub mod resource;

@@ -2,7 +2,7 @@
 
 use super::super::undo::Param;
 use super::*;
-use crate::profile::libs::agl::utl::parameter::ParamValue;
+use crate::profile::libs::agl::utility::parameter::ParamValue;
 
 /// The Outliner: what is in the world, or the entries of any map file, loaded or not.
 pub(super) fn outliner(ui: &Ui, st: &mut State) {

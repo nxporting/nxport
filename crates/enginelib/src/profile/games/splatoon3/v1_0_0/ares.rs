@@ -42,6 +42,6 @@ pub(super) fn give() {
             arg_context: 0x58,
             sizes: None,
         });
-        libs::sead::archive_res::AT.give(libs::sead::archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
+        libs::sead::resource::archive_res::AT.give(libs::sead::resource::archive_res::At { get_file: 0x30, try_get_file_path: 0x40, file_count: 0x38 });
     }
 }

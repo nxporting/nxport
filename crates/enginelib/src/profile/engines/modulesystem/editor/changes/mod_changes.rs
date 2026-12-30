@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::profile::engines::modulesystem::engine::banc::bcett::{self, Storage};
 use crate::profile::libs::byaml::byml::{self, Byml};
 use crate::profile::engines::modulesystem::editor::document::{remove_entry, NOT_FIELDS};
-use crate::profile::libs::sead::transform::Transform;
+use crate::profile::libs::sead::math::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::rails;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::engines::modulesystem::ares::resource_size_table;

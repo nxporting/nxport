@@ -3,6 +3,8 @@
 
 // games/: one profile per game (and per version below it); engines/: what games of one engine family share;
 // libs/: libraries games link across engines; frame_step: the real-time step games' frame-time hooks share.
+// A file with capitals has the name of the games' own source file (aglDevTools) or, where only that is known, of their class
+// (ActorMgr); the others are ours.
 mod app_title;
 mod bundled_mods;
 mod data_dir;

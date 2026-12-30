@@ -1,7 +1,7 @@
 // The model of the selected actor in the Selected window: its units' bones as a tree (a selected bone is drawn, and posed
 // by its local rotation and place), and their materials with the parameters' values.
 
-use crate::profile::libs::sead::transform::{matrix_of, transform_of};
+use crate::profile::libs::sead::math::transform::{matrix_of, transform_of};
 use dear_imgui_rs::Ui;
 
 use crate::profile::engines::modulesystem::engine::model::model_view::{self, Model};

@@ -83,16 +83,16 @@ unsafe extern "C" fn step_bind(step: u64, ctx: u64) -> u64 {
 
 /// The camera the last world view the game drew was seen from (the picture on screen is that frame, or close to it; the
 /// camera's live state may already be a frame or more ahead of it).
-static DRAWN_VIEW: std::sync::Mutex<Option<crate::profile::libs::sead::camera::View>> = std::sync::Mutex::new(None);
+static DRAWN_VIEW: std::sync::Mutex<Option<crate::profile::libs::sead::gfx::camera::View>> = std::sync::Mutex::new(None);
 
 /// The camera of the last world view drawn, once one has been.
-pub fn drawn_view() -> Option<crate::profile::libs::sead::camera::View> {
+pub fn drawn_view() -> Option<crate::profile::libs::sead::gfx::camera::View> {
     *DRAWN_VIEW.lock().unwrap()
 }
 
 /// How the picture on screen is seen, so that handles drawn over it stay on what it shows; until one is drawn, how the game's
 /// editor camera sees.
-pub fn view() -> Option<crate::profile::libs::sead::camera::View> {
+pub fn view() -> Option<crate::profile::libs::sead::gfx::camera::View> {
     drawn_view().or_else(|| (crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get()?.view)())
 }
 

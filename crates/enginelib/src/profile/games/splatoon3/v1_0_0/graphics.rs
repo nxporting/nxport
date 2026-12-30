@@ -7,7 +7,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // agl::utl parameter layout (as TotK 1.1.2's and open-ead agl's, no SEAD_DEBUG members) and agl::env's tables:
     // EnvObjMgr's IParameterList at +0x90 (ModelScene's ctor sets a vtable there), EnvObj::registClass's type table
     // main+0x5997c48 (stride 0x28, icon index +0x18), the icon names main+0x57226d0.
-    libs::agl::utl::parameter::AT.give(libs::agl::utl::parameter::At {
+    libs::agl::utility::parameter::AT.give(libs::agl::utility::parameter::At {
         slot_get_type: 0x38,
         slot_ptr: 0x58,
         next: 0x10,
@@ -30,7 +30,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         env_icon_names: 0x57226d0,
     });
     // agl::env::EnvObjMgr::applyResource_ and the call that applies a newly switched env set.
-    libs::agl::utl::parameter::install_env_apply(base, mem_space, libs::agl::utl::parameter::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
+    libs::agl::utility::parameter::install_env_apply(base, mem_space, libs::agl::utility::parameter::EnvApply { function: 0x35d20bc, site: 0x371ef20 });
     // gsys (scene slots, a scene's environment and its env sets, render contexts), found in the code: as TotK 1.1.2's
     // with Splatoon 3's member offsets. info_layer /
     // info_camera follow the uniform +0x10 against Splatoon 2's agl::lyr::RenderInfo (not seen read here).
@@ -88,7 +88,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     libs::gsys::model_scene::MODEL_AT.give(libs::gsys::model_scene::ModelAt { matrix: 0x238, dirty: 0x280, requests: 0x281, update_request: 4, update: 0x283, update_world: 2 });
     // agl's DevTools and sead::GraphicsContext as TotK 1.1.2's (the same constructor and apply; beginDrawImm takes agl's
     // draw_imm program at index 58 of its shader table, TotK's 60); the editor's debug drawing into the world layer "Main".
-    libs::agl::utl::dev_tools::AT.give(libs::agl::utl::dev_tools::At {
+    libs::agl::utility::dev_tools::AT.give(libs::agl::utility::dev_tools::At {
         context_size: 0x80,
         depth_test: 0x0,
         depth_write: 0x1,
@@ -107,7 +107,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     });
     // DevTools::drawPointLight (main+0x35ef8b4): agl's program "dev_util" and how it is drawn (PrimitiveShape's
     // vertex attribute 6, a position and a normal; the line width as drawLineImm sets it).
-    libs::agl::utl::dev_tools::DEV_UTIL.give(libs::agl::utl::dev_tools::DevUtil {
+    libs::agl::utility::dev_tools::DEV_UTIL.give(libs::agl::utility::dev_tools::DevUtil {
         programs: 0x5791fb8,
         program_array: 0x10,
         program_count: 0x8,
@@ -129,21 +129,21 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // no memory attribute. agl sizes the pools (main+0x35909bc): whole pages, at least its manager's default size
     // (the manager made at main+0x3590800); a pool its block fills has an object of 0x250 bytes and a slot of 0x20,
     // and the heap's first block a record of 0x78.
-    libs::agl::gpu_mem_block::AT.give(libs::agl::gpu_mem_block::At {
+    libs::agl::common::gpu_mem_block::AT.give(libs::agl::common::gpu_mem_block::At {
         size: 0x38,
-        ctor: libs::agl::gpu_mem_block::Ctor::Inline { vtable: 0x5721728 },
-        alloc: libs::agl::gpu_mem_block::Alloc::Sized(0x358fabc),
+        ctor: libs::agl::common::gpu_mem_block::Ctor::Inline { vtable: 0x5721728 },
+        alloc: libs::agl::common::gpu_mem_block::Alloc::Sized(0x358fabc),
         dtor: 0x358f614,
         alignment: 8,
-        addr: libs::agl::gpu_mem_block::Addr::Inline { memory: 0x8, pool_heap: 0x20, heap_base: 0x10, pool_id: 0x10c },
+        addr: libs::agl::common::gpu_mem_block::Addr::Inline { memory: 0x8, pool_heap: 0x20, heap_base: 0x10, pool_id: 0x10c },
         pool: 0x18,
         pool_memory: 0x100,
         page: 0x1000,
         pool_object: 0x270,
         heap_pools: 0x78,
-        pool_size: Some(libs::agl::gpu_mem_block::PoolSize { manager: 0x59979a8, default_size: 0x58 }),
+        pool_size: Some(libs::agl::common::gpu_mem_block::PoolSize { manager: 0x59979a8, default_size: 0x58 }),
     });
-    libs::agl::vertex_buffer::AT.give(libs::agl::vertex_buffer::At {
+    libs::agl::common::vertex_buffer::AT.give(libs::agl::common::vertex_buffer::At {
         size: 0x120,
         ctor: 0x35b8a38,
         set_up_buffer: 0x35b8c9c,
@@ -152,11 +152,11 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         buffer_size: 0x118,
     });
     // Its constructor and draw are inlined (PrimitiveShape main+0x3602c8c, drawPointLight).
-    libs::agl::index_stream::AT.give(libs::agl::index_stream::At {
+    libs::agl::common::index_stream::AT.give(libs::agl::common::index_stream::At {
         size: 0x60,
-        ctor: libs::agl::index_stream::Ctor::Inline { vtable: 0x5721f50, format: 1, primitive: 4 },
+        ctor: libs::agl::common::index_stream::Ctor::Inline { vtable: 0x5721f50, format: 1, primitive: 4 },
         set_up_stream: 0x35a7eb8,
-        draw: libs::agl::index_stream::Draw::Elements {
+        draw: libs::agl::common::index_stream::Draw::Elements {
             draw_elements: 0x5779ff8,
             buffer_get_address: 0x57792e8,
             count: 0x28,
@@ -168,13 +168,13 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         primitive: 0xc,
     });
     if crate::settings::get().debug.agl_debug_heap {
-        libs::agl::lyr::renderer::install(
+        libs::agl::layer::renderer::install(
             base,
             mem_space,
-            libs::agl::lyr::renderer::At {
+            libs::agl::layer::renderer::At {
                 // Retail lacks agl's debug resources (its shader holder would load them with a debug heap): only the
                 // layers' initialization sees one, which gives them their debug cameras.
-                debug_heap: libs::agl::lyr::renderer::DebugHeap::LayerScoped {
+                debug_heap: libs::agl::layer::renderer::DebugHeap::LayerScoped {
                     call: 0x361f2cc,
                     call_code: 0x97ff_d7ec, // bl main+0x361527c
                     initialize: 0x361527c,
@@ -206,7 +206,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     }
     // agl's layers move their debug cameras with the controller themselves (main+0x361663c), and the pointer control is
     // inlined too (main+0x35f2104): both end in the camera move main+0x35f14a0.
-    libs::agl::utl::dev_tools::CONTROLLER.give(libs::agl::utl::dev_tools::Controller {
+    libs::agl::utility::dev_tools::CONTROLLER.give(libs::agl::utility::dev_tools::Controller {
         buttons_held: 0x114,
         left_stick: 0x120,
         right_stick: 0x128,

@@ -1,7 +1,10 @@
 // engine::banc: the map files (Banc) the game has loaded, their entries and rails.
 
+#[path = "BancModule.rs"]
 pub mod banc_module;
+#[path = "PlacementMgr.rs"]
 pub mod placement_mgr;
+#[path = "PreActor.rs"]
 pub mod pre_actor;
 pub mod pre_actor_renderer;
 pub mod rail_mgr;
