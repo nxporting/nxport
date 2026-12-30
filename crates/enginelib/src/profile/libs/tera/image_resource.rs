@@ -1,6 +1,6 @@
 // A tile's image resource: what the game loads of one file of terrain data (a height map, a material map) into texture
 // memory. It keeps a view of each level of that memory, which the game's CPU code reads (the ground-height query) and the
-// terrain is drawn from.
+// terrain is drawn from. The class's name is ours.
 
 use crate::guest::memory::{read_f32, read_u8};
 use crate::profile::given::Given;

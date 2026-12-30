@@ -7,7 +7,7 @@ use crate::profile::engines::modulesystem::terrain::ground_collision::GroundColl
 use crate::profile::engines::modulesystem::terrain::height_edit::{HeightEdit, Heights, Under, Undo};
 use crate::profile::engines::modulesystem::terrain::material_edit::{self, MaterialEdit, MaterialKind, MaterialUndo};
 use crate::horizon::fs::mod_writer::{ModBuilder, Project};
-use crate::profile::engines::modulesystem::terrain::tile_tree::TileTree;
+use crate::profile::libs::tera::scene::Scene;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -335,7 +335,7 @@ fn weight(s: &Settings, c: [f32; 3], x: f32, z: f32) -> Option<f32> {
 }
 
 /// One dab of the brush at `c`.
-fn dab(g: &mut Game, tree: &TileTree, heights: &Heights, c: [f32; 3], s: &Settings, brush: Brush, plane: f32, undo: &mut Undo) -> Result<usize, String> {
+fn dab(g: &mut Game, tree: &Scene, heights: &Heights, c: [f32; 3], s: &Settings, brush: Brush, plane: f32, undo: &mut Undo) -> Result<usize, String> {
     let (low, high) = tree.range().ok_or("the terrain's height range could not be read")?;
     let r = s.radius;
     let neighbour = heights.at(c[0], c[2]).map_or(1.0, |h| h.1);
@@ -413,7 +413,7 @@ pub fn step() {
                 Ask::ForgetUndone => g.undone.clear(),
             }
         }
-        let tree = TileTree::current();
+        let tree = Scene::current();
         if let Some(tree) = &tree {
             g.edit.keep(tree)?;
             g.paint.keep(tree)?;

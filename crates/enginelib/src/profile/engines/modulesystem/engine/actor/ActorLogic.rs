@@ -10,7 +10,7 @@ use crate::profile::given::Given;
 #[derive(Clone, Copy, PartialEq)]
 pub struct ActorLogic(pub u64);
 
-/// One logic file's instance in it.
+/// One logic file's instance in it. The name is ours.
 #[derive(Clone, Copy, PartialEq)]
 pub struct LogicContext(pub u64);
 

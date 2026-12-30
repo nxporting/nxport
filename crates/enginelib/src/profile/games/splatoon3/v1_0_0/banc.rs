@@ -21,8 +21,8 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // main+0x3db8268; the slot lock's write lock / unlock main+0x3e9c160 / main+0x3e9c170, as the builder main+0x3db85c4
     // takes it.
     {
-        use crate::profile::engines::modulesystem::engine::banc::rail_mgr;
-        rail_mgr::AT.give(rail_mgr::At {
+        use crate::profile::engines::modulesystem::engine::banc::placement_rail_mgr;
+        placement_rail_mgr::AT.give(placement_rail_mgr::At {
             instance: 0x59a9100,
             slot_count: 0x8,
             slots: 0x10,

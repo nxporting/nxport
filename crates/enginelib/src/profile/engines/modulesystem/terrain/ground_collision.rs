@@ -12,17 +12,17 @@ use crate::profile::engines::modulesystem::terrain::ground_materials::{self, usa
 use crate::profile::engines::modulesystem::terrain::height_edit::{Changed, HeightEdit, Place};
 use crate::profile::engines::modulesystem::terrain::material_edit::{MaterialEdit, Painted};
 use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
-use crate::profile::engines::modulesystem::terrain::material_map_resource::Texel;
+use crate::profile::libs::tera::material_map_resource::Texel;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
 use crate::profile::libs::hknp::mesh_shape_build;
 use crate::profile::libs::hknp::mesh_shape_file::{materials, shape_file_with};
 use crate::profile::libs::hknp::shape::HknpShape;
 use crate::profile::libs::hknp::world::HknpWorld;
-use crate::profile::libs::phive::static_compound::{StaticCompoundSet};
+use crate::profile::libs::phive::static_compound::{StaticCompound};
 use crate::profile::libs::phive::static_compound_file::ground_mesh;
 use crate::profile::libs::phive::static_compound_file::Bphsc;
-use crate::profile::libs::phive::system::PhiveSystem;
+use crate::profile::libs::phive::system::System;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
@@ -80,7 +80,7 @@ fn apply(world: HknpWorld) {
 
 /// The loaded sections.
 fn loaded() -> Vec<Loaded> {
-    StaticCompoundSet::all().into_iter().map(|(set, id)| (set.0, id, set.loaded_file())).collect()
+    StaticCompound::all().into_iter().map(|(set, id)| (set.0, id, set.loaded_file())).collect()
 }
 
 /// How far the games' own ground collision is from the terrain inside a triangle, in metres: half of the triangles are off by
@@ -143,7 +143,7 @@ impl GroundCollision {
             self.problems.clear();
             return Ok(());
         }
-        let world = PhiveSystem::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
+        let world = System::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
         let world = world.ok_or("the physics world was not found")?;
         if crate::profile::engines::modulesystem::engine::system::map_edit_pause::frozen() && world.is_idle() {
             apply(world);
@@ -163,7 +163,7 @@ impl GroundCollision {
         shapes.made.retain(|(set, _)| ids.contains(set));
         for id in ids.iter_mut().filter(|id| !done.contains(id)) {
             let Some((base, size)) = id.2 else { continue };
-            let Some(path) = StaticCompoundBodyMgr::instance().and_then(|m| m.path_of(StaticCompoundSet(id.0))).map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
+            let Some(path) = StaticCompoundBodyMgr::instance().and_then(|m| m.path_of(StaticCompound(id.0))).map(|p| format!("{p}.zs")).filter(|_| crate::guest::memory::all_readable(base, size as u64)) else {
                 // Looked at again the next time.
                 id.2 = None;
                 continue;

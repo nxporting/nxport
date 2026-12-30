@@ -6,10 +6,10 @@
 
 use crate::profile::engines::modulesystem::terrain::height_edit::{Edited, Grid, Kind, Place, TileEdit, TileUndo};
 use std::collections::{BTreeSet, HashMap};
-use crate::profile::engines::modulesystem::terrain::material_map_resource::{MaterialMapResource, Texel};
+use crate::profile::libs::tera::material_map_resource::{MaterialMapResource, Texel};
 use crate::profile::engines::modulesystem::terrain::height_edit::Triangle;
 use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
-use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
+use crate::profile::libs::tera::scene::{Tile, Scene};
 
 /// The material maps.
 pub struct MaterialKind;
@@ -17,13 +17,13 @@ pub struct MaterialKind;
 impl Kind for MaterialKind {
     type Texel = Texel;
 
-    fn of(tree: &TileTree, height: &Tile) -> Option<Tile> {
-        let at = crate::profile::engines::modulesystem::terrain::material_map_resource::AT.get()?;
+    fn of(tree: &Scene, height: &Tile) -> Option<Tile> {
+        let at = crate::profile::libs::tera::material_map_resource::AT.get()?;
         let (_, slot) = tree.resource_type(at.vtable)?;
         tree.of_type(height, slot)
     }
 
-    fn decode(tree: &TileTree, file: &[u8], grid: &Grid) -> Result<Vec<Texel>, String> {
+    fn decode(tree: &Scene, file: &[u8], grid: &Grid) -> Result<Vec<Texel>, String> {
         codec(tree)?.decode(file, grid.inner, grid.border)
     }
 
@@ -32,18 +32,18 @@ impl Kind for MaterialKind {
     }
 
     // A material map has no pyramid or range to make again.
-    fn refresh(_: &TileTree, _: &[Tile]) -> Result<Vec<Tile>, String> {
+    fn refresh(_: &Scene, _: &[Tile]) -> Result<Vec<Tile>, String> {
         Ok(Vec::new())
     }
 
-    fn retry(_: &TileTree, _: &Tile) -> Result<bool, String> {
+    fn retry(_: &Scene, _: &Tile) -> Result<bool, String> {
         Ok(false)
     }
 }
 
 /// The object of the material map resource type.
-fn codec(tree: &TileTree) -> Result<MaterialMapResource, String> {
-    let at = crate::profile::engines::modulesystem::terrain::material_map_resource::AT.get().ok_or("material maps: no addresses")?;
+fn codec(tree: &Scene) -> Result<MaterialMapResource, String> {
+    let at = crate::profile::libs::tera::material_map_resource::AT.get().ok_or("material maps: no addresses")?;
     tree.type_object(at.vtable).map(MaterialMapResource).ok_or_else(|| "the material map resource type was not found".into())
 }
 
@@ -53,7 +53,7 @@ pub type MaterialUndo = TileUndo<Texel>;
 impl crate::profile::engines::modulesystem::terrain::height_edit::Edited<Texel> {
     /// The file the game's tool would write for the tile.
     pub fn file(&self) -> Result<Vec<u8>, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let tree = Scene::current().ok_or("no terrain is loaded")?;
         codec(&tree)?.encode(&self.texels, self.grid.inner, self.grid.border)
     }
 }
@@ -175,7 +175,7 @@ impl MaterialEdit {
     /// The tiles of `field` painted that have texels in the rectangle, with the texels as the game ships them (read through
     /// `shipped`, which keeps them) and the physics material the game gives each terrain material index.
     pub fn painted_in(&self, field: &str, area: [f32; 4], shipped: &mut HashMap<Place, Vec<Texel>>) -> Result<Painted, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let tree = Scene::current().ok_or("no terrain is loaded")?;
         let mut tiles: Vec<(&Place, &Edited<Texel>)> = self.tiles().filter(|(p, e)| p.0 == field && e.grid.meets(area)).collect();
         tiles.sort_by(|a, b| a.1.grid.size.total_cmp(&b.1.grid.size));
         let mut out = Vec::new();

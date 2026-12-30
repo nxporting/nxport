@@ -43,8 +43,8 @@ use crate::profile::libs::hknp::shape::{HknpShape, SurfaceGeometry};
 use crate::profile::libs::hknp::world::{HknpBody, MotionType};
 use crate::profile::libs::phive::config::{Layer, Layers, PhiveConfig};
 use crate::profile::libs::phive::rigid_body::FilterInfo;
-use crate::profile::libs::phive::static_compound::StaticCompoundSet;
-use crate::profile::libs::phive::system::{CollisionFilter, PhiveSystem, WORLDS};
+use crate::profile::libs::phive::static_compound::StaticCompound;
+use crate::profile::libs::phive::system::{CollisionFilter, System, WORLDS};
 use crate::profile::libs::sead::heap::exp_heap::ExpHeap;
 
 use crate::profile::libs::sead::math::vector::Vec3;
@@ -166,7 +166,7 @@ struct Hits {
 
 impl HitsOf {
     fn test(self) -> Option<Hits> {
-        let world_of = |world| PhiveSystem::instance()?.dynamics_framework()?.world(world);
+        let world_of = |world| System::instance()?.dynamics_framework()?.world(world);
         let (world, layer, body) = match self {
             HitsOf::Layer(world, layer) => (world, layer, None),
             HitsOf::Picked => {
@@ -213,7 +213,7 @@ pub fn kind_colors(kind: Kind) -> Vec<[f32; 4]> {
 /// The compound shapes of the loaded map sections, looked up again when the sets are others.
 fn scenery_shapes() -> Arc<FxHashSet<u64>> {
     static LAST: Mutex<Option<(Vec<(u64, u32)>, Arc<FxHashSet<u64>>)>> = Mutex::new(None);
-    let sets = StaticCompoundSet::all();
+    let sets = StaticCompound::all();
     let ids: Vec<(u64, u32)> = sets.iter().map(|(s, id)| (s.0, *id)).collect();
     let mut last = LAST.lock().unwrap();
     if let Some((_, shapes)) = last.as_ref().filter(|l| l.0 == ids) {
@@ -262,7 +262,7 @@ fn refresh() {
         }
         return;
     }
-    let (Some(at), Some(system)) = (AT.get(), PhiveSystem::instance()) else { return };
+    let (Some(at), Some(system)) = (AT.get(), System::instance()) else { return };
     let config = system.config();
     let framework = system.dynamics_framework();
     let hidden = HIDDEN.lock().unwrap().clone();

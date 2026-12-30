@@ -10,10 +10,10 @@ mod grid;
 
 use crate::guest::memory::{as_the_game, readable_by_the_game};
 use std::marker::PhantomData;
-use crate::profile::engines::modulesystem::terrain::height_map_resource::HeightMapResource;
-use crate::profile::engines::modulesystem::terrain::image_resource::View;
+use crate::profile::libs::tera::height_map_resource::HeightMapResource;
+use crate::profile::libs::tera::image_resource::View;
 use crate::profile::engines::modulesystem::terrain::normal_map::{self, Queued};
-use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
+use crate::profile::libs::tera::scene::{Tile, Scene};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub use self::grid::{Grid, Texel};
@@ -49,19 +49,19 @@ pub trait Kind {
     type Texel: Texel;
 
     /// The tile of this kind in the cell of `height`, a loaded height tile: none where it is not loaded.
-    fn of(tree: &TileTree, height: &Tile) -> Option<Tile>;
+    fn of(tree: &Scene, height: &Tile) -> Option<Tile>;
 
     /// The texels of the kind's file for a tile of `grid`'s size.
-    fn decode(tree: &TileTree, file: &[u8], grid: &Grid) -> Result<Vec<Self::Texel>, String>;
+    fn decode(tree: &Scene, file: &[u8], grid: &Grid) -> Result<Vec<Self::Texel>, String>;
 
     /// The file the running game loads the tile of `place` from.
     fn file_of(place: &Place) -> Option<Vec<u8>>;
 
     /// Makes what the game derives from the texels of `tiles` again. Returns the tiles that need `retry` later.
-    fn refresh(tree: &TileTree, tiles: &[Tile]) -> Result<Vec<Tile>, String>;
+    fn refresh(tree: &Scene, tiles: &[Tile]) -> Result<Vec<Tile>, String>;
 
     /// Tries again for a tile `refresh` returned; true if it still has to wait.
-    fn retry(tree: &TileTree, tile: &Tile) -> Result<bool, String>;
+    fn retry(tree: &Scene, tile: &Tile) -> Result<bool, String>;
 }
 
 /// The heights.
@@ -70,11 +70,11 @@ pub struct HeightKind;
 impl Kind for HeightKind {
     type Texel = u16;
 
-    fn of(_: &TileTree, height: &Tile) -> Option<Tile> {
+    fn of(_: &Scene, height: &Tile) -> Option<Tile> {
         Some(*height)
     }
 
-    fn decode(tree: &TileTree, file: &[u8], grid: &Grid) -> Result<Vec<u16>, String> {
+    fn decode(tree: &Scene, file: &[u8], grid: &Grid) -> Result<Vec<u16>, String> {
         let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
         Ok(codec.decode(file, grid.inner, grid.border)?.heights)
     }
@@ -83,11 +83,11 @@ impl Kind for HeightKind {
         crate::profile::engines::modulesystem::terrain::height_save::loaded_file("hght", place)
     }
 
-    fn refresh(tree: &TileTree, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
+    fn refresh(tree: &Scene, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
         refresh(tree, tiles)
     }
 
-    fn retry(tree: &TileTree, tile: &Tile) -> Result<bool, String> {
+    fn retry(tree: &Scene, tile: &Tile) -> Result<bool, String> {
         Ok(normal_map::render_again(tree, tile)? == Queued::NoRecord)
     }
 }
@@ -95,7 +95,7 @@ impl Kind for HeightKind {
 /// The ground heights the loaded tiles hold. Points near each other are in one tile: the last one is kept, so the tree is
 /// walked only when a point leaves it. For use within one step between frames, in which the tiles stay.
 pub struct Heights<'a> {
-    tree: &'a TileTree,
+    tree: &'a Scene,
     range: (f32, f32),
     last: RefCell<Option<Held>>,
 }
@@ -108,7 +108,7 @@ struct Held {
 }
 
 impl<'a> Heights<'a> {
-    pub fn new(tree: &'a TileTree) -> Option<Self> {
+    pub fn new(tree: &'a Scene) -> Option<Self> {
         Some(Heights { tree, range: tree.range()?, last: RefCell::new(None) })
     }
 
@@ -158,7 +158,7 @@ impl<T: Texel> Edited<T> {
     }
 
     /// The tile where it is loaded: the one at its centre or one of those above it.
-    fn loaded<K: Kind<Texel = T>>(&self, tree: &TileTree, place: &Place) -> Option<Tile> {
+    fn loaded<K: Kind<Texel = T>>(&self, tree: &Scene, place: &Place) -> Option<Tile> {
         loaded_at::<K>(tree, self.grid.center, (place.1, place.2))
     }
 
@@ -183,7 +183,7 @@ impl<T: Texel> Edited<T> {
 impl Edited<u16> {
     /// The file the game's tool would write for the tile.
     pub fn file(&self) -> Result<Vec<u8>, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let tree = Scene::current().ok_or("no terrain is loaded")?;
         let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
         codec.encode(&self.texels, self.grid.inner, self.grid.border)
     }
@@ -265,7 +265,7 @@ impl Changed<'_> {
 }
 
 /// The loaded tile of the kind at `at` (depth and cell), whose centre is `center`: the finest there or one of those above it.
-fn loaded_at<K: Kind>(tree: &TileTree, center: [f32; 2], at: (u32, u32)) -> Option<Tile> {
+fn loaded_at<K: Kind>(tree: &Scene, center: [f32; 2], at: (u32, u32)) -> Option<Tile> {
     let found = tree.tile_at(center[0], center[1])?;
     std::iter::once(found).chain(tree.tiles_above(&found)).find(|t| (t.level, t.index) == at).and_then(|t| K::of(tree, &t))
 }
@@ -278,7 +278,7 @@ pub struct Under<T> {
 }
 
 impl<T: Texel> Under<T> {
-    pub fn find<K: Kind<Texel = T>>(tree: &TileTree, x: f32, z: f32) -> Option<Self> {
+    pub fn find<K: Kind<Texel = T>>(tree: &Scene, x: f32, z: f32) -> Option<Self> {
         let found = tree.tile_at(x, z)?;
         let tile = std::iter::once(found).chain(tree.tiles_above(&found)).filter_map(|t| K::of(tree, &t)).max_by_key(|t| t.level)?;
         let texels = Texels::of(&tile).ok()?;
@@ -308,7 +308,7 @@ fn place_of(tile: &Tile) -> Result<Place, String> {
 }
 
 /// Writes the texels `at` of a loaded tile.
-fn write_texels<T: Texel>(tree: &TileTree, tile: &Tile, view: &View, at: impl Iterator<Item = (usize, T)>) {
+fn write_texels<T: Texel>(tree: &Scene, tile: &Tile, view: &View, at: impl Iterator<Item = (usize, T)>) {
     let cols = view.width as usize;
     let game = as_the_game();
     for (i, texel) in at {
@@ -338,7 +338,7 @@ impl<K: Kind> TileEdit<K> {
     }
 
     /// Gives the edited tiles the game has loaded again their heights back. Every frame, before anything reads the heights.
-    pub fn keep(&mut self, tree: &TileTree) -> Result<(), String> {
+    pub fn keep(&mut self, tree: &Scene) -> Result<(), String> {
         if self.tiles.is_empty() {
             return Ok(());
         }
@@ -384,7 +384,7 @@ impl<K: Kind> TileEdit<K> {
         changes: impl Fn(&Grid, &dyn Fn(u32, u32) -> K::Texel) -> Result<Vec<(usize, K::Texel, K::Texel)>, String>,
         undo: &mut TileUndo<K::Texel>,
     ) -> Result<usize, String> {
-        let tree = TileTree::current().ok_or("no terrain is loaded")?;
+        let tree = Scene::current().ok_or("no terrain is loaded")?;
         let (loaded, unloaded) = self.with_finer(&tree, Self::tiles_in(&tree, area)?, area)?;
         let mut writes: Vec<(Place, Vec<(usize, K::Texel, K::Texel)>, Option<(Tile, Texels<K::Texel>)>)> = Vec::new();
         for tile in loaded {
@@ -422,7 +422,7 @@ impl<K: Kind> TileEdit<K> {
 
     /// `tiles` with the loaded ones below them, and the places of the ones below that are not loaded, down to the finest the
     /// terrain has, which are read from their files: all those with texels in the rectangle.
-    fn with_finer(&mut self, tree: &TileTree, mut tiles: Vec<Tile>, area: [f32; 4]) -> Result<(Vec<Tile>, Vec<Place>), String> {
+    fn with_finer(&mut self, tree: &Scene, mut tiles: Vec<Tile>, area: [f32; 4]) -> Result<(Vec<Tile>, Vec<Place>), String> {
         let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field().ok_or("the game's current field is not known")?;
         let mut loaded: HashSet<(u32, u32)> = tiles.iter().map(|t| (t.level, t.index)).collect();
         let mut from = Vec::new();
@@ -461,7 +461,7 @@ impl<K: Kind> TileEdit<K> {
     /// makes what is derived again. Returns what this overwrote.
     pub fn restore(&mut self, undo: &TileUndo<K::Texel>) -> Result<TileUndo<K::Texel>, String> {
         self.edits += 1;
-        let tree = TileTree::current();
+        let tree = Scene::current();
         let mut overwritten = TileUndo::default();
         let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field();
         for (place, was) in &undo.tiles {
@@ -479,14 +479,14 @@ impl<K: Kind> TileEdit<K> {
 
     /// Makes what the game derives from the texels of the tiles `undo` holds again, where they are loaded.
     pub fn refresh_tiles(&mut self, undo: &TileUndo<K::Texel>) -> Result<(), String> {
-        let Some(tree) = TileTree::current() else { return Ok(()) };
+        let Some(tree) = Scene::current() else { return Ok(()) };
         let field = crate::profile::engines::modulesystem::scene::static_compound_body_mgr::field();
         let tiles: Vec<Tile> =
             undo.tiles.keys().filter(|p| Some(&p.0) == field.as_ref()).filter_map(|p| self.tiles.get(p)?.loaded::<K>(&tree, p)).collect();
         self.refresh(&tree, &tiles)
     }
 
-    fn refresh(&mut self, tree: &TileTree, tiles: &[Tile]) -> Result<(), String> {
+    fn refresh(&mut self, tree: &Scene, tiles: &[Tile]) -> Result<(), String> {
         for tile in K::refresh(tree, tiles)? {
             self.waiting.insert(place_of(&tile)?);
         }
@@ -495,7 +495,7 @@ impl<K: Kind> TileEdit<K> {
 
     /// The tiles that hold samples of the rectangle: the finest loaded tile at each of a grid of points, and the neighbours
     /// that share their borders. The grid is as fine as half the smallest tile found, so no tile is stepped over.
-    fn tiles_in(tree: &TileTree, area: [f32; 4]) -> Result<Vec<Tile>, String> {
+    fn tiles_in(tree: &Scene, area: [f32; 4]) -> Result<Vec<Tile>, String> {
         let mut found: BTreeMap<u64, Tile> = BTreeMap::new();
         let mut grid = (area[2] - area[0]).max(area[3] - area[1]);
         loop {
@@ -540,7 +540,7 @@ impl<K: Kind> TileEdit<K> {
 impl TileEdit<HeightKind> {
     /// How the ground of `field` differs from the game's in the rectangle.
     pub fn changed_in(&self, field: &str, area: [f32; 4]) -> Result<Changed<'_>, String> {
-        let (low, high) = TileTree::current().and_then(|t| t.range()).ok_or("the terrain's height range could not be read")?;
+        let (low, high) = Scene::current().and_then(|t| t.range()).ok_or("the terrain's height range could not be read")?;
         let mut tiles: Vec<&Edited<u16>> = self.tiles.iter().filter(|(p, e)| p.0 == field && e.grid.meets(area)).map(|(_, e)| e).collect();
         tiles.sort_by(|a, b| a.grid.size.total_cmp(&b.grid.size));
         Ok(Changed { tiles, step: (high - low) / 65535.0 })
@@ -550,7 +550,7 @@ impl TileEdit<HeightKind> {
     /// the height there now (see `set_with` for which samples). Nothing is written if some height is outside the range the
     /// tree's texels cover.
     pub fn set_region(&mut self, area: [f32; 4], new: impl Fn(f32, f32, f32) -> f32, undo: &mut Undo) -> Result<usize, String> {
-        let range = TileTree::current().and_then(|t| t.range()).ok_or("the terrain's height range could not be read")?;
+        let range = Scene::current().and_then(|t| t.range()).ok_or("the terrain's height range could not be read")?;
         self.set_with(area, |grid, texel| grid.changes(area, range, texel, &new), undo)
     }
 }
@@ -558,7 +558,7 @@ impl TileEdit<HeightKind> {
 /// Makes what the game derives from the tiles' texels again: the pyramid of each tile (decoded by the game from the tile as
 /// its tool would encode it), and its range, and that of the tiles above it, and the normal maps (the game renders them
 /// again). Returns the tiles whose normal map the game has no record of yet.
-fn refresh(tree: &TileTree, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
+fn refresh(tree: &Scene, tiles: &[Tile]) -> Result<Vec<Tile>, String> {
     let codec = tree.height_map_resource().ok_or("the height map resource type was not found")?;
     let mut ranges = Vec::new();
     for tile in tiles {

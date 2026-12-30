@@ -4,13 +4,8 @@ pub mod ground_collision;
 pub mod ground_materials;
 pub mod ground_palette;
 pub mod height_edit;
-#[path = "HeightMapResource.rs"]
-pub mod height_map_resource;
 pub mod height_save;
-pub mod image_resource;
 pub mod material_edit;
-#[path = "MaterialMapResource.rs"]
-pub mod material_map_resource;
 pub mod material_save;
 pub mod material_table;
 pub mod mesh_refine;
@@ -20,4 +15,3 @@ pub mod sculpt;
 pub mod sculpt_panel;
 #[path = "TerrainEditCamera.rs"]
 pub mod terrain_edit_camera;
-pub mod tile_tree;

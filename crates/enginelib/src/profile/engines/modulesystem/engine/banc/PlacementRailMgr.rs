@@ -1,4 +1,4 @@
-// The engine's rail manager: the rails of each loaded map file, built from its Rails section. A rail keeps its points'
+// PlacementRailMgr (Breath of the Wild's name for it; TotK does not name it): the rails of each loaded map file, built from its Rails section. A rail keeps its points'
 // places and outgoing handles (Translate, Control1); everything else it reads from the map file's data when asked. A
 // rail's points can be moved in place under its slot's write lock, as the game's builder writes them.
 
@@ -31,9 +31,9 @@ pub static AT: Given<At> = Given::new();
 
 /// The game's rail manager.
 #[derive(Clone, Copy)]
-pub struct RailMgr(u64);
+pub struct PlacementRailMgr(u64);
 
-impl RailMgr {
+impl PlacementRailMgr {
     /// The game's, from the static it keeps it in.
     pub fn instance() -> Option<Self> {
         read_u64(in_main(AT.get()?.instance)).filter(|&m| m != 0).map(Self)

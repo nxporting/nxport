@@ -1,16 +1,16 @@
-// The terrain's tile quadtree: the tiles of the loaded area as the game's ground-height query walks them. The world is cut
+// tera::Scene: the terrain of a loaded area, a quadtree of tiles, as the game's ground-height query walks them. The world is cut
 // into square cells, each in four, to the depth tiles exist at. A node holds the resources of its cell, one for each
-// resource type the terrain has (heights are one), and a tile is such a resource with the cell it covers. The class's name
-// is not in the binary; its code is the one of the height query, which finds the tile and samples it.
+// resource type the terrain has (heights are one), and a tile is such a resource with the cell it covers. TotK 1.1.2
+// names its heap (main+0xddc2a8) and compares its name at +0x40 to choose the active one (main+0xdd876c).
 
 use crate::guest::memory::{read_f32, read_u32, read_u64, read_u8};
 use crate::profile::given::{in_main, Given};
-use crate::profile::engines::modulesystem::terrain::height_map_resource::HeightMapResource;
-use crate::profile::engines::modulesystem::terrain::image_resource::ImageResource;
+use crate::profile::libs::tera::height_map_resource::HeightMapResource;
+use crate::profile::libs::tera::image_resource::ImageResource;
 
-/// The tree of the loaded area.
+/// A tera::Scene.
 #[derive(Clone, Copy)]
-pub struct TileTree(pub u64);
+pub struct Scene(pub u64);
 
 /// A tile of the tree: its resource, and the cell it covers (centre and side, in world units; x and z).
 #[derive(Clone, Copy, Debug)]
@@ -26,7 +26,7 @@ pub struct Tile {
     pub size: f32,
 }
 
-impl TileTree {
+impl Scene {
     /// The tree, while the game has terrain loaded.
     pub fn current() -> Option<Self> {
         let at = AT.get()?;

@@ -1,6 +1,6 @@
 // Phive's system: the physics of ModuleSystem games on Havok. It holds the config (phive_config) and the dynamics
-// framework, whose two worlds each run an hknpWorld: world 0 the bodies, world 1 the sensors. The binary does not name
-// these classes.
+// framework, whose two worlds each run an hknpWorld: world 0 the bodies, world 1 the sensors. The games
+// name the framework; the system has the name of Breath of the Wild's, and PhiveWorld and CollisionFilter are ours.
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::Given;
@@ -10,7 +10,7 @@ use crate::profile::libs::phive::rigid_body::{FilterInfo, LAYER_MASK};
 
 /// Phive's system.
 #[derive(Clone, Copy, PartialEq)]
-pub struct PhiveSystem(pub u64);
+pub struct System(pub u64);
 
 /// The dynamics framework ("Dynamics Framework[%s]").
 #[derive(Clone, Copy, PartialEq)]
@@ -23,7 +23,7 @@ pub struct PhiveWorld(pub u64);
 /// The framework's worlds: the bodies, then the sensors.
 pub const WORLDS: usize = 2;
 
-impl PhiveSystem {
+impl System {
     pub fn instance() -> Option<Self> {
         let at = AT.get()?;
         read_u64(crate::profile::given::in_main(at.instance as usize)).and_then(read_u64).filter(|&s| s != 0).map(Self)

@@ -1,6 +1,6 @@
-// Static compound sets: the collision of a loaded .bphsc file (one per map section), whose entries are map entries'
+// StaticCompound: the collision of a loaded .bphsc file (one per map section), whose entries are map entries'
 // collision as instances in Havok compound shapes. A map entry names its own by a handle (set id, entry). The file is a
-// resource of its own, which the set is made from and keeps. The binary does not name these classes.
+// resource of its own, which the set is made from and keeps. The name is the one Breath of the Wild's has, whose class is both; StaticCompoundFile is ours.
 
 use crate::guest::memory::{read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
@@ -9,11 +9,11 @@ use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
 /// A handle with no entry.
 const NONE: u64 = u64::MAX;
 
-/// A static compound set.
+/// A static compound: a set of bodies made from one file.
 #[derive(Clone, Copy, PartialEq)]
-pub struct StaticCompoundSet(pub u64);
+pub struct StaticCompound(pub u64);
 
-impl StaticCompoundSet {
+impl StaticCompound {
     /// The set a map entry's handle names, and the entry's index in it.
     pub fn of(handle: u64) -> Option<(Self, u64)> {
         (handle != NONE).then_some(())?;

@@ -89,8 +89,8 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // Translate +0x10, Control1 +0x1c). Lookup by hash main+0xb834fc; the lock's write lock / unlock main+0x2b15c80 /
     // main+0x2b15c90, as the builder main+0xb81b28 takes it.
     {
-        use crate::profile::engines::modulesystem::engine::banc::rail_mgr;
-        rail_mgr::AT.give(rail_mgr::At {
+        use crate::profile::engines::modulesystem::engine::banc::placement_rail_mgr;
+        placement_rail_mgr::AT.give(placement_rail_mgr::At {
             instance: 0x47239d8,
             slot_count: 0x8,
             slots: 0x10,

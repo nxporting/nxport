@@ -18,7 +18,7 @@ use crate::profile::engines::modulesystem::engine::banc::placement_mgr::Placemen
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor_renderer;
 use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::StaticCompoundBodyMgr;
-use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::static_compound::StaticCompound;
 use crate::profile::given::{in_main, Given};
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
@@ -161,7 +161,7 @@ enum Collision {
     NotYet,
 }
 
-fn collision_of(set: StaticCompoundSet, entry: u64) -> Collision {
+fn collision_of(set: StaticCompound, entry: u64) -> Collision {
     if !set.entry_instances(entry).is_empty() {
         Collision::Instances
     } else if set.file().and_then(|f| f.record_count(entry)) == Some(0) {
@@ -173,7 +173,7 @@ fn collision_of(set: StaticCompoundSet, entry: u64) -> Collision {
 
 /// The entry's collision stands where the entry was put, in the section the game has loaded now: it was moved there.
 fn carried_in_loaded_sections(pre_actor: PreActor, hash: u64) {
-    let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompoundSet::of) else { return };
+    let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompound::of) else { return };
     let Some((base, _)) = set.loaded_file() else { return };
     if !matches!(collision_of(set, entry), Collision::NotYet) {
         let key = (set.0, base, hash);
@@ -193,7 +193,7 @@ fn carry_collision() {
         CARRIED.lock().unwrap().clear();
         return;
     }
-    let loaded: Vec<(u64, u64)> = StaticCompoundSet::all().into_iter().filter_map(|(set, _)| Some((set.0, set.loaded_file()?.0))).collect();
+    let loaded: Vec<(u64, u64)> = StaticCompound::all().into_iter().filter_map(|(set, _)| Some((set.0, set.loaded_file()?.0))).collect();
     CARRIED.lock().unwrap().retain(|(set, base, _)| loaded.contains(&(*set, *base)));
     // Nothing to do while the edits and the loaded sets stand as they were at the last pass that left nothing waiting.
     static SEEN: Mutex<Option<(u64, Vec<(u64, u64)>)>> = Mutex::new(None);
@@ -204,7 +204,7 @@ fn carry_collision() {
     let mut waiting = false;
     for (hash, from) in edits.iter().filter(|(_, e)| !e.out).filter_map(|(&h, e)| Some((h, e.filed.or(e.original)?))) {
         let Some((pre_actor, (position, rotation, _))) = find(hash).and_then(|p| Some((p, p.matrices()?))) else { continue };
-        let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompoundSet::of) else { continue };
+        let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompound::of) else { continue };
         let Some(&(_, base)) = loaded.iter().find(|(s, _)| *s == set.0) else { continue };
         if CARRIED.lock().unwrap().contains(&(set.0, base, hash)) {
             continue;
@@ -226,7 +226,7 @@ fn carry_collision() {
 /// collision is there when their section is loaded from now on.
 pub fn saved(places: impl Iterator<Item = (u64, Transform)>, missing: &[String]) {
     for (hash, place) in places {
-        let file = find(hash).and_then(|p| StaticCompoundBodyMgr::instance()?.path_of(StaticCompoundSet::of(p.static_compound()?)?.0));
+        let file = find(hash).and_then(|p| StaticCompoundBodyMgr::instance()?.path_of(StaticCompound::of(p.static_compound()?)?.0));
         if !file.is_some_and(|f| missing.iter().any(|m| m == crate::horizon::fs::mod_writer::game_path(&f))) {
             edit(hash, |e| e.filed = Some(place));
         }

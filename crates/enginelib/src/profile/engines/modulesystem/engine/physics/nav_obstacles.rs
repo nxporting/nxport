@@ -15,8 +15,8 @@ use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::hknp::compound_shape::HknpCompoundShape;
 use crate::profile::libs::hknp::shape::HknpShape;
 use crate::profile::libs::hknp::world::{HknpWorld, MotionType};
-use crate::profile::libs::phive::static_compound::StaticCompoundSet;
-use crate::profile::libs::phive::system::PhiveSystem;
+use crate::profile::libs::phive::static_compound::StaticCompound;
+use crate::profile::libs::phive::system::System;
 
 use crate::profile::libs::sead::math::vector::{hull_2d, Vec3};
 
@@ -126,7 +126,7 @@ fn compound_bodies() -> HashMap<u64, ([f32; 9], Vec3)> {
 }
 
 fn hknp_world() -> Option<HknpWorld> {
-    PhiveSystem::instance()?.dynamics_framework()?.world(0)?.hknp_world()
+    System::instance()?.dynamics_framework()?.world(0)?.hknp_world()
 }
 
 /// A mark of the sections the game has loaded (each with its file): a cut is made again when it changes, as when the game
@@ -134,7 +134,7 @@ fn hknp_world() -> Option<HknpWorld> {
 fn loaded_sections() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for (set, id) in StaticCompoundSet::all() {
+    for (set, id) in StaticCompound::all() {
         (set.0, id, set.loaded_file()).hash(&mut h);
     }
     h.finish()
@@ -146,7 +146,7 @@ fn solid_points(pre_actor: PreActor, compounds: &HashMap<u64, ([f32; 9], Vec3)>)
     let Some(lod) = level_of_detail() else { return (None, false) };
     let mut complete = true;
     let mut placed: Vec<(HknpShape, [f32; 12])> = Vec::new();
-    if let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompoundSet::of) {
+    if let Some((set, entry)) = pre_actor.static_compound().and_then(StaticCompound::of) {
         for (compound, id) in set.entry_instances(entry) {
             let Some(&(rot, pos)) = compounds.get(&compound.0) else {
                 complete = false;

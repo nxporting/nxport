@@ -52,7 +52,7 @@ impl Model {
 #[derive(Clone, Copy)]
 pub struct ModelSceneEnv(pub u64);
 
-/// The game's model-scene slots.
+/// The game's model-scene slots. The name is ours.
 #[derive(Clone, Copy)]
 pub struct SceneSlots(u64);
 

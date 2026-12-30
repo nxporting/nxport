@@ -5,7 +5,7 @@ use crate::profile::engines::modulesystem;
 use crate::profile::games::totk::enhancements::aspect;
 
 pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
-    modulesystem::terrain::tile_tree::AT.give(modulesystem::terrain::tile_tree::At {
+    crate::profile::libs::tera::scene::AT.give(crate::profile::libs::tera::scene::At {
         owner: 0x462bef8,
         tree: 0x9cf8,
         active: 0x9d00,
@@ -38,7 +38,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         materials_count: 0x57c,
         materials_table: 0x580,
     });
-    modulesystem::terrain::height_map_resource::AT.give(modulesystem::terrain::height_map_resource::At {
+    crate::profile::libs::tera::height_map_resource::AT.give(crate::profile::libs::tera::height_map_resource::At {
         clone_slot: 5,
         copy_size: 0x100,
         offsets_slot: 10,
@@ -53,14 +53,14 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         info_low: 0x20,
         info_high: 0x24,
     });
-    modulesystem::terrain::material_map_resource::AT.give(modulesystem::terrain::material_map_resource::At {
+    crate::profile::libs::tera::material_map_resource::AT.give(crate::profile::libs::tera::material_map_resource::At {
         vtable: 0x45f78d8,
         decode_slot: 13,
         encode_slot: 14,
         header_side: 2,
         header_border: 4,
     });
-    modulesystem::terrain::image_resource::AT.give(modulesystem::terrain::image_resource::At {
+    crate::profile::libs::tera::image_resource::AT.give(crate::profile::libs::tera::image_resource::At {
         views: 0x4b8,
         view_size: 0x20,
         view_memory: 0x8,

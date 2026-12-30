@@ -7,7 +7,8 @@ pub mod placement_mgr;
 #[path = "PreActor.rs"]
 pub mod pre_actor;
 pub mod pre_actor_renderer;
-pub mod rail_mgr;
+#[path = "PlacementRailMgr.rs"]
+pub mod placement_rail_mgr;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod links;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]

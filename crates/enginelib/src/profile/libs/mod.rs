@@ -11,3 +11,5 @@ pub mod lms;
 pub mod nn_ui2d;
 pub mod phive;
 pub mod sead;
+#[cfg(nx_runtime)]
+pub mod tera;

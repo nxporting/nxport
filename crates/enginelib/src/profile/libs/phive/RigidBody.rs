@@ -1,5 +1,5 @@
 // Phive's rigid bodies: what an hknpBody's user data points to. A body of the first world keeps its collision filter
-// info in one holder, a sensor of the second world in another.
+// info in one holder, a sensor of the second world in another. FilterInfo is our name.
 
 use crate::guest::memory::{load, read_u64};
 use crate::profile::given::Given;
@@ -12,9 +12,9 @@ const SUB_LAYER_SHIFT: u32 = 6;
 
 /// A Phive rigid body (or sensor).
 #[derive(Clone, Copy, PartialEq)]
-pub struct PhiveRigidBody(pub u64);
+pub struct RigidBody(pub u64);
 
-impl PhiveRigidBody {
+impl RigidBody {
     // Members.
 
     /// Its collision filter info, as Phive's filter of world `world` reads it (a rigid body is reached from its live

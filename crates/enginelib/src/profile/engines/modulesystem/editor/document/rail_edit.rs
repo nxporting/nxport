@@ -193,7 +193,7 @@ impl Document {
         }
         if let Some(r) = self.rails.get_mut(file) {
             // Rails whose points moved: moved in the game's loaded rails too, which their users read next.
-            let mgr = crate::profile::engines::modulesystem::engine::banc::rail_mgr::RailMgr::instance();
+            let mgr = crate::profile::engines::modulesystem::engine::banc::placement_rail_mgr::PlacementRailMgr::instance();
             for rail in to.iter().filter(|t| !r.now.contains(t) && !(r.now.is_empty() && r.saved.contains(t))) {
                 if let (Some(mgr), Some(hash), Some(places)) = (mgr, rails::hash(rail), rails::places(rail)) {
                     if let Err(e) = mgr.set_points(hash, &places) {

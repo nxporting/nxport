@@ -4,7 +4,7 @@
 use super::system_registry;
 use crate::guest::memory::{read_cstr, read_u32, read_u64};
 use crate::profile::given::Given;
-use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::static_compound::StaticCompound;
 
 /// The game's StaticCompoundBodyMgr.
 #[derive(Clone, Copy)]
@@ -25,7 +25,7 @@ impl StaticCompoundBodyMgr {
 
     /// The path (RomFS, without ".zs") it loaded `set`'s file from: it keeps a record for each section it loads, with the
     /// set made of it and the resource it loaded, which holds the path it was asked for.
-    pub fn path_of(&self, set: StaticCompoundSet) -> Option<String> {
+    pub fn path_of(&self, set: StaticCompound) -> Option<String> {
         let at = AT.get()?;
         at.record_banks.iter().flat_map(|&bank| (0..at.records_per_bank).map(move |i| self.0 + bank + i * at.record_size)).find_map(|r| {
             (read_u64(r + at.record_set)? == set.0).then_some(())?;

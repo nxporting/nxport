@@ -267,7 +267,7 @@ static TOOLS: Tools = Tools {
     frame: |ui, game| with(|st| frame(ui, st, game)),
     focus: |on| if on { super::session::enter() } else { super::session::leave() },
     has: |id| match id {
-        "ed_terrain" => crate::profile::engines::modulesystem::terrain::tile_tree::AT.get().is_some(),
+        "ed_terrain" => crate::profile::libs::tera::scene::AT.get().is_some(),
         _ => true,
     },
 };
@@ -400,7 +400,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
 
 /// Whether a map file's rails are ones the game has loaded.
 fn rails_loaded(rails: &[crate::profile::libs::byaml::byml::Byml]) -> bool {
-    match crate::profile::engines::modulesystem::engine::banc::rail_mgr::RailMgr::instance() {
+    match crate::profile::engines::modulesystem::engine::banc::placement_rail_mgr::PlacementRailMgr::instance() {
         Some(mgr) => rails.iter().filter_map(crate::profile::engines::modulesystem::engine::banc::rails::hash).any(|h| mgr.has(h)),
         None => true,
     }

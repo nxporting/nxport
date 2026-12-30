@@ -4,7 +4,7 @@
 use crate::guest::memory::{load, method, read_u32, read_u64, readable};
 use crate::profile::given::Given;
 use crate::profile::libs::hknp::shape::HknpShape;
-use crate::profile::libs::phive::rigid_body::PhiveRigidBody;
+use crate::profile::libs::phive::rigid_body::RigidBody;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -243,8 +243,8 @@ impl HknpBody {
     }
 
     /// What its user data points to: Phive's rigid body.
-    pub fn rigid_body(&self) -> Option<PhiveRigidBody> {
-        Some(unsafe { load::<u64>(self.0 + AT.get()?.user_data) }).filter(|&p| p != 0).map(PhiveRigidBody)
+    pub fn rigid_body(&self) -> Option<RigidBody> {
+        Some(unsafe { load::<u64>(self.0 + AT.get()?.user_data) }).filter(|&p| p != 0).map(RigidBody)
     }
 }
 

@@ -4,7 +4,7 @@
 // The binary does not name the classes involved.
 
 use super::pre_actor::{floats, PreActor};
-use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+use crate::profile::libs::phive::static_compound::StaticCompound;
 use crate::guest::memory::{read_f32, read_u32, read_u64, write_u32};
 use crate::profile::given::Given;
 
@@ -107,7 +107,7 @@ fn placed(pre_actor: u64) -> Option<([f32; 12], [f32; 3])> {
     let p = PreActor(pre_actor);
     let (_, _, scale) = p.matrices()?;
     let type_scale: [f32; 3] = floats(p.actor_type()? + a.type_scale)?;
-    let groups = StaticCompoundSet::owner().and_then(|o| read_u64(o + a.moving_groups)).unwrap_or(0);
+    let groups = StaticCompound::owner().and_then(|o| read_u64(o + a.moving_groups)).unwrap_or(0);
     let mut matrix = [0f32; 12];
     let call = crate::guest::loader::main_base() + a.placed_matrix;
     // SAFETY: the game's own function on a live PreActor; it writes the matrix only.

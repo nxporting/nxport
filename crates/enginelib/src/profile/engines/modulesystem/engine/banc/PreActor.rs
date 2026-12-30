@@ -188,8 +188,8 @@ impl PreActor {
     /// Moves its collision in its static compound set as its placement moved from `old` to `new` (position, rotation by
     /// rows): each instance turned and carried about the placement. A change of scale is not applied.
     fn move_static_compound(&self, old: ([f32; 3], [f32; 9]), new: ([f32; 3], [f32; 9])) {
-        use crate::profile::libs::phive::static_compound::StaticCompoundSet;
-        let Some((set, entry)) = self.static_compound().and_then(StaticCompoundSet::of) else { return };
+        use crate::profile::libs::phive::static_compound::StaticCompound;
+        let Some((set, entry)) = self.static_compound().and_then(StaticCompound::of) else { return };
         for (shape, id) in set.entry_instances(entry) {
             let Some(t) = shape.instance_transform(id) else { continue };
             shape.update_instance(id, &carried(&t, old, new));

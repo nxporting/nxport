@@ -13,7 +13,7 @@ use crate::profile::engines::modulesystem::engine::physics::physics_draw::{self,
 use crate::profile::libs::hkai::world::HkaiWorld;
 use crate::profile::libs::phive::config::{Layer, Layers, Passage};
 use crate::profile::engines::modulesystem::scene::nav_mesh_mgr::{Files, NavMeshMgr};
-use crate::profile::libs::phive::system::PhiveSystem;
+use crate::profile::libs::phive::system::System;
 use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 
 use crate::profile::libs::sead::math::vector::Vec3;
@@ -78,7 +78,7 @@ pub fn passage_color(p: Passage) -> [f32; 4] {
 
 /// The kinds of character of the nav mesh.
 pub fn characters() -> Vec<String> {
-    let config = PhiveSystem::instance().and_then(|s| s.config());
+    let config = System::instance().and_then(|s| s.config());
     config.map(|c| c.layers(Layers::NavMeshCharacter)).unwrap_or_default().into_iter().map(|l| l.name).collect()
 }
 
@@ -142,7 +142,7 @@ fn refresh() {
         return;
     }
     let (Some(at), Some(world)) = (AT.get(), HkaiWorld::instance()) else { return };
-    let config = PhiveSystem::instance().and_then(|s| s.config());
+    let config = System::instance().and_then(|s| s.config());
     let mut materials: Vec<(Layer, usize)> = config.map(|c| c.layers(Layers::NavMeshMaterial)).unwrap_or_default().into_iter().map(|l| (l, 0)).collect();
     let character = view_as();
     let passages = config.zip(character).map(|(c, k)| c.passages(k)).unwrap_or_default();

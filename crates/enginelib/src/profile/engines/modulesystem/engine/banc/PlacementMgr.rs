@@ -108,10 +108,10 @@ impl PlacementMgr {
     /// found last for an instance is asked first; else the PreActors that have a static compound entry are asked, from the
     /// index of the loaded map files.
     pub fn of_static_collision(&self, shape: crate::profile::libs::hknp::compound_shape::HknpCompoundShape, id: u16) -> Option<PreActor> {
-        use crate::profile::libs::phive::static_compound::StaticCompoundSet;
+        use crate::profile::libs::phive::static_compound::StaticCompound;
         static KNOWN: std::sync::Mutex<Vec<(u64, u16, u64)>> = std::sync::Mutex::new(Vec::new());
         let has = |p: PreActor| {
-            let Some((set, entry)) = p.static_compound().and_then(StaticCompoundSet::of) else { return false };
+            let Some((set, entry)) = p.static_compound().and_then(StaticCompound::of) else { return false };
             set.entry_instances(entry).iter().any(|&(s, i)| s == shape && i == id)
         };
         let known = KNOWN.lock().unwrap().iter().find(|k| (k.0, k.1) == (shape.0, id)).map(|k| PreActor(k.2));

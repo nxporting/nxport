@@ -4,7 +4,7 @@
 // and the renderer takes them off the queue a few at a time.
 
 use crate::guest::memory::{read_u32, read_u64, read_u8};
-use crate::profile::engines::modulesystem::terrain::tile_tree::{Tile, TileTree};
+use crate::profile::libs::tera::scene::{Tile, Scene};
 use crate::profile::given::{in_main, Given};
 
 /// The queue request the game makes for a tile's image of one type, as its scheduling reads it.
@@ -24,9 +24,9 @@ pub enum Queued {
 
 /// Makes the game render the normal map of `tile` again, from the tile's heights as they are now: the record of its
 /// image is marked as not rendered and the game's own scheduling is asked for it, as when the tile was loaded.
-pub fn render_again(tree: &TileTree, tile: &Tile) -> Result<Queued, String> {
+pub fn render_again(tree: &Scene, tile: &Tile) -> Result<Queued, String> {
     let at = AT.get().ok_or("normal maps: no addresses")?;
-    let tree_at = super::tile_tree::AT.get().ok_or("normal maps: no tree addresses")?;
+    let tree_at = crate::profile::libs::tera::scene::AT.get().ok_or("normal maps: no tree addresses")?;
     let manager = manager().ok_or("normal maps: no image manager")?;
     let (kind, slot) = tree.resource_type(at.vtable).ok_or("the normal map resource type was not found")?;
     let Some(entry) = tree.entry_of(tile.node, slot) else { return Ok(Queued::NotLoaded) };
