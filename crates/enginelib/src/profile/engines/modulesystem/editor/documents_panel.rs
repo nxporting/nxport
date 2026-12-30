@@ -81,7 +81,7 @@ impl Panel {
     pub fn draw(&mut self, ui: &Ui, docs: &mut Documents) -> Option<Key> {
         docs.update();
         self.take_chosen(docs);
-        if let Some(e) = &docs.error {
+        for e in &docs.errors {
             ui.text_colored(ERROR, format!("Not opened: {e}"));
         }
         if docs.loading() {

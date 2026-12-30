@@ -164,14 +164,16 @@ pub struct Documents {
     asked: Vec<Receiver<Loaded>>,
     /// The document to bring to the front.
     pub front: Option<Key>,
-    /// Why the file last asked for did not open.
-    pub error: Option<String>,
+    /// The files that did not open since the last time all asked for had been read, and why.
+    pub errors: Vec<String>,
 }
 
 impl Documents {
     /// Opens the file at `key` (or brings it to the front, open already), shown as `form` or as what it is.
     pub fn open(&mut self, key: Key, form: Option<Form>, staged: &ModBuilder, project: Project) {
-        self.error = None;
+        if !self.loading() {
+            self.errors.clear();
+        }
         if let Some(d) = self.open.iter_mut().find(|d| d.key == key) {
             d.shown = true;
             if let Some(form) = form {
@@ -196,7 +198,7 @@ impl Documents {
 
     /// Takes the files that were read.
     pub fn update(&mut self) {
-        let (mut got, open, error, front) = (Vec::new(), &self.open, &mut self.error, &mut self.front);
+        let (mut got, open, errors, front) = (Vec::new(), &self.open, &mut self.errors, &mut self.front);
         self.asked.retain(|a| match a.try_recv() {
             Ok((key, form, Ok(bytes))) => {
                 *front = Some(key.clone());
@@ -206,7 +208,7 @@ impl Documents {
                 false
             }
             Ok((key, _, Err(e))) => {
-                *error = Some(format!("{}: {e}", key.path));
+                errors.push(format!("{}: {e}", key.path));
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,

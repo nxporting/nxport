@@ -139,6 +139,7 @@ fn placement(ui: &Ui, doc: &mut Document, hash: u64, editable: bool) {
     if changed {
         doc.set(hash, t, true);
     }
+    let _off = ui.begin_disabled_with_cond(t == original);
     if ui.button("Revert") {
         doc.set(hash, original, false);
     }
