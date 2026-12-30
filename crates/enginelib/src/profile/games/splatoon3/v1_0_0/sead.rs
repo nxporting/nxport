@@ -17,7 +17,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     // Its views are sead projections, made into matrices in sead::Projection::updateMatrixImpl (main+0x35899b4); the
     // PerspectiveProjection (vtable main+0x57213b8) and FrustumProjection (main+0x57214b8) matrix functions are their
     // vtables' +0x58 entries.
-    libs::sead::projection_aspect::install(base, mem_space, &ASPECT);
+    libs::sead::projection_aspect::install(base, mem_space, &ASPECT, crate::profile::game::starting_aspect());
 }
 
 /// `ldrb w8, [x0, #8]; mov x21, x2; mov x19, x1; mov x20, x0; cbz w8`: the moves kept, the dirty check called.

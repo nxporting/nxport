@@ -264,12 +264,23 @@ pub static HUD_V1_0_0: hud::Sites = hud::Sites {
     texgen: Some((0x9c7f04, hud::TEXGEN_CODE_V1_0)),
 };
 
+/// The screen's shape and the world camera's field of view in play, as the settings say.
+#[cfg(nx_runtime)]
+unsafe fn install_aspect(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, sites: &aspect::Sites) {
+    aspect::install(base, mem_space, sites, crate::profile::game::starting_aspect());
+    let percent = crate::settings::get().botw.enhancements.field_of_view;
+    if percent != 100 && !aspect::has_field_of_view() {
+        return println!("[!] Aspect: no field of view setting for this version; the game's is kept");
+    }
+    aspect::set_field_of_view(percent);
+}
+
 #[cfg(nx_runtime)]
 unsafe fn install_v1_0_0_hooks(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace) {
     draw_distance::install(base, mem_space, draw_distance::V1_0_0);
     draw_distance::install_trees(base, mem_space, draw_distance::TREES_V1_0_0);
     render_size::install(base, render_size::SCENE_V1_0_0);
-    aspect::install(base, mem_space, &ASPECT_V1_0_0);
+    install_aspect(base, mem_space, &ASPECT_V1_0_0);
     crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_0_0);
 }
@@ -366,7 +377,7 @@ unsafe fn install_v1_5_0_hooks(base: usize, mem_space: &mut crate::guest::loader
     draw_distance::install_trees(base, mem_space, draw_distance::TREES_V1_5_0);
     render_size::install(base, render_size::SCENE_V1_5_0);
     frame_time::install(base, mem_space, &SITES_V1_5_0);
-    aspect::install(base, mem_space, &ASPECT_V1_5_0);
+    install_aspect(base, mem_space, &ASPECT_V1_5_0);
     crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_5_0);
 }
@@ -377,7 +388,7 @@ unsafe fn install_v1_9_0_hooks(base: usize, mem_space: &mut crate::guest::loader
     draw_distance::install_trees(base, mem_space, draw_distance::TREES_V1_9_0);
     render_size::install(base, render_size::SCENE_V1_9_0);
     frame_time::install(base, mem_space, &SITES_V1_9_0);
-    aspect::install(base, mem_space, &ASPECT_V1_9_0);
+    install_aspect(base, mem_space, &ASPECT_V1_9_0);
     crate::profile::libs::nn_ui2d::layout::AT.give(UI2D);
     hud::install(base, mem_space, &HUD_V1_9_0);
 }

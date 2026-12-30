@@ -167,6 +167,23 @@ pub fn presented_aspect() -> Option<f64> {
     active().game.presented_aspect()
 }
 
+/// The shape the game starts rendering at, where it is to follow the screen's (the dynamic aspect ratio setting); None: it
+/// keeps its own.
+#[cfg(nx_runtime)]
+pub fn starting_aspect() -> Option<f64> {
+    let settings = crate::settings::get();
+    if !settings.totk.enhancements.dynamic_aspect_ratio {
+        println!("[+] Aspect: hooks installed; the game keeps its 16:9 shape (the dynamic aspect ratio setting is off)");
+        return None;
+    }
+    let launch = settings.display.launch_aspect;
+    match launch {
+        Some(a) => println!("[+] Aspect: the game renders at the screen's shape, starting at {a}"),
+        None => println!("[+] Aspect: the game renders at the screen's shape"),
+    }
+    Some(launch.map_or(16.0 / 9.0, |a| a.ratio()))
+}
+
 pub fn renders_screen_shape() -> bool {
     active().game.renders_screen_shape()
 }

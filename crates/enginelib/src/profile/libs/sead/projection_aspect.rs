@@ -24,7 +24,7 @@
 // against the code. Savage Wind takes the world camera to be a projection whose far plane is over 10000; here it is
 // the game's own object instead.
 //
-// The field of view (set_field_of_view, settings botw.enhancements.field_of_view: 70 to 150% of the game's) scales the world
+// The field of view (set_field_of_view: 70 to 150% of the game's) scales the world
 // camera's in play, in the same hook: its fovy and the sine, cosine and tangent of its half are written into that
 // projection before the aspect is applied, so the game's copies of it (getFovy / setFovy) and the shadow cascades
 // fitted to it see the view drawn. The world camera's projection is the game's own object, not a guess from its
@@ -487,10 +487,9 @@ unsafe fn install_screen_view(base: usize, mem_space: &mut crate::guest::loader:
     Ok(())
 }
 
-/// Installs the hook and, with the dynamic aspect ratio setting on, starts at the launch aspect (--launch-aspect, else
-/// 16:9). With it off the game keeps its own shape until set_aspect is called.
+/// Installs the hook. The game renders at `start`, or keeps its own shape until set_aspect is called.
 #[cfg(nx_runtime)]
-pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites) {
+pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMemorySpace, s: &Sites, start: Option<f64>) {
     let vt_ok = |(vt, matrix): (usize, usize)| *((base + vt + 0x58) as *const usize) == base + matrix;
     if !vt_ok(s.perspective) || !vt_ok(s.frustum) {
         return println!("[!] Aspect: unexpected projection vtables; the picture stays 16:9");
@@ -529,24 +528,8 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
     WORLD_CAMERAS.store(s.world_cameras.map_or(0, |g| base + g), Ordering::Relaxed);
     EVENT_MANAGER.store(s.event_manager.map_or(0, |g| base + g), Ordering::Relaxed);
     INSTALLED.store(true, Ordering::Relaxed);
-    let settings = crate::settings::get();
-    if has_field_of_view() {
-        set_field_of_view(settings.botw.enhancements.field_of_view);
-        if field_of_view() != 100 {
-            println!("[+] Aspect: the world camera's field of view in play is {}% of the game's", field_of_view());
-        }
-    } else if settings.botw.enhancements.field_of_view != 100 {
-        println!("[!] Aspect: no field of view setting for this version; the game's is kept");
-    }
-    if settings.totk.enhancements.dynamic_aspect_ratio {
-        let a = settings.display.launch_aspect;
-        set_aspect(a.map_or(16.0 / 9.0, |a| a.ratio()));
-        match a {
-            Some(a) => println!("[+] Aspect: the game renders at the screen's shape, starting at {a}"),
-            None => println!("[+] Aspect: the game renders at the screen's shape"),
-        }
-    } else {
-        println!("[+] Aspect: hook installed; the game keeps its 16:9 shape (the dynamic aspect ratio setting is off)");
+    if let Some(start) = start {
+        set_aspect(start);
     }
 }
 

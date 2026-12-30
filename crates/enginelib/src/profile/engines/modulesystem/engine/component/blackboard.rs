@@ -13,7 +13,8 @@ pub struct Blackboard(pub u64);
 impl Blackboard {
     // Members.
 
-    /// The blackboard of the live actor `actor`: the component the actor's table starts with.
+    /// The blackboard of the live actor `actor`: the component the actor's table starts with, which the game's code takes
+    /// for it without asking its class (TotK 1.1.2 main+0xdd7d34).
     pub fn of(actor: u64) -> Option<Self> {
         let at = AT.get()?;
         read_u64(super::at(actor, 0)? + at.table).filter(|&t| t != 0).map(Self)

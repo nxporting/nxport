@@ -261,8 +261,7 @@ pub struct At {
     pub flags_added: u32,
     pub shape: u64,
     pub user_data: u64,
-    /// Taking up a static body's changed shape, where the version has it.
-    /// In the world: how far its step is.
+    /// How far its step is, where the version has it.
     pub state: Option<u64>,
     /// setBodyShape (world, body id, shape, 0). None: no shape of a body is replaced.
     pub set_body_shape: Option<u64>,

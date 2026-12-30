@@ -619,20 +619,13 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         }
         crate::platform::os::flush_icache(site, 4 * p.code.len());
     }
-    let settings = crate::settings::get();
-    if settings.totk.enhancements.dynamic_aspect_ratio {
-        let a = settings.display.launch_aspect;
-        let start = (a.map_or(16.0 / 9.0, |a| a.ratio()) as f32).max(NARROWEST);
+    if let Some(start) = crate::profile::game::starting_aspect() {
+        let start = (start as f32).max(NARROWEST);
         std::ptr::write((base + s.aspect_const) as *mut u32, start.to_bits());
         LAUNCH.store(start.to_bits(), Ordering::Relaxed);
         ASPECT.store(start.to_bits(), Ordering::Relaxed);
-        match a {
-            Some(a) => println!("[+] Aspect: the game renders at the screen's shape, starting at {a}"),
-            None => println!("[+] Aspect: the game renders at the screen's shape"),
-        }
     } else {
         LAUNCH.store(c, Ordering::Relaxed);
-        println!("[+] Aspect: hooks installed; the game keeps its 16:9 shape (the dynamic aspect ratio setting is off)");
     }
     INSTALLED.store(true, Ordering::Relaxed);
 }
