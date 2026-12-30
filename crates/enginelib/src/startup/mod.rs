@@ -7,6 +7,8 @@ use super::*;
 mod image;
 #[cfg(nx_runtime)]
 mod load;
+#[cfg(nx_runtime)]
+mod run_settings;
 #[cfg(all(nx_runtime, not(nx_native)))]
 mod run_lifted;
 #[cfg(nx_native)]
@@ -18,6 +20,8 @@ mod replay;
 pub use image::*;
 #[cfg(nx_runtime)]
 use load::*;
+#[cfg(nx_runtime)]
+use run_settings::*;
 #[cfg(nx_runtime)]
 pub use replay::*;
 #[cfg(all(nx_runtime, not(nx_native)))]

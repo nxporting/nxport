@@ -1,57 +1,19 @@
-// Unity games (IL2CPP): Unity's own quality settings, changed while the game runs as a game's options menu would change
-// them, through the engine functions Unity registers for its scripts ("internal calls", looked up by name).
+// UnityEngine.QualitySettings, as the player set them in the Game menu.
 //
-// The lookup is IL2CPP's own il2cpp_codegen_resolve_icall, found in main's code, not at a per-version address: the
-// generated code calls it with x0 = "UnityEngine.<Class>::<method>(<signature>)" (adrp x0; add x0; bl) at every
-// internal call, and it returns the function (it raises for a name the game did not register, so only registered names
-// are asked: registered). Its insides differ by release (2017 builds a std::string first), so only its contract is
-// used. Calls run on the game's main thread (profile::main_thread_tick) once a frame was presented: Unity registers
-// its internal calls and loads its QualitySettings (from globalgamemanagers) before it starts its graphics, and calls
-// made earlier crash on an empty table or a null QualitySettings. They go through guest::call, so they reach the game's
-// code natively on Apple silicon and through its lifted code elsewhere.
+// Calls run on the game's main thread (profile::main_thread_tick) once a frame was presented: Unity registers its
+// internal calls and loads its QualitySettings (from globalgamemanagers) before it starts its graphics, and calls made
+// earlier crash on an empty table or a null QualitySettings. They go through guest::call, so they reach the game's code
+// natively on Apple silicon and through its lifted code elsewhere.
 //
 // Which names to ask for follows the game's Unity version, read from its data (version), in a table with an entry per
 // release where a name changed (APIS), as horizon::sdk has a layer per SDK release: never a name tried to see if it
 // exists. A version with no entry greys the menu with the reason.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
-/// The lookup's address, if main is a Unity IL2CPP game (found once).
-fn resolver() -> Option<usize> {
-    static R: OnceLock<Option<usize>> = OnceLock::new();
-    *R.get_or_init(|| unsafe { find_resolver() })
-}
-
-/// Whether the running game is Unity (IL2CPP).
-pub fn detected() -> bool {
-    resolver().is_some()
-}
-
-/// The game's Unity version (major, minor, patch), from the header of its RomFS's Data/globalgamemanagers: a Unity
-/// SerializedFile, big-endian, whose metadata starts with the NUL-terminated version string ("2017.4.9f1"). The header
-/// is 20 bytes (metadata size, file size, format, data offset, endianness + 3 reserved); from format 22 on, 48 (then
-/// u32 metadata size, u64 file size, u64 data offset, u64 reserved).
-pub fn version() -> Option<(u32, u32, u32)> {
-    static V: OnceLock<Option<(u32, u32, u32)>> = OnceLock::new();
-    *V.get_or_init(|| {
-        let file = std::fs::read(crate::game::romfs().join("Data/globalgamemanagers")).ok()?;
-        let (s, v) = parse_version(&file)?;
-        println!("[+] Unity {s}");
-        Some(v)
-    })
-}
-
-/// A SerializedFile's version string and its (major, minor, patch) (see `version`).
-fn parse_version(file: &[u8]) -> Option<(&str, (u32, u32, u32))> {
-    let format = u32::from_be_bytes(file.get(8..12)?.try_into().ok()?);
-    let s = file.get(if format >= 22 { 48 } else { 20 }..)?;
-    let s = std::str::from_utf8(&s[..s.iter().position(|&c| c == 0)?]).ok()?;
-    // "2017.4.9f1": the release letter and its number follow the patch.
-    let mut n = s.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse::<u32>());
-    Some((s, (n.next()?.ok()?, n.next()?.ok()?, n.next()?.ok()?)))
-}
+use super::internal_calls::{lookup, resolver};
+use super::{detected, version};
 
 /// The names of the internal calls the menu's settings use, as one Unity release has them ((set, get) each). The
 /// generated code passes them with their signature; Unity's lookup also takes a name registered without one, as
@@ -108,77 +70,6 @@ pub fn unavailable() -> Option<String> {
     }
 }
 
-unsafe fn find_resolver() -> Option<usize> {
-    let base = crate::guest::loader::main_base();
-    let len = crate::guest::loader::main_text_size();
-    if base == 0 || len < 16 {
-        return None;
-    }
-    let text = std::slice::from_raw_parts(base as *const u32, len / 4);
-    let sx = |v: u32, bits: u32| ((v << (32 - bits)) as i32 >> (32 - bits)) as i64;
-    // (instruction index, name string, target) of each site, in address order.
-    let mut sites: Vec<(usize, usize, usize)> = Vec::new();
-    for i in 0..text.len().saturating_sub(2) {
-        let (w, w2, w3) = (text[i], text[i + 1], text[i + 2]);
-        // adrp x0, page; add x0, x0, #lo; bl target
-        if w & 0x9f00_001f != 0x9000_0000 || w2 & 0xffc0_03ff != 0x9100_0000 || w3 & 0xfc00_0000 != 0x9400_0000 {
-            continue;
-        }
-        let pc = base + i * 4;
-        let page = (pc & !0xfff) as i64 + (sx(((w >> 5) & 0x7ffff) << 2 | (w >> 29) & 3, 21) << 12);
-        let s = (page + ((w2 >> 10) & 0xfff) as i64) as usize;
-        if !is_icall_name(s, base, len) {
-            continue;
-        }
-        let target = (pc as i64 + 8 + sx(w3 & 0x03ff_ffff, 26) * 4) as usize;
-        sites.push((i, s, target));
-    }
-    // IL2CPP's generated code resolves each internal call with one function. Some releases (2017) test its result and,
-    // when null, pass the same name to a second function that raises MissingMethodException:
-    //     adrp x0, name; add x0, ..; bl resolver; mov xN, x0; cbnz xN, ..; adrp x0, name; add x0, ..; bl raise
-    // A site in that second place is the failure path; the resolver is the one target never in it.
-    let mut on_failure: std::collections::HashSet<usize> = std::collections::HashSet::new();
-    for w in sites.windows(2) {
-        let ((i0, s0, t0), (i1, s1, t1)) = (w[0], w[1]);
-        let tested = text[i1 - 2] & 0xffff_ffe0 == 0xaa00_03e0 && text[i1 - 1] & 0x7e00_0000 == 0x3400_0000;
-        if i1 == i0 + 5 && s0 == s1 && t0 != t1 && tested {
-            on_failure.insert(t1);
-        }
-    }
-    let mut resolvers: HashMap<usize, u32> = HashMap::new();
-    for &(_, _, t) in sites.iter().filter(|(_, _, t)| !on_failure.contains(t)) {
-        *resolvers.entry(t).or_default() += 1;
-    }
-    if resolvers.len() != 1 {
-        if !sites.is_empty() {
-            println!("[!] Unity: internal-call names go to {} different functions; not IL2CPP's pattern", resolvers.len());
-        }
-        return None;
-    }
-    let (&resolver, &n) = resolvers.iter().next()?;
-    println!("[+] Unity: internal-call resolver at main+{:#x} ({n} call sites)", resolver - base);
-    Some(resolver)
-}
-
-/// Whether the game's Unity registered internal call `name`: its registration string is in main's read-only data, with
-/// the signature (newer releases) or without it (2017: "UnityEngine.QualitySettings::set_masterTextureLimit"). The
-/// wrapper raises an exception for a name it does not have, so it is only asked for names registered here.
-fn registered(name: &str) -> bool {
-    let base = crate::guest::loader::main_base();
-    let (offset, len) = crate::guest::loader::main_rodata();
-    if base == 0 || len == 0 {
-        return false;
-    }
-    // SAFETY: main's read-only data, mapped while the game runs.
-    let image = unsafe { std::slice::from_raw_parts((base + offset) as *const u8, len) };
-    let bare = name.split('(').next().unwrap_or(name);
-    [name, bare].iter().any(|n| {
-        let mut want = n.as_bytes().to_vec();
-        want.push(0);
-        image.windows(want.len()).any(|w| w == want.as_slice())
-    })
-}
-
 /// Unity's frame interval in seconds (a float in main's data), if found. Its NVN device waits each frame, one vsync
 /// event at a time, until 0.9 x the interval has passed since the previous frame; the setter makes the interval
 /// max(1, vSyncCount) / 60 with 60 written in its code (mov w9, #0x42700000; fmov s1, w9; str w1, [x8]; adrp x8;
@@ -216,40 +107,6 @@ fn frame_interval() -> Option<usize> {
         }
         found
     })
-}
-
-/// Whether `s` (outside main's code, in the image) holds "UnityEngine.<...>::<...>(...)".
-unsafe fn is_icall_name(s: usize, base: usize, text_len: usize) -> bool {
-    let end = crate::guest::loader::guest_end();
-    if s < base + text_len || end == 0 || s + 128 > end {
-        return false;
-    }
-    let b = std::slice::from_raw_parts(s as *const u8, 128);
-    let Some(len) = b.iter().position(|&c| c == 0) else { return false };
-    let name = &b[..len];
-    name.starts_with(b"UnityEngine.") && name.ends_with(b")") && name.windows(2).any(|w| w == b"::")
-}
-
-/// Unity's engine function for internal call `name` ("UnityEngine.Class::method(signature)"), or None.
-fn lookup(name: &str) -> Option<usize> {
-    static CACHE: Mutex<Option<HashMap<String, Option<usize>>>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap();
-    let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some(&f) = cache.get(name) {
-        return f;
-    }
-    let resolve = resolver()?;
-    let f = if registered(name) {
-        let c = std::ffi::CString::new(name).ok()?;
-        Some(unsafe { crate::guest::call(resolve, &[c.as_ptr() as u64]) } as usize).filter(|&f| f != 0)
-    } else {
-        None
-    };
-    if f.is_none() {
-        println!("[!] Unity: no internal call {name}");
-    }
-    cache.insert(name.to_string(), f);
-    f
 }
 
 /// One of Unity's int settings: what was last set and the game's own value (i32::MIN: not set / not read yet).
@@ -364,22 +221,6 @@ pub fn tick() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn header(format: u32, version: &str) -> Vec<u8> {
-        let mut f = vec![0u8; if format >= 22 { 48 } else { 20 }];
-        f[8..12].copy_from_slice(&format.to_be_bytes());
-        f.extend_from_slice(version.as_bytes());
-        f.push(0);
-        f
-    }
-
-    /// Both header layouts, as Cuphead (format 17, 2017.4.9f1) and Among Us (format 22, 2022.3.44f1) have them.
-    #[test]
-    fn version_from_both_header_layouts() {
-        assert_eq!(parse_version(&header(17, "2017.4.9f1")), Some(("2017.4.9f1", (2017, 4, 9))));
-        assert_eq!(parse_version(&header(22, "2022.3.44f1")), Some(("2022.3.44f1", (2022, 3, 44))));
-        assert_eq!(parse_version(&[0; 8]), None);
-    }
 
     /// The newest entry at or below a version, and none before Switch support.
     #[test]
