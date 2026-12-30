@@ -85,6 +85,11 @@ pub fn set(place: Option<[f32; 3]>) {
     }
 }
 
+/// Has the game load the world around the free camera, or around the player again.
+pub fn around_camera(on: bool) {
+    crate::profile::game_thread::post(move || set(on.then(|| (crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get()?.eye)()).flatten()));
+}
+
 /// Between two frames: another place is loaded around the player.
 fn update() {
     if TAKEN.load(Ordering::Relaxed) && crate::profile::engines::modulesystem::engine::system::map_edit_pause::game_goes_elsewhere() {

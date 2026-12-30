@@ -10,7 +10,7 @@ use crate::guest::memory::{read_cstr, read_u32, read_u64};
 use crate::profile::given::{in_main, Given};
 
 /// A gsys::ModelScene.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ModelScene(pub u64);
 
 /// A gsys::Model.

@@ -2,6 +2,11 @@
 // free camera, with which time stands still and everything is where the map has it, and what else of the game's is in the
 // way) and given back when it is closed.
 
+use super::debug_draw;
+use crate::profile::engines::modulesystem::engine::actor::load_around;
+use crate::profile::engines::modulesystem::engine::banc::live_edits;
+use crate::profile::engines::modulesystem::engine::debug::debug_camera;
+use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 use std::sync::Mutex;
 
 
@@ -48,37 +53,35 @@ pub fn leave() {
     }
     (s.open, s.camera, s.place) = (false, false, false);
     crate::host::input::take_controller(false);
-    super::with(|b| {
-        b.fly_camera(None);
-        b.load_around_camera(false);
-        b.freeze(false);
-        b.mark_selected(None);
-        b.light_depths(false);
-        if b.free_camera() == Some(true) {
-            b.set_free_camera(false);
-        }
-        if crate::profile::debug_camera() == Some(true) {
-            crate::profile::set_debug_camera(false);
-        }
-    });
+    debug_camera::fly(None);
+    load_around::around_camera(false);
+    map_edit_pause::freeze(false);
+    debug_draw::select(None);
+    super::depths_light::set(false);
+    if debug_camera::free() == Some(true) {
+        debug_camera::set_free(false);
+    }
+    if crate::profile::debug_camera() == Some(true) {
+        crate::profile::set_debug_camera(false);
+    }
 }
 
 /// Each frame the editor is open.
 pub fn update() {
     let mut s = SESSION.lock().unwrap();
     if s.camera {
-        match super::with(|b| b.free_camera()).flatten() {
+        match debug_camera::free() {
             Some(false) => {
-                super::with(|b| b.set_free_camera(true));
+                debug_camera::set_free(true);
                 s.camera = false;
             }
             Some(true) => s.camera = false,
             None => {}
         }
     }
-    if s.place && super::with(|b| b.frozen()).flatten() == Some(true) {
+    if s.place && map_edit_pause::frozen() {
         s.place = false;
-        super::with(|b| b.put_all_back());
+        crate::profile::game_thread::post(live_edits::put_all_back);
     }
 }
 

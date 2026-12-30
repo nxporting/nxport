@@ -6,7 +6,7 @@ use crate::profile::libs::sead::transform;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::profile::engines::modulesystem::engine::banc::banc_module::PlacedFile;
+use crate::profile::engines::modulesystem::engine::banc::banc_module::{self, PlacedFile};
 use crate::profile::libs::sead::transform::Transform;
 use crate::profile::engines::modulesystem::engine::banc::bcett;
 use crate::profile::libs::byaml::byml::Byml;
@@ -113,13 +113,13 @@ pub struct Document {
 impl Document {
     /// Selects the placed actor `id`; nothing if it is something else.
     pub fn select(&mut self, id: u64, label: &str, project: &Project) {
-        let Some(actor) = super::with(|b| b.placed_actor(id)).flatten() else {
+        let Some(actor) = super::objects::placed_actor(id) else {
             return;
         };
         self.finish_drag();
         let t = actor.transform;
         let item = self.items.entry(actor.hash).or_insert_with(|| {
-            let entry = super::with(|b| b.map_entry(actor.hash)).flatten();
+            let entry = banc_module::map_entry(actor.hash);
             let parameters = match &entry {
                 Some(_) => Parameters::Reading,
                 None => Parameters::Unknown("its map file was not found".to_string()),
@@ -163,7 +163,7 @@ impl Document {
 
     /// Selects the entry `hash` where its map file is loaded. Returns the object the editor knows it by.
     pub fn select_entry(&mut self, hash: u64, project: &Project) -> Option<u64> {
-        let id = super::with(|b| b.entry(hash)).flatten()?;
+        let id = live_edits::find(hash)?.0;
         let label = self.entry_label(hash).unwrap_or_default();
         self.select(id, &label, project);
         (self.selected == Some(hash)).then_some(id)
@@ -217,7 +217,7 @@ impl Document {
         for hash in waiting {
             // A copy's file is its original's.
             let of = self.items[&hash].copy_of().unwrap_or(hash);
-            let Some(entry) = super::with(|b| b.map_entry(of)).flatten() else { continue };
+            let Some(entry) = banc_module::map_entry(of) else { continue };
             self.placed_at(hash, entry);
         }
     }
@@ -405,7 +405,7 @@ impl Document {
         let moved = item.now != item.original || item.saved != item.original;
         let shown = Shown { exists: item.exists_now, place: item.place(), moved, made: item.made.clone(), fields };
         let id = item.id;
-        super::with(|_| crate::profile::game_thread::post(move || live_edits::show(id, hash, shown)));
+        crate::profile::game_thread::post(move || live_edits::show(id, hash, shown));
     }
 
     fn changed(&mut self, hash: u64, what: What) {
@@ -531,7 +531,7 @@ impl Document {
             self.take_in(&file);
         }
         if self.items.values().any(|i| i.in_file) {
-            let loads = super::with(|b| b.map_files_stamp()).flatten();
+            let loads = banc_module::BancModule::instance().and_then(|m| m.placed_stamp());
             if loads != self.loads {
                 self.loads = loads;
                 self.place_loaded();

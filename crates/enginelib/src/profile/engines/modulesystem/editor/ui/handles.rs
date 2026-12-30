@@ -1,6 +1,7 @@
 // The handles of the one selected, drawn over the game's picture.
 
 use super::*;
+use crate::profile::engines::modulesystem::engine::actor::runtime_placement;
 
 /// The handles' colours: Blender 4.4's default theme (axis_x / y / z, gizmo_view_align).
 const AXIS_COLORS: [[f32; 3]; 3] = [[1.0, 0.2, 0.3216], [0.5451, 0.8627, 0.0], [0.1569, 0.5647, 1.0]];
@@ -40,7 +41,7 @@ enum Handled {
 fn place(st: &mut State, hash: u64, what: Handled, to: transform::Transform) {
     match what {
         Handled::Runtime => {
-            super::super::with(|b| b.place_runtime(hash, to));
+            crate::profile::game_thread::post(move || runtime_placement::place_runtime(hash, &to));
         }
         Handled::Entry => st.document.set(hash, to, true),
         Handled::Point => st.document.move_point(to.position, true),
@@ -50,14 +51,14 @@ fn place(st: &mut State, hash: u64, what: Handled, to: transform::Transform) {
 /// The selected object's handles: 1 moves it, 2 turns it, 3 sizes it (with Shift, every way alike); G / R / S do the same
 /// from the keyboard; Shift+D copies it.
 pub(super) fn handles(ui: &Ui, st: &mut State) {
-    let view = super::super::with(|b| b.view()).flatten();
+    let view = super::super::main_view::view();
     // A rail's point, a map entry, or an actor the game spawned at run time that was made from a placement (moved live, not
     // kept).
     let point = st.document.selected_point().map(|p| (0, transform::Transform { position: p, rotation: [0.0; 3], scale: [1.0; 3] }, Handled::Point));
     let selected = point.or_else(|| st.document.selected().filter(|(_, i)| i.exists_now).map(|(hash, i)| (hash, i.now, Handled::Entry))).or_else(|| {
         let actor = st.document.runtime()?;
         // Not one the game places anew every frame (worn, carried): handles there would move nothing.
-        super::super::with(|b| b.runtime_placed(actor)).flatten().filter(|p| !p.set_by_game).map(|p| (actor, p.world, Handled::Runtime))
+        runtime_placement::runtime_placed(actor).filter(|p| !p.set_by_game).map(|p| (actor, p.world, Handled::Runtime))
     });
     let (Some(view), Some((hash, mut now, handled))) = (view, selected) else { return st.gizmo.let_go() };
     let io = ui.io();

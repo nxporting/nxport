@@ -7,3 +7,14 @@ pub struct DepthsLight {
 }
 
 pub static LIGHT: crate::profile::given::Given<DepthsLight> = crate::profile::given::Given::new();
+
+/// None where the game's map mask cannot be shown lit.
+pub fn shown() -> Option<bool> {
+    LIGHT.get().map(|l| (l.shown)())
+}
+
+pub fn set(on: bool) {
+    if let Some(l) = LIGHT.get() {
+        (l.set)(on);
+    }
+}

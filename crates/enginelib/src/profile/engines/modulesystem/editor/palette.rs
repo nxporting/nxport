@@ -170,7 +170,7 @@ impl Panel {
     /// The view the picture shows and the way from its eye through the cursor.
     fn ray_under_cursor(&self, ui: &Ui, game: &Game) -> Option<(View, [f32; 3])> {
         let [x, y, w, h] = crate::host::workspace::picture_rect(game.area);
-        let view = super::with(|b| b.view()).flatten()?;
+        let view = super::main_view::view()?;
         let mouse = ui.io().mouse_pos();
         Some((view, crate::profile::engines::modulesystem::engine::physics::world_ray::through_point(&view, [mouse[0] - x, mouse[1] - y], [w, h])))
     }
@@ -193,10 +193,14 @@ impl Panel {
     /// Asks the game where the ray through the centre of the view meets the world, and for the map file of the place.
     fn place(&mut self, name: String, ray: Option<(View, [f32; 3])>) {
         let (reply, answer) = channel();
-        if super::with(|b| b.map_file_on_ray(ray, reply)).is_none() {
-            self.message = "The game has no map editor.".to_string();
-            return;
-        }
+        crate::profile::game_thread::post_between_frames(move || {
+            let answer = (|| {
+                let (view, way) = ray.or_else(|| super::main_view::view().map(|v| (v, v.ahead()))).ok_or("The camera's view is not known yet.")?;
+                let at = crate::profile::engines::modulesystem::engine::physics::world_ray::along(&view, way)?.point;
+                Ok((at, crate::profile::engines::modulesystem::engine::banc::banc_module::map_file_near(at)?))
+            })();
+            let _ = reply.send(answer);
+        });
         self.message.clear();
         self.asked = Some((name, answer));
     }

@@ -23,7 +23,7 @@ impl State {
         let (mut out, project) = (self.out.clone(), Project::current(&self.mod_name));
         let (done, answer) = std::sync::mpsc::channel();
         crate::profile::game_thread::post(move || {
-            let placed = |hash| super::super::with(|b| b.map_entry(hash)).flatten().map(|e| e.placed);
+            let placed = |hash| crate::profile::engines::modulesystem::engine::banc::banc_module::map_entry(hash).map(|e| e.placed);
             let _ = done.send(Done::TakenOut(revert(&project, &mut out, &placed).map(|()| out)));
         });
         self.pending = Some(answer);
@@ -147,7 +147,7 @@ impl State {
                 document.stage(&mut out, &project)?;
                 project.save(&out)?;
                 let missing = bcett::show(&project, &out, &|file, size| {
-                    super::super::with(|b| b.allow_file_size(file, size)).unwrap_or(false)
+                    crate::profile::engines::modulesystem::ares::SizeTable::instance().is_some_and(|t| t.allow(file, size))
                 });
                 crate::profile::engines::modulesystem::engine::banc::live_edits::saved(document.moved(), &missing);
                 Ok((document, out, missing))

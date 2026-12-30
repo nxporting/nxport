@@ -16,9 +16,10 @@ static SHOW: AtomicBool = AtomicBool::new(false);
 /// The spawned PreActors (with their hashes) whose types have a primitive model, refreshed off the render thread.
 static SHOWN: Mutex<Vec<(u64, u64, Arc<Primitive>)>> = Mutex::new(Vec::new());
 
-/// Whether primitive models are drawn.
-pub fn shown() -> bool {
-    SHOW.load(Ordering::Relaxed)
+/// Whether primitive models are drawn; None where the game's debug drawing is not set up.
+pub fn shown() -> Option<bool> {
+    crate::profile::libs::gsys::model_scene::LAYER_AT.get()?;
+    Some(SHOW.load(Ordering::Relaxed))
 }
 
 /// Shows or hides the primitive models.
@@ -211,10 +212,10 @@ pub(super) fn refresh() {
 /// Draws those shown, and the selected one's (`one`) if it is not among them.
 pub(super) unsafe fn draw_shown(d: &DebugDraw, one: Option<(u64, u64, Arc<Primitive>)>, selected: Option<u64>) {
     let list = SHOWN.lock().unwrap();
-    if shown() && !list.is_empty() {
+    if shown() == Some(true) && !list.is_empty() {
         draw_primitives(d, &list, selected);
     }
-    if let Some(one) = one.filter(|e| !shown() || !list.iter().any(|l| l.0 == e.0)) {
+    if let Some(one) = one.filter(|e| shown() != Some(true) || !list.iter().any(|l| l.0 == e.0)) {
         draw_primitives(d, &[one], selected);
     }
 }
@@ -369,7 +370,7 @@ impl Reflexible for Visibility {
     type Property = Property;
 
     fn gen_message(&self, ctx: &mut Context<Property>) {
-        if super::super::with(|b| b.primitives_shown()).flatten() != Some(true) {
+        if super::shown() != Some(true) {
             ctx.note("BancPrimitiveModel is hidden (View).");
             return;
         }

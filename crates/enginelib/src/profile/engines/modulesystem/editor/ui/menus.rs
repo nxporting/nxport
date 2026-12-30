@@ -1,6 +1,8 @@
 // The menus, and the lines at the end of the menu bar and under the picture.
 
 use super::*;
+use crate::profile::engines::modulesystem::engine::debug::debug_camera;
+use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 
 /// The menus' shortcuts, by the host's key for them (either key works on both).
 #[cfg(target_vendor = "apple")]
@@ -61,26 +63,26 @@ pub(super) fn view(ui: &Ui, st: &mut State) {
     if ui.slider_f32("Line thickness (Ctrl+Alt +/-)", &mut t, THICKNESS_RANGE.0, THICKNESS_RANGE.1) {
         set_line_thickness(t);
     }
-    if let Some(mut on) = super::super::with(|b| b.free_camera()).flatten() {
+    if let Some(mut on) = debug_camera::free() {
         if ui.menu_item_toggle_no_shortcut("Free camera", &mut on, true) {
-            super::super::with(|b| b.set_free_camera(on));
+            debug_camera::set_free(on);
         }
         ui.menu_item_toggle_no_shortcut("Fly the camera", &mut st.camera.fly, true);
         ui.menu_item_toggle_no_shortcut("Controller steers the camera", &mut st.camera.controller, true);
         ui.menu_item_toggle_no_shortcut("Load around the camera", &mut st.camera.load_around, true);
-        if super::super::with(|b| b.frozen()).flatten().is_some() {
+        if map_edit_pause::available() {
             ui.menu_item_toggle_no_shortcut("Freeze time", &mut st.camera.freeze, true);
         }
     }
-    if let Some(mut on) = super::super::with(|b| b.primitives_shown()).flatten() {
+    if let Some(mut on) = super::super::debug_draw::shown() {
         if ui.menu_item_toggle_no_shortcut("BancPrimitiveModel", &mut on, true) {
-            super::super::with(|b| b.show_primitives(on));
+            super::super::debug_draw::show(on);
         }
         ui.menu_item_toggle_no_shortcut("Rails", &mut st.show_rails, true);
     }
-    if let Some(mut on) = super::super::with(|b| b.depths_lit()).flatten() {
+    if let Some(mut on) = super::super::depths_light::shown() {
         if ui.menu_item_toggle_no_shortcut("Light the Depths", &mut on, true) {
-            super::super::with(|b| b.light_depths(on));
+            super::super::depths_light::set(on);
         }
     }
     let mut on = crate::profile::engines::modulesystem::engine::physics::physics_draw::shown();
@@ -130,22 +132,22 @@ pub(super) fn tools(ui: &Ui, st: &mut State) {
     }
     ui.text_disabled("|");
     ui.same_line();
-    if super::super::with(|b| b.free_camera()).flatten().is_some() && super::super::with(|b| b.frozen()).flatten().is_some() {
+    if debug_camera::free().is_some() && map_edit_pause::available() {
         ui.checkbox("Freeze time", &mut st.camera.freeze);
         ui.same_line();
     }
-    if super::super::with(|b| b.can_reset()) == Some(true) {
+    if super::super::reset::available() {
         if ui.small_button("Reset to placement") {
-            super::super::with(|b| b.reset_to_placement());
+            super::super::reset::reset();
         }
         if ui.is_item_hovered() {
             ui.tooltip_text("Every placed object back where its map puts it (the game's own reset)");
         }
         ui.same_line();
     }
-    if let Some(mut on) = super::super::with(|b| b.primitives_shown()).flatten() {
+    if let Some(mut on) = super::super::debug_draw::shown() {
         if ui.checkbox("Show areas", &mut on) {
-            super::super::with(|b| b.show_primitives(on));
+            super::super::debug_draw::show(on);
         }
     }
 }

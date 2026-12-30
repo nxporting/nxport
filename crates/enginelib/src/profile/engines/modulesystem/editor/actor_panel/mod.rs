@@ -70,7 +70,7 @@ pub fn draw(ui: &Ui, panel: &mut Panel, doc: &mut Document, project: &Project) -
         return None;
     };
     let id = item.id;
-    let actor = super::with(|b| b.placed_actor(id)).flatten().filter(|a| a.hash == hash);
+    let actor = super::objects::placed_actor(id).filter(|a| a.hash == hash);
     let new = !item.exists_saved;
     ui.text("Gyaml");
     ui.same_line();
@@ -219,7 +219,7 @@ fn logic_section(ui: &Ui, doc: &Document, hash: u64) -> Option<u64> {
 
 /// Where an actor the game spawned at run time is, to look at (it has no map entry to edit).
 fn runtime(ui: &Ui, actor: u64) {
-    let placed = super::with(|b| b.runtime_placed(actor)).flatten();
+    let placed = crate::profile::engines::modulesystem::engine::actor::runtime_placement::runtime_placed(actor);
     let _wrap = ui.push_text_wrap_pos(0.0);
     ui.text_disabled(match placed {
         Some(p) if p.set_by_game => "Spawned by the game, and placed anew by it every frame (worn, carried, ...): move what it follows.",

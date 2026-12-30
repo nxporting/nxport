@@ -135,6 +135,11 @@ pub struct At {
 
 pub static AT: Given<At> = Given::new();
 
+/// The map file the entry `hash` is in, where it is loaded.
+pub fn map_entry(hash: u64) -> Option<PlacedFile> {
+    BancModule::instance()?.map_entry(hash)
+}
+
 /// The map file a new entry at `position` goes to: the Dynamic file of the map grid area it is in, as the map module has it loaded.
 pub fn map_file_near(position: [f32; 3]) -> Result<PlacedFile, String> {
     let Some(banc) = BancModule::instance() else {

@@ -90,8 +90,10 @@ static OUTPUT: Mutex<Option<Output>> = Mutex::new(None);
 static ASKED: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
 /// Strokes made since `take_made`.
 static MADE: AtomicUsize = AtomicUsize::new(0);
-/// Changes made (strokes and undos), the count when staged and when that was saved.
-static CHANGES: AtomicUsize = AtomicUsize::new(0);
+/// The strokes made, each with its number, and the last one made and not taken back (0: none): the ground as it is now.
+static LAST: AtomicUsize = AtomicUsize::new(0);
+static NOW: AtomicUsize = AtomicUsize::new(0);
+/// The same of the ground staged, and of the ground the mod has.
 static STAGED: AtomicUsize = AtomicUsize::new(0);
 static SAVED: AtomicUsize = AtomicUsize::new(0);
 
@@ -123,7 +125,7 @@ pub fn take_made() -> usize {
 
 /// Whether a change is not in the mod yet.
 pub fn unsaved() -> bool {
-    CHANGES.load(Ordering::Relaxed) != SAVED.load(Ordering::Relaxed)
+    NOW.load(Ordering::Relaxed) != SAVED.load(Ordering::Relaxed)
 }
 
 /// The mod has what was staged.
@@ -142,7 +144,7 @@ pub fn stage(staged: &mut ModBuilder, project: &Project) -> Result<(), String> {
         game.edit.staged();
         game.paint.staged();
     }
-    STAGED.store(CHANGES.load(Ordering::Relaxed), Ordering::Relaxed);
+    STAGED.store(NOW.load(Ordering::Relaxed), Ordering::Relaxed);
     Ok(())
 }
 
@@ -178,8 +180,8 @@ pub struct Game {
     collision: GroundCollision,
     stroke: Option<Stroke>,
     /// What each stroke overwrote, and what taking each back did.
-    done: Vec<Overwritten>,
-    undone: Vec<Overwritten>,
+    done: Vec<(usize, Overwritten)>,
+    undone: Vec<(usize, Overwritten)>,
     /// The tile `nearby` is of (its depth and cell), and the changes there were then.
     nearby_of: Option<((u32, u32), usize)>,
     was_on: bool,
@@ -365,16 +367,16 @@ fn end_stroke(g: &mut Game) -> Result<(), String> {
     if let Overwritten::Heights(undo) = &stroke.undo {
         g.edit.refresh_tiles(undo)?;
     }
-    g.done.push(stroke.undo);
+    let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    g.done.push((number, stroke.undo));
+    NOW.store(number, Ordering::Relaxed);
     g.undone.clear();
     MADE.fetch_add(1, Ordering::Relaxed);
-    CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(())
 }
 
 /// Puts back what `was` overwrote. Returns what that overwrote.
 fn put_back(g: &mut Game, was: &Overwritten) -> Result<Overwritten, String> {
-    CHANGES.fetch_add(1, Ordering::Relaxed);
     Ok(match was {
         Overwritten::Heights(was) => {
             let now = g.edit.restore(was)?;
@@ -397,14 +399,16 @@ pub fn step() {
         for ask in if g.stroke.is_none() { std::mem::take(&mut *ASKED.lock().unwrap()) } else { Vec::new() } {
             match ask {
                 Ask::Undo => {
-                    let Some(was) = g.done.pop() else { continue };
+                    let Some((number, was)) = g.done.pop() else { continue };
                     let now = put_back(g, &was)?;
-                    g.undone.push(now);
+                    g.undone.push((number, now));
+                    NOW.store(g.done.last().map_or(0, |d| d.0), Ordering::Relaxed);
                 }
                 Ask::Redo => {
-                    let Some(was) = g.undone.pop() else { continue };
+                    let Some((number, was)) = g.undone.pop() else { continue };
                     let now = put_back(g, &was)?;
-                    g.done.push(now);
+                    g.done.push((number, now));
+                    NOW.store(number, Ordering::Relaxed);
                 }
                 Ask::ForgetUndone => g.undone.clear(),
             }

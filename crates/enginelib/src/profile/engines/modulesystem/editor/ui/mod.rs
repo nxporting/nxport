@@ -101,7 +101,7 @@ struct State {
     gizmo: Gizmo,
     camera: Camera,
     /// Scenes whose environment can be switched, with the env set chosen in each one's combo and the active one.
-    env_scenes: Vec<(u64, String, Vec<(u32, String)>, usize, usize)>,
+    env_scenes: Vec<(crate::profile::libs::gsys::model_scene::ModelScene, String, Vec<(u32, String)>, usize, usize)>,
     /// The Files window.
     assets: crate::profile::engines::modulesystem::editor::files::assets_panel::Panel,
     documents: crate::profile::engines::modulesystem::editor::files::documents::Documents,
@@ -364,12 +364,12 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
         st.status = format!("Changes are not kept: {e}");
     }
     let selected = st.document.selected().map(|(hash, item)| (item.id, hash));
-    super::with(|b| b.mark_selected(selected));
+    super::debug_draw::select(selected);
     super::debug_draw::show_rails(if st.show_rails { drawn_rails(&st.document) } else { Vec::new() });
     if let Some(gone) = super::picking::take_gone() {
         st.document.forget_runtime(gone);
     }
-    super::with(|b| b.mark_runtime(st.document.runtime()));
+    super::picking::mark_runtime(st.document.runtime());
     let io = ui.io();
     line_thickness_keys(ui);
     if (io.key_ctrl() || io.key_super()) && !io.want_text_input() && !ui.is_any_item_active() {
@@ -389,7 +389,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     let steer = st.game_hovered && st.gizmo.modal.is_none();
     st.camera.update(ui, st.game, steer);
     // Sculpting takes the mouse and keys of the picture.
-    if crate::profile::engines::modulesystem::terrain::sculpt_panel::frame(ui, super::with(|b| b.view()).flatten(), st.game, st.game_hovered) {
+    if crate::profile::engines::modulesystem::terrain::sculpt_panel::frame(ui, super::main_view::view(), st.game, st.game_hovered) {
         st.gizmo.let_go();
         st.pressed = None;
         return;

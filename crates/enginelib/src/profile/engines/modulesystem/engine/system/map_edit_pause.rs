@@ -72,15 +72,21 @@ pub fn frozen() -> bool {
     FROZEN.load(Ordering::Relaxed)
 }
 
-/// Wants the world to stand still, or no more. Returns whether that is new: `apply` is then to be called on the game's
-/// main thread.
-pub fn want(on: bool) -> bool {
-    WANTED.swap(on, Ordering::Relaxed) != on
+/// Whether the world can be made to stand still.
+pub fn available() -> bool {
+    crate::profile::engines::modulesystem::engine::system::pause_mgr::AT.get().is_some()
+}
+
+/// Wants the world to stand still, or no more.
+pub fn freeze(on: bool) {
+    if available() && WANTED.swap(on, Ordering::Relaxed) != on {
+        crate::profile::game_thread::post(apply);
+    }
 }
 
 /// Has the world stand still as wanted, or go on. It stands still on, after the editor lets go, while what was loaded
 /// around the player is not back (he would stand over ground that is not there). On the game's main thread.
-pub fn apply() {
+fn apply() {
     let wanted = WANTED.load(Ordering::Relaxed) || (frozen() && crate::profile::engines::modulesystem::engine::actor::load_around::player_area_pending());
     let on = wanted && !game_resets();
     if frozen() == on {

@@ -81,7 +81,7 @@ fn refresh() {
 /// actor is selected in the editor.
 fn wants(layer: &str) -> bool {
     let editing = crate::host::workspace::is_active() && (SELECTED.lock().unwrap().is_some() || rails::any() || crate::profile::engines::modulesystem::engine::model::model_view::drawing());
-    is_world_layer(layer) && (shown() || editing)
+    is_world_layer(layer) && (shown() == Some(true) || editing)
 }
 
 unsafe fn draw(d: &DebugDraw) {

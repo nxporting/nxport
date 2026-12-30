@@ -25,8 +25,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
     if !Arc::ptr_eq(&live, &st.insp) {
         st.insp = live;
         let chosen = std::mem::take(&mut st.env_scenes);
-        st.env_scenes = super::super::with(|b| b.env_sets())
-            .unwrap_or_default()
+        st.env_scenes = super::super::env_sets::env_sets()
             .into_iter()
             .filter(|(_, _, sets, _)| !sets.is_empty())
             .map(|(id, label, sets, active)| {
@@ -45,18 +44,16 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
         let style = ui.clone_style();
         let beside = ui.calc_text_size(&label)[0] + ui.calc_text_size("Apply")[0] + 2.0 * style.frame_padding()[0] + style.item_inner_spacing()[0] + style.item_spacing()[0];
         ui.set_next_item_width(-beside);
-        ui.combo_simple_string(format!("{label}##env{scene}"), choice, &names);
+        ui.combo_simple_string(format!("{label}##env{}", scene.0), choice, &names);
         ui.same_line();
-        if ui.button(format!("Apply##env{scene}")) {
+        if ui.button(format!("Apply##env{}", scene.0)) {
             if let Some(&(index, _)) = sets.get(*choice) {
-                let scene = *scene;
-                super::super::with(|b| b.apply_env_set(scene, index));
+                super::super::env_sets::apply(*scene, index);
             }
         }
     }
     if st.insp.is_empty() {
-        let s = super::super::with(|b| b.status()).unwrap_or_default();
-        ui.text_disabled(if s.is_empty() { "No objects." } else { s.as_str() });
+        ui.text_disabled("No objects: no scene is loaded yet.");
         return;
     }
     ui.set_next_item_width(-1.0);
@@ -101,7 +98,7 @@ fn inspector_panel(ui: &Ui, st: &mut State) {
 
 /// The fields of an object of the Outliner that is not an actor.
 pub(super) fn inspector_fields(ui: &Ui, st: &mut State, id: u64) {
-    for f in super::super::with(|b| b.fields(id)).unwrap_or_default() {
+    for f in objects::fields(id) {
         // The game editor's label where known, with the parameter's own name after it.
         let title = match &f.label {
             Some(l) if *l != f.name => format!("{l} ({})", f.name),

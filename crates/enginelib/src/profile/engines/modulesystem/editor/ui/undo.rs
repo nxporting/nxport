@@ -30,7 +30,7 @@ impl State {
 
     /// Sets a parameter of a running object.
     pub(super) fn set_param(&mut self, change: Param) {
-        super::super::with(|b| b.set_param(change.object, change.hash, change.after.clone()));
+        objects::set_param(change.object, change.hash, change.after.clone());
         self.document.close_change();
         self.made(Step::Param(change));
     }
@@ -62,7 +62,7 @@ impl State {
             Step::File(key) => return self.documents.step(key, again),
             Step::Param(p) => {
                 let to = if again { p.after.clone() } else { p.before.clone() };
-                super::super::with(|b| b.set_param(p.object, p.hash, to));
+                objects::set_param(p.object, p.hash, to);
             }
         }
         true

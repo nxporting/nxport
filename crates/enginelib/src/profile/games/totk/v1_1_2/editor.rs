@@ -289,9 +289,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
     totk::npc_names::install(totk::npc_names::At { name_of: 0xcfe800 });
     modulesystem::editor::reset::RESET.give(modulesystem::gmd::game_data_mgr::reset_gimmick);
     modulesystem::editor::picking::install();
-    modulesystem::editor::install(
-        modulesystem::editor::Addrs { known_as: totk::npc_names::known_as },
-    );
+    modulesystem::editor::install(totk::npc_names::known_as);
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     modulesystem::editor::ui::register();
 }

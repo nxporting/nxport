@@ -38,6 +38,6 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         tags: Some("RSDB/Tag.Product.100.rstbl.byml"),
     });
     modulesystem::editor::debug_draw::install();
-    modulesystem::editor::install(modulesystem::editor::Addrs { known_as: |_| None });
+    modulesystem::editor::install(|_| None);
     modulesystem::editor::ui::register();
 }

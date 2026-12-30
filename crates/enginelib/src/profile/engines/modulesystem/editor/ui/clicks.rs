@@ -23,7 +23,7 @@ fn origin_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<u64> {
         let t = ((m[0] * d[0] + m[1] * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-6)).clamp(0.0, 1.0);
         (m[0] - t * d[0]).hypot(m[1] - t * d[1]) <= super::super::debug_draw::LINE_WIDTH
     };
-    let view = super::super::with(|b| b.view()).flatten()?;
+    let view = super::super::main_view::view()?;
     let [gx, gy, gw, gh] = st.game;
     if gw <= 0.0 || gh <= 0.0 {
         return None;
@@ -72,7 +72,7 @@ fn point_under(ui: &Ui, st: &State, mouse: [f32; 2]) -> Option<(String, u64, usi
     if !st.show_rails || !crate::host::workspace::is_active() {
         return None;
     }
-    let view = super::super::with(|b| b.view()).flatten()?;
+    let view = super::super::main_view::view()?;
     let [gx, gy, gw, gh] = st.game;
     if gw <= 0.0 || gh <= 0.0 {
         return None;
@@ -130,7 +130,7 @@ pub(super) fn click_select(ui: &Ui, st: &mut State, project: &Project) {
         let found = hit.and_then(|h| h.owner.map(objects::Picked::Entry).or(h.actor.map(|a| objects::Picked::Runtime(a.0))));
         st.press_pick = Some((Some(found), true));
     }
-    if let Some(found) = super::super::with(|b| b.picked()).flatten() {
+    if let Some(found) = super::super::picking::picked() {
         if let Some(p) = st.press_pick.as_mut() {
             p.0 = Some(found);
         }
@@ -150,7 +150,8 @@ pub(super) fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             st.press_point = point;
             st.press_pick = None;
             if !selected && w > 0.0 && h > 0.0 {
-                super::super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+                let at = [(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0];
+            crate::profile::game_thread::post(move || super::super::picking::pick(at));
                 st.press_pick = Some((None, false));
             }
         } else if st.pressed.is_some() && origin.is_some() {
@@ -158,12 +159,13 @@ pub(super) fn click_select(ui: &Ui, st: &mut State, project: &Project) {
             st.press_pick = Some((Some(origin.map(objects::Picked::Entry)), false));
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 && crate::profile::engines::modulesystem::engine::physics::physics_draw::picking() && crate::profile::engines::modulesystem::engine::physics::physics_draw::shown() {
             // The ray through the pixel, against the collision drawn.
-            if let Some(view) = super::super::with(|b| b.view()).flatten() {
+            if let Some(view) = super::super::main_view::view() {
                 crate::profile::engines::modulesystem::engine::physics::physics_draw::pick(view.eye, view.ray([at[0] - x, at[1] - y], [w, h]));
             }
             st.press_pick = None;
         } else if st.pressed.is_some() && w > 0.0 && h > 0.0 {
-            super::super::with(|b| b.pick([(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0]));
+            let at = [(at[0] - x) / w * 2.0 - 1.0, 1.0 - (at[1] - y) / h * 2.0];
+                crate::profile::game_thread::post(move || super::super::picking::pick(at));
             st.press_pick = Some((None, false));
         }
     }
@@ -182,7 +184,7 @@ pub(super) fn click_select(ui: &Ui, st: &mut State, project: &Project) {
     let Some((Some(found), true)) = st.press_pick else { return };
     st.press_pick = None;
     if let Some((file, rail, i, _)) = &st.press_point {
-        if super::super::with(|b| b.view()).flatten().is_some_and(|v| point_seen(&st.document, &v, st.game[3], file, *rail, *i)) {
+        if super::super::main_view::view().is_some_and(|v| point_seen(&st.document, &v, st.game[3], file, *rail, *i)) {
             return select_point(st);
         }
         st.press_point = None;

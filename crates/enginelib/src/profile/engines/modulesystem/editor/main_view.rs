@@ -91,6 +91,12 @@ pub fn drawn_view() -> Option<crate::profile::libs::sead::camera::View> {
     *DRAWN_VIEW.lock().unwrap()
 }
 
+/// How the picture on screen is seen, so that handles drawn over it stay on what it shows; until one is drawn, how the game's
+/// editor camera sees.
+pub fn view() -> Option<crate::profile::libs::sead::camera::View> {
+    drawn_view().or_else(|| (crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get()?.view)())
+}
+
 /// The storage of the main view's depth target, once the game has drawn one.
 pub fn depth_storage() -> Option<u64> {
     Some(DEPTH.load(Ordering::Relaxed) as u64).filter(|&d| d != 0)

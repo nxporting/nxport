@@ -1,6 +1,9 @@
 // Flying the camera over the game's picture, with the mouse, the keys and a controller.
 
 use super::*;
+use crate::profile::engines::modulesystem::engine::actor::load_around;
+use crate::profile::engines::modulesystem::engine::debug::debug_camera;
+use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
 
 /// The camera's controls, centred under the Game window's picture, on one line: smaller wherever it would not fit, and not
 /// at all where it would be less than a pixel tall.
@@ -35,19 +38,19 @@ impl Camera {
 
     /// Moves the free camera while it is on.
     pub(super) fn update(&mut self, ui: &Ui, game: [f32; 4], hovered: bool) {
-        let on = super::super::with(|b| b.free_camera()).flatten() == Some(true) || crate::profile::debug_camera() == Some(true);
+        let on = debug_camera::free() == Some(true) || crate::profile::debug_camera() == Some(true);
         if on {
             // While it steers, the mouse stays where it is.
             let (a, b) = (crate::host::workspace::take_steered(), ui.io().mouse_delta());
             let by = [a[0] + b[0], a[1] + b[1]];
             let hint = if self.fly { self.flown(ui, by, hovered) } else { self.dragged(ui, by, hovered) };
             camera_hint(ui, game, hint);
-            super::super::with(|b| b.load_around_camera(self.load_around));
-            super::super::with(|b| b.freeze(self.freeze));
+            load_around::around_camera(self.load_around);
+            map_edit_pause::freeze(self.freeze);
         } else if self.on {
-            super::super::with(|b| b.fly_camera(None));
-            super::super::with(|b| b.load_around_camera(false));
-            super::super::with(|b| b.freeze(false));
+            debug_camera::fly(None);
+            load_around::around_camera(false);
+            map_edit_pause::freeze(false);
         }
         crate::host::workspace::set_steers(on && hovered);
         crate::host::input::take_controller(on && self.controller);
@@ -56,8 +59,8 @@ impl Camera {
 
     /// What the controller does to it, as the game's own camera control takes one: the left stick turns it, the right one
     /// moves it, A and B raise and sink it, X and Y bring it nearer and farther (flying: slower, faster).
-    pub(super) fn steered(&self) -> objects::Flight {
-        let mut flight = objects::Flight { orbit: !self.fly, speed: 1.0, ..Default::default() };
+    pub(super) fn steered(&self) -> debug_camera::Flight {
+        let mut flight = debug_camera::Flight { orbit: !self.fly, speed: 1.0, ..Default::default() };
         if self.controller {
             let (buttons, [lx, ly, rx, ry]) = crate::host::input::controller_state();
             let axis = |plus: u32, minus: u32| (buttons >> plus & 1) as f32 - (buttons >> minus & 1) as f32;
@@ -105,7 +108,7 @@ impl Camera {
             self.speed = (self.speed * FASTER.powf(wheel)).clamp(slowest, fastest);
         }
         flight.speed = self.speed;
-        super::super::with(|b| b.fly_camera(Some(flight)));
+        debug_camera::fly(Some(flight));
         "Free camera: W A S D fly, Q E down and up (Shift faster), or the arrows and Page Up / Down; hold the right button to look around; scroll sets the speed; controller: left stick looks, right stick moves, A B up and down, Y X faster and slower; G R move, turn the selected (X Y Z for an axis), 3 sizes"
     }
 
@@ -113,11 +116,11 @@ impl Camera {
     /// trackpads), pans; the wheel goes nearer or farther. With Option held, the drags agl's debug camera takes: left
     /// rotates, middle pans, and right, or left and middle together, go nearer or farther.
     pub(super) fn dragged(&mut self, ui: &Ui, [x, y]: [f32; 2], hovered: bool) -> &'static str {
-        super::super::with(|b| b.fly_camera(Some(self.steered())));
+        debug_camera::fly(Some(self.steered()));
         let io = ui.io();
         if hovered {
-            use objects::CameraDrag::{Dolly, Pan, Rotate};
-            let drag = |what, by| super::super::with(|b| b.drag_camera(what, by));
+            use crate::profile::libs::agl::utl::dev_tools::Drag::{Dolly, Pan, Rotate};
+            use debug_camera::drag;
             let (across, wheel) = (io.mouse_wheel_h(), io.mouse_wheel());
             if io.key_shift() && (across != 0.0 || wheel != 0.0) {
                 drag(Pan, [across * SCROLL, -wheel * SCROLL]);
