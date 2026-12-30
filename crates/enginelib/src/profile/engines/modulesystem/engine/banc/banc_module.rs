@@ -30,7 +30,7 @@ impl BancModule {
 
     fn records(&self) -> Option<impl Iterator<Item = Record>> {
         let at = AT.get()?;
-        let room = read_u32(self.0 + at.room)?.min(4096) as u64;
+        let room = read_u32(self.0 + at.room)? as u64;
         let first = read_u64(self.0 + at.records)?;
         Some((0..room).map(move |i| Record(first + i * at.record_stride)))
     }
@@ -41,7 +41,7 @@ impl BancModule {
     /// number: it changes as the loader places an entry or a file goes. None where the records cannot be read whole.
     pub fn placed_stamp(&self) -> Option<u64> {
         let at = AT.get()?;
-        let room = read_u32(self.0 + at.room)?.min(4096) as u64;
+        let room = read_u32(self.0 + at.room)? as u64;
         let first = read_u64(self.0 + at.records)?;
         let mut stamp = 0xcbf2_9ce4_8422_2325u64;
         for i in 0..room {

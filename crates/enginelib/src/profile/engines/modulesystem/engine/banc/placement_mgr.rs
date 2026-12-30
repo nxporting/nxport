@@ -62,7 +62,7 @@ impl PlacementMgr {
 
     fn groups_of(&self, at: &At, count: u64, groups: u64) -> Vec<(u64, u64)> {
         let (Some(count), Some(groups)) = (read_u32(self.0 + count), read_u64(self.0 + groups)) else { return Vec::new() };
-        let count = count.min(4096) as u64;
+        let count = count as u64;
         // The table is the game's, live while it holds the groups: checked once, then read as the game reads it.
         let whole = crate::guest::memory::readable(groups, count * at.group_stride);
         (0..count)
@@ -74,7 +74,7 @@ impl PlacementMgr {
                 } else {
                     (read_u32(group + at.group_capacity)?, read_u64(group + at.group_pre_actors)?)
                 };
-                Some((first.ne(&0).then_some(first)?, room.min(0x10_0000) as u64))
+                Some((first.ne(&0).then_some(first)?, room as u64))
             })
             .collect()
     }

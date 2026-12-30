@@ -74,7 +74,7 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         chain_next: 0x38,
     });
     modulesystem::engine::actor::actor_mgr::install(base, mem_space);
-    modulesystem::engine::framework::sp_step_rate::AT.give(modulesystem::engine::framework::sp_step_rate::At {
+    modulesystem::engine::framework::sp_step_rate_mgr::AT.give(modulesystem::engine::framework::sp_step_rate_mgr::At {
         instance: 0x4631410,
         type_count: 0x8,
         types: 0x10,

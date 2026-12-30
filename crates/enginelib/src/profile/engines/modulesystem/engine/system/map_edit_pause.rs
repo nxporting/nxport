@@ -1,6 +1,6 @@
 // Freeze: the world stands still while the map is edited. A pause type of the editor's own is added to the game's
 // (PauseMgr::add_type) and stops the world while what is near goes on loading; a slow motion of its own has time all but
-// stand still (sp_step_rate). An actor whose pause group a pause stops is made but neither started nor drawn until that
+// stand still (sp_step_rate_mgr). An actor whose pause group a pause stops is made but neither started nor drawn until that
 // ends, and is drawn where it was wherever it is put: those waiting to start are taken out of their groups until they
 // start, and those moved until time runs again.
 
@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::actor::actor_mgr::ActorMgr;
-use crate::profile::engines::modulesystem::engine::framework::sp_step_rate;
+use crate::profile::engines::modulesystem::engine::framework::sp_step_rate_mgr;
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;
 
@@ -120,7 +120,7 @@ fn apply() {
     } else {
         mgr.release(hash);
     }
-    if let Some(slow) = sp_step_rate::Manager::instance() {
+    if let Some(slow) = sp_step_rate_mgr::SpStepRateMgr::instance() {
         if !on || slow.add_type(SLOW, RATE).is_some() {
             slow.ask(SLOW, on);
         }

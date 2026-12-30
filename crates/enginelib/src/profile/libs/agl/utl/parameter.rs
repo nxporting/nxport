@@ -194,7 +194,7 @@ impl ParameterObj {
         };
         let mut out = Vec::new();
         let mut cur = head;
-        while cur != 0 && out.len() < count.min(512) as usize && read_u64(cur).is_some() {
+        while cur != 0 && out.len() < count as usize && read_u64(cur).is_some() {
             out.push(ParameterBase(cur));
             cur = read_u64(cur + at.next).unwrap_or(0);
         }

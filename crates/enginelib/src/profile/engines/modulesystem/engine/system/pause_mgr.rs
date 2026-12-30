@@ -30,7 +30,7 @@ impl PauseMgr {
 
     fn types(&self) -> Option<&[Type]> {
         let m = AT.get()?;
-        let (count, first) = (read_u32(self.0 + m.type_count)?.min(256) as usize, read_u64(self.0 + m.types)?);
+        let (count, first) = (read_u32(self.0 + m.type_count)? as usize, read_u64(self.0 + m.types)?);
         // SAFETY: the game's array of `count` types.
         Some(unsafe { std::slice::from_raw_parts(first as *const Type, count) })
     }
@@ -104,7 +104,7 @@ impl PauseMgr {
     /// What a type that stops these things has in its bits (little-endian, up to 16 bytes).
     fn bits(&self, things: &[u32]) -> Option<[u8; 16]> {
         let m = AT.get()?;
-        let size = read_u32(self.0 + m.things_size)?.min(0x1000) as u64;
+        let size = read_u32(self.0 + m.things_size)? as u64;
         let first = read_u64(self.0 + m.things)?;
         let mut out = [0u8; 16];
         for &thing in things {

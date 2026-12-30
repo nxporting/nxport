@@ -41,10 +41,7 @@ impl StaticCompoundSet {
         let head = sets + at.sets;
         let offset = u64::from(read_u32(sets + at.sets_offset)?);
         let mut node = read_u64(head + 8)?;
-        for _ in 0..4096 {
-            if node == 0 || node == head {
-                return None;
-            }
+        while node != 0 && node != head {
             let set = node.wrapping_sub(offset);
             if pick(set) {
                 return Some(Self(set));

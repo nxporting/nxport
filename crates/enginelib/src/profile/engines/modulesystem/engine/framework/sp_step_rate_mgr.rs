@@ -1,6 +1,5 @@
-// engine::framework: the slow-motion manager (SpStepRate). How fast time goes for each group of things is in a table of the
-// game's, by type of slow motion (HitStop, Bow, EventSlow1, ...); of those asked for, the slowest goes. The binary does not
-// name this class.
+// engine::framework: SpStepRateMgr, slow motion. How fast time goes for each group of things is in a table of the game's, by
+// type of slow motion (HitStop, Bow, EventSlow1, ...); of those asked for, the slowest goes. Its heap is SpStepRateMgrHeap.
 
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -10,7 +9,7 @@ use crate::profile::given::{in_main, Given};
 
 /// The game's slow-motion manager.
 #[derive(Clone, Copy)]
-pub struct Manager(u64);
+pub struct SpStepRateMgr(u64);
 
 /// One type of slow motion: its name, whether it is asked for, and how fast time goes for each group of things.
 #[derive(Clone, Copy)]
@@ -23,7 +22,7 @@ struct Type {
     _end: u32,
 }
 
-impl Manager {
+impl SpStepRateMgr {
     /// The game's, from the static it keeps it in.
     pub fn instance() -> Option<Self> {
         read_u64(in_main(AT.get()?.instance)).and_then(read_u64).filter(|&m| m != 0).map(Self)
@@ -33,7 +32,7 @@ impl Manager {
 
     fn types(&self) -> Option<&[Type]> {
         let m = AT.get()?;
-        let (count, first) = (read_u32(self.0 + m.type_count)?.min(64) as usize, read_u64(self.0 + m.types)?);
+        let (count, first) = (read_u32(self.0 + m.type_count)? as usize, read_u64(self.0 + m.types)?);
         // SAFETY: the game's array of `count` types, never changed or let go of once made.
         Some(unsafe { std::slice::from_raw_parts(first as *const Type, count) })
     }

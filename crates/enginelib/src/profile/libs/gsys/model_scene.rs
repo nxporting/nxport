@@ -111,7 +111,7 @@ impl ModelSceneEnv {
         let (Some(count), Some(sets)) = (read_u32(unit + at.unit_set_count), read_u64(unit + at.unit_sets)) else {
             return Vec::new();
         };
-        (0..count.min(256))
+        (0..count)
             .filter_map(|i| {
                 let set = sets + i as u64 * at.set_size;
                 Some((i, read_u64(set + at.set_name).and_then(|p| read_cstr(p, 128))?))
