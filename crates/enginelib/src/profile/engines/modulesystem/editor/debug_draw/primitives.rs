@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::profile::libs::sead::transform::mul34;
+use crate::profile::libs::sead::vector::{add, cross, normalize, scale, sub};
 
 /// How far from the camera primitive models (and collision) are drawn.
 pub const DRAW_DISTANCE: f32 = 200.0;
@@ -315,27 +316,6 @@ unsafe fn circle(ctx: u64, c: Vec3, u: Vec3, v: Vec3, r: f32, from: f32, to: f32
         DevTools::draw_line_imm(ctx, &prev, &next, &color, width);
         prev = next;
     }
-}
-
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn scale(a: Vec3, s: f32) -> Vec3 {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-
-fn normalize(a: Vec3) -> Vec3 {
-    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    if l > 0.0 { scale(a, 1.0 / l) } else { [0.0, 1.0, 0.0] }
-}
-
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 /// Two unit vectors perpendicular to `axis` and to each other.

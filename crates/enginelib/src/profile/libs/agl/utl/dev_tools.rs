@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::profile::given::{in_main, Given};
 
-pub type Vec3 = [f32; 3];
+pub use crate::profile::libs::sead::vector::Vec3;
 pub type Color = [f32; 4];
 
 /// agl::utl::DevTools (static functions only).

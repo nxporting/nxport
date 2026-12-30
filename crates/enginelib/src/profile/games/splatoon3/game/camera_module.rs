@@ -4,6 +4,7 @@
 // projection of that. The editor's camera is one more controller: it takes the main camera as the game's states do,
 // flies a copy of the camera with agl's controls, and gives the controller it took the camera from back.
 
+use crate::profile::libs::sead::vector::{cross, dot};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -186,8 +187,6 @@ unsafe extern "C" fn state_of(_controller: u64, out: u64) {
 /// The camera's rotation (x, y, z, w) and how far ahead it looks: the camera looks along its rotated +z, up its rotated
 /// +y, as the camera makes its look-at camera of them (main+0x1017434).
 fn rotation_of(from: [f32; 3], to: [f32; 3], up: [f32; 3]) -> Option<([f32; 4], f32)> {
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let unit = |a: [f32; 3]| {
         let n = dot(a, a).sqrt();
         (n > 0.0 && n.is_finite()).then(|| a.map(|v| v / n))

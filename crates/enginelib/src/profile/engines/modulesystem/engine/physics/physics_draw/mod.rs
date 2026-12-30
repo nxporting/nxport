@@ -47,7 +47,7 @@ use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::libs::phive::system::{CollisionFilter, PhiveSystem, WORLDS};
 use crate::profile::libs::sead::exp_heap::ExpHeap;
 
-type Vec3 = [f32; 3];
+use crate::profile::libs::sead::vector::Vec3;
 
 /// Immediate lines one pixel wide.
 const LINE_WIDTH: f32 = 1.0;

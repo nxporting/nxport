@@ -2,6 +2,7 @@
 // manager and gives it the main view while the editor is used; retail games do not have that actor, so here the module
 // makes it of RECCamera, a camera actor they have that is as plain.
 
+use crate::profile::libs::sead::vector::{length, sub};
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -146,8 +147,6 @@ pub fn view() -> Option<crate::profile::libs::sead::camera::View> {
 
 fn seen() -> Option<crate::profile::libs::sead::camera::View> {
     let (eye, ahead) = ray([0.0, 0.0])?;
-    let sub = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] - b[k]);
-    let length = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
     // To the right edge of the picture and to the top, a metre ahead.
     let (right, top) = (sub(ray([1.0, 0.0])?.1, ahead), sub(ray([0.0, 1.0])?.1, ahead));
     let (across, up) = (length(right), length(top));

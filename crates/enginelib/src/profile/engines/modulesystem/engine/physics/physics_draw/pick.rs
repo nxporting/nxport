@@ -1,6 +1,7 @@
 // Picking collision: the nearest triangle a ray meets, and whose it is.
 
 use super::*;
+use crate::profile::libs::sead::vector::{cross, dist2, dot, sub};
 
 /// What a click on collision found.
 #[derive(Clone, Debug)]
@@ -100,16 +101,12 @@ pub(super) fn hit_of(placed: &[Placed], sphere_of: &dyn Fn(&Placed) -> Option<(V
 /// Whether the ray (direction not necessarily unit) comes within `radius` of `center`.
 pub(super) fn ray_meets_sphere(origin: Vec3, direction: Vec3, center: Vec3, radius: f32) -> bool {
     let to: Vec3 = std::array::from_fn(|k| center[k] - origin[k]);
-    let dot = |a: Vec3, b: Vec3| (0..3).map(|k| a[k] * b[k]).sum::<f32>();
     let along = (dot(to, direction) / dot(direction, direction)).max(0.0);
     dist2(to, direction.map(|d| d * along)) <= radius * radius
 }
 
 /// Moller-Trumbore: where along the ray (direction not necessarily unit) it meets the triangle, either side.
 pub(super) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
-    let sub = |p: Vec3, q: Vec3| -> Vec3 { [p[0] - q[0], p[1] - q[1], p[2] - q[2]] };
-    let cross = |p: Vec3, q: Vec3| -> Vec3 { [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]] };
-    let dot = |p: Vec3, q: Vec3| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
     let (e1, e2) = (sub(b, a), sub(c, a));
     let h = cross(d, e2);
     let det = dot(e1, h);
@@ -129,10 +126,6 @@ pub(super) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Optio
     }
     let t = f * dot(e2, q);
     (t > 0.0).then_some(t)
-}
-
-pub(super) fn dist2(a: Vec3, b: Vec3) -> f32 {
-    (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
 }
 
 #[cfg(test)]

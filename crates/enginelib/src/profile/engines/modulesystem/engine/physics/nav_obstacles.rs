@@ -18,7 +18,7 @@ use crate::profile::libs::hknp::world::{HknpWorld, MotionType};
 use crate::profile::libs::phive::static_compound::StaticCompoundSet;
 use crate::profile::libs::phive::system::PhiveSystem;
 
-type Vec3 = [f32; 3];
+use crate::profile::libs::sead::vector::{hull_2d, Vec3};
 
 /// The cut of one entry: the placement it was made for (bits), and the generator in the world, if the entry has solid collision.
 struct Cut {
@@ -195,41 +195,9 @@ fn prism(points: &[Vec3]) -> Vec<Vec3> {
     ring.iter().flat_map(|r| [[r[0], low, r[1]], [r[0], high, r[1]]]).collect()
 }
 
-/// The convex hull of points on a plane (Andrew's monotone chain), counter-clockwise, without collinear points.
-fn hull_2d(mut p: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
-    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    p.dedup();
-    if p.len() < 3 {
-        return p;
-    }
-    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    let mut hull: Vec<[f32; 2]> = Vec::new();
-    for pass in 0..2 {
-        let start = hull.len();
-        let order: Vec<[f32; 2]> = if pass == 0 { p.clone() } else { p.iter().rev().copied().collect() };
-        for q in order {
-            while hull.len() >= start + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], q) <= 0.0 {
-                hull.pop();
-            }
-            hull.push(q);
-        }
-        hull.pop();
-    }
-    hull
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_hull_of_a_square_with_points_inside_is_its_corners() {
-        let mut p = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [2.0, 2.0], [1.0, 3.0], [2.0, 0.0]];
-        p.reverse();
-        let mut h = hull_2d(p);
-        h.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        assert_eq!(h, vec![[0.0, 0.0], [0.0, 4.0], [4.0, 0.0], [4.0, 4.0]]);
-    }
 
     #[test]
     fn the_prism_has_the_ring_at_both_heights() {

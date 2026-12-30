@@ -125,7 +125,7 @@ impl Gizmo {
         let end = add(at.position, scale(way, STEM[1] * long));
         let corners: Vec<V3> = if self.mode == Mode::Move {
             let [length, radius] = CONE.map(|c| c * long);
-            let a = normal(cross(way, if way[0].abs() < 0.9 { AXES[0] } else { AXES[1] }));
+            let a = normalize(cross(way, if way[0].abs() < 0.9 { AXES[0] } else { AXES[1] }));
             let b = cross(way, a);
             let rim = (0..CONE_SIDES).map(|i| {
                 let (sin, cos) = (i as f32 / CONE_SIDES as f32 * std::f32::consts::TAU).sin_cos();
@@ -143,7 +143,7 @@ impl Gizmo {
                 })
                 .collect()
         };
-        corners.iter().map(|&q| view.project(q, size)).collect::<Option<Vec<V2>>>().map(hull).unwrap_or_default()
+        corners.iter().map(|&q| view.project(q, size)).collect::<Option<Vec<V2>>>().map(hull_2d).unwrap_or_default()
     }
 
     /// A handle's points in the picture and how it is drawn (None where it is hidden).
@@ -210,23 +210,4 @@ pub(super) fn ring(view: &View, size: V2, p: V3, u: V3, v: V3, r: f32) -> Option
 pub(super) fn centre(line: &[V2]) -> V2 {
     let n = line.len().max(1) as f32;
     line.iter().fold([0.0, 0.0], |a, p| [a[0] + p[0] / n, a[1] + p[1] / n])
-}
-
-/// The convex hull of points in the picture.
-pub fn hull(mut p: Vec<V2>) -> Vec<V2> {
-    p.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    let turn = |o: V2, a: V2, b: V2| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    let mut out: Vec<V2> = Vec::new();
-    for pass in 0..2 {
-        let start = out.len();
-        let order: Vec<V2> = if pass == 0 { p.clone() } else { p.iter().rev().copied().collect() };
-        for q in order {
-            while out.len() >= start + 2 && turn(out[out.len() - 2], out[out.len() - 1], q) <= 0.0 {
-                out.pop();
-            }
-            out.push(q);
-        }
-        out.pop();
-    }
-    out
 }

@@ -2,6 +2,7 @@
 // selected, with its point's handle, over everything.
 
 use super::*;
+use crate::profile::libs::sead::vector::dist2;
 
 /// A rail point's handle, and the size of the mark at its outgoing end.
 const HANDLE_COLOR: dev::Color = [0.3, 0.8, 1.0, 1.0];
@@ -108,10 +109,6 @@ fn dashes(points: &[Vec3]) -> Vec<(Vec3, Vec3)> {
         }
     }
     out
-}
-
-fn dist2(a: Vec3, b: Vec3) -> f32 {
-    (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum()
 }
 
 /// Each rail's dashes (indexed as RAILS).

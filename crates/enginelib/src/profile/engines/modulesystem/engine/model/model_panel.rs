@@ -1,6 +1,7 @@
 // The model of the selected actor in the Selected window: its units' bones as a tree (a selected bone is drawn, and posed
 // by its local rotation and place), and their materials with the parameters' values.
 
+use crate::profile::libs::sead::transform::{matrix_of, transform_of};
 use dear_imgui_rs::Ui;
 
 use crate::profile::engines::modulesystem::engine::model::model_view::{self, Model};
@@ -86,12 +87,13 @@ fn pose(ui: &Ui, actor: u64, unit: u64, bone: usize, b: &Bone) {
     let _width = ui.push_item_width(-90.0);
     // A posed bone shows the values the pose holds, not the animation's.
     let (local, scale) = model_unit::held(actor, unit, bone).unwrap_or((b.local, b.scale));
-    let mut translation = [local[3], local[7], local[11]];
-    let mut degrees = model_view::euler(&local).map(f32::to_degrees);
-    let mut changed = ui.drag_config("Local translation").speed(0.005).build_array(ui, &mut translation);
+    let mut place = transform_of(&local);
+    let mut degrees = place.rotation.map(f32::to_degrees);
+    let mut changed = ui.drag_config("Local translation").speed(0.005).build_array(ui, &mut place.position);
     changed |= ui.drag_config("Local rotation").speed(0.5).build_array(ui, &mut degrees);
     if changed {
-        model_unit::pose(actor, unit, bone, model_view::from_euler(degrees.map(f32::to_radians), translation), scale);
+        place.rotation = degrees.map(f32::to_radians);
+        model_unit::pose(actor, unit, bone, matrix_of(&place), scale);
     }
     if model_unit::posed(actor).contains(&(unit, bone)) && ui.button("Release") {
         model_unit::unpose(actor, unit, bone);

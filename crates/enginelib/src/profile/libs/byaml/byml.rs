@@ -1,7 +1,6 @@
 // BYML documents as the editor edits them: read with the game's iterator (profile/libs/byaml) into values it can change,
-// and written back with the library's writer (profile/libs/byaml/writer.rs). TotK's map files (bcett) and parameter files
+// and written back (writer.rs). TotK's map files (bcett) and parameter files
 // are BYML v7.
-
 
 use std::collections::BTreeMap;
 
@@ -98,28 +97,7 @@ pub fn parse(data: &[u8]) -> R<Byml> {
     document(&ByamlIter::new(data)?)
 }
 
-/// The document `root` as the game's files are: written by the library's ByamlWriter.
-pub fn write(root: &Byml) -> Vec<u8> {
-    crate::profile::libs::byaml::writer::ByamlWriter::of(writer_data(root)).write()
-}
-
-fn writer_data(b: &Byml) -> crate::profile::libs::byaml::writer::ByamlWriterData {
-    use crate::profile::libs::byaml::writer::ByamlWriterData as D;
-    match b {
-        Byml::Null => D::Null,
-        Byml::Bool(v) => D::Bool(*v),
-        Byml::I32(v) => D::Int(*v),
-        Byml::U32(v) => D::UInt(*v),
-        Byml::I64(v) => D::Int64(*v),
-        Byml::U64(v) => D::UInt64(*v),
-        Byml::F32(v) => D::Float(*v),
-        Byml::F64(v) => D::Double(*v),
-        Byml::String(v) => D::String(v.clone()),
-        Byml::Binary(v) => D::Binary(v.clone()),
-        Byml::Array(v) => D::Array(v.iter().map(writer_data).collect()),
-        Byml::Dict(v) => D::Hash(v.iter().map(|(k, x)| (k.clone(), writer_data(x))).collect()),
-    }
-}
+pub use super::writer::write;
 
 #[cfg(test)]
 mod tests {

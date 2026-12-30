@@ -1,5 +1,6 @@
 // The meshes the lines are drawn from: a shape's, and a cell's of the world with everything baked in it; their memory.
 
+use crate::profile::libs::sead::vector::dist2;
 use super::*;
 
 /// How wide the cells placements are baked in are: the grain of rebuilding when something in a cell changes.

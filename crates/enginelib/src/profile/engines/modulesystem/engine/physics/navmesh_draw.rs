@@ -16,7 +16,7 @@ use crate::profile::libs::phive::nav_mesh_mgr::{Files, NavMeshMgr};
 use crate::profile::libs::phive::system::PhiveSystem;
 use crate::profile::libs::sead::hostio::{Context, PropertyEvent, Reflexible};
 
-type Vec3 = [f32; 3];
+use crate::profile::libs::sead::vector::Vec3;
 
 static SHOW: AtomicBool = AtomicBool::new(false);
 /// The materials (names, colours) and how many faces are in each; the sections loaded.

@@ -12,7 +12,7 @@ use crate::profile::engines::modulesystem::engine::banc::links::Kind;
 /// The field of a map entry that names its rails, and the map file's section of rails.
 pub const FIELD: &str = "Rails";
 
-pub type Vec3 = [f32; 3];
+pub use crate::profile::libs::sead::vector::Vec3;
 
 /// The rail's hash.
 pub fn hash(rail: &Byml) -> Option<u64> {

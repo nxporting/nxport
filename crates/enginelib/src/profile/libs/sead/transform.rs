@@ -1,5 +1,7 @@
 // Places in the world as the games keep them: position, rotation and scale, 3x4 matrices by rows, and quaternions.
 
+use super::vector::dot;
+
 /// Where an object is: its position, its rotation (radians about x, then y, then z) and its scale.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Transform {
@@ -32,7 +34,7 @@ pub fn mul34(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
 pub fn inverse34(m: &[f32; 12]) -> Option<[f32; 12]> {
     let a = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
     let det = a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
-    if det.abs() < f32::EPSILON {
+    if !det.is_normal() {
         return None;
     }
     let inv = [
@@ -88,7 +90,6 @@ impl Transform {
             return Some(*self);
         }
         let axis = |c: usize| [placed[c], placed[4 + c], placed[8 + c]];
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         for a in 0..3 {
             for b in a..3 {
                 if (dot(axis(a), axis(b)) - if a == b { 1.0 } else { 0.0 }).abs() > 1e-3 {

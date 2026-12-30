@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::profile::engines::modulesystem::engine::actor::actor_pack::ActorPack;
 use crate::profile::libs::byaml::byml::Byml;
 
-pub type Vec3 = [f32; 3];
+pub use crate::profile::libs::sead::vector::Vec3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {

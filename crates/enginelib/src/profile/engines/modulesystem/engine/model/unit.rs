@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use crate::guest::memory::{read_cstr, read_f32, read_u32, read_u64, read_u8, readable_exec};
 use crate::profile::given::Given;
+use crate::profile::libs::sead::transform::{inverse34, mul34};
 
 /// Where a version's units keep what the views read: the vtable offsets of the methods, and the material table.
 pub struct UnitAt {
@@ -275,7 +276,7 @@ pub unsafe extern "C" fn callback(this: u64, arg: u64) {
     *((unit + a.changed) as *mut u16) |= a.changed_bit;
     let parent = parent_of(unit, a, index);
     let world = match parent.and_then(|p| unit_world(unit, a, p)) {
-        Some(p) => multiply(&p, &pose.local, pose.scale),
+        Some(p) => mul34(&p, &scale_columns(&pose.local, pose.scale)),
         None => {
             // A root: the game's world matrix is the unit's base (the actor's place) times the bone's local, so the base
             // is the incoming world with the unit's current local taken off, and the pose goes on in its place.
@@ -288,8 +289,10 @@ pub unsafe extern "C" fn callback(this: u64, arg: u64) {
                 Some(fl) => {
                     // SAFETY: a live unit's own method, on the game's thread.
                     crate::guest::call(fl, &[unit, l.as_mut_ptr() as u64, sc.as_mut_ptr() as u64, index as u64]);
-                    let base = multiply(&incoming, &invert(&scale_columns(&l, sc)), [1.0; 3]);
-                    multiply(&base, &pose.local, pose.scale)
+                    match inverse34(&scale_columns(&l, sc)) {
+                        Some(off) => mul34(&mul34(&incoming, &off), &scale_columns(&pose.local, pose.scale)),
+                        None => incoming,
+                    }
                 }
                 None => incoming,
             }
@@ -302,40 +305,6 @@ pub unsafe extern "C" fn callback(this: u64, arg: u64) {
 
 fn scale_columns(l: &[f32; 12], scale: [f32; 3]) -> [f32; 12] {
     std::array::from_fn(|i| if i % 4 < 3 { l[i] * scale[i % 4] } else { l[i] })
-}
-
-/// The inverse of a 3x4 by rows (affine).
-fn invert(m: &[f32; 12]) -> [f32; 12] {
-    let r = |i: usize, j: usize| m[i * 4 + j];
-    let c = |i: usize, j: usize| r((i + 1) % 3, (j + 1) % 3) * r((i + 2) % 3, (j + 2) % 3) - r((i + 1) % 3, (j + 2) % 3) * r((i + 2) % 3, (j + 1) % 3);
-    let det = r(0, 0) * c(0, 0) + r(0, 1) * c(0, 1) + r(0, 2) * c(0, 2);
-    let d = if det.abs() > 1e-12 { 1.0 / det } else { 0.0 };
-    let mut out = [0.0f32; 12];
-    for i in 0..3 {
-        for j in 0..3 {
-            out[i * 4 + j] = c(j, i) * d;
-        }
-        out[i * 4 + 3] = -(0..3).map(|j| out[i * 4 + j] * r(j, 3)).sum::<f32>();
-    }
-    out
-}
-
-/// parent * (local with its columns scaled), 3x4 by rows.
-fn multiply(p: &[f32; 12], l: &[f32; 12], scale: [f32; 3]) -> [f32; 12] {
-    let mut r = [0.0f32; 12];
-    for row in 0..3 {
-        for col in 0..4 {
-            let mut v = 0.0;
-            for k in 0..3 {
-                v += p[row * 4 + k] * l[k * 4 + col] * if col < 3 { scale[col] } else { 1.0 };
-            }
-            if col == 3 {
-                v += p[row * 4 + 3];
-            }
-            r[row * 4 + col] = v;
-        }
-    }
-    r
 }
 
 fn unit_world(unit: u64, a: &UnitAt, bone: usize) -> Option<[f32; 12]> {

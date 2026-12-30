@@ -152,7 +152,7 @@ impl Gizmo {
                 Mode::Turn => {
                     // Unheld, about the view's direction into the picture: Blender's R 90 (checked against Blender 4.4.3).
                     let way = m.axis.map_or(view.ahead(), |k| Self::modal_way(m, k));
-                    t.rotation = rotation_angles(product(about(way, v.to_radians()), rotation_matrix(t.rotation)));
+                    t.rotation = rotation_angles(mul33(&about(way, v.to_radians()), &rotation_matrix(t.rotation)));
                 }
                 Mode::Size => {
                     for i in (0..3).filter(|&i| m.axis.is_none_or(|k| k == i)) {
@@ -187,7 +187,7 @@ impl Gizmo {
                     Some(w) => w,
                     None => view.ahead(),
                 };
-                t.rotation = rotation_angles(product(about(way, by), rotation_matrix(t.rotation)));
+                t.rotation = rotation_angles(mul33(&about(way, by), &rotation_matrix(t.rotation)));
             }
             (Mode::Size, axis) => {
                 let (from, to) = ((m.start[0] - c[0]).hypot(m.start[1] - c[1]), (mouse[0] - c[0]).hypot(mouse[1] - c[1]));

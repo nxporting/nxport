@@ -11,7 +11,8 @@ mod snap;
 mod tests;
 
 use crate::profile::libs::sead::camera::View;
-use crate::profile::libs::sead::transform::{rotation_angles, rotation_matrix, Transform};
+use crate::profile::libs::sead::transform::{mul33, rotation_angles, rotation_matrix, Transform};
+use crate::profile::libs::sead::vector::{add, cross, dot, hull_2d, normalize, scale, sub};
 
 use self::math::*;
 pub use self::modal::Modal;
@@ -138,13 +139,13 @@ impl Gizmo {
             }
             (Mode::Move, _, Held::Point(a), Held::Point(b)) => t.position = add(t.position, self.snap.offset(sub(b, a))),
             (Mode::Turn, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
-                t.rotation = rotation_angles(product(about(AXES[k], self.snap.angle(b - a)), rotation_matrix(t.rotation)));
+                t.rotation = rotation_angles(mul33(&about(AXES[k], self.snap.angle(b - a)), &rotation_matrix(t.rotation)));
             }
             (Mode::Turn, Part::View, Held::Screen(a), Held::Screen(b)) => {
                 let c = view.project(t.position, size)?;
                 let angle = |p: V2| (p[1] - c[1]).atan2(p[0] - c[0]);
                 // The picture's y goes down: a turn clockwise on screen is about the view's direction.
-                t.rotation = rotation_angles(product(about(view.ahead(), self.snap.angle(angle(b) - angle(a))), rotation_matrix(t.rotation)));
+                t.rotation = rotation_angles(mul33(&about(view.ahead(), self.snap.angle(angle(b) - angle(a))), &rotation_matrix(t.rotation)));
             }
             (Mode::Size, Part::Axis(k), Held::Along(a), Held::Along(b)) => {
                 if a.abs() < 1e-3 {
@@ -175,7 +176,7 @@ impl Gizmo {
                 let axis = add(scale(view.right(), phi[0]), scale(view.upward(), phi[1]));
                 let angle = self.snap.angle(dot(axis, axis).sqrt());
                 if angle > 1e-6 {
-                    t.rotation = rotation_angles(product(about(scale(axis, 1.0 / angle), angle), rotation_matrix(t.rotation)));
+                    t.rotation = rotation_angles(mul33(&about(scale(axis, 1.0 / angle), angle), &rotation_matrix(t.rotation)));
                 }
             }
             (Mode::Size, Part::View, Held::Screen(a), Held::Screen(b)) => {

@@ -35,10 +35,6 @@ pub(super) fn about(a: V3, by: f32) -> [f32; 9] {
     ]
 }
 
-pub(super) fn product(a: [f32; 9], b: [f32; 9]) -> [f32; 9] {
-    std::array::from_fn(|i| (0..3).map(|k| a[i / 3 * 3 + k] * b[k * 3 + i % 3]).sum())
-}
-
 /// How far a point is from a line between two.
 pub(super) fn off(p: V2, a: V2, b: V2) -> f32 {
     let (d, e) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
@@ -51,28 +47,4 @@ pub(super) fn inside(p: V2, poly: &[V2]) -> bool {
     let side = |a: V2, b: V2| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     let s: Vec<f32> = (0..poly.len()).map(|i| side(poly[i], poly[(i + 1) % poly.len()])).collect();
     s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0)
-}
-
-pub(super) fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-pub(super) fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn add(a: V3, b: V3) -> V3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-pub(super) fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub(super) fn scale(a: V3, by: f32) -> V3 {
-    a.map(|v| v * by)
-}
-
-pub(super) fn normal(a: V3) -> V3 {
-    scale(a, 1.0 / dot(a, a).sqrt().max(1e-6))
 }

@@ -86,24 +86,3 @@ pub fn selected() -> Option<(u64, usize)> {
     *SELECTED.lock().unwrap()
 }
 
-/// The rotation of a 3x4 matrix as angles about x, y, z (radians; the matrix is Rz * Ry * Rx), and back.
-pub fn euler(m: &[f32; 12]) -> [f32; 3] {
-    let r = |row: usize, col: usize| m[row * 4 + col];
-    let sy = -r(2, 0);
-    let y = sy.clamp(-1.0, 1.0).asin();
-    if sy.abs() < 0.99999 {
-        [r(2, 1).atan2(r(2, 2)), y, r(1, 0).atan2(r(0, 0))]
-    } else {
-        [(-r(1, 2)).atan2(r(1, 1)), y, 0.0]
-    }
-}
-
-pub fn from_euler(angles: [f32; 3], translation: [f32; 3]) -> [f32; 12] {
-    let ([sx, sy, sz], [cx, cy, cz]) = (angles.map(f32::sin), angles.map(f32::cos));
-    [
-        cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, translation[0],
-        sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, translation[1],
-        -sy, cy * sx, cy * cx, translation[2],
-    ]
-}
-

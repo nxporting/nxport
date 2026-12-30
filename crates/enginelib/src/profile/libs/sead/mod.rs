@@ -13,3 +13,4 @@ pub mod math;
 pub mod projection;
 pub mod projection_aspect;
 pub mod transform;
+pub mod vector;
