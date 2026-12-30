@@ -14,11 +14,12 @@ pub const SECTIONS: usize = 0x90;
 const SIZE: usize = 0xa0;
 
 /// A section: its tree, its primitives, its vertices (the count is of bytes), each an offset and a count; what is added to its
-/// vertices.
+/// vertices, in steps, or `FLOATS` for each axis where its vertices are not in steps but three floats each.
 pub const SECTION: usize = 0x40;
 const PRIMITIVES: usize = 0x8;
 const VERTICES: usize = 0x10;
 const OFFSET: usize = 0x20;
+const FLOATS: i32 = i32::MAX;
 
 /// The size of a node of the sections' tree.
 const TOP_NODE: usize = 0x80;
@@ -98,6 +99,9 @@ impl<'a> HknpMeshShape<'a> {
         let steps = [self.float(self.at + STEPS)?, self.float(self.at + STEPS + 4)?, self.float(self.at + STEPS + 8)?];
         let offset = [self.int(section + OFFSET)?, self.int(section + OFFSET + 4)?, self.int(section + OFFSET + 8)?];
         let (first, size) = self.array(section + VERTICES)?;
+        if offset == [FLOATS; 3] {
+            return (0..size / 12).map(|i| Ok([self.float(first + i * 12)?, self.float(first + i * 12 + 4)?, self.float(first + i * 12 + 8)?])).collect();
+        }
         (0..size / 6)
             .map(|i| {
                 let v: [u8; 6] = self.get(first + i * 6)?;
@@ -175,5 +179,28 @@ mod tests {
         let (at, triangles) = HknpMeshShape::new(&b, 0).triangles().unwrap();
         assert_eq!(at, [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0]]);
         assert_eq!(triangles, [([0, 1, 2], 7), ([0, 2, 3], 7), ([0, 2, 1], 9)]);
+    }
+
+    #[test]
+    fn a_section_with_float_vertices() {
+        let mut b = vec![0u8; 0x300];
+        let mut put = |at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        let array = |from: usize, to: usize, n: i32| [((to - from) as i32).to_le_bytes(), n.to_le_bytes()].concat();
+        for k in 0..3 {
+            put(STEPS + 4 * k, &512f32.to_le_bytes());
+        }
+        let (tags, section, primitives, vertices) = (0x100, 0x200, 0x260, 0x270);
+        put(TAGS, &array(TAGS, tags, 1));
+        put(tags, &[0u32, 7].map(u32::to_le_bytes).concat());
+        put(SECTIONS, &array(SECTIONS, section, 1));
+        put(section + PRIMITIVES, &array(section + PRIMITIVES, primitives, 1));
+        put(section + VERTICES, &array(section + VERTICES, vertices, 36));
+        put(section + OFFSET, &[i32::MAX; 3].map(i32::to_le_bytes).concat());
+        put(primitives, &[0, 1, 2, 2]);
+        let places = [[200.25f32, 162.1, 0.0], [0.0, 161.5, 250.0], [250.0, 160.0, 250.0]];
+        put(vertices, &places.concat().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        let (at, triangles) = HknpMeshShape::new(&b, 0).triangles().unwrap();
+        assert_eq!(at, places);
+        assert_eq!(triangles, [([0, 1, 2], 7)]);
     }
 }
