@@ -400,7 +400,7 @@ pub fn step() {
         }
         let heights = Heights::new(&tree).ok_or("the terrain's height range could not be read")?;
         if let Some((eye, way)) = input.ray {
-            let far = crate::profile::engines::modulesystem::editor::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
+            let far = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?.1;
             out.ground = ground_under(&heights, tree.range().map_or(f32::MAX, |r| r.1), eye, way, far);
         }
         let s = input.settings;

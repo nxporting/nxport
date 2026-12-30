@@ -74,7 +74,7 @@ fn read_names() {
     // SAFETY: the actor's own components, on the game's thread.
     let label = |c| {
         let own = unsafe { component::name(c) }?;
-        Some(match component::class(c).and_then(crate::profile::engines::modulesystem::editor::systems::english) {
+        Some(match component::class(c).and_then(crate::profile::engines::modulesystem::engine::component::english_names::english) {
             Some(english) => format!("{english}  ({own})"),
             None => own,
         })

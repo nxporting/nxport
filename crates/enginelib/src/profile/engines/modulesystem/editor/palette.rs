@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
 use crate::profile::engines::modulesystem::engine::actor::actor_types::Type;
-use super::browse;
+use crate::host::ui::cards;
 use super::document::Document;
 use crate::profile::libs::sead::camera::View;
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
@@ -41,7 +41,7 @@ impl Default for Panel {
             message: String::new(),
             dragging: None,
             group: String::new(),
-            icon: browse::DEFAULT_ICON,
+            icon: cards::DEFAULT_ICON,
             side: 150.0,
         }
     }
@@ -60,7 +60,7 @@ impl Panel {
         ui.set_next_item_width(-70.0);
         ui.input_text("##palette_filter", &mut self.filter).hint("Search").build();
         ui.same_line();
-        browse::size_popup(ui, &mut self.icon);
+        cards::size_popup(ui, &mut self.icon);
         let needle = self.filter.to_lowercase();
         let matching: Vec<&Type> = types.iter().filter(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle)).collect();
         // Groups in name order with what matches in each.
@@ -94,13 +94,13 @@ impl Panel {
                 }
             }
         });
-        browse::splitter(ui, &mut self.side, height);
+        cards::splitter(ui, &mut self.side, height);
         let mut place = None;
         let mut dropped = None;
         ui.child_window("##palette_grid").size([0.0, height]).build(ui, || {
             let chosen = self.selected.clone();
             let mut dragging = None;
-            let click = browse::grid(
+            let click = cards::grid(
                 ui,
                 shown.len(),
                 self.icon,
@@ -116,7 +116,7 @@ impl Panel {
                         }
                         None => blank(ui, card, name),
                     }
-                    browse::name(ui, card, name, [0.92, 0.92, 0.92, 1.0]);
+                    cards::name(ui, card, name, [0.92, 0.92, 0.92, 1.0]);
                 },
                 &mut |ui, i| {
                     if let Some(tip) = ui.drag_drop_source_config(DRAG_PAYLOAD).begin() {
@@ -220,7 +220,7 @@ impl Panel {
 }
 
 /// The picture of a type the UI has no icon for: a dark tile with the first letters of its name.
-fn blank(ui: &Ui, card: &browse::Card, name: &str) {
+fn blank(ui: &Ui, card: &cards::Card, name: &str) {
     let draw = ui.get_window_draw_list();
     let at = if card.list { card.min } else { [card.min[0] + (card.size[0] - card.icon) / 2.0, card.min[1]] };
     let end = [at[0] + card.icon, at[1] + card.icon];

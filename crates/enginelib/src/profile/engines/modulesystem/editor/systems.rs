@@ -8,14 +8,12 @@ use std::sync::Mutex;
 
 use dear_imgui_rs::Ui;
 
-use super::browse;
+use crate::host::ui::cards;
+use crate::profile::engines::modulesystem::engine::component::english_names::english;
 use crate::profile::engines::modulesystem::engine::module::module_system::{Module, ModuleSystem};
 use crate::profile::engines::modulesystem::engine::system::pause_mgr::PauseMgr;
 use crate::guest::memory::{read_f32, read_u32, read_u64, read_u8, write_f32, write_u32, write_u8};
 use crate::profile::given::{in_main, Given};
-
-/// English names of systems and components whose own are not, by class (main + the place of its method table).
-pub static ENGLISH: Given<&'static [(usize, &'static str)]> = Given::new();
 
 /// What a pause has to stop (a name of the game's PauseConfig) for a system to stand still, by the system's class; those
 /// of the systems that something of their own stops.
@@ -330,11 +328,6 @@ fn read_all() {
     READING.store(false, Ordering::Release);
 }
 
-/// The English name of the class `class`, where its own is not.
-pub fn english(class: usize) -> Option<&'static str> {
-    ENGLISH.get()?.iter().find(|e| e.0 == class).map(|e| e.1)
-}
-
 impl System {
     /// Its name as listed: as the tools show it, with an English one beside where that is not.
     fn label(&self) -> String {
@@ -400,7 +393,7 @@ impl Panel {
             }
         });
         if !below {
-            browse::splitter(ui, &mut self.width, height);
+            cards::splitter(ui, &mut self.width, height);
         }
         ui.child_window("##systems_one").size([0.0, 0.0]).build(ui, || {
             let Some(s) = systems.iter().find(|s| Some(s.module) == self.selected) else {

@@ -12,7 +12,7 @@ use crate::profile::libs::lms::message::{self as msbt, Msbt};
 
 use crate::profile::libs::byaml::byml::Byml;
 use super::documents::{Content, Document, Documents, Form, Key};
-use super::ui::widgets::dynamic_widget;
+use crate::profile::libs::byaml::message::dynamic_widget;
 
 const EXPORT: &str = "editor_export";
 const REPLACE: &str = "editor_replace";

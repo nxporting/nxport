@@ -9,7 +9,7 @@ use crate::profile::libs::byaml::byml::Byml;
 use super::document::{Document, Parameters};
 use crate::profile::engines::modulesystem::engine::banc::links::{self, Kind};
 use crate::profile::engines::modulesystem::engine::banc::rails;
-use super::ui::widgets::field_widget;
+use crate::profile::libs::byaml::message::field_widget;
 use crate::horizon::fs::mod_writer::Project;
 use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::PreActor;

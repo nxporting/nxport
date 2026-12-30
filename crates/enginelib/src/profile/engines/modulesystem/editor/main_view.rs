@@ -124,7 +124,7 @@ unsafe extern "C" fn view_pass(this: u64, w: u64, view: u64, ctx: u64) -> u64 {
             let gpu = unsafe { crate::nvn::api::hle_nvnMemoryPoolGetBufferAddress(pool as *const _) } + (offset & 0xffff_ffff);
             DEPTH.store(crate::nvn::api::translate_virtual(gpu as usize), Ordering::Relaxed);
         }
-        if let Some(v) = super::camera::CAMERA.get().and_then(|c| (c.view)()) {
+        if let Some(v) = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.view)()) {
             *DRAWN_VIEW.lock().unwrap() = Some(v);
         }
         // The renderer learns the main view of the frame being recorded before that frame is submitted: the viewport

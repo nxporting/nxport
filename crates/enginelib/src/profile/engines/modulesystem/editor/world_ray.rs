@@ -19,7 +19,7 @@ pub fn cast(eye: [f32; 3], way: [f32; 3], range: f32) -> Result<Option<RayHit>, 
 
 /// Where the ray from the view's eye along `way` meets collision, within the camera's far plane.
 pub fn along(view: &View, way: [f32; 3]) -> Result<RayHit, String> {
-    let (_, far) = crate::profile::engines::modulesystem::editor::camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?;
+    let (_, far) = crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.get().and_then(|c| (c.depth_range)()).ok_or("The camera's depth range is not known.")?;
     cast(view.eye, way, far)?.ok_or_else(|| "The ray meets no collision.".to_string())
 }
 

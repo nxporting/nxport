@@ -5,7 +5,6 @@
 // the addresses (`Addrs`).
 
 pub mod asset_save;
-pub mod camera;
 pub mod debug_draw;
 pub mod depths_light;
 pub mod documents;
@@ -30,7 +29,7 @@ mod actor_panel;
 mod documents_panel;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod assets_panel;
-pub mod browse;
+mod kind_icon;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod document;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
@@ -61,6 +60,7 @@ use crate::profile::libs::gsys::model_scene::{ModelScene, SceneSlots};
 use crate::profile::libs::agl::lyr::renderer::Renderer;
 use self::objects::{CameraDrag, EditorObject, Field, FieldValue, Flight, Folder, Picked, PlacedActor};
 use crate::profile::engines::modulesystem::engine::banc::banc_module::MapEntry;
+use crate::profile::engines::modulesystem::engine::debug::debug_camera as camera;
 use crate::profile::libs::sead::camera::View;
 use crate::profile::libs::sead::transform::Transform;
 

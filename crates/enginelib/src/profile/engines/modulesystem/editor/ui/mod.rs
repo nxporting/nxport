@@ -30,7 +30,8 @@ mod outliner;
 mod shown;
 pub(crate) mod widgets;
 
-use self::widgets::{draw_icon, field_widget, icon_pad, vec3};
+use self::widgets::{draw_icon, icon_pad, vec3};
+use crate::profile::libs::byaml::message::field_widget;
 use self::handles::handles;
 use self::clicks::click_select;
 use self::fly::Camera;
@@ -395,7 +396,7 @@ fn frame(ui: &Ui, st: &mut State, game: &Game) {
     let steer = st.game_hovered && st.gizmo.modal.is_none();
     st.camera.update(ui, st.game, steer);
     // Sculpting takes the mouse and keys of the picture.
-    if crate::profile::engines::modulesystem::terrain::sculpt_panel::frame(ui, st.game, st.game_hovered) {
+    if crate::profile::engines::modulesystem::terrain::sculpt_panel::frame(ui, super::with(|b| b.view()).flatten(), st.game, st.game_hovered) {
         st.gizmo.let_go();
         st.pressed = None;
         return;

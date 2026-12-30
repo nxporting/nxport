@@ -4,7 +4,7 @@
 // there as a more general form of file too. Packs and other archives are folders of the files they hold.
 
 use super::assets::{self, Asset, Kind};
-use super::browse;
+use crate::host::ui::cards;
 use super::documents::{Form, Key};
 use dear_imgui_rs::{StyleColor, Ui};
 use std::collections::HashMap;
@@ -87,7 +87,7 @@ impl Default for Panel {
             items: Rc::new(Vec::new()),
             items_key: String::new(),
             epoch: 0,
-            icon: browse::DEFAULT_ICON,
+            icon: cards::DEFAULT_ICON,
             side: 190.0,
             project_only: false,
             selected: None,
@@ -128,7 +128,7 @@ impl Panel {
         let height = ui.content_region_avail()[1] - footer;
         let side = self.side;
         ui.child_window("##assets_side").size([side, height]).build(ui, || self.tree(ui));
-        browse::splitter(ui, &mut self.side, height);
+        cards::splitter(ui, &mut self.side, height);
         ui.child_window("##assets_grid").size([0.0, height]).build(ui, || self.grid(ui, &mut ask));
         self.status(ui);
         self.reveal = false;
@@ -169,7 +169,7 @@ impl Panel {
         ui.set_next_item_width(-190.0);
         ui.input_text("##assets_filter", &mut self.filter).hint("Search").build();
         ui.same_line();
-        browse::size_popup(ui, &mut self.icon);
+        cards::size_popup(ui, &mut self.icon);
         ui.same_line();
         if ui.button("Filter") {
             ui.open_popup("##assets_filter_menu");
@@ -396,22 +396,22 @@ impl Panel {
             Loc::Pack(a) | Loc::Archive(a) => Some(a.clone()),
             _ => None,
         };
-        let click = browse::grid(
+        let click = cards::grid(
             ui,
             items.len(),
             self.icon,
             &|i| chosen.as_deref() == Some(items[i].path.as_str()) && !items[i].folder,
             &mut |ui, i, card| {
                 let it = &items[i];
-                browse::kind_icon(ui, card.min, card.icon, it.kind);
+                super::kind_icon::kind_icon(ui, card.min, card.icon, it.kind);
                 if it.changed {
-                    browse::changed_mark(ui, card);
+                    cards::changed_mark(ui, card);
                 }
                 let label = match it.count {
                     Some(n) if card.list => format!("{}  ({n})", it.name),
                     _ => it.name.clone(),
                 };
-                browse::name(ui, card, &label, if it.folder { TEXT } else { [0.85, 0.85, 0.88, 1.0] });
+                cards::name(ui, card, &label, if it.folder { TEXT } else { [0.85, 0.85, 0.88, 1.0] });
             },
             &mut |ui, i| {
                 let it = &items[i];

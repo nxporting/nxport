@@ -4,10 +4,11 @@
 // it back), Shift is the opposite brush, Ctrl flattens to the height under the press. Painting puts the material chosen on
 // the ground; Alt+click chooses the one under the cursor.
 
-use crate::profile::engines::modulesystem::editor::browse;
+use crate::host::ui::cards;
 use crate::profile::engines::modulesystem::terrain::ground_palette::{self, GroundMaterial};
 use crate::profile::engines::modulesystem::terrain::material_edit::dominant;
 use crate::profile::engines::modulesystem::terrain::sculpt::{self, Brush, Falloff, Input, Mode, Output, Settings};
+use crate::profile::libs::sead::camera::View;
 use dear_imgui_rs::{Key, MouseButton, Ui};
 
 /// The radius or the strength being dragged: what it was, and where the circle's centre is in the picture and its radius in
@@ -135,14 +136,14 @@ fn materials(ui: &Ui, s: &mut Settings, nearby: &mut bool, out: &Output) {
     let shown: Vec<&GroundMaterial> = all.iter().filter(|m| !*nearby || out.nearby.contains(&m.id)).collect();
     let height = ROWS * (PICTURE + ui.text_line_height_with_spacing() + 4.0);
     ui.child_window("##ground_materials").size([0.0, height]).build(ui, || {
-        let click = browse::grid(
+        let click = cards::grid(
             ui,
             shown.len(),
             PICTURE,
             &|i| s.material == Some(shown[i].id),
             &mut |ui, i, card| {
                 swatch(ui, shown[i], [card.min[0] + (card.size[0] - card.icon) / 2.0, card.min[1]], card.icon);
-                browse::name(ui, card, &shown[i].name, [0.92, 0.92, 0.92, 1.0]);
+                cards::name(ui, card, &shown[i].name, [0.92, 0.92, 0.92, 1.0]);
             },
             &mut |ui, i| {
                 if ui.is_item_hovered() {
@@ -174,12 +175,11 @@ const OUTER: [f32; 4] = [1.0, 1.0, 1.0, 0.9];
 const INNER: [f32; 4] = [1.0, 1.0, 1.0, 0.45];
 
 /// Each frame: sends the brush and the ray under the cursor to the game, handles F / Shift+F, and draws the circles. The
-/// rectangle is the game's picture in the window's pixels. True while sculpting, when the mouse and keys are the brush's.
-pub fn frame(ui: &Ui, picture: [f32; 4], hovered: bool) -> bool {
+/// rectangle is the game's picture in the window's pixels, `view` how it is seen. True while sculpting, when the mouse and keys are the brush's.
+pub fn frame(ui: &Ui, view: Option<View>, picture: [f32; 4], hovered: bool) -> bool {
     let mut p = panel();
     let on = p.on;
     let [gx, gy, gw, gh] = picture;
-    let view = crate::profile::engines::modulesystem::editor::with(|b| b.view()).flatten();
     let io = ui.io();
     let (ctrl, shift) = (io.key_ctrl() || io.key_super(), io.key_shift());
     let mouse = io.mouse_pos();

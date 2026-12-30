@@ -50,7 +50,7 @@ pub unsafe fn install(mem_space: &mut crate::guest::loader::GuestMemorySpace, ad
     VTABLE[addrs.method_state / 8].store(mem_space.make_hle_trampoline(crate::hle!(state_of(_, _))) as u64, Ordering::Relaxed);
     CONTROLLER.0[0].store(VTABLE.as_ptr() as u64, Ordering::Relaxed);
     if AT.give(addrs) {
-        crate::profile::engines::modulesystem::editor::camera::CAMERA.give(crate::profile::engines::modulesystem::editor::camera::Camera {
+        crate::profile::engines::modulesystem::engine::debug::debug_camera::CAMERA.give(crate::profile::engines::modulesystem::engine::debug::debug_camera::Camera {
             state,
             set,
             drag,

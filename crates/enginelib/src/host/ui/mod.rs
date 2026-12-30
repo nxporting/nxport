@@ -4,6 +4,8 @@
 #[cfg(target_os = "macos")]
 pub use dear_imgui_rs as imgui;
 
+#[cfg(any(nx_native, windows))]
+pub mod cards;
 #[cfg(target_os = "macos")]
 pub mod controls;
 #[cfg(any(nx_native, windows))]

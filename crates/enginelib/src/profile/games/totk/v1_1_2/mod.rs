@@ -728,7 +728,7 @@ pub unsafe fn install_v1_1_2_hooks(base: usize, mem_space: &mut crate::guest::lo
             },
         ]);
     }
-    crate::profile::engines::modulesystem::editor::systems::ENGLISH.give(&[
+    crate::profile::engines::modulesystem::engine::component::english_names::ENGLISH.give(&[
         (0x42e00b8, "Chemistry"),
         (0x42e2910, "Combining"),
         (0x42e3538, "Culling"),
