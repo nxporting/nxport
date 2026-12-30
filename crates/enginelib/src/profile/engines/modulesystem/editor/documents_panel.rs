@@ -8,7 +8,6 @@ use dear_imgui_rs::{ListClipper, TabItemFlags, Ui};
 use crate::host::file_panel;
 use crate::host::workspace::images;
 use crate::profile::libs::{msbt::{self, Msbt}, png_file, texture_files::TextureFile};
-use crate::settings::edit::take_path;
 
 use crate::profile::libs::byaml::byml::Byml;
 use super::documents::{Content, Document, Documents, Form, Key};
@@ -115,7 +114,7 @@ impl Panel {
 
     /// The path chosen in a panel opened before.
     fn take_chosen(&mut self, docs: &mut Documents) {
-        let (export, replace) = (take_path(EXPORT), take_path(REPLACE));
+        let (export, replace) = (file_panel::take(EXPORT), file_panel::take(REPLACE));
         let Some(d) = self.chosen_for.as_ref().and_then(|k| docs.open.iter_mut().find(|d| d.key == *k)) else { return };
         if let Some(to) = export {
             self.note = export_to(d, &to, self.picture.layer, self.picture.level);

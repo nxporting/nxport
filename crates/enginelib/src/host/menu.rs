@@ -640,25 +640,15 @@ fn open(dir: Option<std::path::PathBuf>) {
     }
 }
 
-/// Starts this program again with the same arguments, then leaves (the guest has no clean shutdown).
-pub fn restart() -> ! {
-    match std::env::current_exe() {
-        Ok(exe) => {
-            if let Err(e) = std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn() {
-                println!("[!] Restart: {e}");
-            }
-        }
-        Err(e) => println!("[!] Restart: {e}"),
-    }
-    std::process::exit(0)
-}
-
 /// Does what item `cmd` says. Err: an action the host's window does; Ok(false): not a menu command.
 pub fn command(cmd: u16) -> Result<bool, Action> {
     let data = || crate::profile::data_dir().map(|d| d.to_path_buf());
     match cmd {
         id::DATA_FOLDER => open(data()),
-        id::RESTART => restart(),
+        id::RESTART => {
+            let Err(e) = crate::host::process::restart();
+            println!("[!] Restart: {e}");
+        }
         id::QUIT => {
             crate::horizon::call_log::note_quit();
             println!("[+] Display: quit requested; exiting");

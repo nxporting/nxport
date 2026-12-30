@@ -57,7 +57,7 @@ pub fn start(spot: Option<Spot>) -> Result<(), String> {
     if let (Some(spot), Some(file)) = (spot, file()) {
         std::fs::write(&file, spot.write()).map_err(|e| format!("{}: {e}", file.display()))?;
     }
-    crate::host::menu::restart()
+    crate::host::process::restart().map(|never| match never {})
 }
 
 /// Takes in where the start before this one was testing.

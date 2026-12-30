@@ -15,6 +15,7 @@ pub mod input;
 pub mod menu;
 #[cfg(target_os = "ios")]
 pub mod ios_env;
+pub mod process;
 pub mod rumble;
 pub mod thread_stats;
 // Dear ImGui: its Metal renderer on both (the overlays), its AppKit window on macOS.

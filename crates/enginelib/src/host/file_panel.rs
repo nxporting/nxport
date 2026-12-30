@@ -1,5 +1,4 @@
-// The system's file panels over the running game: the choice comes through settings::edit's take_path, under the key asked
-// with. Platforms without one here answer false, and the caller lets the path be typed.
+// The system's file panels over the running game: `take` has the choice, under the key asked with. Platforms without one here answer false, and the caller lets the path be typed.
 
 /// Whether this platform has them.
 pub const AVAILABLE: bool = cfg!(target_os = "macos");
@@ -49,4 +48,15 @@ pub fn open(_key: &str) -> bool {
 #[cfg(not(target_os = "macos"))]
 pub fn save(_key: &str, _name: &str) -> bool {
     false
+}
+
+/// The choice for what was asked with `key`, once.
+#[cfg(any(target_os = "macos", windows))]
+pub fn take(key: &str) -> Option<std::path::PathBuf> {
+    crate::settings::edit::take_path(key)
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn take(_key: &str) -> Option<std::path::PathBuf> {
+    None
 }

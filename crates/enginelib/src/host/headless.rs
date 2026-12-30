@@ -17,6 +17,12 @@ pub mod viewports_sdl;
 #[path = "input/mod.rs"]
 pub mod input;
 
+#[path = "process.rs"]
+pub mod process;
+
+#[path = "file_panel.rs"]
+pub mod file_panel;
+
 #[path = "rumble_sdl.rs"]
 pub mod rumble;
 
