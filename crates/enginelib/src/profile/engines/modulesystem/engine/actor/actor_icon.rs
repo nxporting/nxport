@@ -7,6 +7,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
+use crate::profile::libs::agl::texture_data::TextureFile;
+
 /// Side of the stored picture, in pixels.
 const SIDE: u32 = 64;
 
@@ -65,46 +68,10 @@ fn candidates(name: &str) -> [String; 5] {
 
 /// The icon of `name` as `SIDE` x `SIDE` RGBA pixels (the picture scaled down to fit, centred, transparent around).
 pub fn read(romfs: &Path, name: &str) -> Option<(u32, u32, Vec<u8>)> {
-    let file = candidates(name).iter().find_map(|path| std::fs::read(romfs.join(path)).ok())?;
-    let (w, h, rgba) = decode(&zstd::stream::decode_all(&file[..]).ok()?)?;
+    let zs = ZsDic::of(romfs).ok()?;
+    let file = candidates(name).iter().find_map(|path| zs.shipped(path).ok()?)?;
+    let (w, h, rgba) = TextureFile::read(file).ok()?.pixels(0, 0)?;
     Some((SIDE, SIDE, fit(w, h, &rgba)))
-}
-
-/// The ASTC block size of a BNTX format code (its high byte), if it is ASTC.
-fn astc_block(format: u32) -> Option<(usize, usize)> {
-    const SIZES: [(usize, usize); 14] =
-        [(4, 4), (5, 4), (5, 5), (6, 5), (6, 6), (8, 5), (8, 6), (8, 8), (10, 5), (10, 6), (10, 8), (10, 10), (12, 10), (12, 12)];
-    SIZES.get((format >> 8).checked_sub(0x2d)? as usize).copied()
-}
-
-/// The first level of the first 2D texture of a BNTX file, ASTC, as RGBA pixels with its size. The layout is the texture
-/// info record's (format, size, block height) and the file's block-linear (GOB) tiling.
-fn decode(bntx: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-    let u32_at = |o: usize| Some(u32::from_le_bytes(bntx.get(o..o + 4)?.try_into().ok()?));
-    let u64_at = |o: usize| Some(u64::from_le_bytes(bntx.get(o..o + 8)?.try_into().ok()?));
-    if bntx.get(..4)? != b"BNTX" {
-        return None;
-    }
-    let info = bntx.windows(4).position(|w| w == b"BRTI")?;
-    let (format, width, height) = (u32_at(info + 0x1c)?, u32_at(info + 0x24)? as usize, u32_at(info + 0x28)? as usize);
-    let block_height = 1usize << u32_at(info + 0x34)?.min(5);
-    let (bw, bh) = astc_block(format)?;
-    let data = u64_at(u64_at(info + 0x70)? as usize)? as usize;
-    let (cols, rows) = (width.div_ceil(bw), height.div_ceil(bh));
-    let pitch = (cols * 16).next_multiple_of(64);
-    let tiled = bntx.get(data..)?;
-    let mut linear = vec![0u8; cols * rows * 16];
-    for y in 0..rows {
-        for x in 0..cols {
-            let from = crate::nvn::layout::block_linear_offset(x * 16, y, pitch, block_height);
-            linear[(y * cols + x) * 16..][..16].copy_from_slice(tiled.get(from..from + 16)?);
-        }
-    }
-    let mut pixels = vec![0u32; width * height];
-    texture2ddecoder::decode_astc(&linear, width, height, bw, bh, &mut pixels).ok()?;
-    // (Packed as blue, green, red, alpha bytes.)
-    let rgba = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, (p >> 24) as u8]).collect();
-    Some((width, height, rgba))
 }
 
 /// `rgba` (`w` x `h`) averaged down to fit a `SIDE` square, centred.

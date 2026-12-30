@@ -5,7 +5,7 @@
 use crate::profile::libs::byaml::byml;
 use crate::horizon::fs::romfs::resolve_to_file;
 use crate::profile::engines::modulesystem::terrain::material_table::MaterialTable;
-use std::io::{Read, Seek, SeekFrom};
+use crate::profile::libs::agl::texture_data::TextureFile;
 use std::sync::{Arc, Mutex};
 
 pub struct GroundMaterial {
@@ -72,116 +72,19 @@ fn name_of(id: u8) -> Option<String> {
     byml::parse(&file).ok()?.get("TexName")?.as_str().map(str::to_string)
 }
 
-/// A .txtg file: a header, a record (layer, level) and a size for each surface, then the surfaces one after another,
-/// each compressed.
-const TXTG_MAGIC: &[u8; 4] = b"6PK0";
-/// ASTC with blocks of 8 x 8, sRGB.
-const ASTC_8X8_SRGB: u16 = 0x101;
 /// The side of the pictures: the level of the texture that has it is taken.
 const SIDE: usize = 128;
-
-struct Txtg {
-    width: usize,
-    height: usize,
-    /// Layer, level, and where the surface is in the file.
-    surfaces: Vec<(u32, u32, u64, usize)>,
-}
-
-impl Txtg {
-    fn read(file: &mut impl Read) -> Result<Self, String> {
-        let mut take = |n: usize| -> Result<Vec<u8>, String> {
-            let mut b = vec![0; n];
-            file.read_exact(&mut b).map_err(|e| e.to_string())?;
-            Ok(b)
-        };
-        let half = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
-        let mut header = take(0x50)?;
-        if &header[4..8] != TXTG_MAGIC {
-            return Err("not a texture file".into());
-        }
-        if half(&header, 0x3c) != ASTC_8X8_SRGB {
-            return Err(format!("format {:#x} is not read here", half(&header, 0x3c)));
-        }
-        let size = usize::from(half(&header, 0));
-        header.extend(take(size.checked_sub(0x50).ok_or("a short header")?)?);
-        let (width, height, count) = (usize::from(half(&header, 8)), usize::from(half(&header, 10)), usize::from(half(&header, 12)) * usize::from(header[14]));
-        let (records, sizes) = (take(4 * count)?, take(8 * count)?);
-        let mut at = (size + 12 * count) as u64;
-        let surfaces = (0..count)
-            .map(|i| {
-                let bytes = u32::from_le_bytes([0, 1, 2, 3].map(|k| sizes[8 * i + k])) as usize;
-                let here = at;
-                at += bytes as u64;
-                (u32::from(half(&records, 4 * i)), u32::from(records[4 * i + 2]), here, bytes)
-            })
-            .collect();
-        Ok(Txtg { width, height, surfaces })
-    }
-}
 
 /// Queues the picture of every layer.
 fn read_pictures() -> Result<(), String> {
     let path = resolve_to_file("TexToGo/MaterialAlb.txtg").ok_or("the ground's textures were not found")?;
-    let mut file = std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
-    let texture = Txtg::read(&mut file)?;
-    let level = (0..).find(|l| texture.width >> l <= SIDE).unwrap_or(0);
-    let (w, h) = ((texture.width >> level).max(1), (texture.height >> level).max(1));
-    for &(layer, _, at, bytes) in texture.surfaces.iter().filter(|s| s.1 == level) {
-        let mut packed = vec![0; bytes];
-        file.seek(SeekFrom::Start(at)).and_then(|_| file.read_exact(&mut packed)).map_err(|e| e.to_string())?;
-        let tiled = zstd::stream::decode_all(&packed[..]).map_err(|e| e.to_string())?;
-        let rgba = pixels(&tiled, w, h).ok_or_else(|| format!("layer {layer} could not be decoded"))?;
-        crate::host::workspace::images::queue(key(layer), w as u32, h as u32, rgba);
+    let texture = TextureFile::read(std::fs::read(path).map_err(|e| e.to_string())?)?;
+    let level = (0..texture.levels).find(|l| texture.width >> l <= SIDE).unwrap_or(0);
+    for layer in 0..texture.layers {
+        let (w, h, mut rgba) = texture.pixels(layer, level).ok_or_else(|| format!("layer {layer} could not be decoded"))?;
+        // The array's alpha is not opacity.
+        rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        crate::host::workspace::images::queue(key(layer as u32), w as u32, h as u32, rgba);
     }
     Ok(())
-}
-
-/// The RGBA pixels of a block-linear surface of ASTC 8 x 8 blocks.
-fn pixels(tiled: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
-    let (cols, rows) = (w.div_ceil(8), h.div_ceil(8));
-    let pitch = (cols * 16).next_multiple_of(64);
-    // A level has the largest blocks, up to 16 GOBs, that its rows fill more than half of.
-    let mut gobs = 16;
-    while gobs > 1 && rows <= gobs / 2 * 8 {
-        gobs /= 2;
-    }
-    let mut linear = vec![0u8; cols * rows * 16];
-    for y in 0..rows {
-        for x in 0..cols {
-            let from = crate::nvn::layout::block_linear_offset(x * 16, y, pitch, gobs);
-            linear[(y * cols + x) * 16..][..16].copy_from_slice(tiled.get(from..from + 16)?);
-        }
-    }
-    let mut out = vec![0u32; w * h];
-    texture2ddecoder::decode_astc(&linear, w, h, 8, 8, &mut out).ok()?;
-    // (Packed as blue, green, red, alpha bytes; the array's alpha is not opacity.)
-    Some(out.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn surfaces_follow_each_other_in_the_file() {
-        let mut f = vec![0u8; 0x50];
-        f[0] = 0x50;
-        f[4..8].copy_from_slice(TXTG_MAGIC);
-        f[8..14].copy_from_slice(&[0, 4, 0, 4, 2, 0]);
-        f[14] = 2;
-        f[0x3c..0x3e].copy_from_slice(&ASTC_8X8_SRGB.to_le_bytes());
-        for (layer, level) in [(0u8, 0u8), (1, 0), (0, 1), (1, 1)] {
-            f.extend([layer, 0, level, 1]);
-        }
-        for size in [10u32, 20, 5, 6] {
-            f.extend(size.to_le_bytes());
-            f.extend(6u32.to_le_bytes());
-        }
-        let t = Txtg::read(&mut &f[..]).unwrap();
-        assert_eq!((t.width, t.height), (1024, 1024));
-        let start = f.len() as u64;
-        assert_eq!(t.surfaces, [(0, 0, start, 10), (1, 0, start + 10, 20), (0, 1, start + 30, 5), (1, 1, start + 35, 6)]);
-        f[0x3c] = 2;
-        assert!(Txtg::read(&mut &f[..]).is_err());
-    }
 }
