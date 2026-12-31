@@ -131,6 +131,21 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         remove_reference: 0x7e3a50,
         add_reference: Some(0x6883c0),
     });
+    // As main+0xa6320 allocates; main+0x7e42f0 makes a thread's router.
+    #[cfg(nx_runtime)]
+    libs::hk::memory_router::install(
+        mem_space,
+        libs::hk::memory_router::At {
+            router_in_thread: 0x10,
+            create_router: 0x7e42f0,
+            allocators: 0x3d0,
+            heap_allocator: 0x8,
+            table_size: 0x90,
+            block_alloc: 0x10,
+            block_free: 0x18,
+            methods: 16,
+        },
+    );
     // As main+0xf3532c makes a mesh of another shape's surface.
     libs::hknp::mesh_shape_build::AT.give(libs::hknp::mesh_shape_build::At {
         info_ctor: 0xf35520,

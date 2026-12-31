@@ -49,14 +49,7 @@ impl HknpShape {
         let table = read_u64(main + at.shape_functions).and_then(read_u64).filter(|&t| t != 0)?;
         let build = read_u64(table + u64::from(self.shape_type()?) * at.shape_functions_size + at.build_surface_geometry)
             .filter(|&f| f != 0)?;
-        let allocator = read_u64(main + at.memory).filter(|&m| m != 0)?;
-        let alloc = read_u64(allocator).filter(|&f| f != 0)?;
-        let mut size = at.geometry_size;
-        // SAFETY: Havok's allocator, as the game calls it (size by pointer).
-        let geometry = unsafe { crate::guest::call(alloc as usize, &[0, &mut size as *mut u64 as u64, 0]) };
-        if geometry == 0 {
-            return None;
-        }
+        let geometry = allocate(at.geometry_size)?;
         // SAFETY: hkGeometry's constructor on the memory just allocated for it.
         unsafe { crate::guest::call((main + at.geometry_ctor) as usize, &[geometry]) };
         // The build configuration, as Phive fills it (its other members unnamed: only their values are known).
@@ -78,6 +71,14 @@ impl HknpShape {
         unsafe { crate::guest::call((main + at.remove_reference) as usize, &[geometry]) };
         out
     }
+}
+
+/// A block of Havok's memory, as the game allocates one (the size by pointer).
+pub fn allocate(mut size: u64) -> Option<u64> {
+    let memory = read_u64(crate::guest::loader::main_base() as u64 + AT.get()?.memory).filter(|&m| m != 0)?;
+    let alloc = read_u64(memory).filter(|&f| f != 0)?;
+    // SAFETY: Havok's allocate, on a thread of the game.
+    Some(unsafe { crate::guest::call(alloc as usize, &[0, &mut size as *mut u64 as u64, 0]) }).filter(|&block| block != 0)
 }
 
 /// An hkGeometry's arrays: vertices (four floats each) and triangles (three indices and a material each).

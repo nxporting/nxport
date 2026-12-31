@@ -3,7 +3,8 @@
 
 use crate::guest::memory::read_u64;
 use crate::profile::given::Given;
-use crate::profile::libs::hknp::shape::HknpShape;
+use crate::profile::libs::hk::memory_router::with_own_heap;
+use crate::profile::libs::hknp::shape::{allocate, HknpShape};
 
 /// What an hkGeometry has of its arrays: where one is and its count, twice (its capacity).
 #[repr(C)]
@@ -13,7 +14,9 @@ struct Array {
     capacity: i32,
 }
 
-/// Makes a mesh shape of `triangles` (three of `vertices` and a material each: the shape's tag there). It has one reference, the caller's (`release`). On a thread of the game.
+/// Makes a mesh shape of `triangles` (three of `vertices` and a material each: the shape's tag there). It has one reference, the
+/// caller's (`release`). On a thread of the game. The builder takes some 20 MB for a map section's ground, more than the
+/// game's pool always has: it gets them elsewhere, and only the shape goes into the pool.
 pub fn build(vertices: &[[f32; 4]], triangles: &[[u32; 4]]) -> Option<HknpShape> {
     let at = AT.get()?;
     let main = crate::guest::loader::main_base() as u64;
@@ -36,11 +39,22 @@ pub fn build(vertices: &[[f32; 4]], triangles: &[[u32; 4]]) -> Option<HknpShape>
     const WITH_MATERIALS: u64 = 1;
     // SAFETY: the information's own constructor on room of its size, then the builder, as main's one caller calls them; the
     // arrays stay to the end of the call.
-    unsafe {
+    with_own_heap(|| unsafe {
         crate::guest::call((main + at.info_ctor) as usize, &[info.0.as_mut_ptr() as u64, geometry.as_ptr() as u64, WITH_MATERIALS]);
         crate::guest::call_into((main + at.build) as usize, &raw mut shape as u64, &[info.0.as_ptr() as u64, options.as_ptr() as u64]);
+    })?;
+    if shape == 0 {
+        return None;
     }
-    (shape != 0).then_some(HknpShape(shape))
+    let made = HknpShape(shape);
+    let copy = bytes(made).and_then(|bytes| {
+        let copy = allocate(bytes.len() as u64)?;
+        // SAFETY: a block of the shape's size. The shape is one block, whose arrays are at offsets in it.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy as *mut u8, bytes.len()) };
+        Some(HknpShape(copy))
+    });
+    with_own_heap(|| made.release());
+    copy
 }
 
 /// The bytes of a shape that was built: it and its arrays are one block, whose size it has.
