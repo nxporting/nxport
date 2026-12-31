@@ -7,11 +7,12 @@
 use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::{self, StaticCompoundBodyMgr};
 use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
 use crate::profile::engines::modulesystem::ares::resource_size_table::ModSizes;
-use crate::profile::engines::modulesystem::engine::physics::bphsc;
+use crate::profile::engines::modulesystem::engine::physics::{bphsc, physics_draw};
 use crate::profile::engines::modulesystem::terrain::ground_materials::{self, usage, Elsewhere, Entry, Palette, Shipped};
 use crate::profile::engines::modulesystem::terrain::height_edit::{Changed, HeightEdit, Place};
 use crate::profile::engines::modulesystem::terrain::material_edit::{MaterialEdit, Painted};
 use crate::profile::engines::modulesystem::terrain::mesh_refine::Triangles;
+use crate::profile::engines::modulesystem::terrain::standing;
 use crate::profile::libs::tera::material_map_resource::Texel;
 use crate::horizon::fs::mod_writer::{game_path, ModBuilder, Project};
 use crate::profile::libs::hknp::mesh_shape::HknpMeshShape;
@@ -51,12 +52,20 @@ fn apply(world: HknpWorld) {
     }
     let loaded = loaded();
     let bodies = world.bodies();
+    let characters = physics_draw::characters(&bodies);
     for change in std::mem::take(&mut shapes.changes) {
         let file = change.set.2.filter(|_| loaded.contains(&change.set)).map(|(base, _)| HknpShape(base + change.mesh as u64));
         let had = shapes.made.iter().find(|(set, _)| *set == change.set).map(|(_, shape)| *shape).or(file);
         match bodies.iter().find(|b| had.is_some() && b.shape() == had) {
             Some(body) => {
                 let (Some(was), Some(shape)) = (had, change.made.or(file)) else { continue };
+                // The file's mesh is in the file, one made here a block of its own.
+                let file_bytes = change.set.2.filter(|&(base, size)| crate::guest::memory::all_readable(base, size as u64));
+                // SAFETY: the loaded file, found readable, which nothing writes.
+                let file_bytes = file_bytes.map(|(base, size)| unsafe { std::slice::from_raw_parts(base as *const u8, size) });
+                let mesh = |s: HknpShape| if Some(s) == file { Some(HknpMeshShape::new(file_bytes?, change.mesh)) } else { Some(HknpMeshShape::new(mesh_shape_build::bytes(s)?, 0)) };
+                let area = file_bytes.and_then(ground_mesh);
+                let over = area.zip(mesh(was)).map(|((_, corner, size), ground)| standing::over(&characters, body, &ground, corner, size)).unwrap_or_default();
                 if !mesh_shape_build::hold(was, shape) {
                     println!("[!] Ground collision: a section's ground is not held as expected");
                     change.made.into_iter().for_each(HknpShape::release);
@@ -65,8 +74,11 @@ fn apply(world: HknpWorld) {
                 shapes.made.retain(|(set, _)| *set != change.set);
                 shapes.made.extend(change.made.map(|shape| (change.set, shape)));
                 // The shape it had goes with the body's reference to it.
-                crate::profile::engines::modulesystem::engine::physics::physics_draw::shape_changed(was);
+                physics_draw::shape_changed(was);
                 world.set_body_shape(*body, shape);
+                if let Some(ground) = mesh(shape) {
+                    standing::raise(over, body, &ground);
+                }
             }
             None if file.is_some() => println!("[!] Ground collision: a section's ground is not in the physics world"),
             None => {}

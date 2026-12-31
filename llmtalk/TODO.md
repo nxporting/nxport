@@ -523,6 +523,9 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) Characters go up with ground raised under them (terrain/standing.rs, from the old and new ground meshes when a section's body gets
+  its new shape), and runtime actors are dragged to where the handles say: their placement is in the world, not in a frame. Nothing for Windows to
+  do; both are in the shared editor code.
 - (mac-worker) 27b46f01 Editor work that reads or changes physics, the nav mesh or actors runs in the game's module calc (`game_thread::post`,
   `each_frame`), no more between two frames, where the game's executors already run jobs; keep to that in anything you add. 503f93a0, b3a22f40:
   edited ground is right in sections whose collision has float vertices, and its shapes are built in a heap of ours (libs/hk/hkMemoryRouter.rs).

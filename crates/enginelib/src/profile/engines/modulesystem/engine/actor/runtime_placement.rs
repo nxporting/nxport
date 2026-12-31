@@ -1,5 +1,5 @@
 // Where an actor the game spawned at run time is placed (it has no map entry), and moving it: through the placement it was
-// made from, given in its own frame, or, attached to another, through the matrix that places it in what it hangs from.
+// made from, or, attached to another, through the matrix that places it in what it hangs from.
 
 use std::sync::Mutex;
 
@@ -7,7 +7,7 @@ use crate::profile::engines::modulesystem::engine::actor::actor::Actor;
 use crate::profile::engines::modulesystem::engine::banc::pre_actor::{PreActor, PLACEMENT_AT};
 use crate::profile::engines::modulesystem::engine::component::model_bind::attached;
 use crate::profile::engines::modulesystem::engine::system::map_edit_pause;
-use crate::profile::libs::sead::math::transform::{inverse34, matrix_of, mul33, mul34, read34, rotation_angles, rotation_matrix, transform_of, transposed33, turn, Transform};
+use crate::profile::libs::sead::math::transform::{inverse34, matrix_of, mul34, read34, rotation_angles, transform_of, Transform};
 
 /// The placement an actor the game spawned at run time was made from (the same kind of PreActor or record a map entry's
 /// actor has, pointed at by the actor), if it has one that is a placement: a position, a rotation with a determinant of 1
@@ -21,14 +21,12 @@ pub fn runtime_placement(actor: u64) -> Option<PreActor> {
     (finite && (det - 1.0).abs() < 1e-3 && scale.iter().all(|&s| s != 0.0) && p.actor() == Some(actor)).then_some(p)
 }
 
-/// The selected runtime actor: where it is in the world (its own position and rotation, the placement's scale), the
-/// frame its placement is given in (the world, or what it is attached to: world = frame * placement), and whether the
-/// game set its placement back since the editor moved it (it is placed anew every frame: worn, carried, ...).
+/// The selected runtime actor: where it is in the world (its own position and rotation, the placement's scale), and whether
+/// the game set its placement back since the editor moved it (it is placed anew every frame: worn, carried, ...).
 #[derive(Clone, Copy)]
 pub struct RuntimePlaced {
     pub actor: u64,
     pub world: Transform,
-    frame: ([f32; 9], [f32; 3]),
     pub set_by_game: bool,
     /// Attached to another: moved through the matrix placing it in what it hangs from instead of a placement.
     attached: bool,
@@ -47,7 +45,7 @@ pub fn track_runtime(actor: Option<u64>) {
     if let Some((a, at)) = actor.and_then(|a| Some((a, attached(a)?))) {
         let written = ATTACHED_WRITTEN.lock().unwrap().filter(|x| x.0 == a).map(|x| x.1);
         let set_by_game = written.zip(read34(at.offset)).is_some_and(|(x, o)| x.iter().zip(&o).any(|(p, q)| (p - q).abs() > 1e-4));
-        let now = RuntimePlaced { actor: a, world: transform_of(&at.world), frame: ([0.0; 9], [0.0; 3]), set_by_game, attached: true };
+        let now = RuntimePlaced { actor: a, world: transform_of(&at.world), set_by_game, attached: true };
         let mut placed = RUNTIME_PLACED.lock().unwrap();
         let was = placed.filter(|p| p.actor == a).is_some_and(|p| p.set_by_game);
         *placed = Some(RuntimePlaced { set_by_game: now.set_by_game || was, ..now });
@@ -55,7 +53,7 @@ pub fn track_runtime(actor: Option<u64>) {
     }
     let now = actor.and_then(|a| {
         let p = runtime_placement(a)?;
-        let (local_position, local_rotation, scale) = p.matrices()?;
+        let (made_at, _, scale) = p.matrices()?;
         let (position, rotation) = (Actor(a).position()?, Actor(a).rotation()?);
         // Only a rotation (finite, determinant 1) and a finite position: else no handles.
         let r = &rotation;
@@ -63,16 +61,11 @@ pub fn track_runtime(actor: Option<u64>) {
         if !(det - 1.0).abs().lt(&1e-3) || !position.iter().chain(r).all(|v| v.is_finite()) {
             return None;
         }
-        // The frame: rotation R = W * L^T, origin t = w - R * l (rotations without scale).
-        let r = mul33(&rotation, &transposed33(&local_rotation));
-        let turned = turn(&r, local_position);
-        let t = std::array::from_fn(|k| position[k] - turned[k]);
         let written = RUNTIME_WRITTEN.lock().unwrap().filter(|w| w.0 == a).map(|w| w.1);
-        let set_by_game = written.is_some_and(|w| (0..3).any(|k| (w[k] - local_position[k]).abs() > 1e-3));
+        let set_by_game = written.is_some_and(|w| (0..3).any(|k| (w[k] - made_at[k]).abs() > 1e-3));
         Some(RuntimePlaced {
             actor: a,
             world: Transform { position, rotation: rotation_angles(rotation), scale },
-            frame: (r, t),
             set_by_game,
             attached: false,
         })
@@ -90,8 +83,7 @@ pub fn runtime_placed(actor: u64) -> Option<RuntimePlaced> {
     RUNTIME_PLACED.lock().unwrap().filter(|r| r.actor == actor)
 }
 
-/// Moves a runtime actor to `to` in the world: its placement in its own frame, then the actor takes it again, as a
-/// moved map entry's does. Not kept: it has no map entry. On the game's thread.
+/// Moves the selected runtime actor to `to` in the world. Not kept: it has no map entry. On the game's thread.
 pub fn place_runtime(actor: u64, to: &Transform) {
     // Attached: world = what it hangs from * offset, so the offset that puts it at `to` is offset * world^-1 * to.
     if runtime_placed(actor).is_some_and(|p| p.attached) {
@@ -109,15 +101,18 @@ pub fn place_runtime(actor: u64, to: &Transform) {
         *ATTACHED_WRITTEN.lock().unwrap() = Some((actor, new, target));
         return;
     }
-    let (Some(p), Some(placed)) = (runtime_placement(actor), runtime_placed(actor)) else { return };
-    let (r, t) = placed.frame;
-    let back = transposed33(&r);
-    let local_position = turn(&back, std::array::from_fn(|k| to.position[k] - t[k]));
-    let local_rotation = mul33(&back, &rotation_matrix(to.rotation));
-    let local = Transform { position: local_position, rotation: rotation_angles(local_rotation), scale: to.scale };
-    p.set_transform(&local);
+    if place_unattached(actor, to) {
+        *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, to.position));
+    }
+}
+
+/// Puts a runtime actor that hangs from no other at `to` in the world. Its placement is where it was made, in the world: the
+/// actor takes it as its own place when it is placed again (Actor::replace, TotK 1.1.2 main+0x2450734, Splatoon 3 1.0.0 main+0xf720e4). On the game's thread.
+pub fn place_unattached(actor: u64, to: &Transform) -> bool {
+    let Some(p) = runtime_placement(actor) else { return false };
+    p.set_transform(to);
     map_edit_pause::moved(p.0);
-    *RUNTIME_WRITTEN.lock().unwrap() = Some((actor, local_position));
+    true
 }
 
 #[cfg(test)]

@@ -199,6 +199,14 @@ pub fn set_hits_of(of: Option<HitsOf>) {
     *HITS_OF.lock().unwrap() = of;
 }
 
+/// Those of `bodies`, world 0's, that are in the character layers.
+pub fn characters(bodies: &[HknpBody]) -> Vec<HknpBody> {
+    let (Some(at), Some(system)) = (AT.get(), System::instance()) else { return Vec::new() };
+    let roles = Roles::new(at, system.config());
+    let of_character = |b: &&HknpBody| b.rigid_body().and_then(|r| r.layer(0)).and_then(|l| roles.entity.get(l as usize).copied().flatten()) == Some(Kind::Character);
+    bodies.iter().filter(of_character).copied().collect()
+}
+
 /// How many bodies of `kind` its world has.
 pub fn kind_count(kind: Kind) -> usize {
     KIND_COUNTS[kind as usize].load(Ordering::Relaxed)

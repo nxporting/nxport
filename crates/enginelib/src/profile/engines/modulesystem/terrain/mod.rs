@@ -13,5 +13,6 @@ pub mod normal_map;
 pub mod sculpt;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub mod sculpt_panel;
+pub mod standing;
 #[path = "TerrainEditCamera.rs"]
 pub mod terrain_edit_camera;
