@@ -106,8 +106,8 @@ impl StaticCompoundFile {
         (read_u32(base)? == u32::from_le_bytes(*b"Phiv") && size > 0).then_some((base, size as usize))
     }
 
-    /// The index of the entry of map entry `hash`, as the game looks it up when it hands a placed entry its handle: in the
-    /// file's hash table, else through the entries.
+    /// The index of the entry of map entry `hash`: in the file's hash table, else through the entries. The game's look-up is
+    /// part of the function that hands the placed entries their handles (TotK 1.1.2 main+0x9a3688): there is none to call.
     pub fn entry_of(&self, hash: u64) -> Option<u64> {
         let at = AT.get()?;
         let entries = read_u64(self.0 + at.entries)?;

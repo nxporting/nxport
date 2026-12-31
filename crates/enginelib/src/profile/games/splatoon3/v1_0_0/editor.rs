@@ -12,14 +12,10 @@ pub(super) unsafe fn install(base: usize, mem_space: &mut GuestMemorySpace) {
         calls: &[0x36cd0cc, 0x36cdbd0, 0x36cdbdc, 0x36cdf3c, 0x36ce114, 0x36ce1a8, 0x36ce49c, 0x36ce4a8],
         step_buffer: 0x520,
         step_viewport: 0x528,
-        buffer_virtual: 0x8,
-        buffer_physical: 0x10,
         buffer_depth: 0x60,
         target_place: 0x8,
         place_offset: 0x0,
         place_pool: 0x8,
-        viewport_rect: 0x8,
-        viewport_posture: 0x18,
     });
     modulesystem::editor::picking::install();
     modulesystem::editor::reset::RESET.give(splatoon3::game::sequence_interrupt::debug_reset);

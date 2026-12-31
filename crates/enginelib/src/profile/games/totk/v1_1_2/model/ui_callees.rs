@@ -36,36 +36,11 @@ pub(super) unsafe fn draw_texture(p: &mut Port, w: usize, prog: usize, tex: usiz
     Ok(())
 }
 
-/// The rectangle sead::Viewport::apply maps the viewport to within the frame buffer (same operations as
-/// viewport::apply).
-unsafe fn rect(p: &Port, vp: usize, fb: usize) -> (i32, i32, i32, i32) {
-    let f = |o: usize| p.m.f32(o);
-    let (x, y) = (f(vp + 8), f(vp + 0xc));
-    let (x2, y2) = (f(vp + 0x10), f(vp + 0x14));
-    let (fw, fh) = (f(fb + 8), f(fb + 0xc));
-    let mode = p.m.r32(vp + 0x18).wrapping_sub(1);
-    let (mut a, mut b) = (y, x);
-    match mode {
-        0 => (a, b) = ((fh - (x2 - x)) - x, y),
-        1 => (a, b) = (x, (fw - (y2 - y)) - y),
-        2 => (a, b) = ((fh - (y2 - y)) - y, (fw - (x2 - x)) - x),
-        3 => b = (fw - (x2 - x)) - x,
-        4 => a = (fh - (y2 - y)) - y,
-        _ => {}
-    }
-    let (r0, r1, r2, r3) = (f(fb + 0x10), f(fb + 0x14), f(fb + 0x18), f(fb + 0x1c));
-    let hr = r3 - r1;
-    let wr = r2 - r0;
-    let x0 = r0 + (b / fw) * wr;
-    let (hy, wx) = (y2 - y, x2 - x);
-    let (sa, sb) = if mode > 1 { (hy, wx) } else { (wx, hy) };
-    let ya = r1 + (a / fh) * hr;
-    let hs = hr * (sa / fh);
-    let xe = x0 + wr * (sb / fw);
-    let y0 = (hr - hs) - ya;
-    let rw = (xe - (x0 as i32) as f32) as u32 as i32;
-    let rh = ((hs + y0) - (y0 as i32) as f32) as u32 as i32;
-    (x0 as i32, y0 as i32, rw, rh)
+/// Where sead::Viewport::apply puts the viewport `vp` in the frame buffer `fb`.
+pub(super) unsafe fn rect(p: &Port, vp: usize, fb: usize) -> (i32, i32, i32, i32) {
+    use crate::profile::libs::sead::gfx::viewport;
+    let [x, y, w, h] = viewport::applied(|o| p.m.f32(vp + o), p.m.r32(vp + viewport::POSTURE), |o| p.m.f32(fb + o));
+    (x, y, w, h)
 }
 
 /// main+0xa81ec8(viewport, w, frame buffer): the viewport's rectangle in the buffer set as the viewport, then the depth

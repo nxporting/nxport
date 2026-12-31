@@ -50,23 +50,14 @@ pub unsafe fn install_render_step(base: usize, mem_space: &mut crate::guest::loa
 unsafe extern "C" fn step_bind(step: u64, ctx: u64) -> u64 {
     if let Some(a) = STEP_AT.get() {
         let buffer = read_u64(step + a.step_buffer).filter(|&b| b != 0);
-        let f = |p: u64| crate::guest::memory::read_f32(p);
-        // The viewport as the helper sets it: sead::Viewport's rectangle (normal posture), its size scaled from the
-        // buffer's virtual size to its physical area, y measured from the physical area's top.
         if let (Some(b), Some(v)) = (buffer, read_u64(step + a.step_viewport).filter(|&v| v != 0)) {
-            if read_u32(v + a.viewport_posture) == Some(0) {
-                if let (Some(x0), Some(y0), Some(x1), Some(y1), Some(vw), Some(vh), Some(px0), Some(py0), Some(px1), Some(py1)) = (
-                    f(v + a.viewport_rect), f(v + a.viewport_rect + 4), f(v + a.viewport_rect + 8), f(v + a.viewport_rect + 12),
-                    f(b + a.buffer_virtual), f(b + a.buffer_virtual + 4),
-                    f(b + a.buffer_physical), f(b + a.buffer_physical + 4), f(b + a.buffer_physical + 8), f(b + a.buffer_physical + 12),
-                ) {
-                    let (w, h) = ((x1 - x0) / vw * (px1 - px0), (y1 - y0) / vh * (py1 - py0));
-                    let y = (py1 - py0) - h - y0;
-                    let pair = |a: f32, b: f32| a.to_bits() as u64 | (b.to_bits() as u64) << 32;
-                    VIEWPORT[0].store(pair(x0, y), Ordering::Relaxed);
-                    VIEWPORT[1].store(pair(w, h), Ordering::Relaxed);
-                }
-            }
+            use crate::profile::libs::sead::gfx::viewport;
+            let float = |object: u64| move |o: usize| crate::guest::memory::read_f32(object + o as u64).unwrap_or(0.0);
+            // As the helper's sead::Viewport::apply sets it.
+            let [x, y, w, h] = viewport::applied(float(v), read_u32(v + viewport::POSTURE as u64).unwrap_or(0), float(b)).map(|p| p as f32);
+            let pair = |a: f32, b: f32| a.to_bits() as u64 | (b.to_bits() as u64) << 32;
+            VIEWPORT[0].store(pair(x, y), Ordering::Relaxed);
+            VIEWPORT[1].store(pair(w, h), Ordering::Relaxed);
         }
         let target = buffer.and_then(|b| read_u64(b + a.buffer_depth)).filter(|&t| t != 0);
         let place = target.map(|t| t + a.target_place);
@@ -183,17 +174,12 @@ pub struct StepAt {
     /// A render step's render buffer (an agl::RenderBuffer) and viewport (a sead::Viewport).
     pub step_buffer: u64,
     pub step_viewport: u64,
-    /// A render buffer's virtual size (2 floats), physical area (4 floats) and depth target.
-    pub buffer_virtual: u64,
-    pub buffer_physical: u64,
+    /// A render buffer's depth target.
     pub buffer_depth: u64,
     /// A render target's texture place, and in that the offset (low 32 bits) and the NVNmemoryPool.
     pub target_place: u64,
     pub place_offset: u64,
     pub place_pool: u64,
-    /// A viewport's rectangle (4 floats) and device posture.
-    pub viewport_rect: u64,
-    pub viewport_posture: u64,
 }
 
 pub static STEP_AT: crate::profile::given::Given<StepAt> = crate::profile::given::Given::new();
