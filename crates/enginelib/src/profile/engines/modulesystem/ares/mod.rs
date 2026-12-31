@@ -82,7 +82,8 @@ impl ParameterFile {
     }
 
     /// Whether the game has the type registered: the lookup its resource builder makes (a search tree keyed by a 64-bit
-    /// hash of the type's name); a type without an entry builds no content.
+    /// hash of the type's name); a type without an entry builds no content. The game has it only inside what makes something of the
+    /// entry (TotK 1.1.2 main+0x813a9c, main+0xac5a80): there is none to call.
     pub fn registered(&self) -> bool {
         let Some(at) = AT.get().and_then(|a| a.type_registry) else { return true };
         const M: u64 = 0xc6a4a7935bd1e995;

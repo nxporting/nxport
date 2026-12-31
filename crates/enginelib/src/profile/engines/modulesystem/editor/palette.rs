@@ -193,7 +193,7 @@ impl Panel {
     /// Asks the game where the ray through the centre of the view meets the world, and for the map file of the place.
     fn place(&mut self, name: String, ray: Option<(View, [f32; 3])>) {
         let (reply, answer) = channel();
-        crate::profile::game_thread::post_between_frames(move || {
+        crate::profile::game_thread::post(move || {
             let answer = (|| {
                 let (view, way) = ray.or_else(|| super::main_view::view().map(|v| (v, v.ahead()))).ok_or("The camera's view is not known yet.")?;
                 let at = crate::profile::engines::modulesystem::engine::physics::world_ray::along(&view, way)?.point;

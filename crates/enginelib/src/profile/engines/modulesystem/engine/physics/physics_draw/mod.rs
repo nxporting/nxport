@@ -64,7 +64,7 @@ static WORLD_SHOWN: [AtomicBool; WORLDS] = [AtomicBool::new(true), AtomicBool::n
 static HIDDEN: Mutex<BTreeSet<(usize, u32)>> = Mutex::new(BTreeSet::new());
 /// Whose hits alone are shown.
 static HITS_OF: Mutex<Option<HitsOf>> = Mutex::new(None);
-/// What to draw, made between frames: a mesh, its matrix (row-major 3x4), its colour, and the sphere (center, radius in
+/// What to draw, made each frame: a mesh, its matrix (row-major 3x4), its colour, and the sphere (center, radius in
 /// the world) around it.
 static BODIES: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 
@@ -76,7 +76,7 @@ static LINES: Mutex<Vec<(Vec3, Vec3, [f32; 4])>> = Mutex::new(Vec::new());
 /// Each world's layers (names, colours) and how many of its bodies are in each.
 static LAYERS: Mutex<[Vec<(Layer, usize)>; WORLDS]> = Mutex::new([Vec::new(), Vec::new()]);
 
-// The game's objects live in memory of ours: the main thread makes and frees them between frames, the render thread
+// The game's objects live in memory of ours: the main thread makes and frees them, the render thread
 // draws them.
 
 /// Shapes that changed in place since their meshes were made.
@@ -118,7 +118,7 @@ pub fn show(on: bool) {
     if on && !SHOW.swap(true, Ordering::Relaxed) {
         static STARTED: AtomicBool = AtomicBool::new(false);
         if !STARTED.swap(true, Ordering::Relaxed) {
-            crate::profile::game_thread::between_frames(refresh);
+            crate::profile::game_thread::each_frame(refresh);
         }
     }
     SHOW.store(on, Ordering::Relaxed);

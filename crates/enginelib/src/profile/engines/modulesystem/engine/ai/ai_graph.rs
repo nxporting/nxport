@@ -1,5 +1,5 @@
 // The AI graph window: the logic graph the selected actor runs (its .ainb files as the game's driver holds them), each
-// node with its plugs, whether the driver has made it, its state word, and the nodes it is running marked. Read between frames, as the driver left them.
+// node with its plugs, whether the driver has made it, its state word, and the nodes it is running marked. Read once a frame, while none of it runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
@@ -52,7 +52,7 @@ pub fn open(path: &str) {
     let file = crate::profile::engines::modulesystem::engine::banc::links::graph_file(path);
     *OPENED.lock().unwrap() = Some(Opened { path: file.clone(), nodes: None, over: None });
     crate::host::workspace::show(WINDOW);
-    crate::profile::game_thread::post_between_frames(move || {
+    crate::profile::game_thread::post(move || {
         let nodes = crate::profile::engines::modulesystem::ares::pack_catalog::read_file(&file).map(|bytes| LogicFile::new(bytes).nodes()).unwrap_or_default();
         if let Some(o) = OPENED.lock().unwrap().as_mut().filter(|o| o.path == file) {
             o.nodes = Some(nodes);
@@ -121,7 +121,7 @@ pub fn draw(ui: &Ui, actor: Option<u64>) {
         return;
     };
     if !STARTED.swap(true, Ordering::Relaxed) {
-        crate::profile::game_thread::between_frames(refresh);
+        crate::profile::game_thread::each_frame(refresh);
     }
     WATCHED.store(actor, Ordering::Relaxed);
     ASKED.store(true, Ordering::Relaxed);

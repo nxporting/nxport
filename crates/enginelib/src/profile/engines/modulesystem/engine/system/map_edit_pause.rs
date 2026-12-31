@@ -80,7 +80,7 @@ pub fn available() -> bool {
 /// Wants the world to stand still, or no more.
 pub fn freeze(on: bool) {
     if available() && WANTED.swap(on, Ordering::Relaxed) != on {
-        crate::profile::game_thread::post_between_frames(apply);
+        crate::profile::game_thread::post(apply);
     }
 }
 
@@ -91,7 +91,7 @@ fn to_freeze() -> bool {
     wanted && !game_resets()
 }
 
-/// Has it so. Between two frames.
+/// Has it so. On the game's thread, in its module calc (`game_thread::post`).
 fn apply() {
     let on = to_freeze();
     if frozen() == on {
@@ -157,7 +157,7 @@ static GO_ON: Mutex<BTreeMap<Actor, u64>> = Mutex::new(BTreeMap::new());
 /// Each frame: actors waiting to start and moved ones go on while the world stands still; the rest get their groups back.
 pub fn update() {
     if to_freeze() != frozen() {
-        crate::profile::game_thread::post_between_frames(apply);
+        crate::profile::game_thread::post(apply);
     }
     let mut taken_out = TAKEN_OUT.lock().unwrap();
     let frozen = frozen();

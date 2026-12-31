@@ -289,7 +289,7 @@ impl Panel {
                 ui.separator();
                 let mut on = STOPPED.lock().unwrap().contains(thing);
                 if ui.checkbox("Stop this system", &mut on) {
-                    crate::profile::game_thread::post_between_frames(move || stop(thing, on));
+                    crate::profile::game_thread::post(move || stop(thing, on));
                 }
                 if ui.is_item_hovered() {
                     let mut text = format!("The game's own pause of {}.", thing.to_string_lossy());

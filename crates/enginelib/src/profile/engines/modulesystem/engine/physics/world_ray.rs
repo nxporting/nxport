@@ -6,7 +6,7 @@ use crate::profile::libs::hknp::world::RayHit;
 use crate::profile::libs::phive::system::System;
 
 /// Where the ray from `eye` along `way` (a unit vector) first meets collision within `range` metres: None where it meets
-/// none. On the game's thread, between two frames.
+/// none. On the game's thread, in its module calc (`game_thread::post`).
 pub fn cast(eye: [f32; 3], way: [f32; 3], range: f32) -> Result<Option<RayHit>, String> {
     let world = System::instance()
         .and_then(|s| s.dynamics_framework())
@@ -34,12 +34,12 @@ pub fn through_point(view: &View, at: [f32; 2], size: [f32; 2]) -> [f32; 3] {
 static PROBED: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
 static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Casts the ray from `view` along `way` on the game's thread, between two frames, for `probed` to answer (one at a time).
+/// Casts the ray from `view` along `way` on the game's thread for `probed` to answer (one at a time).
 pub fn probe(view: View, way: [f32; 3]) {
     if PROBING.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    crate::profile::game_thread::post_between_frames(move || {
+    crate::profile::game_thread::post(move || {
         *PROBED.lock().unwrap() = along(&view, way).ok().map(|hit| hit.point);
         PROBING.store(false, std::sync::atomic::Ordering::Relaxed);
     });

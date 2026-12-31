@@ -1,8 +1,8 @@
 // The ground's collision under edited heights: a map section's static compound file (.bphsc) has the ground as one mesh, whose
 // vertices lie on the heights the terrain had when it was made. An edited section gets a mesh the game's own builder makes of
 // it, with finer triangles where the file's are too large to follow the edit: in the files saved, and in the sections the
-// game has loaded. On the game's main thread, between frames; the bodies get theirs before the physics world's next step, or at
-// once while the world is frozen and has none.
+// game has loaded. On the game's main thread; the bodies get theirs before the physics world's next step, or in the module
+// calc while the world is frozen and has none.
 
 use crate::profile::engines::modulesystem::scene::static_compound_body_mgr::{self, StaticCompoundBodyMgr};
 use crate::profile::engines::modulesystem::ares::zs_dic::ZsDic;
@@ -135,6 +135,18 @@ pub struct GroundCollision {
     elsewhere: Elsewhere,
 }
 
+/// Each frame, in the game's module calc, where no physics job runs: a world that stands still has no next step, so the bodies get
+/// their shapes here.
+pub fn apply_while_frozen() {
+    if SHAPES.lock().unwrap().changes.is_empty() || !crate::profile::engines::modulesystem::engine::system::map_edit_pause::frozen() {
+        return;
+    }
+    let world = System::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
+    if let Some(world) = world.filter(HknpWorld::is_idle) {
+        apply(world);
+    }
+}
+
 impl GroundCollision {
     /// Brings the loaded sections' ground up to `edit`: after a change, and where the game has loaded a section since.
     pub fn keep(&mut self, edit: &HeightEdit, paint: &MaterialEdit) -> Result<(), String> {
@@ -145,9 +157,6 @@ impl GroundCollision {
         }
         let world = System::instance().and_then(|s| s.dynamics_framework()).and_then(|f| f.world(0)).and_then(|w| w.hknp_world());
         let world = world.ok_or("the physics world was not found")?;
-        if crate::profile::engines::modulesystem::engine::system::map_edit_pause::frozen() && world.is_idle() {
-            apply(world);
-        }
         let mut ids = loaded();
         if self.edits == edits && self.done == ids {
             return Ok(());

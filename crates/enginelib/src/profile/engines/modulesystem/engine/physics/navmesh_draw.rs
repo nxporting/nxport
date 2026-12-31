@@ -104,7 +104,7 @@ pub fn show(on: bool) {
     if on && !SHOW.swap(true, Ordering::Relaxed) {
         static STARTED: AtomicBool = AtomicBool::new(false);
         if !STARTED.swap(true, Ordering::Relaxed) {
-            crate::profile::game_thread::between_frames(refresh);
+            crate::profile::game_thread::each_frame(refresh);
         }
     }
     SHOW.store(on, Ordering::Relaxed);

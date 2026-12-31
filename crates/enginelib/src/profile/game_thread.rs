@@ -1,6 +1,9 @@
 // Work to be done on the game's threads. Game code expects to run on a game thread (its thread-local state, its heaps), so
 // it is queued here, and the game runs it once a frame from a module retail leaves empty (GameToolModule): the profile calls
 // run_pending there, and run_between_frames between two frames.
+//
+// What reads or changes actors, physics or the nav mesh goes to the first: none of the game's jobs runs then. Between two frames
+// (TotK 1.1.2) its executors already run jobs, physics ones among them, so that is for what only the drawing reads: cameras.
 
 use std::sync::Mutex;
 

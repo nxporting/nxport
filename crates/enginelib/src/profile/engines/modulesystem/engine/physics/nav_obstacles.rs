@@ -50,7 +50,7 @@ fn placement_of(pre_actor: PreActor) -> Option<[u32; 6]> {
     Some([t.position, t.rotation].concat().iter().map(|v| v.to_bits()).collect::<Vec<_>>().try_into().unwrap())
 }
 
-/// Each frame, on the game's thread between frames: the cuts match the entries the editor has moved or added.
+/// Each frame, on the game's thread: the cuts match the entries the editor has moved or added.
 pub fn update() {
     let mut state = CUTS.lock().unwrap();
     let Some(world) = HkaiWorld::instance() else {

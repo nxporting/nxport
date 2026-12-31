@@ -44,6 +44,7 @@ pub fn install(known_as: fn(&str) -> Option<String>) {
     KNOWN_AS.give(known_as);
     crate::profile::game_thread::each_frame(map_edit_pause::update);
     crate::profile::game_thread::between_frames(sculpt::step);
+    crate::profile::game_thread::each_frame(crate::profile::engines::modulesystem::terrain::ground_collision::apply_while_frozen);
     #[cfg(nx_runtime)]
     test_run::install();
 }

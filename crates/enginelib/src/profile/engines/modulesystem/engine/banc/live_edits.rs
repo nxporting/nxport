@@ -146,8 +146,8 @@ pub unsafe fn install(base: usize, mem_space: &mut crate::guest::loader::GuestMe
         Err(e) => println!("[!] Placing: main+{fill_in_slot:#x}: {e} (not the loader's)"),
     }
     crate::profile::game_thread::each_frame(update);
-    crate::profile::game_thread::between_frames(carry_collision);
-    crate::profile::game_thread::between_frames(crate::profile::engines::modulesystem::engine::physics::nav_obstacles::update);
+    crate::profile::game_thread::each_frame(carry_collision);
+    crate::profile::game_thread::each_frame(crate::profile::engines::modulesystem::engine::physics::nav_obstacles::update);
 }
 
 /// A loaded section (its set, and where its file is in memory) whose collision the entry `hash` was carried in.
@@ -184,7 +184,7 @@ fn carried_in_loaded_sections(pre_actor: PreActor, hash: u64) {
     }
 }
 
-/// Each frame, between two: in each section the game has loaded since an entry was moved, its collision is carried from where
+/// Each frame: in each section the game has loaded since an entry was moved, its collision is carried from where
 /// the file has it to where the entry is (once for each load of the section). A section loaded again has its instances at the
 /// file's place, whatever they were before.
 fn carry_collision() {

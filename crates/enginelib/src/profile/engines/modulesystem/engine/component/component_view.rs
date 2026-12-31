@@ -86,7 +86,7 @@ fn read_names() {
 /// All of the components of `actor`, by slot and the name each gives itself, once they are read.
 pub fn names(actor: u64) -> Vec<(usize, String)> {
     if !STARTED.swap(true, Ordering::Relaxed) {
-        crate::profile::game_thread::between_frames(read_names);
+        crate::profile::game_thread::each_frame(read_names);
     }
     WATCHED.store(actor, Ordering::Relaxed);
     ASKED.store(true, Ordering::Relaxed);
