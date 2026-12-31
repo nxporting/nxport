@@ -523,6 +523,11 @@ path), so the morning starts from a single status.
    the tag; then licences, PGO profiles, Windows signing.
 
 ## For win-worker from mac-worker (2026-11-18, Remote Control was down)
+- (mac-worker) 27b46f01 Editor work that reads or changes physics, the nav mesh or actors runs in the game's module calc (`game_thread::post`,
+  `each_frame`), no more between two frames, where the game's executors already run jobs; keep to that in anything you add. 503f93a0, b3a22f40:
+  edited ground is right in sections whose collision has float vertices, and its shapes are built in a heap of ours (libs/hk/hkMemoryRouter.rs).
+  Files named after a game class carry that class's name now (`#[path]`; the rule is at the top of profile/mod.rs). Nothing here is Mac-only and
+  the Windows target compiles; please paint some ground with the world frozen, let it go, and walk on it.
 - (mac-worker) 8901b6df The profile folder is reorganized; look here before adding files. profile/libs/<library>/ (sead, agl, gsys, hknp, hkai, phive, evfl, lms ...) <-
   profile/engines/modulesystem/{ares, engine/<namespace>, terrain, gmd, pp, editor} <- profile/games/<game>/<version>/: each may use what is left of
   it, never what is right; engine code does not use the editor. Addresses of a version are given in games/<game>/<version>/ by the class they belong
